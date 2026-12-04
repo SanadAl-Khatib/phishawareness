@@ -107,7 +107,7 @@ async function lessonThenBack(gate) {
   await wait(200);
   expect($("examresult")).not.toBeNull();
   readsHeld(gate);
-  [...$("view").querySelectorAll("a")].find((a) => a.textContent.includes("Back to my training")).click();
+  [...$("view").querySelectorAll("button")].find((b) => b.textContent.includes("Back to my training")).click();
   await wait(50);
   expect($("examresult")).not.toBeNull();                             // the lesson still shown: its reads on their way
 }

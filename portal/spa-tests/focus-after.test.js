@@ -69,7 +69,7 @@ describe("the administrator's pages", () => {
       await press([...document.querySelectorAll("#admbody tbody tr button")].find((b) => text(b) === "View"));
       focusedOn("Ann Lee");
       expect(document.title).toBe("Employee - Awareness & Remediation Portal");
-      await press([...$("view").querySelectorAll("a")].find((a) => text(a).includes("All employees")));
+      await press([...$("view").querySelectorAll("button")].find((b) => text(b).includes("All employees")));
       focusedOn("Employees");
     });
 
@@ -156,7 +156,7 @@ describe("the employee's pages", () => {
       await press($("view").querySelector('[data-act="Emp.openModule"]'));
       focusedOn("USB safety");
       expect(document.title).toBe("USB safety - Awareness & Remediation Portal");
-      await press([...$("view").querySelectorAll("a")].find((a) => text(a).includes("Back to my training")));
+      await press([...$("view").querySelectorAll("button")].find((b) => text(b).includes("Back to my training")));
       focusedOn("My training");
     });
 

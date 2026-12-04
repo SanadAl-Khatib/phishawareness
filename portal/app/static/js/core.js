@@ -875,12 +875,12 @@ const App = (() => {
     // "Forgot password?" for a newer sign-in elsewhere - and for a "This
     // wasn't me" whose link could not be sent (FX27)
     const forgot = kind==='employee' && (body.code==='signed_in_elsewhere' || body.forgot===true)
-      ? ` <button class="ghost" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button>` : '';
+      ? ` <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button>` : '';
     view().innerHTML = `
       <div class="card auth-card">
         <h1>You are signed out</h1>
         <p>${esc(body.detail)}</p>${where}
-        <button class="primary" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${kind}"]'>Sign in again</button>${forgot}
+        <button type="button" class="primary" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${kind}"]'>Sign in again</button>${forgot}
       </div>`;
     focusHeading(); say(said ? body.detail+' '+said : body.detail, 'alert');   // all the screen says (C7)
     // said: now this browser forgets that sign-in (its cookies) - or this
@@ -906,7 +906,7 @@ const App = (() => {
       <div class="card auth-card">
         <h1>Signed in to another account</h1>
         <p>This browser is now signed in to another account - nothing was done here. You can continue as that account, and sign out from its screens.</p>
-        <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
       </div>`;
     focusHeading(); say('This browser is now signed in to another account.','alert');
   }
@@ -1114,9 +1114,9 @@ const App = (() => {
     d.setAttribute('aria-describedby','still-p');
     d.innerHTML=`<h2 id="still-h">Still there?</h2><p id="still-p"></p>
       <p class="small" id="still-err" role="alert"></p>
-      <div class="row"><button class="primary" id="still-stay" data-n="${NONCE}" data-act="App.stay">Stay signed in</button>
-      <button class="primary" id="still-ok" data-n="${NONCE}" data-act="App.keepWorking">Keep working</button>
-      <button class="ghost" data-n="${NONCE}" data-act="App.logout">Sign out</button></div>`;
+      <div class="row"><button type="button" class="primary" id="still-stay" data-n="${NONCE}" data-act="App.stay">Stay signed in</button>
+      <button type="button" class="primary" id="still-ok" data-n="${NONCE}" data-act="App.keepWorking">Keep working</button>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="App.logout">Sign out</button></div>`;
     // Escape = the first choice: stay signed in - or, at the 8-hour end that
     // nothing extends, keep working
     d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); if(d.dataset.end==='idle') stay(); else keepWorking(); });
@@ -1262,8 +1262,8 @@ const App = (() => {
       <div class="card auth-card">
         <h1>Your sign-in could not be checked</h1>
         <p>${esc(text)}</p>
-        <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${mode}"]'>Try again</button>
-        <button class="ghost" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${mode}"]'>Sign in</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${mode}"]'>Try again</button>
+        <button type="button" class="ghost" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${mode}"]'>Sign in</button>
       </div>`;
     focusHeading(); say(text,'alert');
   }

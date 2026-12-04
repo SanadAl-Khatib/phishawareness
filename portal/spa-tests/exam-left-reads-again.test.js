@@ -67,7 +67,7 @@ async function answeredOnPageLeft(answer, after) {
   await wait(200);
   document.querySelector('input[name="q0"][value="1"]').checked = true;
   await tap("Submit answers");
-  [...$("view").querySelectorAll("a")].find((a) => a.textContent.includes("Back to my training")).click();
+  [...$("view").querySelectorAll("button")].find((b) => b.textContent.includes("Back to my training")).click();
   await wait(200);
   await tap("Policies");
   server.on(ASSIGNMENTS, { body: [after] });                        // what the server now has

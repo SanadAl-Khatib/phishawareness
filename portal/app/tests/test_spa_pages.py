@@ -178,7 +178,7 @@ def test_only_a_refused_link_is_called_unusable():
     page = _function("linkPage")
     assert "const dead=failed.status===400;" in page
     assert "${dead?'This link cannot be used':'The link could not be checked'}" in page
-    assert re.search(r"\$\{dead\?'':`<button class=\"primary\" data-n=\"\$\{NONCE\}\" "
+    assert re.search(r"\$\{dead\?'':`<button type=\"button\" class=\"primary\" data-n=\"\$\{NONCE\}\" "
                      r"data-act=\"Emp.linkPage\">Try again</button>", page)
 
 

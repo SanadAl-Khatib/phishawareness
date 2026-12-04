@@ -415,8 +415,8 @@ const Emp = (() => {
         <div class="card auth-card">
           <h1>Your sign-in could not be checked</h1>
           <p>${App.esc(text)}</p>
-          <button class="primary" data-n="${NONCE}" data-act="Emp.resume">Try again</button>
-          <button class="ghost" data-n="${NONCE}" data-act="Emp.leave">Sign in with your password</button>
+          <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.resume">Try again</button>
+          <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.leave">Sign in with your password</button>
         </div>`;
       App.focusHeading(); App.say(text,'alert');
       return;
@@ -496,8 +496,8 @@ const Emp = (() => {
         <div class="card auth-card">
           <h1>${dead?'This link cannot be used':'The link could not be checked'}</h1>
           <p>${App.esc(failed.message)}</p>
-          ${dead?'':`<button class="primary" data-n="${NONCE}" data-act="Emp.linkPage">Try again</button> `}
-          <button class="${dead?'primary':'ghost'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Go to sign in</button>
+          ${dead?'':`<button type="button" class="primary" data-n="${NONCE}" data-act="Emp.linkPage">Try again</button> `}
+          <button type="button" class="${dead?'primary':'ghost'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Go to sign in</button>
         </div>`;
       App.focusHeading(); App.say(failed.message,'alert'); return;
     }
@@ -607,7 +607,7 @@ const Emp = (() => {
       <div class="card auth-card">
         <h1>${TRAINING_FAILED}</h1>
         ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(why)}</p>
-        <button class="primary" data-n="${NONCE}" data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>
       </div>`;
     App.focusHeading(); App.say(lead ? App.leading(lead, TRAINING_FAILED+': '+why) : why,'alert');
     return false;
@@ -1277,7 +1277,7 @@ const Emp = (() => {
           <div class="small muted">${App.esc(m.description||'')}</div>
           <div class="small muted">Reason: ${reason} - ${done?('Completed - best '+Math.round(a.best_score*100)+'%'):(a.status==='in_progress'?'In progress':'Not started')}</div>
         </div>
-        <div>${done?'<span class="badge Low">Done</span>':`<button class="primary" data-n="${NONCE}" data-act="Emp.openModule" data-args='["${a.id}"]' aria-describedby="asg-${App.esc(a.id)}">${a.status==='in_progress'?'Continue':'Start'}</button>`}</div>
+        <div>${done?'<span class="badge Low">Done</span>':`<button type="button" class="primary" data-n="${NONCE}" data-act="Emp.openModule" data-args='["${a.id}"]' aria-describedby="asg-${App.esc(a.id)}">${a.status==='in_progress'?'Continue':'Start'}</button>`}</div>
       </div>`;
     }).join('');
   }
@@ -1300,7 +1300,7 @@ const Emp = (() => {
     const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" title="Video: ${App.esc(m.title)}" allowfullscreen></iframe></div>` : '';
     const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener"><span aria-hidden="true">↗</span> Open the official resource (opens in a new tab)</a></p>` : '';
     App.view().innerHTML = `
-      <p><a data-n="${NONCE}" data-act="Emp.back"><- Back to my training</a></p>
+      <p><button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.back"><span aria-hidden="true">&lt;-</span> Back to my training</button></p>
       <div class="card">
         <h1><span id="lesson-title">${App.esc(m.title)}</span> <span class="pill">${App.esc(m.kind)}${m.level>1?' - L'+m.level:''}</span></h1>
         ${embed}
@@ -1315,7 +1315,7 @@ const Emp = (() => {
       <div id="examcard" class="card ${d.unlocked?'':'hidden'}"><h2>Knowledge check</h2>
         <div id="exam">${examHtml(d.questions)}</div>
         <div class="spacer"></div>
-        <button class="primary" id="exam-submit" data-n="${NONCE}" data-act="Emp.submitExam" data-args='["${aid}",${d.questions.length}]'>Submit answers</button>
+        <button type="button" class="primary" id="exam-submit" data-n="${NONCE}" data-act="Emp.submitExam" data-args='["${aid}",${d.questions.length}]'>Submit answers</button>
         <p class="small" id="exam-error" role="alert"></p>
         <div id="examresult"></div>
       </div>`;
@@ -1450,7 +1450,7 @@ const Emp = (() => {
       </div>
       <div class="lesson" data-label="epol-${App.esc(p.id)}">${p.body_html||''}${p.file_name?`<p class="muted small">Document: ${App.esc(p.file_name)}</p>`:''}</div>
       ${p.acknowledged?`<div class="small muted">Acknowledged ${App.when(p.acknowledged_at)}</div>`
-        :`<button class="primary" data-n="${NONCE}" data-act="Emp.ackPolicy" data-args='["${p.id}"]' aria-describedby="epol-${App.esc(p.id)}">I have read and agree</button>`}
+        :`<button type="button" class="primary" data-n="${NONCE}" data-act="Emp.ackPolicy" data-args='["${p.id}"]' aria-describedby="epol-${App.esc(p.id)}">I have read and agree</button>`}
     </div>`).join('');
     // each policy's own content under its name's h2, from h3 on (Y1, N1010; RP8's note)
     for(const box of body.querySelectorAll('.lesson')) App.shiftHeadings(box, 3);

@@ -266,7 +266,7 @@ async function toLesson() {
   document.querySelector('input[name="q0"][value="1"]').checked = true;
 }
 const back = async () => {
-  [...$("view").querySelectorAll("a")].find((a) => a.textContent.includes("Back to my training")).click();
+  [...$("view").querySelectorAll("button")].find((b) => b.textContent.includes("Back to my training")).click();
   await wait(200);
 };
 // [the change, how its page is reached and the change pressed (its request held), how the page is left, its

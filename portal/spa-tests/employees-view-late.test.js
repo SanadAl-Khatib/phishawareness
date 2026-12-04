@@ -61,10 +61,10 @@ async function view(name) {
   b.click();
   await wait(200);
 }
-// the employee page's "<- All employees"
+// the employee page's "<- All employees" (a button since item 13)
 async function allEmployees() {
-  const a = [...$("admbody").querySelectorAll("a")].find((x) => x.textContent.includes("All employees"));
-  a.click();
+  const back = [...$("admbody").querySelectorAll("button")].find((x) => x.textContent.includes("All employees"));
+  back.click();
   await wait(200);
 }
 // every text the status line, the alert line and the toast take from now on

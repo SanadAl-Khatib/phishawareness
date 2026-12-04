@@ -131,7 +131,7 @@ const Adm = (() => {
     body.innerHTML = `
       <div class="row between">
         <h1>Overview</h1>
-        <button class="primary" data-n="${NONCE}" data-act="Adm.sync"><span aria-hidden="true">↻</span> Run sync &amp; escalation now</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.sync"><span aria-hidden="true">↻</span> Run sync &amp; escalation now</button>
       </div>
       <div class="grid">
         <div class="stat"><div class="l">Employees</div><div class="n">${o.employees}</div></div>
@@ -165,7 +165,7 @@ const Adm = (() => {
       <div class="card">
         <h1>${OVERVIEW_FAILED}</h1>
         ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(why)}</p>
-        <button class="primary" data-n="${NONCE}" data-act="Adm.retry">Try again</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.retry">Try again</button>
       </div>`;
     App.focusHeading(); App.say(lead ? App.leading(lead, OVERVIEW_FAILED+': '+why) : why,'alert');
     return false;
@@ -198,7 +198,7 @@ const Adm = (() => {
       <div class="card">
         <h1>${what} could not be loaded</h1>
         ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(why)}</p>
-        <button class="primary" data-n="${NONCE}" data-act="${act}" data-args='${args}'>Try again</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="${act}" data-args='${args}'>Try again</button>
       </div>`;
     App.focusHeading(); App.say(lead ? App.leading(lead, `${what} could not be loaded: ${why}`) : why,'alert');
     return false;
@@ -251,7 +251,7 @@ const Adm = (() => {
           <td>${u.outstanding}</td>
           <td>${u.needs_inperson?'<span class="badge Critical">yes</span>':'<span class="muted">-</span>'}</td>
           <td>${u.two_step?'Set up':'Not set up'}</td>
-          <td><button class="ghost" data-n="${NONCE}" data-act="Adm.openEmployee" data-args='["${u.id}"]' aria-describedby="emp-${App.esc(u.id)}">View</button></td>
+          <td><button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.openEmployee" data-args='["${u.id}"]' aria-describedby="emp-${App.esc(u.id)}">View</button></td>
         </tr>`).join('')}
         </tbody></table></div>` : `<p class="muted">No employees have signed up yet.</p>`}
     </div>`;
@@ -279,7 +279,7 @@ const Adm = (() => {
     // drawn - or, an answer it cannot draw, the page's own failure: never a change's (L1)
     try{
     body.innerHTML = `
-      <p><a data-n="${NONCE}" data-act="Adm.tab" data-args='["employees"]'><- All employees</a></p>
+      <p><button type="button" class="linkish" data-n="${NONCE}" data-act="Adm.tab" data-args='["employees"]'><span aria-hidden="true">&lt;-</span> All employees</button></p>
       <div class="card">
         <div class="row between"><h1>${App.esc(u.full_name)}</h1><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></div>
         <p class="muted">${App.esc(u.email)} - ${App.esc(u.job_title)} - ${App.esc(u.department)}</p>
@@ -295,7 +295,7 @@ const Adm = (() => {
       <div class="card">
         <h2>Assign a module</h2>
         <div class="row"><label for="asgMod" class="sr-only">Module to assign</label><select id="asgMod" class="grow">${mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)} (${App.esc(m.kind)}${m.level>1?' L'+m.level:''})</option>`).join('')}</select>
-        <button class="primary" data-n="${NONCE}" data-act="Adm.assign" data-args='["${id}"]'>Assign</button></div>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.assign" data-args='["${id}"]'>Assign</button></div>
       </div>
       <div class="card">
         <h2 id="record-h">Training record</h2>
@@ -1040,7 +1040,7 @@ const Adm = (() => {
       <div class="card">
         <h1>${ACTIVITY_FAILED}</h1>
         ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(text)}</p>
-        <button class="primary" data-n="${NONCE}" data-act="Adm.retryActivity">Try again</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.retryActivity">Try again</button>
       </div>`;
     App.focusHeading(); App.say(lead ? lead+' '+ACTIVITY_FAILED+': '+text : text,'alert');
     return false;
@@ -1094,7 +1094,7 @@ const Adm = (() => {
           ${pols.map(p=>`<tr><th scope="row"><span id="apol-${App.esc(p.id)}">${App.esc(p.title)}</span>${p.file_name?` <span class="pill">file</span>`:''}</th><td>${App.esc(p.version)}</td>
             <td>${p.acks}/${p.of_users}</td><td>${p.triggers_remediation?'yes':'no'}</td>
             <td>${p.active?'yes':'<span class="muted">no</span>'}</td>
-            <td>${p.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivatePolicy" data-args='["${p.id}"]' aria-describedby="apol-${App.esc(p.id)}">Retire</button>`:''}</td></tr>`).join('')}
+            <td>${p.active&&canConfigure()?`<button type="button" class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivatePolicy" data-args='["${p.id}"]' aria-describedby="apol-${App.esc(p.id)}">Retire</button>`:''}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">No policies yet.</p>`}
       </div>
       ${canConfigure()?`<div class="row">
@@ -1106,7 +1106,7 @@ const Adm = (() => {
           <label for="pcBody">Body (HTML allowed)</label><textarea id="pcBody" placeholder="<p>Policy text...</p>"></textarea>
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="pcRem" checked style="width:auto"> Assign remediation to everyone on publish</label>
           <div class="spacer"></div>
-          <button class="primary" data-n="${NONCE}" data-act="Adm.createPolicy">Publish policy</button>
+          <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.createPolicy">Publish policy</button>
         </div>
         <div class="card grow">
           <h2>Upload a policy document</h2>
@@ -1116,7 +1116,7 @@ const Adm = (() => {
           <label for="puFile">File (PDF/DOCX/...) (required)</label><input type="file" id="puFile" required aria-describedby="puFile-error"><p class="small field-error" id="puFile-error"></p>
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="puRem" checked style="width:auto"> Assign remediation on upload</label>
           <div class="spacer"></div>
-          <button class="primary" data-n="${NONCE}" data-act="Adm.uploadPolicy">Upload &amp; publish</button>
+          <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.uploadPolicy">Upload &amp; publish</button>
         </div>
       </div>`:''}`;
     }catch(e){ return unread('The policies', App.UNREADABLE, 'Adm.tab', '["policies"]', lead); }     // an answer it cannot draw (L1)
@@ -1185,7 +1185,7 @@ const Adm = (() => {
           ${mods.map(m=>`<tr><th scope="row"><b id="mod-${App.esc(m.id)}">${App.esc(m.title)}</b><div class="small muted">${App.esc(m.key)}</div></th>
             <td>${App.esc(m.kind)}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
             <td>${m.active?'yes':'<span class="muted">no</span>'}</td>
-            <td>${m.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivateModule" data-args='["${m.id}"]' aria-describedby="mod-${App.esc(m.id)}">Retire</button>`:''}</td></tr>`).join('')}
+            <td>${m.active&&canConfigure()?`<button type="button" class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivateModule" data-args='["${m.id}"]' aria-describedby="mod-${App.esc(m.id)}">Retire</button>`:''}</td></tr>`).join('')}
         </tbody></table></div>
       </div>
       ${canConfigure()?`<div class="card">
@@ -1204,7 +1204,7 @@ const Adm = (() => {
         <label for="mLesson">Lesson (HTML allowed)</label><textarea id="mLesson"></textarea>
         <label for="mQ">Questions (JSON array)</label><textarea id="mQ" aria-describedby="mQ-error" placeholder='${qExample}'></textarea><p class="small field-error" id="mQ-error"></p>
         <div class="spacer"></div>
-        <button class="primary" data-n="${NONCE}" data-act="Adm.createModule">Create module</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.createModule">Create module</button>
       </div>`:''}`;
     }catch(e){ return unread('The training modules', App.UNREADABLE, 'Adm.tab', '["modules"]', lead); }     // an answer it cannot draw (L1)
   }
@@ -1253,8 +1253,8 @@ const Adm = (() => {
         </div>
         <label for="tLabel">System label</label><input id="tLabel" value="${App.esc(cfg.system_label||'Jira')}">
         <div class="spacer"></div>
-        <div class="row"><button class="primary" data-n="${NONCE}" data-act="Adm.saveTicketConfig">Save</button>
-        <button data-n="${NONCE}" data-act="Adm.testTicket">Send test ticket</button></div>
+        <div class="row"><button type="button" class="primary" data-n="${NONCE}" data-act="Adm.saveTicketConfig">Save</button>
+        <button type="button" data-n="${NONCE}" data-act="Adm.testTicket">Send test ticket</button></div>
       </div>
       <div class="card">
         <h2 id="ticketlog-h">Ticket log</h2>
@@ -1314,8 +1314,8 @@ const Adm = (() => {
         </div>
         <p class="muted small" id="sCode-hint">Changing the URL, the tenant ID or the service token needs the code from your own authenticator app - PhishAwareness checks it. Each code works once.</p>
         <div class="spacer"></div>
-        <div class="row"><button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save connection</button>
-        <button data-n="${NONCE}" data-act="Adm.testSettings">Test connection</button></div>
+        <div class="row"><button type="button" class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save connection</button>
+        <button type="button" data-n="${NONCE}" data-act="Adm.testSettings">Test connection</button></div>
       </div>
       <div class="card">
         <h2>Escalation policy</h2>
@@ -1324,7 +1324,7 @@ const Adm = (() => {
           <div><label for="sDays">Days elevated before in-person + ticket</label><input id="sDays" type="number" value="${s.inperson_after_days}"></div>
         </div>
         <div class="spacer"></div>
-        <button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save policy</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save policy</button>
       </div>
       <div class="card" id="sic">
         <h2 id="sic-h" tabindex="-1">Sign-in countries</h2>

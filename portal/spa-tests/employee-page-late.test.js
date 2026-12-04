@@ -116,7 +116,7 @@ async function start(i) {
   await wait(200);
 }
 async function backToTraining() {
-  [...$("view").querySelectorAll("a")].find((a) => a.textContent.includes("Back to my training")).click();
+  [...$("view").querySelectorAll("button")].find((b) => b.textContent.includes("Back to my training")).click();
   await wait(200);
 }
 async function answerAndSubmit() {
