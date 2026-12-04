@@ -322,20 +322,6 @@ function Console({ initialLink }) {
     }
   }
 
-  // A link pasted into a tab where the console is already open changes only
-  // the #fragment - no reload, so main.jsx does not see it: take it here too.
-  useEffect(() => {
-    const onHash = () => {
-      const token = takeLinkToken();
-      if (token !== null) {
-        setArrival(null);          // the previous link's "password is set" note is over
-        setLink(token);
-      }
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-
   // The server ended the session (api.js: a 401, with why): the signed-out
   // screen says so. While signing out - or once signed out - a late 401 says
   // nothing new: the person asked for it.
@@ -462,14 +448,17 @@ function Console({ initialLink }) {
   // else replaces the current one. Written while the console shows - and for a super administrator once their list
   // of organisations is read: until then the organisation, and so the view, is not known - but for a view that needs
   // no organisation (To review, Account, Organisations - R-9 b: with the list's read failed, every move the person
-  // could still make was kept out of the history, and Back left the console).
+  // could still make was kept out of the history, and Back left the console). Written only when one of those changed
+  // (R-10: written after EVERY render, one that came between the address's change and its hashchange - a later task -
+  // wrote the old address over the new, and the Back or the address typed in was lost without a word).
+  const addressKnown = consoleShown && !(isSuper && orgs === null && PAGES[view].inOrg);
   useEffect(() => {
     const push = pushNext.current;
     pushNext.current = false;
-    if (!consoleShown || (isSuper && orgs === null && PAGES[view].inOrg)) return;
+    if (!addressKnown) return;
     const hash = routeHash({ view: shown, org: isSuper ? tid : null, settings });
     if (window.location.hash !== hash) writeAddress(hash, push);
-  });
+  }, [addressKnown, isSuper, shown, tid, settings]);
   // Back and Forward - and an address typed in - open what they name, as a move does; never over a question ("Still
   // there?", the code to go on), over any dialog open (R-4, N1135: a person's drawer, the command palette, a view's
   // own - the view would change behind it, or go with what was typed in it) or a page the Account view holds: the
@@ -480,6 +469,12 @@ function Console({ initialLink }) {
   applyRoute.current = (route) => {
     if (!consoleShown) return;
     const here = routeHash({ view: shown, org: isSuper ? tid : null, settings });
+    // an address that is no route ("#x" typed in, or none after Back to the page's first entry): the console's own
+    // again, at once (R-10 - no later render writes it any more)
+    if (!route) {
+      if (addressKnown && window.location.hash !== here) writeAddress(here, false);
+      return;
+    }
     const asked = routedView(route, session.role);
     const wanted = routedSettings(route, session.role);
     if (watch.warning || confirming !== null || held || document.querySelector('[role="dialog"]')) {
@@ -527,10 +522,18 @@ function Console({ initialLink }) {
     }
     showView(asked, { focus: () => pageTitle.current, settings: wanted });
   };
+  // ONE listener, in this order (R-10): a link pasted into a tab where the console is already open changes only the
+  // #fragment - no reload, so main.jsx does not see it: taken here first (out of the address), and its page shows -
+  // the empty address it leaves is no route to put back; anything else is a route, or the console's own again
   useEffect(() => {
     const onAddress = () => {
-      const route = readRoute(window.location.hash);
-      if (route) applyRoute.current(route);
+      const token = takeLinkToken();
+      if (token !== null) {
+        setArrival(null);          // the previous link's "password is set" note is over
+        setLink(token);
+        return;
+      }
+      applyRoute.current(readRoute(window.location.hash));
     };
     window.addEventListener("hashchange", onAddress);
     return () => window.removeEventListener("hashchange", onAddress);
