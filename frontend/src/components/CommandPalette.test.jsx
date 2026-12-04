@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
 import { media, rulesFor } from "../test/css.js";
-import { accountBlock, fakeServer, signIn } from "../test/server.js";
+import { accountBlock, deferred, fakeServer, signIn } from "../test/server.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = (tid) => `/api/v1/tenants/${tid}/dashboard`;
@@ -223,17 +223,32 @@ describe("the command palette (F8)", () => {
     expect(await screen.findByText(SAVE_FIRST)).toHaveAttribute("role", "alert");
   });
 
-  test("another organisation opened while it is open closes it", async () => {
+  // R-4 (N1135): an address typed in no longer opens another organisation under it - the address is put back; the
+  // list read late still opens the organisation the page's own address named, and that closes it
+  test("another organisation opened while it is open closes it (the list read late opens the address's); an address "
+       + "typed in opens none under it (R-4, N1135)", async () => {
     localStorage.setItem("phish_org", "t1");
     const ORG = (id, name) => ({ id, name, created_at: null, users: 1, invited: 0, employees: 3 });
-    const { user } = await console_({ role: "super_admin", tenant_id: null, email: "owner@example.test" }, {
-      ...reads("t2"), "GET /api/v1/organisations": { body: [ORG("t1", "Contoso"), ORG("t2", "Fabrikam")] } });
-    await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t1"));
+    const list = deferred();
+    window.history.replaceState(null, "", "/#/trends?org=t2");
+    signIn({ role: "super_admin", tenant_id: null, email: "owner@example.test" });
+    fakeServer({ ...reads("t1"), ...reads("t2"), [`GET ${D("t2")}/employees`]: { body: [] },
+                 "GET /api/v1/tenants/t2/manage/campaigns": { body: [] },
+                 "GET /api/v1/organisations": () => list.promise });
+    render(<App />);
+    await screen.findByRole("banner");
+    const user = userEvent.setup();
     await user.keyboard("{Control>}k{/Control}");
     expect(palette()).not.toBeNull();
-    await act(async () => { window.location.hash = "#/trends?org=t2"; });
+    await act(async () => { list.resolve({ body: [ORG("t1", "Contoso"), ORG("t2", "Fabrikam")] }); });
     await waitFor(() => expect(screen.getByLabelText("Organisation")).toHaveValue("t2"));
     expect(palette()).toBeNull();
+    await user.keyboard("{Control>}k{/Control}");
+    expect(palette()).not.toBeNull();
+    await act(async () => { window.location.hash = "#/overview?org=t1"; });
+    await waitFor(() => expect(window.location.hash).toBe("#/trends?org=t2"));
+    expect(screen.getByLabelText("Organisation")).toHaveValue("t2");
+    expect(palette()).not.toBeNull();
   });
 
   test("its look: it fits a 320 px screen; the key hint goes at 460 px and narrower", () => {

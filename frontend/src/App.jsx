@@ -465,16 +465,18 @@ function Console({ initialLink }) {
     if (window.location.hash !== hash) writeAddress(hash, push);
   });
   // Back and Forward - and an address typed in - open what they name, as a move does; never over a question ("Still
-  // there?", the code to go on) or a page the Account view holds: the address is put back as it was, and the held
-  // page says why. Before the console shows, nothing: the sign-in reads the address when it is done. Heard as the
-  // address's #part changes - for Back and Forward too (every entry the console writes has a #part of its own).
+  // there?", the code to go on), over any dialog open (R-4, N1135: a person's drawer, the command palette, a view's
+  // own - the view would change behind it, or go with what was typed in it) or a page the Account view holds: the
+  // address is put back as it was, and the held page says why. Before the console shows, nothing: the sign-in reads
+  // the address when it is done. Heard as the address's #part changes - for Back and Forward too (every entry the
+  // console writes has a #part of its own).
   const applyRoute = useRef(null);
   applyRoute.current = (route) => {
     if (!consoleShown) return;
     const here = routeHash({ view: shown, org: isSuper ? tid : null, settings });
     const asked = routedView(route, session.role);
     const wanted = routedSettings(route, session.role);
-    if (watch.warning || confirming !== null || held) {
+    if (watch.warning || confirming !== null || held || document.querySelector('[role="dialog"]')) {
       if (window.location.hash !== here) writeAddress(here, false);
       if (held) setHeldAsks((n) => n + 1);
       return;

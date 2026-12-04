@@ -51,7 +51,9 @@ shows: People's department, band and role filters and its sort, the Trends range
 administrator, the organisation open (its id). It never holds a name, an email or People's search text. An address
 opens after the sign-in; a page the role may not open is the Overview; an organisation not on your list is not opened
 (the console says so); a filter these people do not have is left out. Back and Forward go through the pages opened -
-a filter, a range or a tab changed replaces the entry, it adds none.
+a filter, a range or a tab changed replaces the entry, it adds none. While a dialog is open - a person's details, the
+search (Ctrl+K), a question the console asks - Back, Forward and an address typed in change nothing: the address is
+put back, and the dialog stays as it is. Close it first.
 
 ### The Overview's dates
 The Overview's tiles, risk bands and department heatmap are drawn from the scores saved at the last **Recompute**,
