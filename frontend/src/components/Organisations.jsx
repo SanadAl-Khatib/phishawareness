@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { DEV_OUTBOX_URL, createOrganisation, recompute, seedSample } from "../api.js";
 import { focusIsStill } from "../hooks.js";
+import ScrollBox from "./ScrollBox.jsx";
 
 // The super administrator's organisations (audit N6, decision G): the list,
 // a new organisation together with its first administrator's invitation,
@@ -10,6 +11,7 @@ const blank = { name: "", admin_email: "" };
 const SAMPLE_OFF = "Sample data is only available on a development server.";
 
 export default function Organisations({ orgs, error, onReload, current, onOpen, sampleOff, onSampleOff }) {
+  const headId = useId();
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState("");            // "create" | "sample"
@@ -62,7 +64,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2 ref={heading} tabIndex={-1}>All organisations</h2>
+        <h2 ref={heading} tabIndex={-1} id={headId}>All organisations</h2>
         <div className="section-actions">
           {!sampleOff && (
             <button className="btn btn-xs" onClick={sample} aria-disabled={!!busy || undefined}>
@@ -109,7 +111,8 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
       </div>
       <div role="alert" className={err || error ? "banner banner-error" : undefined}>{err || error}</div>
 
-      <div className="panel-body scroll-x" style={{ padding: 0 }}>
+      {/* the table scrolls in a named box the keyboard reaches (T1) */}
+      <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={headId}>
         {error ? (
           <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); onReload(); }}>Try again</button></div>
         ) : !orgs ? (
@@ -145,7 +148,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
             </tbody>
           </table>
         )}
-      </div>
+      </ScrollBox>
     </div>
   );
 }

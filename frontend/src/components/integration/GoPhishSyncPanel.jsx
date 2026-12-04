@@ -4,6 +4,7 @@ import {
 } from "../../api.js";
 import { focusIsStill, useLatest } from "../../hooks.js";
 import { Icon } from "../icons.jsx";
+import ScrollBox from "../ScrollBox.jsx";
 
 export default function GoPhishSyncPanel({ tenantId, role }) {
   const ids = useId();            // each label tied to its field (O1)
@@ -170,7 +171,8 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
           </div>
         )}
         {camps && (
-          <div className="scroll-x" style={{ marginTop: 14 }}>
+          // the table scrolls in a box the keyboard reaches, named by its own words (T1)
+          <ScrollBox style={{ marginTop: 14 }} label="GoPhish campaigns">
             {camps.length === 0 ? <div className="faint">No GoPhish campaigns found.</div> : (
               <table className="table">
                 <thead>
@@ -179,22 +181,25 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
                 <tbody>
                   {camps.map((c) => (
                     <tr key={c.id}>
-                      <td>{c.id}</td><td>{c.name}</td><td>{c.status}</td>
+                      {/* the row's header: it describes the row's Open, Complete and Delete (A-16) */}
+                      <td>{c.id}</td><th scope="row" className="name" id={`${ids}-gp-${c.id}`}>{c.name}</th>
+                      <td>{c.status}</td>
                       <td>{(c.stats && c.stats.opened) || 0}</td>
                       <td>{(c.stats && c.stats.clicked) || 0}</td>
                       <td>{(c.stats && c.stats.submitted) || 0}</td>
                       <td>{c.linked ? <span className="chip">linked</span>
                         : <span className="faint" id={`${ids}-why-${c.id}`}>not linked - sync first</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
-                        {gpBase && <a className="btn-ghost btn-sm" href={`${gpBase}/campaigns/${c.id}`} target="_blank" rel="noreferrer">Open<span aria-hidden="true"> ↗</span></a>}
+                        {gpBase && <a className="btn-ghost btn-sm" href={`${gpBase}/campaigns/${c.id}`} target="_blank" rel="noreferrer"
+                                     aria-describedby={`${ids}-gp-${c.id}`}>Open<span aria-hidden="true"> ↗</span></a>}
                         {/* only campaigns linked to this organisation can be completed or deleted from here */}
                         {/* why they are disabled, in the row's own words - a tooltip alone is never heard (O1) */}
                         {isAdmin && <button className="btn-ghost btn-sm" disabled={!c.linked} aria-disabled={wait}
-                                            aria-describedby={c.linked ? undefined : `${ids}-why-${c.id}`}
+                                            aria-describedby={`${ids}-gp-${c.id}${c.linked ? "" : ` ${ids}-why-${c.id}`}`}
                                             onClick={() => doComplete(c.id)}>
                           {busy === "c" + c.id ? "Completing..." : "Complete"}</button>}
                         {isAdmin && <button className="btn-ghost btn-sm" disabled={!c.linked} aria-disabled={wait}
-                                            aria-describedby={c.linked ? undefined : `${ids}-why-${c.id}`}
+                                            aria-describedby={`${ids}-gp-${c.id}${c.linked ? "" : ` ${ids}-why-${c.id}`}`}
                                             onClick={() => doDelete(c.id)}>
                           {busy === "d" + c.id ? "Deleting..." : "Delete"}</button>}
                       </td>
@@ -203,7 +208,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
                 </tbody>
               </table>
             )}
-          </div>
+          </ScrollBox>
         )}
       </div>
     </div>

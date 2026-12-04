@@ -95,7 +95,7 @@ describe("a disabled GoPhish action says why, in words a screen reader hears", (
     for (const name of ["Complete", "Delete"]) {
       const button = within(row).getByRole("button", { name });
       expect(button).toBeDisabled();
-      expect(button).toHaveAccessibleDescription("not linked - sync first");
+      expect(button).toHaveAccessibleDescription("Spring test not linked - sync first");   // its row first (A-16)
       expect(button).not.toHaveAttribute("title");
     }
     expect(screen.getAllByRole("columnheader").at(-1)).toHaveAccessibleName("Actions");

@@ -3,6 +3,7 @@ import {
   getEntraStatus, setEntraConfig, previewEntra, syncEntra, getLdapStatus, setLdapConfig, previewLdap, syncLdap,
 } from "../../api.js";
 import { useLatest } from "../../hooks.js";
+import ScrollBox from "../ScrollBox.jsx";
 
 export default function DirectoryPanel({ tenantId, role }) {
   const ids = useId();            // each label tied to its field (O1)
@@ -179,8 +180,9 @@ export default function DirectoryPanel({ tenantId, role }) {
           </div>
         )}
         {preview && (
-          <div className="scroll-x" style={{ marginTop: 14 }}>
-            <div className="int-label">Preview (first {preview.length})</div>
+          // the table scrolls in a box the keyboard reaches, named by its own words (T1)
+          <ScrollBox style={{ marginTop: 14 }} labelledBy={`${ids}-preview`}>
+            <div className="int-label" id={`${ids}-preview`}>Preview (first {preview.length})</div>
             {preview.length === 0 ? <div className="faint">No users returned.</div> : (
               <table className="table">
                 <thead><tr><th>Name</th><th>Email</th><th>Dept</th><th>Title</th><th>Seniority</th></tr></thead>
@@ -192,7 +194,7 @@ export default function DirectoryPanel({ tenantId, role }) {
                 </tbody>
               </table>
             )}
-          </div>
+          </ScrollBox>
         )}
       </div>
     </div>

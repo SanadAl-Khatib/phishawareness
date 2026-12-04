@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listRoster, createEmployee, deleteEmployee, importRoster, updateEmployee } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
+import ScrollBox from "./ScrollBox.jsx";
 
 const SENIORITY = ["", "Staff", "Manager", "Director", "Exec"];
 const blank = { full_name: "", email: "", department: "", job_title: "", manager_email: "", seniority_level: "" };
@@ -93,7 +94,7 @@ export default function ManageRoster({ tenantId }) {
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2 ref={heading} tabIndex={-1}>Employees {rows ? <span className="faint" style={{ fontWeight: 400 }}>- {rows.length}</span> : null}</h2>
+        <h2 ref={heading} tabIndex={-1} id={`${ids}-head`}>Employees {rows ? <span className="faint" style={{ fontWeight: 400 }}>- {rows.length}</span> : null}</h2>
         <div className="section-actions">
           <button className="btn btn-xs" ref={addToggle} onClick={() => { setShowForm((v) => !v); setShowImport(false); }}>
             {showForm ? "Cancel" : "+ Add employee"}
@@ -151,7 +152,8 @@ export default function ManageRoster({ tenantId }) {
       <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
       <div role="status" ref={message} tabIndex={-1} className={ok ? "banner banner-ok" : undefined}>{ok}</div>
 
-      <div className="panel-body scroll-x" style={{ padding: 0 }}>
+      {/* the table scrolls in a named box the keyboard reaches (T1) */}
+      <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={`${ids}-head`}>
         {/* a first read that failed (O4: one of another shape too): a way to try again, as Users and Tokens have */}
         {!rows && err ? (
           <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>
@@ -170,7 +172,8 @@ export default function ManageRoster({ tenantId }) {
                   : (changing ? "Marking departed..." : "Mark departed");
                 return (
                   <tr key={e.id}>
-                    <td className="name">{e.full_name}{departed && <>{" "}<span className="chip" style={{ marginLeft: 6 }}>inactive</span></>}</td>
+                    {/* the row's header: it describes Remove (A-16, as Users' rows) */}
+                    <th scope="row" className="name" id={`${ids}-e-${e.id}`}>{e.full_name}{departed && <>{" "}<span className="chip" style={{ marginLeft: 6 }}>inactive</span></>}</th>
                     <td className="dim mono" style={{ fontSize: 12 }}>{e.email}</td>
                     <td className="dim">{e.department}</td>
                     <td className="dim">{e.job_title}</td>
@@ -182,7 +185,7 @@ export default function ManageRoster({ tenantId }) {
                         {words}
                       </button>
                       <button className="btn btn-xs btn-danger" aria-disabled={rowBusy ? true : undefined}
-                              onClick={() => remove(e.id, e.full_name)}>
+                              aria-describedby={`${ids}-e-${e.id}`} onClick={() => remove(e.id, e.full_name)}>
                         {rowBusy === `delete:${e.id}` ? "Removing..." : "Remove"}</button>
                     </td>
                   </tr>
@@ -196,7 +199,7 @@ export default function ManageRoster({ tenantId }) {
             </tbody>
           </table>
         )}
-      </div>
+      </ScrollBox>
     </div>
   );
 }

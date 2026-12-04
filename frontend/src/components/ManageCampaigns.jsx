@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listCampaigns, createCampaign, updateCampaign, deleteCampaign } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
+import ScrollBox from "./ScrollBox.jsx";
 
 const VECTORS = ["link_only", "credential_harvest", "attachment_download", "chatbot", "mixed"];
 const STATUSES = ["draft", "scheduled", "running", "completed", "halted"];
@@ -77,7 +78,7 @@ export default function ManageCampaigns({ tenantId }) {
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2 ref={heading} tabIndex={-1}>Campaigns</h2>
+        <h2 ref={heading} tabIndex={-1} id={`${ids}-head`}>Campaigns</h2>
         <div className="section-actions">
           <button className="btn btn-xs" ref={toggle} onClick={() => setShowForm((v) => !v)}>
             {showForm ? "Cancel" : "+ New campaign"}
@@ -125,7 +126,8 @@ export default function ManageCampaigns({ tenantId }) {
       <div role="status" ref={message} tabIndex={-1} className={ok ? "banner banner-ok" : undefined}>{ok}</div>
       <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
 
-      <div className="panel-body scroll-x" style={{ padding: 0 }}>
+      {/* the table scrolls in a named box the keyboard reaches (T1) */}
+      <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={`${ids}-head`}>
         {/* a first read that failed (O4: one of another shape too): a way to try again, as Users and Tokens have */}
         {!rows && err ? (
           <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>
@@ -144,7 +146,8 @@ export default function ManageCampaigns({ tenantId }) {
             <tbody>
               {rows.map((c) => (
                 <tr key={c.id}>
-                  <td className="name">{c.name}</td>
+                  {/* the row's header: it describes the row's buttons (A-16, as Users' rows) */}
+                  <th scope="row" className="name" id={`${ids}-c-${c.id}`}>{c.name}</th>
                   <td className="mono">T{c.tier}</td>
                   <td className="dim">
                     {c.attack_vector.replace(/_/g, " ")}
@@ -166,7 +169,7 @@ export default function ManageCampaigns({ tenantId }) {
                   <td className="dim mono" style={{ fontSize: 12 }}>{c.external_ref || "-"}</td>
                   <td className="actions">
                     <button className="btn btn-xs btn-danger" aria-disabled={rowBusy ? true : undefined}
-                            onClick={() => remove(c.id, c.name)}>
+                            aria-describedby={`${ids}-c-${c.id}`} onClick={() => remove(c.id, c.name)}>
                       {rowBusy === `delete:${c.id}` ? "Deleting..." : "Delete"}</button>
                   </td>
                 </tr>
@@ -179,7 +182,7 @@ export default function ManageCampaigns({ tenantId }) {
             </tbody>
           </table>
         )}
-      </div>
+      </ScrollBox>
     </div>
   );
 }

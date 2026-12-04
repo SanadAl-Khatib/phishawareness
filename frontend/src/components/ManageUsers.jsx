@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   DEV_OUTBOX_URL, deleteUser, inviteUser, listUsers, resendInvite, sendResetLink, updateUser,
 } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
 import ResetTwoStep from "./ResetTwoStep.jsx";
+import ScrollBox from "./ScrollBox.jsx";
 
 // The console accounts of one organisation. People are INVITED: the emailed
 // link lets them choose their own password - nobody is ever given one
@@ -16,6 +17,7 @@ const STATUS_NAMES = { invited: "Invited", active: "Active", disabled: "Disabled
 const blank = { email: "", role: "operator", department_scope: "" };
 
 export default function ManageUsers({ tenantId, currentEmail, role }) {
+  const headId = useId();
   const roles = role === "super_admin" ? ["org_admin", "operator", "dept_viewer"] : ["operator", "dept_viewer"];
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
@@ -143,7 +145,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2 ref={heading} tabIndex={-1}>Console users</h2>
+        <h2 ref={heading} tabIndex={-1} id={headId}>Console users</h2>
         <div className="section-actions">
           <button className="btn btn-xs" ref={toggle} aria-expanded={showForm} aria-controls="invite-form"
                   onClick={() => setShowForm((v) => !v)}>
@@ -192,7 +194,8 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
       </div>
       <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
 
-      <div className="panel-body scroll-x" style={{ padding: 0 }}>
+      {/* the table scrolls in a named box the keyboard reaches (T1) */}
+      <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={headId}>
         {!rows && err ? (
           <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>
         ) : !rows ? (
@@ -288,7 +291,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
             </tbody>
           </table>
         )}
-      </div>
+      </ScrollBox>
       {resetting && (
         <ResetTwoStep key={resetting.id} tenantId={tenantId} user={resetting} onDone={resetDone}
                       onCancel={() => setResetting(null)} />

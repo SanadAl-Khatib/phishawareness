@@ -5,6 +5,7 @@ import { saveFile } from "../download.js";
 import { useSettings } from "../hooks.js";
 import { toasts } from "../notify.js";
 import { canKeep, readView, writeView } from "../peopleView.js";
+import ScrollBox from "./ScrollBox.jsx";
 import { BandChip } from "./shared.jsx";
 import Skeleton from "./Skeleton.jsx";
 
@@ -214,7 +215,7 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
       <div className="sr-only people-count" aria-live="polite">{counted}</div>
       <div className="panel-head">
         {/* not the view's name again, and the sort in words, not "(desc)" (RA9) */}
-        <h2>All people - sorted by {sortLabel} ({sortDir === "asc" ? "ascending" : "descending"})</h2>
+        <h2 id={`${ids}-head`}>All people - sorted by {sortLabel} ({sortDir === "asc" ? "ascending" : "descending"})</h2>
         <div className="filters">
           <label className="sr-only" htmlFor={`${ids}-q`}>Search by name or job title</label>
           <input
@@ -266,7 +267,8 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
         <button type="button" className="btn-ghost btn-sm" disabled={!chosen.length}
                 onClick={() => clearSelection({ focus: true })}>Clear selection</button>
       </div>
-      <div className="panel-body scroll-x" style={{ padding: 0 }}>
+      {/* the table scrolls in a named box the keyboard reaches (T1) */}
+      <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={`${ids}-head`}>
         <table className="table">
           <thead>
             <tr>
@@ -320,7 +322,7 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollBox>
     </div>
   );
 }

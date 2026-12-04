@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listServiceTokens, makeServiceToken, revokeServiceToken } from "../../api.js";
 import { focusIsStill, useLatest } from "../../hooks.js";
 import { localDate, localDateTime } from "../../time.js";
+import ScrollBox from "../ScrollBox.jsx";
 
 // Service tokens for the organisation's scripts (Phase 6a-1, Gate 1 Q4; org
 // admins - the server refuses anyone else). A token opens only the endpoints
@@ -25,6 +26,7 @@ const STATES = { active: "Active", revoked: "Revoked", expired: "Expired" };
 const status = (t) => STATES[t.status];
 
 export default function ServiceTokensPanel({ tenantId }) {
+  const headId = useId();
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
   const [said, setSaid] = useState("");             // what just happened (status region)
@@ -139,7 +141,7 @@ export default function ServiceTokensPanel({ tenantId }) {
   return (
     <div className="panel">
       <div className="panel-head">
-        <h2 ref={heading} tabIndex={-1}>Service tokens for scripts</h2>
+        <h2 ref={heading} tabIndex={-1} id={headId}>Service tokens for scripts</h2>
         <div className="section-actions">
           <button className="btn btn-xs" ref={toggle} aria-expanded={showForm} aria-controls="token-form"
                   onClick={() => setShowForm((v) => !v)}>
@@ -216,7 +218,8 @@ export default function ServiceTokensPanel({ tenantId }) {
         </div>
       )}
 
-      <div className="panel-body scroll-x" style={{ padding: 0 }}>
+      {/* the table scrolls in a named box the keyboard reaches (T1) */}
+      <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={headId}>
         {!rows && err ? (
           <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>
         ) : !rows ? (
@@ -257,7 +260,7 @@ export default function ServiceTokensPanel({ tenantId }) {
             </tbody>
           </table>
         )}
-      </div>
+      </ScrollBox>
     </div>
   );
 }
