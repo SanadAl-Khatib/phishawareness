@@ -21,8 +21,8 @@ afterEach(() => {
 
 test("every table of the page is in a named, reachable box that scrolls by itself", () => {
   const tables = SOURCE.split("<table").length - 1;
-  const boxes = [...SOURCE.matchAll(
-    /<div class="table-scroll" role="region" (?:aria-labelledby="([\w-]+)"|aria-label="([^"]+)") tabindex="0"><table/g)];
+  // each table opens with the box of App.scrollBox (the tidy step): named by a heading's id, or by its own words
+  const boxes = [...SOURCE.matchAll(/\$\{App\.scrollBox\(\{(?:by:'([\w-]+)'|label:'([^']+)')\}\)\}<table/g)];
   expect(tables).toBe(9);
   expect(boxes).toHaveLength(tables);
   for (const [, id, words] of boxes) {

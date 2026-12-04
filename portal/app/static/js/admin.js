@@ -145,13 +145,13 @@ const Adm = (() => {
         ${(o.pending_escalations||[]).length?`<p class="small"><b>Waiting to be retried</b> (PhishAwareness or the ticket failed - see Recent tickets):
           ${o.pending_escalations.map(p=>App.esc(p.email)).join(', ')}</p>`:''}
         <h2 id="flagged-h">Flagged for in-person awareness</h2>
-        ${(o.flagged||[]).length? `<div class="table-scroll" role="region" aria-labelledby="flagged-h" tabindex="0"><table><thead><tr><th>Name</th><th>Email</th><th>Band</th><th>Since</th></tr></thead><tbody>
+        ${(o.flagged||[]).length? `${App.scrollBox({by:'flagged-h'})}<table><thead><tr><th>Name</th><th>Email</th><th>Band</th><th>Since</th></tr></thead><tbody>
           ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.bandClass(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?App.day(f.elevated_since):'-'}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">None - no one is stuck elevated. </p>`}
       </div>
       <div class="card">
         <h2 id="tickets-h">Recent tickets raised</h2>
-        ${(o.recent_tickets||[]).length? `<div class="table-scroll" role="region" aria-labelledby="tickets-h" tabindex="0"><table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>When</th></tr></thead><tbody>
+        ${(o.recent_tickets||[]).length? `${App.scrollBox({by:'tickets-h'})}<table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>When</th></tr></thead><tbody>
           ${o.recent_tickets.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td><td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td><td class="small muted">${t.created_at?App.when(t.created_at):''}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">No tickets raised yet.</p>`}
         <p class="small muted">Last sync: ${o.last_sync_at?App.when(o.last_sync_at):'never'}</p>
@@ -243,7 +243,7 @@ const Adm = (() => {
     const body=$id('admbody');
     body.innerHTML = `<div class="card">
       <h1 id="employees-h">Employees</h1>
-      ${rows.length? `<div class="table-scroll" role="region" aria-labelledby="employees-h" tabindex="0"><table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th>Two-step sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      ${rows.length? `${App.scrollBox({by:'employees-h'})}<table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th>Two-step sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
         ${rows.map(u=>`<tr>
           <th scope="row"><b id="emp-${App.esc(u.id)}">${App.esc(u.full_name)}</b><div class="small muted">${App.esc(u.email)} - ${App.esc(u.department)}</div></th>
           <td><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></td>
@@ -299,7 +299,7 @@ const Adm = (() => {
       </div>
       <div class="card">
         <h2 id="record-h">Training record</h2>
-        ${(u.assignments||[]).length? `<div class="table-scroll" role="region" aria-labelledby="record-h" tabindex="0"><table><thead><tr><th>Module</th><th>Reason</th><th>Status</th><th>Best</th></tr></thead><tbody>
+        ${(u.assignments||[]).length? `${App.scrollBox({by:'record-h'})}<table><thead><tr><th>Module</th><th>Reason</th><th>Status</th><th>Best</th></tr></thead><tbody>
           ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${App.esc(a.status)}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">No assignments.</p>`}
       </div>`;
@@ -1052,7 +1052,7 @@ const Adm = (() => {
         ${reviewHtml(entries)}
         <h2 id="act-h">What happened</h2>
         <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones. The newest ${rows.length>=200?'200':'entries'} first.</p>
-        ${rows.length ? `<div class="table-scroll" role="region" aria-labelledby="act-h" tabindex="0"><table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
+        ${rows.length ? `${App.scrollBox({by:'act-h'})}<table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
           ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">Nothing has happened to employees' accounts yet.</p>`}
       </div>`;
@@ -1090,7 +1090,7 @@ const Adm = (() => {
     body.innerHTML = `
       <div class="card">
         <h1 id="policies-h">Policies</h1>
-        ${pols.length? `<div class="table-scroll" role="region" aria-labelledby="policies-h" tabindex="0"><table><thead><tr><th>Title</th><th>Ver</th><th>Ack'd</th><th>Remediation</th><th>Active</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+        ${pols.length? `${App.scrollBox({by:'policies-h'})}<table><thead><tr><th>Title</th><th>Ver</th><th>Ack'd</th><th>Remediation</th><th>Active</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
           ${pols.map(p=>`<tr><th scope="row"><span id="apol-${App.esc(p.id)}">${App.esc(p.title)}</span>${p.file_name?` <span class="pill">file</span>`:''}</th><td>${App.esc(p.version)}</td>
             <td>${p.acks}/${p.of_users}</td><td>${p.triggers_remediation?'yes':'no'}</td>
             <td>${p.active?'yes':'<span class="muted">no</span>'}</td>
@@ -1181,7 +1181,7 @@ const Adm = (() => {
     body.innerHTML = `
       <div class="card">
         <h1 id="modules-h">Modules</h1>
-        <div class="table-scroll" role="region" aria-labelledby="modules-h" tabindex="0"><table><thead><tr><th>Title</th><th>Kind</th><th>Level</th><th>Q's</th><th>Min&nbsp;s</th><th>Active</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+        ${App.scrollBox({by:'modules-h'})}<table><thead><tr><th>Title</th><th>Kind</th><th>Level</th><th>Q's</th><th>Min&nbsp;s</th><th>Active</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
           ${mods.map(m=>`<tr><th scope="row"><b id="mod-${App.esc(m.id)}">${App.esc(m.title)}</b><div class="small muted">${App.esc(m.key)}</div></th>
             <td>${App.esc(m.kind)}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
             <td>${m.active?'yes':'<span class="muted">no</span>'}</td>
@@ -1258,7 +1258,7 @@ const Adm = (() => {
       </div>
       <div class="card">
         <h2 id="ticketlog-h">Ticket log</h2>
-        ${logs.length? `<div class="table-scroll" role="region" aria-labelledby="ticketlog-h" tabindex="0"><table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>Response</th><th>When</th></tr></thead><tbody>
+        ${logs.length? `${App.scrollBox({by:'ticketlog-h'})}<table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>Response</th><th>When</th></tr></thead><tbody>
           ${logs.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td>
             <td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td>
             <td class="small muted">${App.esc((t.response_snippet||'').slice(0,60))}</td>

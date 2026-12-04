@@ -611,6 +611,15 @@ const App = (() => {
   // of its own - then the failure. No lead: the failure alone.
   function leading(lead, rest){ return lead ? (/[.!?]$/.test(lead) ? lead : lead+'.')+' '+rest : rest; }
 
+  // A table wider than a phone scrolls inside its own box (.table-scroll; 7a browser check D3, WCAG 1.4.10): the box
+  // is a region a keyboard can reach and scroll, named by the heading above it (`by`: its id) - or, with none, by
+  // its own words (`label`). The box's opening tag, in one place for every table of the page (the tidy step); the
+  // page closes it after its table.
+  function scrollBox({by, label}){
+    return `<div class="table-scroll" role="region" ${by ? `aria-labelledby="${esc(by)}"` : `aria-label="${esc(label)}"`}`
+      +' tabindex="0">';
+  }
+
   // Times and dates in the page's language (lang=en; British, as its words),
   // never the browser's locale - read aloud in the wrong language (review C4)
   const clock=(iso)=>new Date(iso).toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit'});
@@ -1342,7 +1351,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, focusMark, regain, leading, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,

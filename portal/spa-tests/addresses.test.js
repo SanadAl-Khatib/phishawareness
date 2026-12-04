@@ -19,7 +19,7 @@ test("an address keeps its whole width where it fits, and breaks only a line it 
 test("every address in a table sits in a box that scrolls sideways - the page itself never does at 320 px", () => {
   const cells = (SOURCE.match(/<td class="addr">/g) || []).length;
   expect(cells).toBeGreaterThan(0);
-  const boxed = [...SOURCE.matchAll(/<div class="table-scroll"[^>]*><table>([\s\S]*?)<\/table>/g)]
+  const boxed = [...SOURCE.matchAll(/\$\{App\.scrollBox\([^)]*\)\}<table>([\s\S]*?)<\/table>/g)]
     .reduce((n, [, table]) => n + (table.match(/<td class="addr">/g) || []).length, 0);
   expect(boxed).toBe(cells);
   expect(rule(".table-scroll")).toMatch(/overflow-x:auto/);
