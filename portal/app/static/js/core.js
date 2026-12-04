@@ -1042,6 +1042,7 @@ const App = (() => {
   // linkPage, FX65): an end heard for it never replaces the link's form. The header names no one - the
   // link's form is no page of that account (its "Save my password" signs out the employee session here).
   function linkTakesOver(){
+    entered+=1;                            // a choice's check still on its way: its answer is not the link's (16 b)
     stopWatch(); endPause(); closeDialogs();
     state.empUser=null; state.admin=null;
     Adm.forget();
@@ -1207,6 +1208,7 @@ const App = (() => {
     // quietly, as that administrator (Adm.unwanted) or not taken (the employee's password step signs nobody in),
     // a late refusal is not said - nothing of it is drawn over this page (after Sign out, at load: none on its way)
     Emp.drop(); Adm.forget();
+    entered+=1;                            // a choice's check still on its way: its answer is not this page's (16 b)
     state.mode=null; setChrome(); say(''); title('');
     view().innerHTML = `
       <div class="card start-card">
@@ -1228,16 +1230,24 @@ const App = (() => {
   }
 
   // Signed in already? The server says (the cookie is not readable here).
+  // The latest choice is the one answered (item 16 (b)): "I'm an employee" then "I'm an administrator" (the start
+  // page's other card is no busy button) while the first check is on its way - the first answer, coming last, drew
+  // its card or its pages over the later choice. `entered` counts the choices; the start page and a link page move
+  // it too (landing, linkTakesOver): an earlier choice's answer draws, says and takes nothing.
+  let entered=0;
   async function enter(mode){
+    const n=++entered, latest=()=>n===entered;
     // a sign-in this tab left whose sign-out did not work (N654): tried once more first - signed out (or not this
     // browser's any more): the sign-in form below, as if nothing was left; still not: that session's pages, as any
     // signed-in session's (the line has told about it). Its record goes then, or when the check finds that session
     // ended - when nothing could be checked, it stays: the line, the marker, the tries (review R2-F3)
     if(leftIn[mode]) await signOutLeft(mode);
+    if(!latest()) return;
     state.mode=mode; setChrome();
     let s=null;
     try{ s=await api(sessionPath(mode),{quiet:true}); }
     catch(e){
+      if(!latest()) return;
       if(e.handled) return;           // asked for the code, then signed out meanwhile: that screen is up
       // Block refuses this network (Phase 7b, N192): no end - it cannot be checked from here
       if(e.status===401 && e.code===OUTSIDE_COUNTRY){ notChecked(mode, e); return; }
@@ -1246,6 +1256,7 @@ const App = (() => {
       }
       if(e.status!==401){ notChecked(mode, e); return; }
     }
+    if(!latest()) return;
     if(!s){ leftOver(mode); if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); } return; }
     bind(mode, s);                         // its pages: the record goes (bind)
     if(mode==='employee'){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); }
