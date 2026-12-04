@@ -1,0 +1,59 @@
+// Phase 8, the portal plan's item 17a: the installable app's first part - its manifest and its icons (no service worker
+// yet: the user's answer of 29 Nov, GATE1_PHASE8.md section 10). The icons are the console's (N702: one mark for both
+// apps, on the same tile): the same files - held equal here, so a new mark there is not missed here.
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import process from "node:process";
+import { CSS, loadPortal, unloadPortal } from "./harness.js";
+
+const STATIC = join(process.cwd(), "..", "portal", "app", "static");     // run from frontend/
+const CONSOLE_ICONS = join(process.cwd(), "public", "icons");
+const manifest = JSON.parse(readFileSync(join(STATIC, "manifest.webmanifest"), "utf-8"));
+const INDEX = readFileSync(join(STATIC, "index.html"), "utf-8");
+const file = (src) => readFileSync(join(STATIC, ...src.split("/").filter(Boolean)));
+// a PNG's width and height (its IHDR chunk)
+const pngSize = (bytes) => {
+  expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  return `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`;
+};
+
+afterEach(() => unloadPortal());
+
+test("names the portal as its pages do, opens at its start, in a window of its own", () => {
+  const page = loadPortal();
+  expect(manifest.name).toBe(page.App.PRODUCT);
+  expect(manifest.short_name).toBe("Awareness");
+  expect(manifest.short_name.length).toBeLessThanOrEqual(12);            // a home screen's label, uncut
+  expect(manifest).toMatchObject({ id: "/", start_url: "/", scope: "/", display: "standalone", lang: "en",
+                                   description: "Awareness training, policies and remediation" });
+});
+
+test("its colours: the mark's tile for the window's bar, the dark palette's page behind it - as the page's own", () => {
+  expect(manifest.theme_color).toBe("#0a5f67");
+  expect(file("/favicon.svg").toString("utf-8")).toContain(`fill="${manifest.theme_color}"`);
+  expect(CSS).toMatch(new RegExp(`--accent:${manifest.theme_color};`));
+  expect(manifest.background_color).toBe("#080d12");
+  expect(CSS).toMatch(new RegExp(`--bg:${manifest.background_color};`));   // the dark palette's page, the first look
+});
+
+test("each icon it lists is a file of the page; each PNG is the size it says - and the console's own", () => {
+  expect(manifest.icons.map((i) => i.purpose)).toEqual(["any", "any", "maskable", "any"]);
+  for (const icon of manifest.icons) {
+    const bytes = file(icon.src);
+    if (icon.type === "image/svg+xml") {
+      expect([icon.src, icon.sizes]).toEqual(["/favicon.svg", "any"]);
+      continue;
+    }
+    expect(icon.type).toBe("image/png");
+    expect(pngSize(bytes)).toBe(icon.sizes);
+    expect(bytes.equals(readFileSync(join(CONSOLE_ICONS, basename(icon.src)))), icon.src).toBe(true);
+  }
+});
+
+test("index.html links the manifest, and the icon a phone's home screen takes without one", () => {
+  expect(INDEX).toMatch(/<link rel="manifest" href="\/manifest\.webmanifest">/);
+  expect(INDEX).toMatch(/<link rel="apple-touch-icon" href="\/icons\/apple-touch-icon\.png">/);
+  const touch = file("/icons/apple-touch-icon.png");
+  expect(pngSize(touch)).toBe("180x180");
+  expect(touch.equals(readFileSync(join(CONSOLE_ICONS, "apple-touch-icon.png")))).toBe(true);
+});
