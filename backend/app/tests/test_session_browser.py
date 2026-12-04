@@ -50,7 +50,8 @@ tid, clock = watch.tid, watch.clock      # its fixtures: an organisation with a 
 A = "/api/v1/auth"
 FIREFOX_NEXT = FIREFOX.replace("131.0", "132.0")
 # Gate 2, G2-F 1: whatever sends someone to Security says where it is - the console's Account view
-WHERE = "In the console, open Account (top right): Security is on that page."
+WHERE = ("In the console, open Account in the side menu (on a phone: Menu, then Account). "
+         "Security is on that page.")                      # S14 / item 11, N1507: the side menu
 
 
 def _thief(token, ua=CHROME, ip=AWAY, bearer=False):

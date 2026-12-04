@@ -230,8 +230,10 @@ ENDED_SENTENCES = {
                               "administrator must approve it. Your administrators have been told.",
 }
 # An administrator's account is a PhishAwareness account: their Security is in the
-# console, not on this portal (Gate 2, G2-F 1 - the backend's words for where it is).
-WHERE_SECURITY = "In the console, open Account (top right): Security is on that page."
+# console, not on this portal (Gate 2, G2-F 1 - the backend's words for where it is:
+# the side menu since Phase 8's layout, S14 / item 11, N1507).
+WHERE_SECURITY = ("In the console, open Account in the side menu (on a phone: Menu, then Account). "
+                  "Security is on that page.")
 ADMIN_ENDED_SENTENCES = {
     sessions.DIFFERENT_BROWSER: "You were signed out because this sign-in was used from another "
                                 "browser. If that wasn't you, go to Security in the PhishAwareness "
