@@ -79,9 +79,15 @@ const Emp = (() => {
   // second steps' guard below): a link page opened meanwhile drops that run,
   // and nothing of it lands on the link's form (FX131, N641).
   async function doLogin(){
+    // a second password step of the sign-in on screen while its first is on its way - the "Sign in" tab draws the
+    // form again with a fresh button (item 16 (c)): it waits for that answer, whose code step is this sign-in's (a
+    // second step would make the server's unfinished sign-in another: the code refused, not_this_sign_in). A
+    // sign-in the page left (Forgot password?, the start page) is another run: a new step goes (R2-F1).
+    if(run.pass){ App.say(WAIT_ANSWER,'alert'); return; }
     prefill=$id('le').value.trim();
     App.say('Signing in...');            // announced while it runs (RF24)
     const r=run, n=++logins, body={email:prefill, password:$id('lp').value};
+    r.pass=true;
     loginsOut.add(n);
     let d=null, e=null;
     if(cancelsOut) await cancelsHeard();  // this tab's give-up on its way: its answer first (R2-F1) - 5 s at most
@@ -89,6 +95,7 @@ const Emp = (() => {
       try{ d=await App.api('/api/portal/auth/login',{method:'POST', body}); }
       catch(x){ e=x; }
     }
+    r.pass=false;
     loginsOut.delete(n);
     const p=d ? App.cookie(PENDING_CSRF) : '';
     if(d){
