@@ -213,8 +213,11 @@ class CampaignSeenIn(BaseModel):
 
 
 class CampaignsSeenIn(BaseModel):
-    """What Campaign alerts showed: at most 50 campaigns, each with the figure shown (none: nothing done)."""
+    """What Campaign alerts showed: at most 50 campaigns, each with the figure shown (none: nothing
+    done) - and the department the read gave its figures for (N1511: None, or not said, for the whole
+    organisation)."""
     campaigns: list[CampaignSeenIn] = Field(max_length=SEEN_MAX_CAMPAIGNS)
+    department: Optional[str] = Field(default=None, max_length=120)      # as the read gave it (N1511)
 
 
 class CampaignsSeen(BaseModel):

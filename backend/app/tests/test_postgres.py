@@ -126,6 +126,8 @@ def test_campaign_alerts_seen_is_each_accounts_own_on_postgres():
     figure for that account (N1501, N1503) - a department viewer's their department's - as on SQLite."""
     seen_cases.a_mark_is_this_accounts_own()
     seen_cases.a_department_viewers_mark_agrees_with_their_read()
+    seen_cases.the_read_names_the_department_its_figures_count()          # N1511
+    seen_cases.a_tab_read_before_a_move_marks_nothing_after_it()
 
 
 @pytest.mark.parametrize("case", seen_cases.AT_ONCE, ids=lambda case: case.__name__)

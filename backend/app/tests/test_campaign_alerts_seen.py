@@ -19,6 +19,7 @@ from sqlalchemy import create_engine, event, inspect
 
 import app.db.base as base
 from app.api import two_step
+from app.api.security import served_department
 from app.db import models as m
 from app.main import app
 from app.tests import campaign_alerts_seen_cases as cases
@@ -60,6 +61,54 @@ def test_a_department_viewers_mark_agrees_with_their_read(client):
     cases.a_department_viewers_mark_agrees_with_their_read()
 
 
+# --- N1511: the department the read was for ------------------------------------------------------------
+def test_the_read_names_the_department_its_figures_count(client):
+    cases.the_read_names_the_department_its_figures_count()
+
+
+def test_a_tab_read_before_a_move_marks_nothing_after_it(client):
+    cases.a_tab_read_before_a_move_marks_nothing_after_it()
+
+
+def test_a_mark_without_a_department_is_taken_as_the_whole_organisation(client):
+    """A body that does not say its department is taken as None: an administrator's is stored; a viewer's is
+    not - their read was their department's - and the answer is the same."""
+    tid, camps = cases.organisation()
+    _, admin, boss = cases.signed_in(tid)
+    _, viewer_auth, _ = cases.signed_in(tid, "dept_viewer", department_scope="Finance")
+    body = {"campaigns": [{"campaign_id": camps["Spring"], "submitted": 2}]}
+    answers = [client.post(SEEN.format(tid=tid), headers=auth, json=body) for auth in (viewer_auth, admin)]
+    assert [(r.status_code, r.json()) for r in answers] == [(200, {"status": "seen"})] * 2
+    assert cases.stored(tid) == {(boss["id"], camps["Spring"]): 2}
+
+
+def test_a_mark_for_another_department_stores_nothing(client):
+    """The department a mark says must be what the account is served: an administrator saying "Finance", a
+    Finance viewer saying "Sales" or nothing - nothing stored, the same 200; the Finance viewer saying
+    "Finance" is stored."""
+    tid, camps = cases.organisation()
+    spring = camps["Spring"]
+    _, admin, _ = cases.signed_in(tid)
+    _, auth, viewer = cases.signed_in(tid, "dept_viewer", department_scope="Finance")
+    for who, said in ((admin, "Finance"), (auth, "Sales"), (auth, None), (auth, "finance")):
+        r = cases.mark(client, tid, who, {spring: 2}, said)
+        assert (r.status_code, r.json()) == (200, {"status": "seen"}), said
+    assert cases.stored(tid) == {}
+    assert cases.mark(client, tid, auth, {spring: 2}, "Finance").status_code == 200
+    assert cases.stored(tid) == {(viewer["id"], spring): 2}
+
+
+@pytest.mark.parametrize("department", ["d" * 121, 5, ["Finance"], {"name": "Finance"}],
+                         ids=["121 characters", "a number", "a list", "an object"])
+def test_a_department_out_of_bounds_is_refused_and_stores_nothing(client, department):
+    tid, camps = cases.organisation()
+    _, auth, _ = cases.signed_in(tid)
+    r = client.post(SEEN.format(tid=tid), headers=auth, json={
+        "campaigns": [{"campaign_id": camps["Spring"], "submitted": 1}], "department": department})
+    assert r.status_code == 422, r.text
+    assert cases.stored(tid) == {}
+
+
 def test_a_campaign_not_served_is_passed_over_in_silence(client):
     """N1502: for a Sales viewer, Finance's Autumn, another organisation's Spring, a made-up id and a deleted
     campaign are stored for nobody - and the answer is the one a mark of their own campaign gets, byte for
@@ -71,7 +120,7 @@ def test_a_campaign_not_served_is_passed_over_in_silence(client):
     with base.SessionLocal() as db:
         db.delete(db.get(m.Campaign, gone))
         db.commit()
-    answers = [cases.mark(client, tid, auth, figures) for figures in (
+    answers = [cases.mark(client, tid, auth, figures, "Sales") for figures in (
         {camps["Spring"]: 1},
         {camps["Spring"]: 1, camps["Autumn"]: 1, other["Spring"]: 3, MADE_UP: 1, gone: 1},
         {camps["Autumn"]: 1, other["Spring"]: 3, MADE_UP: 1})]
@@ -86,7 +135,7 @@ def test_every_role_that_is_served_the_read_may_mark(client):
     for role, kw in (("org_admin", {}), ("operator", {}), ("dept_viewer", {"department_scope": "Finance"}),
                      ("super_admin", {})):
         _, auth, who = cases.signed_in(None if role == "super_admin" else tid, role, **kw)
-        r = cases.mark(client, tid, auth, {spring: 2})
+        r = cases.mark(client, tid, auth, {spring: 2}, kw.get("department_scope"))
         assert r.status_code == 200, (role, r.text)
         assert cases.stored(tid)[(who["id"], spring)] == 2, role
 
@@ -239,8 +288,8 @@ def test_the_seen_rows_go_when_what_the_account_is_served_changes(client, change
     spring = camps["Spring"]
     _, auth, who = cases.signed_in(tid, role, department_scope=department)
     _, other_auth, other = cases.signed_in(tid, "dept_viewer", department_scope="Finance")
-    for a in (auth, other_auth):
-        assert cases.mark(client, tid, a, {spring: 1}).status_code == 200
+    for a, as_read in ((auth, served_department(role, department)), (other_auth, "Finance")):
+        assert cases.mark(client, tid, a, {spring: 1}, as_read).status_code == 200
     _, boss, _ = cases.signed_in(None, "super_admin")      # may change any account, an administrator's too
     r = client.patch(f"/api/v1/tenants/{tid}/manage/users/{who['id']}", headers=boss, json=body)
     assert r.status_code == 200, r.text

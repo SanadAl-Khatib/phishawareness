@@ -53,10 +53,12 @@ def read(client, tid: str, auth: dict) -> dict:
     return {c["campaign_id"]: c for c in r.json()}
 
 
-def mark(client, tid: str, auth: dict, figures: dict):
-    """The mark: each campaign named with the figure the alerts showed."""
+def mark(client, tid: str, auth: dict, figures: dict, department: str | None = None):
+    """The mark: each campaign named with the figure the alerts showed, and the department the read gave
+    (N1511: None - the whole organisation - for every role but a department viewer)."""
     return client.post(f"/api/v1/tenants/{tid}/dashboard/campaigns/seen", headers=auth, json={
-        "campaigns": [{"campaign_id": cid, "submitted": n} for cid, n in figures.items()]})
+        "campaigns": [{"campaign_id": cid, "submitted": n} for cid, n in figures.items()],
+        "department": department})
 
 
 def stored(tid: str) -> dict:
@@ -118,10 +120,41 @@ def a_department_viewers_mark_agrees_with_their_read() -> None:
     spring = camps["Spring"]
     theirs = read(client, tid, auth)[spring]
     assert (theirs["submitted"], read(admin, tid, admin_auth)[spring]["submitted"]) == (1, 3)
-    assert mark(client, tid, auth, {spring: 3}).status_code == 200
+    assert mark(client, tid, auth, {spring: 3}, theirs["department"]).status_code == 200
     assert stored(tid) == {(viewer["id"], spring): theirs["submitted"]}
     again = read(client, tid, auth)[spring]
     assert (again["submitted"], again["seen"]) == (1, 1)
+
+
+def the_read_names_the_department_its_figures_count() -> None:
+    """N1511: every campaign of the read carries `department` - the department whose people its figures count:
+    a viewer's own, None (the whole organisation) for an administrator, an operator, a super administrator."""
+    tid, camps = organisation()
+    for role, kw, department in (("org_admin", {}, None), ("operator", {"department_scope": "Sales"}, None),
+                                 ("dept_viewer", {"department_scope": "Sales"}, "Sales"),
+                                 ("super_admin", {}, None)):
+        client, auth, _ = signed_in(None if role == "super_admin" else tid, role, **kw)
+        listed = read(client, tid, auth)
+        assert listed and {c["department"] for c in listed.values()} == {department}, role
+
+
+def a_tab_read_before_a_move_marks_nothing_after_it() -> None:
+    """S-1, N1511: a Finance viewer's tab read the campaigns (Finance's figures); an administrator moves the
+    viewer to Sales; the tab's alerts then mark what its read showed, saying "Finance" - nothing is
+    stored, the same 200. A read after the move says "Sales" and its figures; that mark is stored."""
+    tid, camps = organisation()
+    client, auth, viewer, move = _moved(tid)
+    spring = camps["Spring"]
+    before = read(client, tid, auth)[spring]
+    assert (before["department"], before["submitted"]) == ("Finance", 2)
+    assert move().status_code == 200
+    r = mark(client, tid, auth, {spring: before["submitted"]}, before["department"])
+    assert (r.status_code, r.json()) == (200, {"status": "seen"})
+    assert stored(tid) == {}
+    after = read(client, tid, auth)[spring]
+    assert (after["department"], after["submitted"], after["seen"]) == ("Sales", 1, 0)
+    assert mark(client, tid, auth, {spring: after["submitted"]}, after["department"]).status_code == 200
+    assert stored(tid) == {(viewer["id"], spring): 1}
 
 
 # --- at the same moment ------------------------------------------------------------------------------
@@ -209,9 +242,9 @@ def _moved(tid: str):
     client, auth, viewer = signed_in(tid, "dept_viewer", department_scope="Finance")
     admin, admin_auth, _ = signed_in(tid)
 
-    def move():
+    def move(to: str = "Sales", **change):
         return admin.patch(f"/api/v1/tenants/{tid}/manage/users/{viewer['id']}", headers=admin_auth,
-                           json={"department_scope": "Sales"})
+                           json=change or {"department_scope": to})
     return client, auth, viewer, move
 
 
@@ -222,7 +255,7 @@ def the_mark_first_then_a_new_department() -> None:
     tid, camps = organisation()
     _, auth, _, move = _moved(tid)
     tab, spring, seen = TestClient(app), camps["Spring"], {}
-    _two_hundreds(_both(lambda: mark(tab, tid, auth, {spring: 2}), FIGURES, move, seen),
+    _two_hundreds(_both(lambda: mark(tab, tid, auth, {spring: 2}, "Finance"), FIGURES, move, seen),
                   "(the mark, the change)")
     assert seen["waited"] is True, "the change did not wait for the mark"
     assert stored(tid) == {}
@@ -235,7 +268,7 @@ def a_new_department_first_then_the_mark() -> None:
     tid, camps = organisation()
     _, auth, _, move = _moved(tid)
     tab, spring, seen = TestClient(app), camps["Spring"], {}
-    _two_hundreds(_both(move, MOVE_RIGHTS, lambda: mark(tab, tid, auth, {spring: 2}), seen),
+    _two_hundreds(_both(move, MOVE_RIGHTS, lambda: mark(tab, tid, auth, {spring: 2}, "Finance"), seen),
                   "(the change, the mark)")
     assert seen["waited"] is True, "the mark did not wait for the change"
     assert stored(tid) == {}
@@ -258,9 +291,42 @@ def the_account_removed_first_then_its_mark() -> None:
     assert stored(tid) == {}
 
 
+def the_department_changed_back_under_a_mark() -> None:
+    """N1511: the viewer read as Finance, then was moved to Sales; their mark - the read's figure, "Finance" -
+    is checked as a Sales viewer's, and before it takes their row they are moved back to Finance. Under
+    the row they are served Finance, as the read said: the mark is stored with Finance's figure - counted
+    for what the account is served NOW, never for what the request was checked as. Both 200."""
+    tid, camps = organisation()
+    client, auth, viewer, move = _moved(tid)
+    spring, autumn, seen = camps["Spring"], camps["Autumn"], {}
+    before = read(client, tid, auth)[spring]
+    assert (before["department"], before["submitted"]) == ("Finance", 2)
+    assert move().status_code == 200
+    # the mark's first statement after its check: short_wait's (SQLite: its busy timeout; Postgres: its
+    # lock timeout)
+    first = "PRAGMA BUSY_TIMEOUT" if base.engine.dialect.name == "sqlite" else "SET LOCAL LOCK_TIMEOUT"
+    _two_hundreds(_both(lambda: mark(TestClient(app), tid, auth, {spring: 2, autumn: 1}, "Finance"), first,
+                        lambda: move("Finance"), seen), "(the mark, the change back)")
+    # Autumn reached Finance only: a mark counted as the request was checked (Sales) would leave it out
+    assert stored(tid) == {(viewer["id"], spring): 2, (viewer["id"], autumn): 1}
+
+
+def a_new_role_first_then_the_mark() -> None:
+    """N1511: the change makes the Finance viewer an operator - it holds their row and has dropped their
+    rows, not committed yet - when a mark of theirs comes, begun as a Finance viewer's and saying "Finance":
+    the mark waits, then finds them served the whole organisation, and stores nothing. Both 200."""
+    tid, camps = organisation()
+    _, auth, _, move = _moved(tid)
+    tab, spring, seen = TestClient(app), camps["Spring"], {}
+    _two_hundreds(_both(lambda: move(role="operator"), MOVE_RIGHTS,
+                        lambda: mark(tab, tid, auth, {spring: 2}, "Finance"), seen), "(the change, the mark)")
+    assert seen["waited"] is True, "the mark did not wait for the change"
+    assert stored(tid) == {}
+
 AT_ONCE = (two_tabs_at_once, the_mark_first_then_the_deletion, the_deletion_first_then_the_mark,
            the_mark_first_then_a_new_department, a_new_department_first_then_the_mark,
-           the_account_removed_first_then_its_mark)
+           the_account_removed_first_then_its_mark, the_department_changed_back_under_a_mark,
+           a_new_role_first_then_the_mark)
 
 
 # --- the migration -----------------------------------------------------------------------------------

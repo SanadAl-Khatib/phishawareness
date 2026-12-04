@@ -28,7 +28,6 @@ from app.api.security import (
     dept_filter_for,
     enforce_tenant,
     require_roles,
-    served_department,
     visible_campaign_filter,
     visible_employee_filter,
     visible_employee_ids,
@@ -155,8 +154,11 @@ def campaigns(tenant_id: str, db: Session = Depends(get_db),
     """Each campaign the caller is served, with its figures for the people
     they may see - and `seen`: how many of its submissions THIS account was
     shown in Campaign alerts (N1404), 0 when never; as stored, so it may be
-    above `submitted` once people have left."""
+    above `submitted` once people have left - and `department`: whose people
+    its figures count, None for the whole organisation (N1511; a mark says
+    it back)."""
     enforce_tenant(user, tenant_id)
+    department = dept_filter_for(user)
     visible = visible_employee_ids(tenant_id, user)
     camps = db.query(m.Campaign).filter(*visible_campaign_filter(tenant_id, user)).all()
 
@@ -193,6 +195,7 @@ def campaigns(tenant_id: str, db: Session = Depends(get_db),
             "reported": stats.get("reported", 0),
             "mean_depth": round(sum(depths) / len(depths), 1) if depths else 0,
             "seen": seen.get(c.id, 0),
+            "department": department,
         })
     out.sort(key=lambda x: x["created_at"] or "", reverse=True)
     return out
@@ -225,10 +228,12 @@ def campaigns_seen(tenant_id: str, body: s.CampaignsSeenIn, db: Session = Depend
     same. The account's row first, then those campaigns FOR KEY SHARE (the
     house's order, N1655): two tabs of one account are stored one after the
     other, and a campaign deleted meanwhile is either waited for or found
-    gone - never a foreign key error. An account removed, or served other
-    figures (N1504), since the request began stores nothing. A busy
-    database: 503, nothing stored. No audit row: an account's own reading
-    state, as its last-seen time (N1658)."""
+    gone - never a foreign key error. Under that row the account is read
+    again: gone - nothing; and only when what it is served NOW is the
+    `department` the read gave (N1511) is anything stored, counted for what
+    it is served now - a tab that read before a department change marks
+    nothing after it (S-1, N1504). A busy database: 503, nothing stored. No
+    audit row: an account's own reading state, as its last-seen time (N1658)."""
     enforce_tenant(user, tenant_id)
     shown: dict[str, int] = {}
     for one in body.campaigns:
@@ -236,12 +241,13 @@ def campaigns_seen(tenant_id: str, body: s.CampaignsSeenIn, db: Session = Depend
     if shown:
         with two_step.short_wait(db):
             sessions.lock_person(db, user.id)
-            if _still_served_as(db, user):
-                theirs = select(m.Campaign.id).where(*visible_campaign_filter(tenant_id, user),
+            now_as = _as_served_now(db, user)
+            if now_as is not None and dept_filter_for(now_as) == body.department:
+                theirs = select(m.Campaign.id).where(*visible_campaign_filter(tenant_id, now_as),
                                                      m.Campaign.id.in_(list(shown)))
                 served = db.execute(theirs.with_for_update(read=True, key_share=True)).scalars().all()
                 if served:
-                    now = visible_figures(db, tenant_id, user, list(served))
+                    now = visible_figures(db, tenant_id, now_as, list(served))
                     _store_seen(db, [{"user_id": user.id, "campaign_id": cid, "tenant_id": tenant_id,
                                       "seen": min(shown[cid], now.get(cid, {}).get("submitted", 0))}
                                      for cid in sorted(served)])
@@ -249,12 +255,15 @@ def campaigns_seen(tenant_id: str, body: s.CampaignsSeenIn, db: Session = Depend
     return {"status": "seen"}
 
 
-def _still_served_as(db: Session, user: CurrentUser) -> bool:
-    """Under the account's row: is it still there, and served the figures it was when the request was
-    checked? A change of its role or department (manage/users.update_user, N1504) holds that row first."""
+def _as_served_now(db: Session, user: CurrentUser) -> CurrentUser | None:
+    """Under the account's row: the account as the database holds it now - its role and department
+    decide what it is served (N1511) - or None when it is gone. A change of its role or department
+    (manage/users.update_user, N1504) holds that row first."""
     now = db.execute(select(m.User.role, m.User.department_scope).where(m.User.id == user.id)).first()
-    return (now is not None
-            and served_department(now.role.value, now.department_scope) == dept_filter_for(user))
+    if now is None:
+        return None
+    return CurrentUser({"sub": user.id, "email": user.email, "role": now.role.value,
+                        "tenant_id": user.tenant_id, "dept": now.department_scope})
 
 
 # --- View 1: employee list ----------------------------------------------
