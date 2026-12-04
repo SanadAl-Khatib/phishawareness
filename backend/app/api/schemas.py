@@ -206,9 +206,15 @@ SEEN_MAX_CAMPAIGNS = 50               # the alerts name six (N1653)
 SEEN_MAX_FIGURE = 1_000_000
 
 
+# A campaign's id as the model makes every one (models._uuid: str(uuid.uuid4()) - lower-case hex,
+# 8-4-4-4-12): an id of any other shape names no campaign, and is refused at the edge (S-2, N1665) - a NUL
+# in it was a 500 on Postgres, whose driver refuses one.
+CAMPAIGN_ID_SHAPE = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+
 class CampaignSeenIn(BaseModel):
     """A campaign the alerts showed, with the `submitted` figure they showed."""
-    campaign_id: str = Field(min_length=1, max_length=36)
+    campaign_id: str = Field(pattern=CAMPAIGN_ID_SHAPE)
     submitted: int = Field(ge=0, le=SEEN_MAX_FIGURE)
 
 

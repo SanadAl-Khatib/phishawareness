@@ -208,15 +208,30 @@ def test_a_busy_database_marks_nothing_and_says_so(client, fresh_db, monkeypatch
 
 
 # --- the bounds (N1653) ------------------------------------------------------------------------------------
+def _made_up(i: int) -> str:
+    """A campaign id of the model's own shape (models._uuid: str(uuid.uuid4())) that names no campaign."""
+    return f"{i:08x}-0000-4000-8000-{i:012x}"
+
+
+def _with_own(own: str, other: str) -> list:
+    return [{"campaign_id": own, "submitted": 1}, {"campaign_id": other, "submitted": 1}]
+
+
 OUT_OF_BOUNDS = {
     "51 campaigns": lambda own: [{"campaign_id": own, "submitted": 1}]
-    + [{"campaign_id": f"c{i}", "submitted": 1} for i in range(50)],
+    + [{"campaign_id": _made_up(i), "submitted": 1} for i in range(50)],
     "a figure below 0": lambda own: [{"campaign_id": own, "submitted": 1},
-                                    {"campaign_id": "c1", "submitted": -1}],
+                                    {"campaign_id": _made_up(1), "submitted": -1}],
     "a figure above 1,000,000": lambda own: [{"campaign_id": own, "submitted": 1_000_001}],
-    "an id of 37 characters": lambda own: [{"campaign_id": own, "submitted": 1},
-                                          {"campaign_id": "c" * 37, "submitted": 1}],
-    "an empty id": lambda own: [{"campaign_id": own, "submitted": 1}, {"campaign_id": "", "submitted": 1}],
+    "an id of 37 characters": lambda own: _with_own(own, "c" * 37),
+    "an empty id": lambda own: _with_own(own, ""),
+    # S-2 (N1665): an id is the model's own shape - lower-case hex in 8-4-4-4-12 - or nothing is done (422)
+    "a NUL in an id": lambda own: _with_own(own, "\x00"),
+    "an id of another shape": lambda own: _with_own(own, "c" * 36),
+    "an id in capitals": lambda own: _with_own(own, own.upper()),
+    "an id with more before it": lambda own: _with_own(own, "a" + own),
+    "an id with more after it": lambda own: _with_own(own, own + "a"),
+    "an id with a line end": lambda own: _with_own(own, own + "\n"),
     "a figure in words": lambda own: [{"campaign_id": own, "submitted": "three"}],
     "a figure with a fraction": lambda own: [{"campaign_id": own, "submitted": 1.5}],
     "no figure": lambda own: [{"campaign_id": own}],
@@ -237,9 +252,8 @@ def test_a_mark_out_of_bounds_is_refused_and_stores_nothing(client, bad):
 def test_a_mark_at_its_bounds_is_taken(client):
     tid, camps = cases.organisation()
     _, auth, ann = cases.signed_in(tid)
-    fifty = [{"campaign_id": camps["Spring"], "submitted": 1_000_000},
-             {"campaign_id": "c" * 36, "submitted": 0}]
-    fifty += [{"campaign_id": f"c{i}", "submitted": 1} for i in range(48)]
+    fifty = [{"campaign_id": camps["Spring"], "submitted": 1_000_000}]
+    fifty += [{"campaign_id": _made_up(i), "submitted": i % 2} for i in range(49)]
     r = client.post(SEEN.format(tid=tid), headers=auth, json={"campaigns": fifty})
     assert r.status_code == 200, r.text
     assert cases.stored(tid) == {(ann["id"], camps["Spring"]): 3}

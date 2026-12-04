@@ -126,6 +126,16 @@ def a_department_viewers_mark_agrees_with_their_read() -> None:
     assert (again["submitted"], again["seen"]) == (1, 1)
 
 
+def an_id_of_another_shape_is_refused() -> None:
+    """S-2 (N1665): a campaign id that is not the model's own shape - here a NUL, which Postgres's driver
+    refuses outright - is refused at the edge, 422, on every engine; nothing is stored."""
+    tid, camps = organisation()
+    client, auth, _ = signed_in(tid)
+    r = mark(client, tid, auth, {camps["Spring"]: 1, "\x00": 1})
+    assert r.status_code == 422, r.text
+    assert stored(tid) == {}
+
+
 def the_read_names_the_department_its_figures_count() -> None:
     """N1511: every campaign of the read carries `department` - the department whose people its figures count:
     a viewer's own, None (the whole organisation) for an administrator, an operator, a super administrator."""
