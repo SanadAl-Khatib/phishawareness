@@ -589,10 +589,35 @@ endpoints actively reject credential-shaped fields.
   in - never the page's text, its props or its state. Only drawing is caught
   there: an error in an event handler or in a request's answer is handled
   where it happens, as before. What the console keeps in the browser's
-  storage and reads while drawing - the signed-in profile and the super
-  administrator's last organisation - is checked where it is read: a value of
-  another shape than the console writes counts as none and is removed, so no
-  reload meets it again (a profile of another shape: the signed-out page).
+  storage (the next point) is checked where it is read while drawing: a value
+  of another shape than the console writes counts as none. The profile, an
+  empty last organisation, the theme and the fold are then removed at once,
+  so no reload meets them again (a profile of another shape: the signed-out
+  page); People's saved view keeps only the filters and the sort People
+  knows and is written again as soon as People is shown.
+- **What the console keeps in the browser** (its `localStorage`, on that
+  browser only - never a secret: the session's token is only in its httpOnly
+  cookie):
+  - the signed-in profile (`phish_session`: the account's address, role,
+    organisation and department, and when its sign-in ends) - until a
+    sign-out, an end the server says (a 401) or the next sign-in; a browser
+    closed while signed in keeps it until the console is next opened there
+    and hears that the session has ended;
+  - the super administrator's last organisation (`phish_org`: its id) -
+    until another is opened; a sign-out leaves it;
+  - per organisation, People's saved view (`phish_people_view_<organisation
+    id>`: its filters - department, band, role - and its sort, never its
+    search text) - dropped at a sign-out, at an end the server says and when
+    another account signs in on that browser; the same account signing in
+    again keeps it (Phase 8, F3);
+  - the theme (`phish_console_theme`) and whether the sidebar is folded
+    (`phish_nav_collapsed`) - choices, not personal - until changed.
+
+  Campaign alerts keep nothing there: what each account has been shown is
+  kept on the server, per account (section 2; Phase 8, N1404). What earlier
+  versions kept - Campaign alerts' `phish_campaign_alerts_<organisation id>`
+  (per browser: each campaign's id and how many people had submitted in it)
+  and `phish_signing_in` - is removed when the console loads.
 
 
 ## 4. Hardening applied in this pass
