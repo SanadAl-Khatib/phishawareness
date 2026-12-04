@@ -20,7 +20,7 @@ import { setSession, sharedCampaigns } from "../api.js";
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
 const CAMP = (id, name, submitted, reported, seen = 0) => ({ campaign_id: id, name, vector: "credential_harvest",
-  tier: 2, targets: 10, mean_depth: 1, opened: 5, clicked: 3, submitted, reported, seen });
+  tier: 2, targets: 10, mean_depth: 1, opened: 5, clicked: 3, submitted, reported, seen, department: null });
 const LIST = [CAMP("c1", "Invoice lure", 2, 5), CAMP("c2", "Parcel notice", 0, 3), CAMP("c3", "Payroll update", 4, 0)];
 const MARK = `POST ${D}/campaigns/seen`;                  // Campaign alerts' mark (N1404)
 const SUMMARY = { employees: 12, scored: 10, campaigns: 2, band_distribution: { Low: 4, Moderate: 3, High: 2, Critical: 1 },
@@ -81,7 +81,7 @@ describe("Campaign alerts (F9)", () => {
     await user.click(bell());
     await waitFor(() => expect(server.sent(MARK)).toHaveLength(1));
     expect(server.sent(MARK)[0].json()).toEqual({ campaigns: [{ campaign_id: "c1", submitted: 2 },
-                                                            { campaign_id: "c3", submitted: 4 }] });
+                                                            { campaign_id: "c3", submitted: 4 }], department: null });
     expect(Object.keys(localStorage).filter((k) => k.startsWith("phish_campaign_alerts_"))).toEqual([]);
     await user.keyboard("{Escape}");
     expect(bell()).toHaveAccessibleName("Campaign alerts");

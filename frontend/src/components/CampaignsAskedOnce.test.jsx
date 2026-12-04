@@ -14,7 +14,7 @@ import { LOGIN, accountBlock, deferred, fakeServer, inMinutes, sections, signIn,
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
 const CAMP = (id, name, submitted) => ({ campaign_id: id, name, vector: "credential_harvest", tier: 2, targets: 10,
-  mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0, seen: 0 });
+  mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0, seen: 0, department: null });
 const SUMMARY = { employees: 12, scored: 10, campaigns: 2, band_distribution: { Low: 4, Moderate: 3, High: 2, Critical: 1 },
   mean_hrs: 41.5, max_hrs: 88.2, mean_susceptibility: 37.1, employees_with_breached_submission: 1,
   scope: { department: "Finance" }, scores_as_of: new Date().toISOString() };

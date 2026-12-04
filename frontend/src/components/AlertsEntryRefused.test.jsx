@@ -12,7 +12,7 @@ import { accountBlock, fakeServer, signIn } from "../test/server.js";
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
 const CAMP = { campaign_id: "c1", name: "Invoice lure", vector: "credential_harvest", tier: 2, targets: 10,
-  mean_depth: 1, opened: 5, clicked: 3, submitted: 2, reported: 5, seen: 0 };
+  mean_depth: 1, opened: 5, clicked: 3, submitted: 2, reported: 5, seen: 0, department: null };
 const SAVE_FIRST = "Save your new recovery codes first - they are shown only this once. Then choose "
   + "\"I have saved them\".";
 const bell = () => screen.getByRole("button", { name: /^Campaign alerts/ });

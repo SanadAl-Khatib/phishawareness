@@ -33,7 +33,7 @@ const DEPARTMENTS = [
 ];
 const FUNNEL = (campaign_id, name, vector, opened) => ({ campaign_id, name, tier: 2, vector,
   created_at: "2026-11-01T09:00:00", targets: 10, opened, clicked: opened - 3, submitted: 2, downloaded: 1,
-  reported: 1, mean_depth: 1.4, seen: 0 });
+  reported: 1, mean_depth: 1.4, seen: 0, department: null });
 const POINTS = [1, 2, 3, 4].map((i) => ({ date: `2026-11-0${i}`, mean_hrs: 40 + i, high_or_critical: 3, n: 10 }));
 
 // --- Manage, filled ---

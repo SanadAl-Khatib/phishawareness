@@ -17,7 +17,7 @@ const MARK = `POST ${D}/campaigns/seen`;
 const RECOMPUTE = "POST /api/v1/tenants/t1/recompute";
 const BUSY = { status: 503, body: { detail: "The server is busy." } };
 const CAMP = (id, submitted, seen) => ({ campaign_id: id, name: `Campaign ${id}`, vector: "credential_harvest",
-  tier: 2, targets: 10, mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0, seen });
+  tier: 2, targets: 10, mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0, seen, department: null });
 const bell = () => screen.getByRole("button", { name: /^Campaign alerts/ });
 const region = () => screen.queryByRole("region", { name: "Campaign alerts" });
 const line = () => within(region()).getByRole("status").textContent;

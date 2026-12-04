@@ -34,11 +34,12 @@ function marksOf(read, shown, seenOf) {
 // credentials, newest first, up to six, each "name: n submitted, m reported"; the count - in the button's name and its
 // badge - only the submissions new to THIS ACCOUNT (a report is shown, never counted): what the alerts show less what
 // the account was shown, which the server keeps (N1404 = D, the user's answer of 30 Nov; the read's `seen`). Opening
-// them marks what they show on the server; a mark that fails is said in them, nothing is called seen, and the next
-// opening marks again. Read with the Overview's campaigns read (`sharedCampaigns`: none of its own where the Overview
-// read this round). A disclosure: the button (aria-expanded, aria-controls) over a region named by its heading; Escape
-// gives the focus back to the button, a click or the focus outside closes it, so does `hold` (a dialog, "Still
-// there?"). An entry is App's `onEntry` - `false` when App refused it.
+// them marks what they show on the server, with the department the read says its figures count (N1511: the server
+// stores nothing for a read made under another department); a mark that fails is said in them, nothing is called
+// seen, and the next opening marks again. Read with the Overview's campaigns read (`sharedCampaigns`: none of its own
+// where the Overview read this round). A disclosure: the button (aria-expanded, aria-controls) over a region named
+// by its heading; Escape gives the focus back to the button, a click or the focus outside closes it, so does `hold`
+// (a dialog, "Still there?"). An entry is App's `onEntry` - `false` when App refused it.
 export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   const ids = useId();
   const [open, setOpen] = useState(false);
@@ -85,7 +86,8 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
     const seenOf = (c) => markedNow.current[c.campaign_id] ?? c.seen;
     const marks = marksOf(read, read.filter((c) => c.submitted > 0).slice(0, MOST), seenOf);
     if (!marks.length) return;
-    markCampaignsSeen(tenantId, marks)
+    // with the department this read says its figures count - one for the whole read (N1511)
+    markCampaignsSeen(tenantId, marks, read[0].department)
       .then(() => readNow.current === read && setMarked((now) => ({ ...now,
         ...Object.fromEntries(marks.map((c) => [c.campaign_id, c.submitted])) })))
       .catch((e) => setMarkFail({ text: e.message, read, opening }));

@@ -931,11 +931,16 @@ const summaryShaped = (s) => aRecord(s)
 const departmentsShaped = (list) => Array.isArray(list) && list.every((x) => aRecord(x)
   && aText(x.department) && aText(x.band) && numbers(x, ["employees", "worst_hrs", "mean_hrs"]));
 // ... and `seen` (Phase 8, N1404): how many of its submissions THIS account was shown in Campaign alerts - a whole
-// number, 0 or more (N1570: as every figure the console reads; a read without it is another shape)
+// number, 0 or more (N1570: as every figure the console reads; a read without it is another shape) - and `department`
+// (N1511, the security re-review's S-1): the department whose people its figures count, text, or null for the whole
+// organisation (the server's `served_department` for the caller) - so one for the whole read (N1700, N1701).
+// Campaign alerts' mark sends it back (`markCampaignsSeen`).
 const aCount = (v) => Number.isInteger(v) && v >= 0;
+const aDepartment = (v) => v === null || aText(v);
 const campaignsShaped = (list) => Array.isArray(list) && list.every((c) => aRecord(c)
   && ["campaign_id", "name", "vector"].every((k) => aText(c[k]))
-  && numbers(c, ["tier", "targets", "mean_depth", "opened", "clicked", "submitted", "reported"]) && aCount(c.seen));
+  && numbers(c, ["tier", "targets", "mean_depth", "opened", "clicked", "submitted", "reported"]) && aCount(c.seen)
+  && aDepartment(c.department) && c.department === list[0].department);
 const trendShaped = (t) => aRecord(t) && Array.isArray(t.points)
   && t.points.every((p) => aRecord(p) && aText(p.date) && numbers(p, ["mean_hrs", "high_or_critical", "n"]));
 const asShaped = (body, check) => {
@@ -974,9 +979,11 @@ export function sharedCampaigns(tid, round, { fresh = false } = {}) {
 // SERVER, for this account - [{campaign_id, submitted}], each with the figure shown (backend routes_dashboard.py
 // `campaigns_seen`: it stores the smaller of that and its own figure, for the campaigns the account is served). Its
 // answer is the same whatever was stored, {"status": "seen"}: any other is no proof the mark was stored (a proxy's
-// page) - a failure, as a refusal is: nothing is called seen (N1571; marking again costs nothing).
-export async function markCampaignsSeen(tid, campaigns) {
-  const body = await req(`${d(tid)}/campaigns/seen`, post({ campaigns }));
+// page) - a failure, as a refusal is: nothing is called seen (N1571; marking again costs nothing). `department`: the
+// one the read said its figures count, sent back as it gave it (N1511): the server stores the mark only while the
+// account is served that department still - a tab that read before its viewer was moved marks nothing.
+export async function markCampaignsSeen(tid, campaigns, department) {
+  const body = await req(`${d(tid)}/campaigns/seen`, post({ campaigns, department }));
   if (body?.status !== "seen") throw notProper(200);
 }
 // People and a person's drill-down too (Phase 8, P1 - K2's rule): the list, the person and the person's trend are

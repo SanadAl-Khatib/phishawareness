@@ -24,7 +24,7 @@ const DEPT = { department: "Finance", employees: 4, mean_hrs: 52.3, band: "High"
                worst_hrs: 80.1 };
 const CAMP = { campaign_id: "c1", name: "Invoice lure", tier: 2, vector: "credential_harvest",
                created_at: "2026-11-01T09:00:00", targets: 10, opened: 7, clicked: 4, submitted: 2, downloaded: 0,
-               reported: 1, mean_depth: 1.4, seen: 0 };
+               reported: 1, mean_depth: 1.4, seen: 0, department: null };
 const POINT = (i, hrs) => ({ date: `2026-11-2${i}`, mean_hrs: hrs, high_or_critical: 3, n: 10 });
 const FAILED = "Couldn't load overview: The server did not answer properly (200) - try again in a moment.";
 

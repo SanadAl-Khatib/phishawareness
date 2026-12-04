@@ -16,7 +16,7 @@ const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
 const MARK = `POST ${D}/campaigns/seen`;
 const CAMP = (n, submitted, seen = 0) => ({ campaign_id: `c${n}`, name: `Campaign ${n}`, vector: "credential_harvest",
-  tier: 2, targets: 10, mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0, seen });
+  tier: 2, targets: 10, mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0, seen, department: null });
 const EIGHT = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => CAMP(n, n + 1));             // newest first, as the server sends them
 const SEEN = Object.fromEntries(EIGHT.map((c) => [c.campaign_id, c.submitted]));
 const bell = () => screen.getByRole("button", { name: /^Campaign alerts/ });
@@ -50,7 +50,7 @@ describe("Campaign alerts counts and marks only what it shows (R-3, N1134)", () 
     await waitFor(() => expect(bell()).toHaveAccessibleName("Campaign alerts, 2 new"));   // c2: 3 submitted, 1 seen
     await user.click(bell());
     await waitFor(() => expect(server.sent(MARK)).toHaveLength(1));
-    expect(server.sent(MARK)[0].json()).toEqual({ campaigns: [{ campaign_id: "c2", submitted: 3 }] });   // not c8
+    expect(server.sent(MARK)[0].json()).toEqual({ campaigns: [{ campaign_id: "c2", submitted: 3 }], department: null });   // not c8
     await waitFor(() => expect(bell()).toHaveAccessibleName("Campaign alerts"));
   });
 
@@ -62,6 +62,6 @@ describe("Campaign alerts counts and marks only what it shows (R-3, N1134)", () 
     await user.click(bell());
     await waitFor(() => expect(region()).not.toBeNull());
     await waitFor(() => expect(server.sent(MARK)).toHaveLength(1));
-    expect(server.sent(MARK)[0].json()).toEqual({ campaigns: [{ campaign_id: "c8", submitted: 9 }] });
+    expect(server.sent(MARK)[0].json()).toEqual({ campaigns: [{ campaign_id: "c8", submitted: 9 }], department: null });
   });
 });

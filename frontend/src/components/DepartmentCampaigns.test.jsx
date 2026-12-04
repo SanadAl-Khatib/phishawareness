@@ -15,7 +15,7 @@ const SUMMARY = (department, campaigns) => ({ employees: 4, scored: 4, campaigns
   Moderate: 1, High: 1, Critical: 0 }, mean_hrs: 41.5, max_hrs: 70.2, mean_susceptibility: 37.1,
   employees_with_breached_submission: 0, scope: { department }, scores_as_of: new Date().toISOString() });
 const CAMP = { campaign_id: "c1", name: "Invoice lure", vector: "credential_harvest", tier: 2, targets: 4,
-  mean_depth: 1, opened: 3, clicked: 2, submitted: 0, reported: 1, seen: 0 };
+  mean_depth: 1, opened: 3, clicked: 2, submitted: 0, reported: 1, seen: 0, department: null };
 const VIEWER = { role: "dept_viewer", tenant_id: "t1", email: "di@example.test", department_scope: "Finance" };
 const ADMIN = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
 

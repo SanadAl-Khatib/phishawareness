@@ -22,7 +22,7 @@ const D = "/api/v1/tenants/t1/dashboard";
 const MARK = `POST ${D}/campaigns/seen`;
 const SEEN_OK = { body: { status: "seen" } };
 const CAMP = (id, submitted, seen) => ({ campaign_id: id, name: `Campaign ${id}`, vector: "credential_harvest",
-  tier: 2, targets: 10, mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0, seen });
+  tier: 2, targets: 10, mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0, seen, department: null });
 const OLD = (tid) => `phish_campaign_alerts_${tid}`;
 const bell = () => screen.getByRole("button", { name: /^Campaign alerts/ });
 const region = () => screen.queryByRole("region", { name: "Campaign alerts" });
@@ -53,7 +53,7 @@ describe("what is new is the account's, kept on the server (N1404)", () => {
     await waitFor(() => expect(server.sent(MARK)).toHaveLength(1));
     // c2 is as stored: not named; c3's figure fell below what was seen: brought down to what it shows
     expect(marked(server)).toEqual([{ campaigns: [{ campaign_id: "c1", submitted: 3 },
-                                                  { campaign_id: "c3", submitted: 1 }] }]);
+                                                  { campaign_id: "c3", submitted: 1 }], department: null }]);
     expect(server.sent(MARK)[0].headers["X-CSRF-Token"]).toBe("csrf-1");      // a change, as every change
     await waitFor(() => expect(bell()).toHaveAccessibleName("Campaign alerts"));
     expect(screen.queryByText("1", { selector: ".alerts-badge" })).toBeNull();
