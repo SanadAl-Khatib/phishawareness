@@ -81,8 +81,8 @@ const DEPARTMENT_OVERVIEW = "Risk across the department at a glance";
 // the key hint beside Search (F8): a Mac's Command key, else Ctrl
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "");
 
-// The skip link: the focus goes to the page's content; the address is left as it is (N709) - a route there
-// would be read as one by the hash router to come.
+// The skip link: the focus goes to the page's content; the address is left as it is (N709) - its own
+// `#main-content` never reaches the address (the click's default is prevented), and route.js reads it as no route.
 function skipToContent(e) {
   e.preventDefault();
   // the view's name: a ring the eye can follow, and it says where the content starts (FR1, RA7) - `main` took the

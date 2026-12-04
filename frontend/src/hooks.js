@@ -35,9 +35,6 @@ export function useSaid() {
   return [text, say];
 }
 
-// After a request, move the focus only if the person has not moved it
-// elsewhere meanwhile: it is still on the control that started the request,
-// or that control is gone and the focus fell to the page body (re-review RL2).
 // A view's settings (Phase 8, R1d - People's filters and sort, Trends' weeks, Manage's tab): App's when it hands
 // them in with the setter its address follows; the view's own when it is drawn alone (as in a test).
 const NO_SETTINGS = Object.freeze({});
@@ -46,6 +43,9 @@ export function useSettings(given, onChange) {
   return onChange ? [given || NO_SETTINGS, onChange] : [own, setOwn];
 }
 
+// After a request, move the focus only if the person has not moved it
+// elsewhere meanwhile: it is still on the control that started the request,
+// or that control is gone and the focus fell to the page body (re-review RL2).
 export function focusIsStill(from) {
   const now = document.activeElement;
   return !now || now === document.body || now === from;
