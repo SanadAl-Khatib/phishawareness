@@ -563,9 +563,14 @@ const App = (() => {
     say(`Download started - check that ${CODES_FILE} was saved.`);
   }
 
+  // The product's name, in one place for the page's code (the tidy step): each screen's title ends with it, the two
+  // sign-in cards open with it; index.html's three copies (its <title>, the phone bar, the rail) say the same -
+  // product-name.test.js keeps them so. "Awareness Portal", the shorter name, is the server's: the authenticator app
+  // lists the account under it - the set-up's steps and the recovery codes' file name it so -, and the emails use it.
+  const PRODUCT='Awareness & Remediation Portal';
   // Each screen names itself in the tab title (review RF24).
   function title(t){
-    document.title = t ? t+' - Awareness & Remediation Portal' : 'Awareness & Remediation Portal';
+    document.title = t ? t+' - '+PRODUCT : PRODUCT;
   }
 
   // A new screen: the focus goes to its h1 - the screen's name - so a screen reader reads it (N706).
@@ -751,7 +756,7 @@ const App = (() => {
     return `<div class="card-brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" `
       +`stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">`
       +`<path d="M12 3 21.5 20h-19Z"/><circle cx="12.8" cy="9.3" r="0.9"/><path d="M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1"/>`
-      +`</svg></span><span class="name">Awareness &amp; Remediation Portal</span></div><h1>${esc(title)}</h1>`;
+      +`</svg></span><span class="name">${esc(PRODUCT)}</span></div><h1>${esc(title)}</h1>`;
   }
 
   // The rail's icons (Phase 8, item 7 - N705): drawn for this page, from this fixed map only; unseen by screen
@@ -1351,7 +1356,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,

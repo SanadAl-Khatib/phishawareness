@@ -236,7 +236,8 @@ def test_the_link_page_titles_say_what_the_link_is_for():
     assert "App.title(dead?'Link cannot be used':'Link not checked');" in page
     assert "App.title(LINK_TITLES[info.purpose]||'Choose a password');" in page
     helper = _plain_function("title")
-    assert "document.title" in helper and "Awareness & Remediation Portal" in helper
+    assert "document.title" in helper and "PRODUCT" in helper  # the name is one constant (Phase 8, T4)
+    assert "const PRODUCT='Awareness & Remediation Portal';" in APP_JS
 
 
 @pytest.mark.parametrize("screen", ["landing", "authScreen", "linkPage"])
