@@ -42,10 +42,14 @@ function marksOf(read, shown, seenOf) {
 export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   const ids = useId();
   const [open, setOpen] = useState(false);
+  const [opening, setOpening] = useState(0);       // which opening this is: a failed mark is said in its own only
   const [read, setRead] = useState(null);          // the campaigns read: every campaign, with its `seen`
   const [err, setErr] = useState("");
   const [marked, setMarked] = useState({});        // what this tab's marks stored since that read: id -> figure
-  const [markErr, setMarkErr] = useState("");      // a mark that failed: said
+  // a mark that failed: {text, read, opening} - said for that read and that opening only (the manager's reading of
+  // a4905a9): an opening with nothing to mark says nothing, and a mark sent for an older read says nothing under a
+  // newer one
+  const [markFail, setMarkFail] = useState(null);
   const markedNow = useRef(marked);                // ... as the opening's mark reads it
   markedNow.current = marked;
   const readNow = useRef(read);                    // the read on show now: a mark's answer counts for its own only
@@ -81,12 +85,11 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
     const seenOf = (c) => markedNow.current[c.campaign_id] ?? c.seen;
     const marks = marksOf(read, read.filter((c) => c.submitted > 0).slice(0, MOST), seenOf);
     if (!marks.length) return;
-    setMarkErr("");
     markCampaignsSeen(tenantId, marks)
       .then(() => readNow.current === read && setMarked((now) => ({ ...now,
         ...Object.fromEntries(marks.map((c) => [c.campaign_id, c.submitted])) })))
-      .catch((e) => setMarkErr(e.message));
-  }, [open, read, tenantId]);
+      .catch((e) => setMarkFail({ text: e.message, read, opening }));
+  }, [open, read, tenantId, opening]);
   useEffect(() => { if (hold) setOpen(false); }, [hold]);
   useEffect(() => {
     if (!open) return undefined;
@@ -120,14 +123,18 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   const shown = (list || []).slice(0, MOST);
   // counted: only what the list shows - a submission the person could not see there is never announced (R-3, N1134)
   const count = shown.reduce((n, c) => n + fresh(c), 0);
+  const failed = markFail && markFail.read === read && markFail.opening === opening ? markFail.text : "";
   const state = err ? `Couldn't load campaigns: ${err}` : list === null ? "Checking campaigns..."
     : !list.length ? "No submissions to review."
-    : markErr ? `Couldn't mark these as seen: ${markErr} They stay new until you open the alerts again.` : "";
+    : failed ? `Couldn't mark these as seen: ${failed} They stay new until you open the alerts again.` : "";
   return (
     <div className="alerts" ref={wrap}>
       <button type="button" ref={button} className="ghost-btn alerts-btn" aria-expanded={open}
               aria-controls={`${ids}-pop`} aria-label={`Campaign alerts${count ? `, ${count} new` : ""}`}
-              onClick={() => setOpen((now) => !now)}>
+              onClick={() => {
+                if (!open) setOpening((n) => n + 1);
+                setOpen(!open);
+              }}>
         <Icon name="bell" /><span className="label" aria-hidden="true">Alerts</span>
         {count > 0 && <span className="alerts-badge" aria-hidden="true">{count}</span>}
       </button>
