@@ -47,10 +47,10 @@ const SIGN_OUT_UNCONFIRMED = "You are signed out here, but the server did not co
   + "ends by itself after 30 minutes without use.";
 
 // The views: what each is called - its h1 in the top bar, the page's title and its button - the line under its name,
-// and who may open it (Phase 8, S7; the code review's lead 10: ONE list for the sidebar, and for the routes and the
-// command palette to come). `inOrg`: only while an organisation is open; `roles`: only those (none: everyone);
-// `own`: the person's own page - its button is in the account block, not in the navigation. The navigation lists
-// the others in this order.
+// and who may open it (Phase 8, S7; the code review's lead 10: ONE list for the sidebar and the command palette;
+// route.js keeps a copy of its ids, which routeLists.test.js holds equal - R-12, R-13). `inOrg`: only while an
+// organisation is open; `roles`: only those (none: everyone); `own`: the person's own page - its button is in the
+// account block, not in the navigation. The navigation lists the others in this order.
 const MANAGERS = ["super_admin", "org_admin", "operator"];
 const PAGES = {
   overview: { name: "Overview", line: "Risk across the organisation at a glance", inOrg: true },

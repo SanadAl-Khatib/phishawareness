@@ -2,17 +2,20 @@
 // `#/people?band=High&sort=name&dir=asc` or `#/manage?org=<id>&tab=users`. Read and written here alone.
 // - The views are App.jsx's PAGES - To review and Account too (the manager's N714, G8). An unknown view is the
 //   Overview; a bare `#`, an empty address and an account link's `#link=` are no route (link.js reads a link first).
+// - VIEWS and SETTINGS are COPIES - of App.jsx's PAGES, People's columns and bands (People.jsx COLS, shared.jsx BANDS),
+//   the Trends ranges (Trends.jsx RANGES) and Manage's tabs: exported for routeLists.test.js, which reads each list
+//   where it lives and holds the copies equal, both ways (R-12).
 // - Each setting is kept only when its value is one its view knows; any other value, and a setting the view does not
 //   have, is dropped - his route.js took any section and any value as they came.
 // - `org`: the organisation a super administrator has open - its id, never its name (App checks it against the list).
 // - Never in the address: an account link's token, a name, an email, People's search text (N714, G9: it may hold a
 //   name or an email). So People's free words - a department, a seniority - are short, with no "@" and no control
 //   character, read or written.
-const VIEWS = ["overview", "people", "trends", "manage", "organisations", "review", "account"];
+export const VIEWS = ["overview", "people", "trends", "manage", "organisations", "review", "account"];
 const ID = /^[A-Za-z0-9-]{1,64}$/;
 // eslint-disable-next-line no-control-regex
 const WORD = /^[^\u0000-\u001f\u007f@]{1,80}$/;
-const SETTINGS = {
+export const SETTINGS = {
   people: { dept: WORD, band: ["Low", "Moderate", "High", "Critical"], role: WORD,
             sort: ["name", "department", "seniority", "hrs", "band", "susceptibility", "org_risk", "campaigns"],
             dir: ["asc", "desc"] },
