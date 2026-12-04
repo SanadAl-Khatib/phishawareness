@@ -80,7 +80,8 @@ describe("Ctrl+K from inside the phone's open drawer (A-15 = R-7)", () => {
     await user.click(screen.getByRole("button", { name: "Menu" }));
     expect(within(sections()).getByRole("link", { name: "Overview" })).toHaveFocus();
     await user.keyboard("{Control>}k{/Control}");
-    expect(screen.getByRole("combobox", { name: "Search the console" })).toHaveFocus();
+    // changed on purpose (A-5): the field is named with the words it shows - found in the palette
+    expect(within(screen.getByRole("dialog", { name: "Search the console" })).getByRole("combobox")).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Search the console" })).toBeNull();
     expect(document.activeElement).not.toBe(document.body);

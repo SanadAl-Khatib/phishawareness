@@ -27,7 +27,8 @@ const CAMPAIGNS = [{ id: "c1", name: "Invoice lure", attack_vector: "credential_
 const reads = (tid) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET ${D(tid)}/${p}`, NOT_HERE]));
 const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
-const field = () => screen.getByRole("combobox", { name: "Search the console" });
+// changed on purpose (A-5): the field is named with the words it shows - found in the palette, which keeps its name
+const field = () => within(screen.getByRole("dialog", { name: "Search the console" })).getByRole("combobox");
 const palette = () => screen.queryByRole("dialog", { name: "Search the console" });
 const group = (name) => within(screen.getByRole("listbox")).getByRole("group", { name });
 const options = (name) => within(group(name)).getAllByRole("option").map((o) => o.firstChild.textContent);

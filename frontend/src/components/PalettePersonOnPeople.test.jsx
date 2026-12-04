@@ -4,7 +4,7 @@
 // another view a person opens People as before (a new entry, on its saved view - F3), their drawer open. Only fetch
 // is replaced.
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
@@ -19,7 +19,8 @@ const ROWS = [ROW("e1", "Ana Lima"), ROW("e2", "Bo Chen", { department: "IT", jo
   ROW("e3", "Bea Stone", { department: "IT", job_title: "Engineer" })];
 const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
 const KEY = "phish_people_view_t1";
-const field = () => screen.getByRole("combobox", { name: "Search the console" });
+// changed on purpose (A-5): the field is named with the words it shows - found in the palette, which keeps its name
+const field = () => within(screen.getByRole("dialog", { name: "Search the console" })).getByRole("combobox");
 
 async function console_(hash) {
   window.history.replaceState(null, "", `/${hash}`);

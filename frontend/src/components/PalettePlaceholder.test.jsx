@@ -1,8 +1,9 @@
 // Phase 8's fix round, A-11 (WCAG 3.3.2): the command palette's field says, where the eye looks, what it searches -
 // a placeholder naming this palette's own groups: pages always, organisations for a super administrator, people while
-// an organisation is open, campaigns for Manage's roles. Its name for a screen reader stays "Search the console".
+// an organisation is open, campaigns for Manage's roles. Its name is those words too (changed on purpose: A-5 -
+// it stayed "Search the console"); the palette keeps that name.
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
@@ -13,7 +14,8 @@ const D = (tid) => `/api/v1/tenants/${tid}/dashboard`;
 const reads = (tid) => Object.fromEntries(["summary", "departments", "campaigns", "trend", "employees"].map(
   (p) => [`GET ${D(tid)}/${p}`, NOT_HERE]));
 const ORG = (id, name) => ({ id, name, created_at: null, users: 1, invited: 0, employees: 3 });
-const field = () => screen.getByRole("combobox", { name: "Search the console" });
+// changed on purpose (A-5): the field is named with the words it shows - found in the palette, which keeps its name
+const field = () => within(screen.getByRole("dialog", { name: "Search the console" })).getByRole("combobox");
 
 async function palette(profile, routes = {}) {
   window.history.replaceState(null, "", "/");
@@ -30,7 +32,7 @@ describe("the palette's field says what it searches (A-11)", () => {
     const user = await palette({ role: "org_admin", tenant_id: "t1", email: "ana@example.test" });
     await user.keyboard("{Control>}k{/Control}");
     expect(field()).toHaveAttribute("placeholder", "Search pages, people and campaigns");
-    expect(field()).toHaveAccessibleName("Search the console");
+    expect(field()).toHaveAccessibleName("Search pages, people and campaigns");      // changed on purpose (A-5)
   });
 
   test("a department viewer: pages and people", async () => {

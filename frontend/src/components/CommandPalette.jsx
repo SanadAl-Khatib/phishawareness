@@ -60,8 +60,9 @@ export default function CommandPalette({ views, organisations, tenantId, canMana
   ].filter(Boolean);
   const options = groups.flatMap((g) => g.items);
   // what the field searches, where the eye looks (A-11): this palette's own groups - pages always, organisations for a
-  // super administrator, people while an organisation is open, campaigns for Manage's roles; its name stays. Joined as
-  // the console's own English words are written ("pages, people and campaigns"), not in the viewer's language
+  // super administrator, people while an organisation is open, campaigns for Manage's roles - and its name: the words
+  // it shows (A-5, WCAG 2.5.3; the dialog keeps its own). Joined as the console's own English words are written
+  // ("pages, people and campaigns"), not in the viewer's language
   const searches = `Search ${AND.format(groups.map((g) => (g.key === "views" ? "pages" : g.name.toLowerCase())))}`;
   const at = options.length ? Math.min(active, options.length - 1) : -1;
   const current = at >= 0 ? options[at] : null;
@@ -104,7 +105,7 @@ export default function CommandPalette({ views, organisations, tenantId, canMana
 
   return (
     <Dialog title="Search the console" hideTitle className="palette" onCancel={onClose}>
-      <input className="input palette-field" role="combobox" aria-label="Search the console" aria-expanded="true"
+      <input className="input palette-field" role="combobox" aria-label={searches} aria-expanded="true"
              placeholder={searches} aria-controls={`${ids}-list`} aria-autocomplete="list"
              aria-activedescendant={activeId ?? undefined}
              value={query} onKeyDown={keys}

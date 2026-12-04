@@ -6,7 +6,7 @@
 // R-6: the organisation already open is not opened again - its act is its Overview. A Recompute running for it goes on
 //   ("Recomputing..."), its answer refreshes the views; nothing else of the organisation is dropped.
 import React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import App from "../App.jsx";
@@ -17,7 +17,8 @@ const D = (tid) => `/api/v1/tenants/${tid}/dashboard`;
 const reads = (tid) => ({ ...Object.fromEntries(["summary", "departments", "campaigns", "trend", "employees"].map(
   (p) => [`GET ${D(tid)}/${p}`, NOT_HERE])), [`GET /api/v1/tenants/${tid}/manage/campaigns`]: { body: [] } });
 const ORG = (id, name) => ({ id, name, created_at: null, users: 1, invited: 0, employees: 3 });
-const field = () => screen.getByRole("combobox", { name: "Search the console" });
+// changed on purpose (A-5): the field is named with the words it shows - found in the palette, which keeps its name
+const field = () => within(screen.getByRole("dialog", { name: "Search the console" })).getByRole("combobox");
 const h1 = () => screen.getByRole("heading", { level: 1 });
 
 function inertRefusesFocus() {

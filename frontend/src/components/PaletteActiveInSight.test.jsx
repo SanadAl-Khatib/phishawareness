@@ -16,7 +16,8 @@ const ROW = (id, name) => ({ employee_id: id, full_name: name, department: "Fina
   seniority_level: "Junior", hrs: 40, hrs_band: "Moderate", susceptibility_index: 30, org_risk: 20,
   campaigns_scored: 2 });
 const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
-const field = () => screen.getByRole("combobox", { name: "Search the console" });
+// changed on purpose (A-5): the field is named with the words it shows - found in the palette, which keeps its name
+const field = () => within(screen.getByRole("dialog", { name: "Search the console" })).getByRole("combobox");
 
 let asked;
 const own = Element.prototype.scrollIntoView;
