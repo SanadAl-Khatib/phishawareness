@@ -46,8 +46,15 @@ export default function Trends({ tenantId, refreshKey, scope = null, settings: g
   // shell's alert says (X6, N1019: said once - here only that the trend could not load)
   const [err, setErr] = useState(null);
   // "Show all" is for the range it was pressed on: another range - pressed, or the address's - starts again from its
-  // latest periods
+  // latest periods, and so does that range when it comes back (R-5: the range was kept, and coming back to it showed
+  // the whole table again). Forgotten as the range changes - in the render that shows the new one, from wherever the
+  // change came; a refresh of the same range keeps it.
   const [allOf, setAllOf] = useState(null);
+  const [rangeShown, setRangeShown] = useState(weeks);
+  if (rangeShown !== weeks) {
+    setRangeShown(weeks);
+    setAllOf(null);
+  }
   const showAll = allOf === weeks;
 
   useEffect(() => {
