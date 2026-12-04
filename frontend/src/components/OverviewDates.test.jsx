@@ -96,8 +96,19 @@ describe("saved scores more than 3 days old: a short note suggests Recompute (N1
     expect(screen.queryAllByRole("button", { name: "Recompute" })).toHaveLength(profile.role === "dept_viewer" ? 0 : 1);
   });
 
-  test("3 days old to the minute: no note yet; a minute more: the note", async () => {
-    await overview({ ...SUMMARY, scores_as_of: iso(NOW - 3 * DAY) });
+  // C-5 (the code review): the boundary is exact - with the file's moving clock, a summary drawn even a tick late was
+  // over 3 days old (here its answer takes 100 ms, as a loaded machine's may): the clock stands still for it
+  test("3 days old to the minute: no note yet - however long the answer takes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    signIn({ role: "org_admin", tenant_id: "t1" });
+    fakeServer({ [`GET ${D}/summary`]: async () => {
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      return { body: { ...SUMMARY, scores_as_of: iso(NOW - 3 * DAY) } };
+    }, [`GET ${D}/departments`]: { body: [DEPT] }, [`GET ${D}/campaigns`]: { body: [CAMP] },
+    [`GET ${D}/trend`]: { body: { points: [POINT(2, 40), POINT(9, 42)] } } });
+    render(<App />);
+    await screen.findByText("Employees scored");
     expect(note()).toBeNull();
   });
 
