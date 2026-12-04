@@ -20,6 +20,12 @@ import GoPhishSyncPanel from "./integration/GoPhishSyncPanel.jsx";
 import StatusPanel from "./integration/StatusPanel.jsx";
 
 const NOT_PROPER = "The server did not answer properly (200) - try again in a moment.";
+// ... and a CHANGE's answer of another shape: made all the same - said as made, never "try again" (C-4, N1131)
+const ROTATED_UNREAD = "A new value was made, but the server's answer could not be read, so it cannot be shown - "
+  + "the old value no longer works. Rotate again to get one you can copy.";
+const SAVED_UNREAD = (what) => `Saved, but the server's answer could not be read - reload the page to see ${what}.`;
+const saidInStatus = (text) => waitFor(() => expect(screen.getAllByRole("status").map((a) => a.textContent))
+  .toContain(text));
 const M = "/api/v1/tenants/t1/manage";
 const NEVER = () => new Promise(() => {});
 const ORG = { id: "o1", name: "Contoso", created_at: "2026-11-01T09:00:00Z", users: 2, invited: 1, employees: 30 };
@@ -104,7 +110,8 @@ describe("the Integration tab's configuration", () => {
     expect(await screen.findByText(`Couldn't load integration config: ${NOT_PROPER}`)).toBeInTheDocument();
   });
 
-  test("a rotation's answer: its value is shown - one of another shape is said, never drawn", async () => {
+  test("a rotation's answer: its value is shown - one of another shape is said as made: rotate again (C-4)",
+    async () => {
     vi.stubGlobal("confirm", () => true);
     const server = { [`GET ${M}/integration`]: { body: INTEGRATION },
       [`POST ${M}/integration/rotate`]: [{ body: { tenant_id: "t1", field: "webhook_secret", value: { v: 1 } } },
@@ -112,10 +119,10 @@ describe("the Integration tab's configuration", () => {
     const user = open(server);
     const row = (await screen.findByText("Webhook signing secret")).closest(".int-row");
     await user.click(within(row).getByRole("button", { name: "Rotate" }));
-    await saidInAlert(NOT_PROPER);
+    await saidInAlert(ROTATED_UNREAD);
     await user.click(within(row).getByRole("button", { name: "Rotate" }));
     expect(await within(row).findByText("s3cr3t-v4lue")).toBeInTheDocument();
-  });
+    });
 });
 
 describe("the connection status", () => {
@@ -254,14 +261,15 @@ describe("GoPhish sync", () => {
     await saidInAlert(NOT_PROPER);
   });
 
-  test("a save's answer of another shape is said, never drawn - the connection shown stays", async () => {
+  test("a save's answer of another shape is said as made, never drawn - the connection shown stays (C-4)",
+    async () => {
     const user = open({ [`GET ${M}/integration/gophish/status`]: { body: GOPHISH },
                         [`POST ${M}/integration/gophish/config`]: { body: { ...GOPHISH, reachable: "yes" } } });
     await screen.findByText(/^connected to/);
     await user.click(screen.getByRole("button", { name: "Save & connect" }));
-    await saidInAlert(NOT_PROPER);
+    await saidInStatus(SAVED_UNREAD("the connection"));
     expect(screen.getByText(/^connected to https:\/\/127\.0\.0\.1:3333/)).toBeInTheDocument();
-  });
+    });
 
   test.each([
     ["not a list", { campaigns: [GP_CAMPAIGN] }],
@@ -349,14 +357,14 @@ describe("the scoring model", () => {
     expect(await screen.findByText(`Couldn't load settings: ${NOT_PROPER}`)).toBeInTheDocument();
   });
 
-  test("a save's answer of another shape is said, never drawn - the model shown stays", async () => {
+  test("a save's answer of another shape is said as made, never drawn - the model shown stays (C-4)", async () => {
     const user = open({ [`GET ${M}/settings`]: { body: SCORING },
                         [`PATCH ${M}/settings`]: { body: { ...SCORING, aggregation: { name: "peak" } } } });
     await screen.findByText("Currently scoring with");
     await user.click(screen.getByRole("radio", { name: /^Peak/ }));
     await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(within(panelOf("Scoring model")).getAllByRole("alert").map((a) => a.textContent))
-      .toContain(NOT_PROPER));
+    await waitFor(() => expect(within(panelOf("Scoring model")).getAllByRole("status").map((a) => a.textContent))
+      .toContain(SAVED_UNREAD("the model in use")));
     expect(effective().getByText("blend - alpha=0.5")).toBeInTheDocument();
   });
 });

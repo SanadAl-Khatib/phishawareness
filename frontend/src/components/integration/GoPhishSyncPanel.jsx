@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  getGoPhishStatus, setGoPhishConfig, listGoPhishCampaigns, syncGoPhish, gpComplete, gpDelete,
+  UNREAD_CHANGE, getGoPhishStatus, setGoPhishConfig, listGoPhishCampaigns, syncGoPhish, gpComplete, gpDelete,
 } from "../../api.js";
 import { focusIsStill, useLatest } from "../../hooks.js";
 import { Icon } from "../icons.jsx";
@@ -53,7 +53,14 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
       setMsg(s.reachable
         ? `Connected - ${s.campaign_count} campaign(s) visible.`
         : (s.error || "Saved, but GoPhish isn't reachable."));
-    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+    } catch (e) {
+      // saved, its answer unread (C-4, N1131): said where "Saved" is, with what to do to see the connection - the key
+      // typed is saved, and not held on screen
+      if (e.code === UNREAD_CHANGE) {
+        setApiKey(""); setUrlEdited(false);
+        setMsg(e.message);
+      } else setErr(e.message);
+    } finally { setBusy(""); }
   };
 
   const test = async () => {

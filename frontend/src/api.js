@@ -517,19 +517,21 @@ if (typeof document !== "undefined") document.addEventListener("visibilitychange
 // page in place of the API) reads as a sentence, not a parser error.
 const notProper = (status) => new ApiError(status,
   `The server did not answer properly (${status}) - try again in a moment.`);
-async function readJson(res) {
+// `unreadable`: what a request's own answer that cannot be read says - a change's is not a read's (C-4, `change` below)
+async function readJson(res, unreadable = notProper) {
   if (res.status === 204) return null;
   try {
     return await res.json();
   } catch {
-    throw notProper(res.status);
+    throw unreadable(res.status);
   }
 }
 
 // What proves the request is this page's own: the session's CSRF value, read
 // from its cookie - or `proof`, the value of the unfinished sign-in this page
 // is in (second-step calls; null: it is in none, and nothing is sent).
-async function req(path, { noSession = false, mayPause = true, oneTimeCode = false, proof, ...opts } = {}) {
+async function req(path, { noSession = false, mayPause = true, oneTimeCode = false, proof, unreadable,
+                            ...opts } = {}) {
   return readJson(await call(path, {
     ...opts,
     headers: {
@@ -537,7 +539,7 @@ async function req(path, { noSession = false, mayPause = true, oneTimeCode = fal
       ...(proof === undefined ? csrfHeaders(opts.method) : proofHeader(proof)),
       ...(opts.headers || {}),
     },
-  }, { noSession, mayPause, oneTimeCode }));
+  }, { noSession, mayPause, oneTimeCode }), unreadable);
 }
 
 // --- auth: a sign-in has two steps (Phase 6b) ---
@@ -937,6 +939,17 @@ const asShaped = (body, check) => {
   if (!check(body)) throw notProper(200);
   return body;
 };
+// A CHANGE whose answer cannot be read - no JSON, or not of its shape (another server version, a proxy's page) - was
+// made all the same: the server made it before it answered. It is said as made, with what the person must do to see
+// it - never "try again" as for a read (C-4, N1131: tried again, a rotation makes a second secret, and the first, never
+// shown, has replaced the old one already). `said`: the change's own words; the view says them as made (UNREAD_CHANGE).
+export const UNREAD_CHANGE = "unread_change";
+async function change(path, opts, check, said) {
+  const unread = (status = 200) => new ApiError(status, said, { code: UNREAD_CHANGE });
+  const body = await req(path, { ...opts, unreadable: unread });
+  if (!check(body)) throw unread();
+  return body;
+}
 export const getSummary = async (tid) => asShaped(await req(`${d(tid)}/summary`), summaryShaped);
 export const getDepartments = async (tid) => asShaped(await req(`${d(tid)}/departments`), departmentsShaped);
 export const getCampaigns = async (tid) => asShaped(await req(`${d(tid)}/campaigns`), campaignsShaped);
@@ -1069,9 +1082,10 @@ export async function downloadEmployeesCsv(tid) {
 const integrationShaped = (c) => aRecord(c) && ["tenant_id", "webhook_url", "beacon_url"].every((k) => aText(c[k]))
   && aBool(c.webhook_secret_set) && aBool(c.ingest_token_set) && bools(c, ["portal_service_token_set"]);
 export const getIntegration = async (tid) => asShaped(await req(`${mg(tid)}/integration`), integrationShaped);
-export const rotateSecret = async (tid, field) => asShaped(
-  await req(`${mg(tid)}/integration/rotate`, { method: "POST", body: JSON.stringify({ field }) }),
-  (r) => aRecord(r) && aText(r.value));
+export const rotateSecret = async (tid, field) => change(`${mg(tid)}/integration/rotate`,
+  { method: "POST", body: JSON.stringify({ field }) }, (r) => aRecord(r) && aText(r.value),
+  "A new value was made, but the server's answer could not be read, so it cannot be shown - the old value no longer "
+  + "works. Rotate again to get one you can copy.");
 // live inbound-event health (proves GoPhish/beacon are actually delivering) - O4b: IntegrationStatusOut, SourceHealth
 const sourceShaped = (s) => aRecord(s) && aText(s.source) && numbers(s, ["total_events", "events_24h"])
   && noneOr(s.last_event_at, aTime) && noneOr(s.event_types, (t) => aRecord(t) && Object.values(t).every(aNumber));
@@ -1085,8 +1099,9 @@ export const getIntegrationStatus = async (tid) =>
 const scoringShaped = (c) => aRecord(c) && ["aggregation", "aggregation_source", "default_aggregation"]
   .every((k) => aText(c[k])) && numbers(c, ["blend_alpha", "default_blend_alpha"]);
 export const getSettings = async (tid) => asShaped(await req(`${mg(tid)}/settings`), scoringShaped);
-export const updateSettings = async (tid, body) =>
-  asShaped(await req(`${mg(tid)}/settings`, { method: "PATCH", body: JSON.stringify(body) }), scoringShaped);
+export const updateSettings = async (tid, body) => change(`${mg(tid)}/settings`,
+  { method: "PATCH", body: JSON.stringify(body) }, scoringShaped,
+  "Saved, but the server's answer could not be read - reload the page to see the model in use.");
 
 // --- management: the sign-in countries (Phase 7b, N185-N187, N209; administrators) ---
 // The answer has the shape the page draws (review FX47 - FX29's rule): every field it reads, of its
@@ -1158,8 +1173,9 @@ const gophishCampaignsShaped = listOf((c) => noneOr(c.id, aNumber) && texts(c, [
     && ["opened", "clicked", "submitted"].every((k) => noneOr(st[k], aNumber))));
 export const getGoPhishStatus = async (tid) =>
   asShaped(await req(`${mg(tid)}/integration/gophish/status`), gophishShaped);
-export const setGoPhishConfig = async (tid, body) => asShaped(
-  await req(`${mg(tid)}/integration/gophish/config`, { method: "POST", body: JSON.stringify(body) }), gophishShaped);
+export const setGoPhishConfig = async (tid, body) => change(`${mg(tid)}/integration/gophish/config`,
+  { method: "POST", body: JSON.stringify(body) }, gophishShaped,
+  "Saved, but the server's answer could not be read - reload the page to see the connection.");
 export const listGoPhishCampaigns = async (tid) =>
   asShaped(await req(`${mg(tid)}/integration/gophish/campaigns`), gophishCampaignsShaped);
 export const syncGoPhish = (tid) =>

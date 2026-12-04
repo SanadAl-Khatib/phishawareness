@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
-import { getSettings, updateSettings, recompute } from "../api.js";
+import { UNREAD_CHANGE, getSettings, updateSettings, recompute } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
 import { Icon } from "./icons.jsx";
 import SignInCountries from "./SignInCountries.jsx";
@@ -68,7 +68,15 @@ export default function ManageSettings({ tenantId, role }) {
       // Save has nothing left to save - it is disabled, as before a change: the focus goes to the line that says it
       // saved, never to the page body
       if (focusIsStill(from)) message.current?.focus();
-    } catch (e) { setErr(e.message); }
+    } catch (e) {
+      // saved, its answer unread (C-4, N1131): said where "Saved" is, with what to do to see the model - nothing is
+      // left to save
+      if (e.code === UNREAD_CHANGE) {
+        setDirty(false);
+        setSavedMsg(e.message);
+        if (focusIsStill(from)) message.current?.focus();
+      } else setErr(e.message);
+    }
     finally { setSaving(false); }
   }
 
