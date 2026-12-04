@@ -119,9 +119,9 @@ def test_every_account_form_submits_with_enter_and_is_checked_first(action):
 def test_the_submit_listener_checks_before_it_sends():
     listener = APP_JS[APP_JS.index("document.addEventListener('submit'"):]
     listener = listener[:listener.index("\n});") + 4]
-    order = ["ev.preventDefault();", "form.dataset.n !== NONCE",
+    order = ["ev.preventDefault();", "form.dataset.n !== NONCE", "actionOf(form.dataset.submit)",
              "btn.getAttribute('aria-disabled') === 'true'", "App.checkFields(form)",
-             "target[fn]()", "btn.setAttribute('aria-disabled', 'true')"]
+             "act.target[act.fn]()", "btn.setAttribute('aria-disabled', 'true')"]
     places = [listener.index(part) for part in order]
     assert places == sorted(places)
     check = _plain_function("checkFields")

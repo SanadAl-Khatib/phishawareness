@@ -7,6 +7,16 @@ document.addEventListener('DOMContentLoaded', App.boot);
 // Content-Security-Policy can forbid inline script (audit M15). Only the
 // portal's own App / Emp / Adm functions can be called this way.
 const ACTIONS = { App, Emp, Adm };
+// The page's own function an action names (Phase 8, item 14): "<App|Emp|Adm>.<name>" - two parts, each a name the
+// object holds itself. The table and the three objects are plain objects: a name they only inherit
+// ("constructor.assign" is Object.assign, "Adm.propertyIsEnumerable" a builtin) is no action of the page. None: null.
+function actionOf(name) {
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const parts = String(name).split('.');
+  if (parts.length !== 2 || !own(ACTIONS, parts[0])) return null;
+  const target = ACTIONS[parts[0]];
+  return own(target, parts[1]) && typeof target[parts[1]] === 'function' ? { target, fn: parts[1] } : null;
+}
 document.getElementById('logoutBtn').addEventListener('click', () => App.logout());
 App.bindShell();                          // the skip link, the theme switch and the fold (Phase 8, items 5a, 7)
 App.bindDrawer();                         // the phone's drawer (item 8)
@@ -16,11 +26,10 @@ document.addEventListener('click', (ev) => {
   // only elements this page built carry this load's random token, so
   // injected markup cannot trigger an action (Phase 3b security review)
   if (!el || el.dataset.n !== NONCE) return;
-  const [obj, fn] = el.dataset.act.split('.');
-  const target = ACTIONS[obj];
-  if (!target || typeof target[fn] !== 'function') return;
+  const act = actionOf(el.dataset.act);
+  if (!act) return;
   if (el.getAttribute('aria-disabled') === 'true') return;       // busy (Phase 5c)
-  const out = target[fn](...(el.dataset.args ? JSON.parse(el.dataset.args) : []));
+  const out = act.target[act.fn](...(el.dataset.args ? JSON.parse(el.dataset.args) : []));
   if (out && typeof out.then === 'function' && el.tagName === 'BUTTON') {
     el.setAttribute('aria-disabled', 'true');
     out.finally(() => el.removeAttribute('aria-disabled'));
@@ -33,13 +42,12 @@ document.addEventListener('submit', (ev) => {
   ev.preventDefault();
   const form = ev.target;
   if (form.dataset.n !== NONCE || !form.dataset.submit) return;
-  const [obj, fn] = form.dataset.submit.split('.');
-  const target = ACTIONS[obj];
-  if (!target || typeof target[fn] !== 'function') return;
+  const act = actionOf(form.dataset.submit);
+  if (!act) return;
   const btn = form.querySelector('button[type="submit"]');
   if (btn && btn.getAttribute('aria-disabled') === 'true') return;      // busy
   if (!App.checkFields(form)) return;
-  const out = target[fn]();
+  const out = act.target[act.fn]();
   if (out && typeof out.then === 'function' && btn) {
     btn.setAttribute('aria-disabled', 'true');
     out.finally(() => btn.removeAttribute('aria-disabled'));
