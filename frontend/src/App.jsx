@@ -284,14 +284,18 @@ function Console({ initialLink }) {
     showView("overview", { focus: () => pageTitle.current, push: true });
   }
   // the list has arrived: an organisation the address named opens if it is on it - else nothing opens, and that is said
+  // - the remembered one too (R-9 c: one gone from the list opened nothing, and nothing said so); the address's settings
+  // were the refused organisation's: they go with it (R-9 d - People opens the shown one's own saved view, untouched)
   orgsArrived.current = (list) => {
     const asked = askedOrg.current;
     askedOrg.current = null;
-    if (!asked || session?.role !== "super_admin" || asked === orgId) return;
-    if (list.some((o) => o.id === asked)) openOrg(asked);
-    else {
+    if (!asked || session?.role !== "super_admin") return;
+    if (list.some((o) => o.id === asked)) {
+      if (asked !== orgId) openOrg(asked);
+    } else {
       setOrgRefused(true);
       setNotice(notOnList(list.find((o) => o.id === orgId)?.name));
+      setSettings({});
     }
   };
 
@@ -456,11 +460,13 @@ function Console({ initialLink }) {
   }, [watch.warning]);
   // The address follows what is shown (R1b): a move the person asked for is a new entry in the history, anything
   // else replaces the current one. Written while the console shows - and for a super administrator once their list
-  // of organisations is read: until then the organisation, and so the view, is not known.
+  // of organisations is read: until then the organisation, and so the view, is not known - but for a view that needs
+  // no organisation (To review, Account, Organisations - R-9 b: with the list's read failed, every move the person
+  // could still make was kept out of the history, and Back left the console).
   useEffect(() => {
     const push = pushNext.current;
     pushNext.current = false;
-    if (!consoleShown || (isSuper && orgs === null)) return;
+    if (!consoleShown || (isSuper && orgs === null && PAGES[view].inOrg)) return;
     const hash = routeHash({ view: shown, org: isSuper ? tid : null, settings });
     if (window.location.hash !== hash) writeAddress(hash, push);
   });
@@ -483,7 +489,18 @@ function Console({ initialLink }) {
     }
     // another organisation (a super administrator's): opened if it is on their list, on the view the address names
     if (isSuper && route.org && route.org !== tid) {
-      if (!(orgs || []).some((o) => o.id === route.org)) {
+      // ... their list not read yet, or its read failed: not judged - it waits for the list, as at the sign-in (R-9 a;
+      // a "Try again" that reads it opens it); the address is left as it is
+      if (orgs === null) {
+        askedOrg.current = route.org;
+        if (drawerOpen) {
+          movedOn.current = true;
+          setNavOpen(false);
+        }
+        showView(asked, { focus: () => pageTitle.current, settings: wanted });
+        return;
+      }
+      if (!orgs.some((o) => o.id === route.org)) {
         setOrgRefused(true);
         setNotice(notOnList(org?.name));
         writeAddress(here, false);
