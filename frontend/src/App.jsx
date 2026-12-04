@@ -199,6 +199,7 @@ function Console({ initialLink }) {
   const accountTitle = useRef(null);
   const pageTitle = useRef(null);     // the view's h1 (Phase 8, S7)
   const accountEntry = useRef(null);
+  const orgsView = useRef(null);      // the Organisations view's panel (R-5)
   // what earlier versions kept of Campaign alerts on this browser goes as the console loads - signed in or not,
   // every organisation's: what an account was shown is the server's now (N1404)
   useEffect(() => { forgetOldAlerts(); }, []);
@@ -237,14 +238,23 @@ function Console({ initialLink }) {
   const [orgRefused, setOrgRefused] = useState(false);
   const orgsArrived = useRef(null);
 
+  const orgIdNow = useRef(orgId);
+  orgIdNow.current = orgId;
   const loadOrgs = useCallback(() => {
     const current = latestOrgs();
     setOrgsErr("");
     return listOrganisations()
       .then((list) => {
         if (!current()) return;
+        // the focus in the Organisations view ("Try again" put it on its panel): a list that opens an organisation -
+        // the address's, or the remembered one - replaces that view, so the focus goes to the view's name, never to
+        // the page body (R-5); a focus the person took elsewhere meanwhile is left where it is
+        const inView = !!orgsView.current?.contains(document.activeElement);
         setOrgs(list);
-        orgsArrived.current?.(list);
+        const opened = orgsArrived.current?.(list);
+        if (inView && (opened || list.some((o) => o.id === orgIdNow.current))) {
+          focusNext.current = () => pageTitle.current;
+        }
       })
       .catch((e) => current() && setOrgsErr(e.message));
   }, [latestOrgs]);
@@ -319,18 +329,20 @@ function Console({ initialLink }) {
   }
   // the list has arrived: an organisation the address named opens if it is on it - else nothing opens, and that is said
   // - the remembered one too (R-9 c: one gone from the list opened nothing, and nothing said so); the address's settings
-  // were the refused organisation's: they go with it (R-9 d - People opens the shown one's own saved view, untouched)
+  // were the refused organisation's: they go with it (R-9 d - People opens the shown one's own saved view, untouched).
+  // True when it opened the address's organisation (R-5)
   orgsArrived.current = (list) => {
     const asked = askedOrg.current;
     askedOrg.current = null;
-    if (!asked || session?.role !== "super_admin") return;
+    if (!asked || session?.role !== "super_admin") return false;
     if (list.some((o) => o.id === asked)) {
       if (asked !== orgId) openOrg(asked);
-    } else {
-      setOrgRefused(true);
-      setNotice(notOnList(list.find((o) => o.id === orgId)?.name));
-      setSettings({});
+      return true;
     }
+    setOrgRefused(true);
+    setNotice(notOnList(list.find((o) => o.id === orgId)?.name));
+    setSettings({});
+    return false;
   };
 
   // Sign-in is offered again only once the server has answered: a late answer
@@ -943,7 +955,7 @@ function Console({ initialLink }) {
           {shown === "account" && <SecurityPanel role={session.role} />}
           {shown === "review" && <ReviewList key={session.email} role={session.role} />}
           {shown === "organisations" && isSuper && (
-            <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
+            <Organisations view={orgsView} orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
                            sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
           )}
           {shown === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} focusCampaigns={campaignsFocus}

@@ -10,7 +10,7 @@ import ScrollBox from "./ScrollBox.jsx";
 const blank = { name: "", admin_email: "" };
 const SAMPLE_OFF = "Sample data is only available on a development server.";
 
-export default function Organisations({ orgs, error, onReload, current, onOpen, sampleOff, onSampleOff }) {
+export default function Organisations({ view, orgs, error, onReload, current, onOpen, sampleOff, onSampleOff }) {
   const headId = useId();
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
@@ -62,7 +62,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
   }
 
   return (
-    <div className="panel fade-in">
+    <div className="panel fade-in" ref={view}>
       <div className="panel-head">
         <h2 ref={heading} tabIndex={-1} id={headId}>All organisations</h2>
         <div className="section-actions">
