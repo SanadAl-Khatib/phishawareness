@@ -183,9 +183,9 @@ main:focus{outline:none}
    stays at the top while the page scrolls (RP12, N1001); above a toast, as the drawer and its shade were before.
    Lower - a phone on its side (320-430 px tall), a window zoomed to 400 % (about 320 x 225 CSS px) - the bar would
    cover a third of the window or more: it scrolls away with the page, as the console's top bar does (WCAG 1.4.10;
-   the code review's A-9), the header in the flow - the drawer and its shade above a toast by their own. 480 px:
-   the bar (78 px) is then a sixth of the window or less, and every phone held upright (568 px tall and more)
-   keeps it */
+   the accessibility review's A-9), the header in the flow - the drawer and its shade above a toast by their own.
+   480 px: the bar (78 px) is then a sixth of the window or less, and every phone held upright (568 px tall and
+   more) keeps it */
 @media(max-width:760px) and (min-height:480px){
   header.frame{position:sticky;top:0;z-index:55}
   /* a control scrolled into view is never left under the bar (WCAG 2.4.11): each of the main part's controls keeps
