@@ -171,9 +171,11 @@ const Adm = (() => {
     return false;
   }
   // an administrator's own sign-ins are PhishAwareness's to list (Phase 7a, N5) - where
-  // Security is there, in the backend's words (Gate 2, G2-F 1)
+  // Security is there, in the backend's words (Gate 2, G2-F 1): the console's side menu since Phase 8 (item 11, N1507) -
+  // its last sentence is both servers' and the console's own (WHERE_SECURITY), kept whole here
   const OWN_SIGN_INS='Your own sign-ins to these pages - the devices and networks your account used - are under '
-    +'Security in the PhishAwareness console. In the console, open Account (top right): Security is on that page.';
+    +'Security in the PhishAwareness console. '
+    +'In the console, open Account in the side menu (on a phone: Menu, then Account). Security is on that page.';
 
   // "Try again" on that card: the button goes with it - the focus to the
   // overview's heading once it is there (re-review RR-2)

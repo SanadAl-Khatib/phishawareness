@@ -411,10 +411,10 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   the administrators could be emailed), the entries are in the next day's
   summary - the log says so at once, then about once a day.
 - A portal administrator's own sign-ins (devices, networks) are under
-  Security in the PhishAwareness console (Account, top right) - the Overview
-  says so, and so does the sign-out screen when such a sign-in ends for a
-  copied cookie or wrong codes. An employee's emails and sign-out screens
-  name "the portal's Security page".
+  Security in the PhishAwareness console (Account, in the side menu) - the
+  Overview says so, and so does the sign-out screen when such a sign-in ends
+  for a copied cookie or wrong codes. An employee's emails and sign-out
+  screens name "the portal's Security page".
 
 **Running it (ops notes).** The portal's upkeep thread (every 5 minutes,
 started once the database is ready) sends the delayed emails (one the mail
