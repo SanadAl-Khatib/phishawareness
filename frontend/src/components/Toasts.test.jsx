@@ -122,7 +122,9 @@ describe("the toasts (F5, F5b)", () => {
     expect(before).toHaveFocus();
   });
 
-  test("F8 takes the focus to the newest Undo - from anywhere; with no Undo shown it does nothing", () => {
+  // changed on purpose (A-4): with no Undo shown, F8 goes to the newest toast's Dismiss (it did nothing)
+  test("F8 takes the focus to the newest Undo - from anywhere; with no toast it does nothing; with no Undo shown, to "
+       + "the newest toast's Dismiss (A-4)", () => {
     drawn();
     const before = screen.getByRole("button", { name: "Before" });
     before.focus();
@@ -130,7 +132,7 @@ describe("the toasts (F5, F5b)", () => {
     expect(before).toHaveFocus();
     act(() => { toasts.exported(3); });
     f8();
-    expect(before).toHaveFocus();                                          // an export has no Undo
+    expect(within(stack()).getByRole("button", { name: "Dismiss: Exported 3 selected people." })).toHaveFocus();
     act(() => { toasts.selectionCleared(vi.fn()); });
     f8();
     expect(within(stack()).getByRole("button", { name: "Undo" })).toHaveFocus();

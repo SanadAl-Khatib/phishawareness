@@ -24,10 +24,12 @@ const sentenceOf = (toast) => (toast.undo ? `${toast.text} Press F8 to reach Und
 // The toasts' stack (Phase 8, F5 - notify.js): at most three, the newest first, each until it is dismissed (A-12).
 // Each toast's sentence is said by ONE polite region - put in after it is on the page (Announce, J2), a new one for
 // each toast, so the same words are said again; the stack is no region (its buttons are not read as news). A toast
-// never takes the focus by itself; F8 takes it to the Undo shown, from anywhere in the page that is not held out of
-// reach (F5b: the stack is last in the Tab order). Undo puts back and goes; Dismiss lets it go; the focus that went to
-// either goes back where it came from (so does a focus left on a toast that went) - or, that gone or never there, to
-// the view's heading: never to the page body (A-12, the rule of A-14 and T8; hooks.focusBack).
+// never takes the focus by itself; F8 takes it to the Undo shown - else to the newest toast's Dismiss (A-4: one with
+// no Undo stays until it is dismissed) - from anywhere in the page that is not held out of reach (F5b: the stack is
+// last in the Tab order); that one button says so (aria-keyshortcuts). Undo puts back and goes; Dismiss lets it
+// go; the focus that went to either goes back where it came from (so does a focus left on a toast that went) - or,
+// that gone or never there, to the view's heading: never to the page body (A-12, the rule of A-14 and T8;
+// hooks.focusBack).
 export default function Toasts() {
   const [shown, setShown] = useState([]);
   const [latest, setLatest] = useState(null);        // the last toast that came: the region says it
@@ -46,11 +48,12 @@ export default function Toasts() {
     cameFrom.current = null;
     if (document.activeElement === document.body) focusBack(back);
   });
-  // F8: to the Undo shown - never into a page held out of reach (a dialog over it, "Still there?")
+  // F8: to the Undo shown, else to the newest toast's Dismiss (A-4) - never into a page held out of reach (a dialog
+  // over it, "Still there?")
   useEffect(() => {
     function onKey(e) {
       if (e.key !== "F8" || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
-      const button = box.current?.querySelector(".toast-undo");
+      const button = box.current?.querySelector(".toast-undo") || box.current?.querySelector(".toast-dismiss");
       if (!button || box.current.closest("[inert]")) return;
       e.preventDefault();
       button.focus();
@@ -66,6 +69,7 @@ export default function Toasts() {
   };
   const ids = useId();
   const saying = latest && shown.some((t) => t.id === latest.id) ? latest : null;
+  const undoShown = shown.some((t) => t.undo);         // F8 goes to it - else to the newest toast's Dismiss (A-4)
   return (
     <>
     <Announce key={saying ? saying.id : 0} className="sr-only toasts-said" text={saying ? sentenceOf(saying) : ""} />
@@ -78,7 +82,7 @@ export default function Toasts() {
          onBlur={(e) => {
            if (!e.currentTarget.contains(e.relatedTarget)) holds.current = false;
          }}>
-      {shown.map((toast) => (
+      {shown.map((toast, at) => (
         <div key={toast.id} className="toast">
           <span id={`${ids}-${toast.id}`}>{toast.text}</span>
           {toast.undo && (
@@ -90,8 +94,8 @@ export default function Toasts() {
             </>
           )}
           {/* on every toast - none goes by itself (A-12) */}
-          <button type="button" className="btn-ghost btn-xs" aria-label={`Dismiss: ${toast.text}`}
-                  onClick={() => drop(toast.id)}>
+          <button type="button" className="btn-ghost btn-xs toast-dismiss" aria-label={`Dismiss: ${toast.text}`}
+                  aria-keyshortcuts={!undoShown && at === 0 ? "F8" : undefined} onClick={() => drop(toast.id)}>
             <span aria-hidden="true">{"\u00d7"}</span>
           </button>
         </div>
