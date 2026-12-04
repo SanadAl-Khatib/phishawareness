@@ -70,10 +70,38 @@ const routedSettings = (route, role) => (route && allowed(route.view, role) ? ro
 // ... and an organisation it names that is not on the super administrator's list, never opened (R1b2): said in the
 // notice line - seen, and heard once from its region (R1b3: the picker's hidden polite line had it alone)
 const notOnList = (shown) => `The organisation in the address is not on your list${shown ? ` - showing ${shown}` : ""}.`;
+// The tab's history (R-1, with N1135): each entry the console writes carries its place in it (`at`), and the console
+// knows the place of the entry it shows (`shownAt`). A move it refuses - under a dialog or a question - is UNDONE: the
+// browser is sent back, or forward, to the entry shown, and no entry is written over (written over, the entry Back had
+// reached was lost: after the dialog, Back went nowhere, then left the console).
+let shownAt = 0;
+const placeOf = () => (Number.isInteger(window.history.state?.at) ? window.history.state.at : null);
 function writeAddress(hash, push) {
   const url = `${window.location.pathname}${window.location.search}${hash}`;
-  if (push) window.history.pushState(null, "", url);
-  else window.history.replaceState(null, "", url);
+  if (push) {
+    shownAt += 1;
+    window.history.pushState({ at: shownAt }, "", url);
+  } else window.history.replaceState({ at: shownAt }, "", url);
+}
+// ... the entry the browser is on is the one shown now - one with no place yet is an address typed in (the browser
+// put it after the entry shown) or the page's first: it is given its place
+function settleHere() {
+  const at = placeOf();
+  if (at !== null) {
+    shownAt = at;
+    return;
+  }
+  shownAt += 1;
+  window.history.replaceState({ at: shownAt }, "");
+}
+// ... a move refused, undone - false when there was none to undo (the entry shown: an undo's own landing; never go(0),
+// which reloads). An entry with no place - an address typed in - is undone by one step back (followed later, by
+// Forward, it is given its place then).
+function undoMove() {
+  const at = placeOf();
+  if (at === shownAt) return false;
+  window.history.go(at === null ? -1 : shownAt - at);
+  return true;
 }
 // ... and the Overview's line for a department viewer, whose Overview is their department's - not "across the
 // organisation" (RA9)
@@ -458,6 +486,9 @@ function Console({ initialLink }) {
   // (R-10: written after EVERY render, one that came between the address's change and its hashchange - a later task -
   // wrote the old address over the new, and the Back or the address typed in was lost without a word).
   const addressKnown = consoleShown && !(isSuper && orgs === null && PAGES[view].inOrg);
+  // the console shows the entry the browser is on - at its start, after a sign-in, after an account link's page (R-1):
+  // before the address is written there
+  useEffect(() => { if (consoleShown) settleHere(); }, [consoleShown]);
   useEffect(() => {
     const push = pushNext.current;
     pushNext.current = false;
@@ -468,12 +499,17 @@ function Console({ initialLink }) {
   // Back and Forward - and an address typed in - open what they name, as a move does; never over a question ("Still
   // there?", the code to go on), over any dialog open (R-4, N1135: a person's drawer, the command palette, a view's
   // own - the view would change behind it, or go with what was typed in it) or a page the Account view holds: the
-  // address is put back as it was, and the held page says why. Before the console shows, nothing: the sign-in reads
-  // the address when it is done. Heard as the address's #part changes - for Back and Forward too (every entry the
-  // console writes has a #part of its own).
+  // move is undone (R-1 - the entry it reached is kept), and the held page says why. Before the console shows,
+  // nothing: the sign-in reads the address when it is done. Heard as the address's #part changes - for Back and
+  // Forward too (every entry the console writes has a #part of its own).
   const applyRoute = useRef(null);
   applyRoute.current = (route) => {
     if (!consoleShown) return;
+    if (watch.warning || confirming !== null || held || document.querySelector('[role="dialog"]')) {
+      if (undoMove() && held) setHeldAsks((n) => n + 1);
+      return;
+    }
+    settleHere();
     const here = routeHash({ view: shown, org: isSuper ? tid : null, settings });
     // an address that is no route ("#x" typed in, or none after Back to the page's first entry): the console's own
     // again, at once (R-10 - no later render writes it any more)
@@ -483,11 +519,6 @@ function Console({ initialLink }) {
     }
     const asked = routedView(route, session.role);
     const wanted = routedSettings(route, session.role);
-    if (watch.warning || confirming !== null || held || document.querySelector('[role="dialog"]')) {
-      if (window.location.hash !== here) writeAddress(here, false);
-      if (held) setHeldAsks((n) => n + 1);
-      return;
-    }
     // another organisation (a super administrator's): opened if it is on their list, on the view the address names
     if (isSuper && route.org && route.org !== tid) {
       // ... their list not read yet, or its read failed: not judged - it waits for the list, as at the sign-in (R-9 a;
