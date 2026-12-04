@@ -14,7 +14,7 @@ import { LOGIN, accountBlock, deferred, fakeServer, inMinutes, sections, signIn,
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
 const CAMP = (id, name, submitted) => ({ campaign_id: id, name, vector: "credential_harvest", tier: 2, targets: 10,
-  mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0 });
+  mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0, seen: 0 });
 const SUMMARY = { employees: 12, scored: 10, campaigns: 2, band_distribution: { Low: 4, Moderate: 3, High: 2, Critical: 1 },
   mean_hrs: 41.5, max_hrs: 88.2, mean_susceptibility: 37.1, employees_with_breached_submission: 1,
   scope: { department: "Finance" }, scores_as_of: new Date().toISOString() };
@@ -34,7 +34,8 @@ async function console_(routes = {}, hash = "#/trends") {
   signIn(VIEWER);
   const server = fakeServer({ [`GET ${D}/summary`]: { body: SUMMARY }, [`GET ${D}/departments`]: { body: [] },
     [`GET ${D}/campaigns`]: { body: [CAMP("c1", "Invoice lure", 2)] }, [`GET ${D}/trend`]: NOT_HERE,
-    [`GET ${D}/employees`]: NOT_HERE, ...routes });
+    [`GET ${D}/employees`]: NOT_HERE,
+    [`POST ${D}/campaigns/seen`]: { body: { status: "seen" } }, ...routes });   // opening marks what it shows (N1404)
   render(<App />);
   await screen.findByRole("banner");
   return { server, user: userEvent.setup() };

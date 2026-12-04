@@ -12,7 +12,7 @@ import { accountBlock, fakeServer, signIn } from "../test/server.js";
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
 const CAMP = { campaign_id: "c1", name: "Invoice lure", vector: "credential_harvest", tier: 2, targets: 10,
-  mean_depth: 1, opened: 5, clicked: 3, submitted: 2, reported: 5 };
+  mean_depth: 1, opened: 5, clicked: 3, submitted: 2, reported: 5, seen: 0 };
 const SAVE_FIRST = "Save your new recovery codes first - they are shown only this once. Then choose "
   + "\"I have saved them\".";
 const bell = () => screen.getByRole("button", { name: /^Campaign alerts/ });
@@ -23,6 +23,7 @@ async function console_() {
   signIn({ role: "operator", tenant_id: "t1", email: "op@example.test" });
   fakeServer({ ...Object.fromEntries(["summary", "departments", "trend", "employees"].map(
     (p) => [`GET ${D}/${p}`, NOT_HERE])), [`GET ${D}/campaigns`]: { body: [CAMP] },
+    [`POST ${D}/campaigns/seen`]: { body: { status: "seen" } },          // opening marks what it shows (N1404)
     "GET /api/v1/tenants/t1/manage/campaigns": { body: [] },
     "POST /api/v1/auth/two-step/recovery-codes": { body: { recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] } },
     "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 7 } } });

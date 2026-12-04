@@ -24,7 +24,7 @@ import ReviewList from "./components/ReviewList.jsx";
 import SecurityPanel from "./components/SecurityPanel.jsx";
 import StillThere from "./components/StillThere.jsx";
 import CommandPalette from "./components/CommandPalette.jsx";
-import AlertsBell from "./components/AlertsBell.jsx";
+import AlertsBell, { forgetOldAlerts } from "./components/AlertsBell.jsx";
 import Toasts from "./components/Toasts.jsx";
 import Announce from "./components/Announce.jsx";
 import Trends from "./components/Trends.jsx";
@@ -171,6 +171,9 @@ function Console({ initialLink }) {
   const accountTitle = useRef(null);
   const pageTitle = useRef(null);     // the view's h1 (Phase 8, S7)
   const accountEntry = useRef(null);
+  // what earlier versions kept of Campaign alerts on this browser goes as the console loads - signed in or not,
+  // every organisation's: what an account was shown is the server's now (N1404)
+  useEffect(() => { forgetOldAlerts(); }, []);
   const focusNext = useRef(null);
   useEffect(() => {
     const el = focusNext.current?.();

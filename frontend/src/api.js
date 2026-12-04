@@ -930,9 +930,12 @@ const summaryShaped = (s) => aRecord(s)
   && noneOr(s.scores_as_of, aTime);
 const departmentsShaped = (list) => Array.isArray(list) && list.every((x) => aRecord(x)
   && aText(x.department) && aText(x.band) && numbers(x, ["employees", "worst_hrs", "mean_hrs"]));
+// ... and `seen` (Phase 8, N1404): how many of its submissions THIS account was shown in Campaign alerts - a whole
+// number, 0 or more (N1570: as every figure the console reads; a read without it is another shape)
+const aCount = (v) => Number.isInteger(v) && v >= 0;
 const campaignsShaped = (list) => Array.isArray(list) && list.every((c) => aRecord(c)
   && ["campaign_id", "name", "vector"].every((k) => aText(c[k]))
-  && numbers(c, ["tier", "targets", "mean_depth", "opened", "clicked", "submitted", "reported"]));
+  && numbers(c, ["tier", "targets", "mean_depth", "opened", "clicked", "submitted", "reported"]) && aCount(c.seen));
 const trendShaped = (t) => aRecord(t) && Array.isArray(t.points)
   && t.points.every((p) => aRecord(p) && aText(p.date) && numbers(p, ["mean_hrs", "high_or_critical", "n"]));
 const asShaped = (body, check) => {
@@ -966,6 +969,15 @@ export function sharedCampaigns(tid, round, { fresh = false } = {}) {
     answer.catch(() => { if (shared?.answer === answer) shared = null; });
   }
   return shared.answer;
+}
+// Campaign alerts' mark (Phase 8, N1404 = D, the user's answer of 30 Nov): what the alerts showed is seen, ON THE
+// SERVER, for this account - [{campaign_id, submitted}], each with the figure shown (backend routes_dashboard.py
+// `campaigns_seen`: it stores the smaller of that and its own figure, for the campaigns the account is served). Its
+// answer is the same whatever was stored, {"status": "seen"}: any other is no proof the mark was stored (a proxy's
+// page) - a failure, as a refusal is: nothing is called seen (N1571; marking again costs nothing).
+export async function markCampaignsSeen(tid, campaigns) {
+  const body = await req(`${d(tid)}/campaigns/seen`, post({ campaigns }));
+  if (body?.status !== "seen") throw notProper(200);
 }
 // People and a person's drill-down too (Phase 8, P1 - K2's rule): the list, the person and the person's trend are
 // checked for what the page and the drawer draw from (routes_dashboard.py `employees`, `employee_detail`,

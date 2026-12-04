@@ -1,7 +1,8 @@
 // Phase 8, F9 - "Campaign alerts", by the user's answers of 29 November (GATE1_PHASE8.md section 10, point 2): it lists
 // the campaigns where someone submitted credentials, up to six, each as "name: n submitted, m reported"; its badge
-// counts only the submissions new since this browser last opened it - a report is shown in the line and never counted;
-// the browser keeps each campaign's id and last-seen count (no name, no email - per browser, not per account); it reads
+// counts only the submissions new to this account - a report is shown in the line and never counted; what the account
+// was shown is kept ON THE SERVER, per account (N1404 = D, the user's answer of 30 Nov: the read's `seen`, and a mark
+// when the alerts are opened - AlertsSeenServer.test.jsx has the rest); the browser keeps nothing of it; it reads
 // at start and after a Recompute FROM THE CAMPAIGNS READ THE OVERVIEW MAKES (no extra request when the Overview read;
 // no new endpoint); a department viewer's entry opens the Overview's campaigns panel; a failed read says so. And the
 // plan's: a disclosure button (aria-expanded, aria-controls; the count in its name) over a labelled region with a
@@ -18,10 +19,10 @@ import { setSession, sharedCampaigns } from "../api.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
-const CAMP = (id, name, submitted, reported) => ({ campaign_id: id, name, vector: "credential_harvest", tier: 2,
-  targets: 10, mean_depth: 1, opened: 5, clicked: 3, submitted, reported });
+const CAMP = (id, name, submitted, reported, seen = 0) => ({ campaign_id: id, name, vector: "credential_harvest",
+  tier: 2, targets: 10, mean_depth: 1, opened: 5, clicked: 3, submitted, reported, seen });
 const LIST = [CAMP("c1", "Invoice lure", 2, 5), CAMP("c2", "Parcel notice", 0, 3), CAMP("c3", "Payroll update", 4, 0)];
-const KEY = "phish_campaign_alerts_t1";
+const MARK = `POST ${D}/campaigns/seen`;                  // Campaign alerts' mark (N1404)
 const SUMMARY = { employees: 12, scored: 10, campaigns: 2, band_distribution: { Low: 4, Moderate: 3, High: 2, Critical: 1 },
   mean_hrs: 41.5, max_hrs: 88.2, mean_susceptibility: 37.1, employees_with_breached_submission: 1,
   scope: { department: "Finance" }, scores_as_of: new Date().toISOString() };
@@ -34,7 +35,8 @@ async function console_(hash = "#/overview", campaigns = { body: LIST }, profile
   window.history.replaceState(null, "", `/${hash}`);
   signIn(profile);
   const server = fakeServer({ ...Object.fromEntries(["summary", "departments", "trend", "employees"].map(
-    (p) => [`GET ${D}/${p}`, NOT_HERE])), [`GET ${D}/campaigns`]: campaigns, ...routes });
+    (p) => [`GET ${D}/${p}`, NOT_HERE])), [`GET ${D}/campaigns`]: campaigns, [MARK]: { body: { status: "seen" } },
+    ...routes });
   render(<App />);
   await screen.findByRole("banner");
   return { server, user: userEvent.setup() };
@@ -72,19 +74,23 @@ describe("Campaign alerts (F9)", () => {
       .toEqual(["Newest", "Older", "Oldest 0", "Oldest 1", "Oldest 2", "Oldest 3"]);
   });
 
-  test("opened, what it showed is seen: the count goes; the browser keeps ids and counts - no name", async () => {
-    const { user } = await console_();
+  // changed on purpose (N1404): marked on the server, for this account - no longer kept by the browser
+  test("opened, what it showed is marked seen on the server: the count goes; the browser keeps nothing", async () => {
+    const { server, user } = await console_();
     await waitFor(() => expect(bell()).toHaveAccessibleName("Campaign alerts, 6 new"));
     await user.click(bell());
-    expect(JSON.parse(localStorage.getItem(KEY))).toEqual({ c1: 2, c3: 4 });
-    expect(localStorage.getItem(KEY)).not.toMatch(/Invoice|Payroll|@/);
+    await waitFor(() => expect(server.sent(MARK)).toHaveLength(1));
+    expect(server.sent(MARK)[0].json()).toEqual({ campaigns: [{ campaign_id: "c1", submitted: 2 },
+                                                            { campaign_id: "c3", submitted: 4 }] });
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("phish_campaign_alerts_"))).toEqual([]);
     await user.keyboard("{Escape}");
     expect(bell()).toHaveAccessibleName("Campaign alerts");
   });
 
+  // changed on purpose (N1404): what was seen is the read's `seen` - the account's, kept on the server
   test("only what is new is counted: a campaign seen at 2 with 3 now is 1 new", async () => {
-    localStorage.setItem(KEY, JSON.stringify({ c1: 2, c3: 4 }));
-    await console_("#/overview", { body: [CAMP("c1", "Invoice lure", 3, 9), CAMP("c3", "Payroll update", 4, 2)] });
+    await console_("#/overview", { body: [CAMP("c1", "Invoice lure", 3, 9, 2),
+                                          CAMP("c3", "Payroll update", 4, 2, 4)] });
     await waitFor(() => expect(bell()).toHaveAccessibleName("Campaign alerts, 1 new"));
   });
 
@@ -115,9 +121,10 @@ describe("Campaign alerts (F9)", () => {
     expect(server.sent(`GET ${D}/campaigns`)).toHaveLength(1);
   });
 
+  // changed on purpose (N1404): the second read carries what the opening's mark stored - the server's `seen`
   test("after a Recompute it reads again", async () => {
     const { server, user } = await console_("#/overview", [{ body: LIST },
-      { body: [...LIST.slice(0, 2), CAMP("c3", "Payroll update", 7, 0)] }],
+      { body: [CAMP("c1", "Invoice lure", 2, 5, 2), LIST[1], CAMP("c3", "Payroll update", 7, 0, 4)] }],
       ANA, { "POST /api/v1/tenants/t1/recompute": { body: { scored: 3 } } });
     await waitFor(() => expect(bell()).toHaveAccessibleName("Campaign alerts, 6 new"));
     await user.click(bell());

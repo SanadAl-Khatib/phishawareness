@@ -44,6 +44,13 @@ A department viewer's dashboards are their department's: its people, their score
 reached them - those in which one of its people was targeted. The Overview's count of campaigns is the same; when
 no campaign has reached the department yet, its campaigns panel says so.
 
+**Campaign alerts** - the bell in the top bar, with an organisation open - lists the newest campaigns where someone
+submitted credentials (up to six) and counts the submissions that are new to you. What you were shown is kept on the
+server for your account, not in the browser: opening the alerts in one browser marks them seen in every other, and
+another account at the same browser has its own count. When marking them fails, the alerts say so, and they stay new
+until you open them again. An account whose department (a department viewer's) or whose role, to or from department
+viewer, changes starts again with every submission new.
+
 ### The console's addresses
 Each page of the console has an address of its own - `#/overview`, `#/people`, `#/trends`, `#/manage` and the rest -
 to bookmark, to share, or to open in a new tab (a section with Ctrl, Cmd or the middle button). It keeps what the page

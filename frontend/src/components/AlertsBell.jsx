@@ -1,47 +1,55 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { sharedCampaigns } from "../api.js";
+import { markCampaignsSeen, sharedCampaigns } from "../api.js";
 import Announce from "./Announce.jsx";
 import { Icon } from "./icons.jsx";
 
 const MOST = 6;
-// what this browser has seen of an organisation's campaigns: each campaign's id and its submissions then - no name,
-// no email; per browser, not per account (the user's known limit)
-const KEY = (tid) => `phish_campaign_alerts_${tid}`;
-function seenOf(tid) {
+const MOST_MARKED = 50;                 // the mark's bound (backend schemas.py SEEN_MAX_CAMPAIGNS)
+
+// What earlier versions kept on the browser - each organisation's campaigns as this browser had seen them
+// (`phish_campaign_alerts_<tid>`). "Seen" is the server's now, per account (N1404): the console removes them when it
+// loads - every organisation's, signed in or not (App); storage that refuses is no error.
+const OLD_KEY = "phish_campaign_alerts_";
+export function forgetOldAlerts() {
   try {
-    const seen = JSON.parse(localStorage.getItem(KEY(tid)));
-    return seen && typeof seen === "object" && !Array.isArray(seen) ? seen : {};
-  } catch {
-    return {};
-  }
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) keys.push(localStorage.key(i));
+    for (const key of keys) if (key?.startsWith(OLD_KEY)) localStorage.removeItem(key);
+  } catch { /* storage refuses: nothing of it is read any more */ }
 }
-// what it shows is seen (R-3, N1134): the campaigns shown with their submissions now; a campaign of the list not
-// shown keeps what was seen of it (a number - another shape counts as none), so it is counted once it is shown; one
-// no longer listed is forgotten
-function keepSeen(tid, list, shown) {
-  const before = seenOf(tid);
-  const ids = new Set(shown.map((c) => c.campaign_id));
-  const was = (id) => (Object.prototype.hasOwnProperty.call(before, id) ? before[id] : undefined);
-  const seen = Object.fromEntries(list.flatMap((c) => (ids.has(c.campaign_id) ? [[c.campaign_id, c.submitted]]
-    : Number.isFinite(was(c.campaign_id)) ? [[c.campaign_id, was(c.campaign_id)]] : [])));
-  try {
-    localStorage.setItem(KEY(tid), JSON.stringify(seen));
-  } catch { /* storage refuses: everything stays new */ }
+
+// What an opening marks as seen (N1404, the manager's N1505): the campaigns it shows, each with the figure it shows;
+// then every other campaign of the read whose seen is larger than its figure, with its figure (one that fell is brought
+// down, listed or not - so a later rise is new again); at most 50, the shown first. Nothing that is as stored is named:
+// an opening with nothing to change sends no mark. `seenOf`: the read's figure, or this tab's last mark since it.
+function marksOf(read, shown, seenOf) {
+  const showing = new Set(shown.map((c) => c.campaign_id));
+  return [
+    ...shown.filter((c) => seenOf(c) !== c.submitted),
+    ...read.filter((c) => !showing.has(c.campaign_id) && seenOf(c) > c.submitted),
+  ].slice(0, MOST_MARKED).map((c) => ({ campaign_id: c.campaign_id, submitted: c.submitted }));
 }
 
 // Phase 8, F9 - "Campaign alerts", by the user's answers of 29 November: the campaigns where someone submitted
-// credentials, newest first, up to six, each "name: n submitted, m reported"; the count - in the button's name and its badge - only
-// the submissions new since this browser last opened it (a report is shown, never counted). Read with the Overview's
-// campaigns read (`sharedCampaigns`: none of its own where the Overview read this round). A disclosure: the button
-// (aria-expanded, aria-controls) over a region named by its heading; Escape gives the focus back to the button, a click
-// or the focus outside closes it, so does `hold` (a dialog, "Still there?"). An entry is App's `onEntry` - `false` when
-// App refused it.
+// credentials, newest first, up to six, each "name: n submitted, m reported"; the count - in the button's name and its
+// badge - only the submissions new to THIS ACCOUNT (a report is shown, never counted): what the alerts show less what
+// the account was shown, which the server keeps (N1404 = D, the user's answer of 30 Nov; the read's `seen`). Opening
+// them marks what they show on the server; a mark that fails is said in them, nothing is called seen, and the next
+// opening marks again. Read with the Overview's campaigns read (`sharedCampaigns`: none of its own where the Overview
+// read this round). A disclosure: the button (aria-expanded, aria-controls) over a region named by its heading; Escape
+// gives the focus back to the button, a click or the focus outside closes it, so does `hold` (a dialog, "Still
+// there?"). An entry is App's `onEntry` - `false` when App refused it.
 export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   const ids = useId();
   const [open, setOpen] = useState(false);
-  const [list, setList] = useState(null);          // the campaigns with a submission
+  const [read, setRead] = useState(null);          // the campaigns read: every campaign, with its `seen`
   const [err, setErr] = useState("");
-  const [seen, setSeen] = useState(() => seenOf(tenantId));
+  const [marked, setMarked] = useState({});        // what this tab's marks stored since that read: id -> figure
+  const [markErr, setMarkErr] = useState("");      // a mark that failed: said
+  const markedNow = useRef(marked);                // ... as the opening's mark reads it
+  markedNow.current = marked;
+  const readNow = useRef(read);                    // the read on show now: a mark's answer counts for its own only
+  readNow.current = read;
   const button = useRef(null);
   const wrap = useRef(null);
 
@@ -49,10 +57,14 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   useEffect(() => {
     let live = true;
     setErr("");
-    setList(null);
+    setRead(null);
     const later = setTimeout(() => {
       sharedCampaigns(tenantId, round)
-        .then((all) => live && setList(all.filter((c) => c.submitted > 0)))
+        .then((all) => {
+          if (!live) return;
+          setRead(all);
+          setMarked({});                           // the read's `seen` holds every mark stored before it
+        })
         .catch((e) => live && setErr(e.message));
     }, 0);
     return () => {
@@ -60,12 +72,21 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
       clearTimeout(later);
     };
   }, [tenantId, round]);
-  // opened, what it shows is seen - when it comes, if it opened first
+  // opened, what it shows is marked as seen - when the read comes, if it opened first; once for each opening and read.
+  // After a 200 each campaign named counts as seen up to the figure sent (the server stored that, or less - its own
+  // figure, if lower: the next read agrees) - for the read it was sent for: a newer one says what the server holds;
+  // a failure is said, and nothing is called seen
   useEffect(() => {
-    if (!open || !list) return;
-    keepSeen(tenantId, list, list.slice(0, MOST));
-    setSeen(seenOf(tenantId));
-  }, [open, list, tenantId]);
+    if (!open || !read) return;
+    const seenOf = (c) => markedNow.current[c.campaign_id] ?? c.seen;
+    const marks = marksOf(read, read.filter((c) => c.submitted > 0).slice(0, MOST), seenOf);
+    if (!marks.length) return;
+    setMarkErr("");
+    markCampaignsSeen(tenantId, marks)
+      .then(() => readNow.current === read && setMarked((now) => ({ ...now,
+        ...Object.fromEntries(marks.map((c) => [c.campaign_id, c.submitted])) })))
+      .catch((e) => setMarkErr(e.message));
+  }, [open, read, tenantId]);
   useEffect(() => { if (hold) setOpen(false); }, [hold]);
   useEffect(() => {
     if (!open) return undefined;
@@ -90,14 +111,18 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
     };
   }, [open]);
 
-  const fresh = (c) => Math.max(0, c.submitted - (Number(seen[c.campaign_id]) || 0));
+  // new to this account: what it shows less what it was shown - the server's figure, or this tab's mark since the
+  // read - never below 0 (a figure that fell)
+  const fresh = (c) => Math.max(0, c.submitted - (marked[c.campaign_id] ?? c.seen));
+  const list = read && read.filter((c) => c.submitted > 0);      // the campaigns with a submission
   // newest first, as the user asked: the read's own order - the server sends the newest first (backend
   // routes_dashboard.py `campaigns`, by `created_at`; the Overview's panel says "most recent first") - F9b
   const shown = (list || []).slice(0, MOST);
   // counted: only what the list shows - a submission the person could not see there is never announced (R-3, N1134)
   const count = shown.reduce((n, c) => n + fresh(c), 0);
   const state = err ? `Couldn't load campaigns: ${err}` : list === null ? "Checking campaigns..."
-    : !list.length ? "No submissions to review." : "";
+    : !list.length ? "No submissions to review."
+    : markErr ? `Couldn't mark these as seen: ${markErr} They stay new until you open the alerts again.` : "";
   return (
     <div className="alerts" ref={wrap}>
       <button type="button" ref={button} className="ghost-btn alerts-btn" aria-expanded={open}

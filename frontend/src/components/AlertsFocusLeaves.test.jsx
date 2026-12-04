@@ -15,7 +15,7 @@ import { fakeServer, signIn } from "../test/server.js";
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
 const CAMP = (id, name, submitted) => ({ campaign_id: id, name, vector: "credential_harvest", tier: 2, targets: 10,
-  mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0 });
+  mean_depth: 1, opened: 5, clicked: 3, submitted, reported: 0, seen: 0 });
 const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
 const bell = () => screen.getByRole("button", { name: /^Campaign alerts/ });
 const region = () => screen.queryByRole("region", { name: "Campaign alerts" });
@@ -25,7 +25,8 @@ async function openAlerts() {
   signIn(ANA);
   fakeServer({ ...Object.fromEntries(["summary", "departments", "trend", "employees"].map(
     (p) => [`GET ${D}/${p}`, NOT_HERE])),
-    [`GET ${D}/campaigns`]: { body: [CAMP("c1", "Invoice lure", 2), CAMP("c3", "Payroll update", 4)] } });
+    [`GET ${D}/campaigns`]: { body: [CAMP("c1", "Invoice lure", 2), CAMP("c3", "Payroll update", 4)] },
+    [`POST ${D}/campaigns/seen`]: { body: { status: "seen" } } });       // opening marks what it shows (N1404)
   render(<App />);
   await screen.findByRole("banner");
   const user = userEvent.setup();

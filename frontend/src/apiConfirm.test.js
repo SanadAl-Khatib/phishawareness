@@ -14,7 +14,7 @@ const SCORED = { scored: 3, campaigns: 0, mean_hrs: 0, max_hrs: 0, mean_suscepti
                  employees_with_breached_submission: 0 };
 // ... and a campaign as it reads one
 const CAMPAIGN = { campaign_id: "c1", name: "c1", tier: 1, vector: "link_only", targets: 0, mean_depth: 0,
-                   opened: 0, clicked: 0, submitted: 0, reported: 0 };
+                   opened: 0, clicked: 0, submitted: 0, reported: 0, seen: 0 };
 const CAMPAIGNS = "GET /api/v1/tenants/t1/dashboard/campaigns";
 const CONFIRM = "POST /api/v1/auth/session/confirm";
 const LOGOUT = "POST /api/v1/auth/logout";
