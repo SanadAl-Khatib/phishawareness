@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { markCampaignsSeen, sharedCampaigns } from "../api.js";
+import { keepMarked, markCampaignsSeen, sharedCampaigns } from "../api.js";
 import Announce from "./Announce.jsx";
 import { Icon } from "./icons.jsx";
 
@@ -78,9 +78,10 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
     };
   }, [tenantId, round]);
   // opened, what it shows is marked as seen - when the read comes, if it opened first; once for each opening and read.
-  // After a 200 each campaign named counts as seen up to the figure sent (the server stored that, or less - its own
-  // figure, if lower: the next read agrees) - for the read it was sent for: a newer one says what the server holds;
-  // a failure is said, and nothing is called seen
+  // After a 200 each campaign named counts as seen up to the figure sent (the server stored that - or more, where
+  // another tab had marked more, or its own figure if lower now: N1513; the next read says what it holds) - for the
+  // read it was sent for: a newer one says what the server holds; the shared answer too, so alerts drawn again for
+  // that read count none of it again (N1514); a failure is said, and nothing is called seen
   useEffect(() => {
     if (!open || !read) return;
     const seenOf = (c) => markedNow.current[c.campaign_id] ?? c.seen;
@@ -88,8 +89,11 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
     if (!marks.length) return;
     // with the department this read says its figures count - one for the whole read (N1511)
     markCampaignsSeen(tenantId, marks, read[0].department)
-      .then(() => readNow.current === read && setMarked((now) => ({ ...now,
-        ...Object.fromEntries(marks.map((c) => [c.campaign_id, c.submitted])) })))
+      .then(() => {
+        keepMarked(read, marks);
+        if (readNow.current === read) setMarked((now) => ({ ...now,
+          ...Object.fromEntries(marks.map((c) => [c.campaign_id, c.submitted])) }));
+      })
       .catch((e) => setMarkFail({ text: e.message, read, opening }));
   }, [open, read, tenantId, opening]);
   useEffect(() => { if (hold) setOpen(false); }, [hold]);

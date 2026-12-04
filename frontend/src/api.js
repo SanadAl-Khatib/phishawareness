@@ -964,21 +964,32 @@ export const getCampaigns = async (tid) => asShaped(await req(`${d(tid)}/campaig
 // The campaigns read, shared by the Overview and Campaign alerts (F9 - the user: "from the campaigns read the Overview
 // already makes. No extra request"): the Overview reads afresh (`fresh`) and leaves its answer here; the alerts take
 // that answer for the same organisation and round (a Recompute is a new round), and read only where none is. A
-// failed read is not kept; another account starts with none.
+// failed read is not kept; another account starts with none. `list`: the answer once it came.
 let shared = null;
 export function sharedCampaigns(tid, round, { fresh = false } = {}) {
   const key = `${tid}|${round}`;
   if (fresh || shared?.key !== key) {
     const answer = getCampaigns(tid);
-    shared = { key, answer };
-    answer.catch(() => { if (shared?.answer === answer) shared = null; });
+    const asked = { key, answer, list: null };
+    shared = asked;
+    answer.then((list) => { asked.list = list; }, () => { if (shared === asked) shared = null; });
   }
   return shared.answer;
 }
+// After a mark's 200 (N1514, the React re-review's R-3) the shared answer is brought up to date - each campaign named
+// seen up to the figure sent, as the alerts count it - so alerts drawn again for that answer (the console shown again
+// after an account link's page, say) do not count what was just marked, and read nothing. Only the answer the mark
+// came from (`read`): one read since says what the server holds (N1575).
+export function keepMarked(read, marks) {
+  if (!shared || shared.list !== read) return;
+  const sent = new Map(marks.map((c) => [c.campaign_id, c.submitted]));
+  const list = read.map((c) => (sent.has(c.campaign_id) ? { ...c, seen: sent.get(c.campaign_id) } : c));
+  shared = { key: shared.key, answer: Promise.resolve(list), list };
+}
 // Campaign alerts' mark (Phase 8, N1404 = D, the user's answer of 30 Nov): what the alerts showed is seen, ON THE
 // SERVER, for this account - [{campaign_id, submitted}], each with the figure shown (backend routes_dashboard.py
-// `campaigns_seen`: it stores the smaller of that and its own figure, for the campaigns the account is served). Its
-// answer is the same whatever was stored, {"status": "seen"}: any other is no proof the mark was stored (a proxy's
+// `campaigns_seen`, for the campaigns the account is served: it stores the smaller of its own figure now and the
+// larger of what it held and the figure sent - N1513). Its answer is the same whatever was stored, {"status": "seen"}: any other is no proof the mark was stored (a proxy's
 // page) - a failure, as a refusal is: nothing is called seen (N1571; marking again costs nothing). `department`: the
 // one the read said its figures count, sent back as it gave it (N1511): the server stores the mark only while the
 // account is served that department still - a tab that read before its viewer was moved marks nothing.

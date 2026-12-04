@@ -203,7 +203,8 @@ describe("the browser keeps nothing of it", () => {
   test("the administrators' guide says so", () => {
     const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
     expect(doc).toContain("What you were shown is kept on the server for your account, not in the browser: opening the "
-      + "alerts in one browser marks them seen in every other, and another account at the same browser has its own count.");
+      + "alerts in one browser marks them seen in every other browser after its next read (a reload, or a Recompute), and "
+      + "another account at the same browser has its own count.");
     expect(doc).toContain("When marking them fails, the alerts say so, and they stay new until you open them again.");
   });
 });
