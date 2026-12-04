@@ -1,96 +1,50 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { focusBack } from "../hooks.js";
 import { listen } from "../notify.js";
 import Announce from "./Announce.jsx";
 
 const MOST = 3;
 
-// The clocks of the shown toasts, kept outside React's state (a timer is no render): each goes when its time is over;
-// while the stack is pointed at or holds the focus, every time stands still, and goes on with what was left. A toast
-// with Undo has no clock (F5b): it stays until it is used, dismissed - or replaced by a newer one with Undo.
-function clockedStack(setShown) {
-  let list = [];
-  const clocks = new Map();                   // id -> { timer, until } running, or { timer: null, left } standing
-  let pointed = false;
-  let focused = false;
-  const show = (next) => {
-    list = next;
-    setShown(next);
-  };
-  const forget = (id) => {
-    clearTimeout(clocks.get(id)?.timer);
-    clocks.delete(id);
-  };
-  const drop = (id) => {
-    forget(id);
-    show(list.filter((t) => t.id !== id));
-  };
-  const run = (id, ms) => clocks.set(id, { timer: setTimeout(() => drop(id), ms), until: Date.now() + ms });
-  const held = () => pointed || focused;
-  return {
-    add(toast) {
-      // one Undo at a time: a newer one takes the older one's place
-      const next = [toast, ...list.filter((t) => !(toast.undo && t.undo))];
-      for (const gone of next.slice(MOST)) forget(gone.id);   // the oldest goes
-      show(next.slice(0, MOST));
-      if (toast.ms === null) return;
-      if (held()) clocks.set(toast.id, { timer: null, left: toast.ms });
-      else run(toast.id, toast.ms);
-    },
-    focused: () => focused,
-    drop,
-    hold(kind, on) {
-      const was = held();
-      if (kind === "pointed") pointed = on;
-      else focused = on;
-      if (!was && held()) {
-        for (const [id, clock] of clocks) {
-          clearTimeout(clock.timer);
-          clocks.set(id, { timer: null, left: Math.max(0, clock.until - Date.now()) });
-        }
-      } else if (was && !held()) {
-        for (const [id, clock] of clocks) run(id, clock.left);
-      }
-    },
-    end() {
-      for (const id of [...clocks.keys()]) forget(id);
-    },
-  };
+// A toast that comes, on the stack (the newest first). One Undo at a time: a newer one takes the older one's place
+// (F5b). At most three: when a fourth comes, the oldest toast WITHOUT Undo goes - an Undo stays until it is used,
+// dismissed or replaced (N1550: with no clock, three exports would otherwise push it out, and it is the one toast that
+// does something). No toast has a clock (A-12 = N1405, the user's answer of 30 Nov): besides these two rules, only its
+// Dismiss, its Undo and a move to another view, organisation or account (App draws a new stack) take one away.
+function stacked(list, toast) {
+  const next = [toast, ...list.filter((t) => !(toast.undo && t.undo))];
+  for (let i = next.length - 1; next.length > MOST && i >= 0; i -= 1) {
+    if (!next[i].undo) next.splice(i, 1);
+  }
+  return next;
 }
 
 // a toast's sentence for a screen reader: its words - and, with Undo, how to reach it (F5b)
 const sentenceOf = (toast) => (toast.undo ? `${toast.text} Press F8 to reach Undo.` : toast.text);
 
-// The toasts' stack (Phase 8, F5 - notify.js): at most three, the newest first. Each toast's sentence is said by ONE
-// polite region - put in after it is on the page (Announce, J2), a new one for each toast, so the same words are said
-// again; the stack is no region (its buttons are not read as news). A toast never takes the focus by itself; F8 takes
-// it to the Undo shown, from anywhere in the page that is not held out of reach (F5b: the stack is last in the Tab
-// order). Undo puts back and goes; Dismiss lets it go; the focus that went to either goes back where it came from (so
-// does a focus left on a toast that went).
+// The toasts' stack (Phase 8, F5 - notify.js): at most three, the newest first, each until it is dismissed (A-12).
+// Each toast's sentence is said by ONE polite region - put in after it is on the page (Announce, J2), a new one for
+// each toast, so the same words are said again; the stack is no region (its buttons are not read as news). A toast
+// never takes the focus by itself; F8 takes it to the Undo shown, from anywhere in the page that is not held out of
+// reach (F5b: the stack is last in the Tab order). Undo puts back and goes; Dismiss lets it go; the focus that went to
+// either goes back where it came from (so does a focus left on a toast that went) - or, that gone or never there, to
+// the view's heading: never to the page body (A-12, the rule of A-14 and T8; hooks.focusBack).
 export default function Toasts() {
   const [shown, setShown] = useState([]);
   const [latest, setLatest] = useState(null);        // the last toast that came: the region says it
-  const stack = useRef(null);
-  if (stack.current === null) stack.current = clockedStack(setShown);
   const box = useRef(null);
+  const holds = useRef(false);                // the focus is in the stack
   const cameFrom = useRef(null);              // what had the focus before it came into the stack
+  useEffect(() => listen((toast) => {
+    setShown((list) => stacked(list, toast));
+    setLatest(toast);
+  }), []);
+  // the focus was on a toast that has gone (Undo or Dismiss pressed, pushed out): back where it came from
   useEffect(() => {
-    const own = stack.current;
-    const stop = listen((toast) => {
-      own.add(toast);
-      setLatest(toast);
-    });
-    return () => {
-      stop();
-      own.end();
-    };
-  }, []);
-  // the focus was on a toast that has gone (Undo pressed, the oldest pushed out): back where it came from
-  useEffect(() => {
-    if (!stack.current.focused() || box.current.contains(document.activeElement)) return;
-    stack.current.hold("focused", false);
+    if (!holds.current || box.current.contains(document.activeElement)) return;
+    holds.current = false;
     const back = cameFrom.current;
     cameFrom.current = null;
-    if (document.activeElement === document.body && back?.isConnected) back.focus();
+    if (document.activeElement === document.body) focusBack(back);
   });
   // F8: to the Undo shown - never into a page held out of reach (a dialog over it, "Still there?")
   useEffect(() => {
@@ -105,26 +59,24 @@ export default function Toasts() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
   // its button is there only while the toast is: there is nothing to press after it went
+  const drop = (id) => setShown((list) => list.filter((t) => t.id !== id));
   const undo = (toast) => {
-    stack.current.drop(toast.id);
+    drop(toast.id);
     toast.undo();
   };
-  const dismiss = (toast) => stack.current.drop(toast.id);
   const ids = useId();
   const saying = latest && shown.some((t) => t.id === latest.id) ? latest : null;
   return (
     <>
     <Announce key={saying ? saying.id : 0} className="sr-only toasts-said" text={saying ? sentenceOf(saying) : ""} />
     <div className="toasts" ref={box}
-         onMouseEnter={() => stack.current.hold("pointed", true)}
-         onMouseLeave={() => stack.current.hold("pointed", false)}
          onFocus={(e) => {
            if (e.currentTarget.contains(e.relatedTarget)) return;
            cameFrom.current = e.relatedTarget;
-           stack.current.hold("focused", true);
+           holds.current = true;
          }}
          onBlur={(e) => {
-           if (!e.currentTarget.contains(e.relatedTarget)) stack.current.hold("focused", false);
+           if (!e.currentTarget.contains(e.relatedTarget)) holds.current = false;
          }}>
       {shown.map((toast) => (
         <div key={toast.id} className="toast">
@@ -135,12 +87,13 @@ export default function Toasts() {
               <button type="button" className="btn btn-xs toast-undo" aria-keyshortcuts="F8"
                       aria-describedby={`${ids}-${toast.id}`} onClick={() => undo(toast)}>Undo</button>
               <kbd aria-hidden="true">F8</kbd>
-              <button type="button" className="btn-ghost btn-xs" aria-label={`Dismiss: ${toast.text}`}
-                      onClick={() => dismiss(toast)}>
-                <span aria-hidden="true">{"\u00d7"}</span>
-              </button>
             </>
           )}
+          {/* on every toast - none goes by itself (A-12) */}
+          <button type="button" className="btn-ghost btn-xs" aria-label={`Dismiss: ${toast.text}`}
+                  onClick={() => drop(toast.id)}>
+            <span aria-hidden="true">{"\u00d7"}</span>
+          </button>
         </div>
       ))}
     </div>

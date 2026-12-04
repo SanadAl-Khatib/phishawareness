@@ -1,12 +1,13 @@
-// Phase 8, F5 (his 1.5, with the go's decision 3): short notes that come and go - toasts - for three things only:
-// "Exported n selected people." (4.5 s) and "Filters cleared." / "Selection cleared." (each with Undo: a state the page
+// Phase 8, F5 (his 1.5, with the go's decision 3): short notes - toasts - for three things only:
+// "Exported n selected people." and "Filters cleared." / "Selection cleared." (each with Undo: a state the page
 // puts back on its own). The console's notices, banners and live regions stay as they are.
 // F5b (the manager's finding on 6475718; WCAG 2.2.1, 2.1.1): an Undo has NO clock - it stays until it is used,
 // dismissed or replaced by a newer Undo (one at a time); F8 takes the focus to it from anywhere in the page - the
 // search field after "Clear filters" too - said in the toast's sentence and shown beside Undo. One polite region says
 // each toast's sentence (filled after it is on the page - J2's Announce; again for the same words); the stack itself
-// is no region. At most three, the newest first; a toast never takes the focus by itself; an export's time stands
-// still while the stack is pointed at or holds the focus; Undo and Dismiss give the focus back where it came from.
+// is no region. At most three, the newest first; a toast never takes the focus by itself; Undo and Dismiss give the
+// focus back where it came from. A-12 = N1405 (the user's answer of 30 Nov): NO toast has a clock - an export's too
+// stays until it is dismissed, by a Dismiss of its own (ToastsStay.test.jsx has the rest).
 // The stack is inside `.shell` (so "Still there?" and every dialog put its Undo out of reach - F8 too), and a move to
 // another view, organisation or account takes its toasts away: an Undo belongs to the page it was made on.
 import React from "react";
@@ -55,13 +56,13 @@ describe("the toasts (F5, F5b)", () => {
     expect(sentence()).toBe("");                                           // gone: nothing of it left to read
   });
 
-  test("an export's toast is plain and exact - one person is a person - and goes after 4.5 s", () => {
+  test("an export's toast is plain and exact - one person is a person - and stays until it is dismissed (A-12)", () => {
     drawn();
     act(() => { toasts.exported(1); });
     expect(said()).toEqual(["Exported 1 selected person."]);
-    pass(4499);
+    pass(60 * 60 * 1000);
     expect(said()).toEqual(["Exported 1 selected person."]);
-    pass(1);
+    fireEvent.click(within(stack()).getByRole("button", { name: "Dismiss: Exported 1 selected person." }));
     expect(said()).toEqual([]);
   });
 
@@ -155,42 +156,26 @@ describe("the toasts (F5, F5b)", () => {
     expect(before).toHaveFocus();
   });
 
-  test("an export's time stands still while the stack is pointed at, or holds the focus - and goes on", () => {
+  test("no toast has a clock: pointing at the stack, or holding the focus in it, changes nothing - nor does a toast "
+       + "that came meanwhile (A-12)", () => {
     drawn();
     act(() => { toasts.exported(5); });
     pass(2000);
     fireEvent.mouseEnter(stack());
-    pass(60000);
-    expect(said()).toEqual(["Exported 5 selected people."]);
-    fireEvent.mouseLeave(stack());
-    pass(2499);
-    expect(said()).toEqual(["Exported 5 selected people."]);
-    pass(1);
-    expect(said()).toEqual([]);
-    act(() => {
-      toasts.selectionCleared(vi.fn());
-      toasts.exported(6);
-    });
-    act(() => { within(stack()).getByRole("button", { name: "Undo" }).focus(); });
-    pass(60000);
-    expect(said()).toEqual(["Exported 6 selected people.", "Selection cleared."]);
-    act(() => { screen.getByRole("button", { name: "Before" }).focus(); });
-    pass(4500);
-    expect(said()).toEqual(["Selection cleared."]);
-  });
-
-  test("a toast that comes while the stack is held waits too", () => {
-    drawn();
-    fireEvent.mouseEnter(stack());
     act(() => { toasts.exported(4); });
     pass(60000);
-    expect(said()).toEqual(["Exported 4 selected people."]);
     fireEvent.mouseLeave(stack());
-    pass(4500);
-    expect(said()).toEqual([]);
+    pass(60000);
+    expect(said()).toEqual(["Exported 4 selected people.", "Exported 5 selected people."]);
+    act(() => { toasts.selectionCleared(vi.fn()); });
+    act(() => { within(stack()).getByRole("button", { name: "Undo" }).focus(); });
+    pass(60000);
+    act(() => { screen.getByRole("button", { name: "Before" }).focus(); });
+    pass(60000);
+    expect(said()).toEqual(["Selection cleared.", "Exported 4 selected people.", "Exported 5 selected people."]);
   });
 
-  test("the focus that went to Undo - or Dismiss - goes back where it came from, and the stack holds no time", () => {
+  test("the focus that went to Undo - or Dismiss - goes back where it came from", () => {
     drawn();
     const before = screen.getByRole("button", { name: "Before" });
     act(() => { toasts.filtersCleared(vi.fn()); });
@@ -199,8 +184,10 @@ describe("the toasts (F5, F5b)", () => {
     fireEvent.click(within(stack()).getByRole("button", { name: "Undo" }));
     expect(before).toHaveFocus();
     act(() => { toasts.exported(1); });
-    pass(4500);
+    act(() => { within(stack()).getByRole("button", { name: "Dismiss: Exported 1 selected person." }).focus(); });
+    fireEvent.click(within(stack()).getByRole("button", { name: "Dismiss: Exported 1 selected person." }));
     expect(said()).toEqual([]);
+    expect(before).toHaveFocus();                                          // an export's Dismiss too (A-12)
     act(() => { toasts.selectionCleared(vi.fn()); });
     f8();
     fireEvent.click(within(stack()).getByRole("button", { name: "Dismiss: Selection cleared." }));
@@ -211,7 +198,7 @@ describe("the toasts (F5, F5b)", () => {
     expect(Object.keys(toasts).sort()).toEqual(["exported", "filtersCleared", "selectionCleared"]);
     expect(Object.isFrozen(toasts)).toBe(true);
     const source = readFileSync(join(process.cwd(), "src", "notify.js"), "utf-8");
-    expect(source.match(/^export /gm)).toHaveLength(3);                   // toasts, listen and the export's time
+    expect(source.match(/^export /gm)).toHaveLength(2);                   // toasts and listen: no toast has a time (A-12)
   });
 
   test("their look: at the page's corner, over the content and under every dialog and drawer; the key beside Undo", () => {

@@ -909,6 +909,7 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .toast kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 4px;
   padding: 1px 5px; color: var(--text-faint); flex: none; }   /* F8 beside Undo (F5b) */
 .toast .btn-ghost { flex: none; }
+.toast > span + .btn-ghost { margin-left: auto; }   /* a toast without Undo: its Dismiss at its end too (A-12) */
 @media (max-width: 760px) {
   .toasts { left: 16px; width: auto; max-width: none; }
 }
