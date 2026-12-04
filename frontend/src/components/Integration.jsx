@@ -14,7 +14,7 @@ const GOPHISH_LINE = "Your GoPhish server: its campaigns read and started from h
 // Defined at module level, not inside Integration: a component created during
 // render is a new type every render, so React would remount the row (and
 // reset its Copy button) each time the page re-renders (audit M9).
-function SecretRow({ label, set, revealed, canRotate, busy, disabled, onRotate }) {
+function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, onRotate }) {
   return (
     <div className="int-row">
       <div>
@@ -29,6 +29,8 @@ function SecretRow({ label, set, revealed, canRotate, busy, disabled, onRotate }
             <span className="faint"> - copy now; not shown again</span>
           </div>
         )}
+        {/* a rotation of this row that failed, said where its button is (A-1) - the alert above says it once */}
+        {failed && <div className="field-err int-failed">{failed}</div>}
       </div>
       {/* busy: aria-disabled, never disabled - it keeps the keyboard focus (RA15); its words say what it does */}
       {canRotate && (
@@ -47,6 +49,7 @@ export default function Integration({ tenantId, role }) {
   const [err, setErr] = useState("");
   const [revealed, setRevealed] = useState({}); // field -> value shown once
   const [busy, setBusy] = useState("");
+  const [rowErr, setRowErr] = useState(null);       // {field, text}: a rotation's failure, in its own row too (A-1)
   const latest = useLatest();
 
   const load = useCallback(() => {
@@ -65,6 +68,7 @@ export default function Integration({ tenantId, role }) {
       `and the new value is shown only once.`)) return;
     setBusy(field);
     setErr("");                       // each action starts clean: the same error again is said again
+    setRowErr(null);
     try {
       const r = await rotateSecret(tenantId, field);
       setRevealed((m) => ({ ...m, [field]: r.value }));
@@ -77,6 +81,7 @@ export default function Integration({ tenantId, role }) {
         load();
       }
       setErr(e.message);
+      setRowErr({ field, text: e.message });
     } finally { setBusy(""); }
   };
 
@@ -98,6 +103,7 @@ export default function Integration({ tenantId, role }) {
 
   const secret = (label, field, set) => (
     <SecretRow label={label} set={set} revealed={revealed[field]} canRotate={isAdmin}
+               failed={rowErr?.field === field ? rowErr.text : ""}
                busy={busy === field} disabled={!!busy} onRotate={() => rotate(field)} />
   );
 
