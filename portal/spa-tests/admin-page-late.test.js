@@ -193,21 +193,29 @@ describe("the lists read again after a change, another page chosen meanwhile (FX
     await tap("Yes, remove it", $("remove-dlg"));
   }
   // [the change, its request and answer, the lists before it, the change itself]
+  // ... and the words each says (item 16 (g): what the change did is said there, never dropped)
   const CHANGES = [
-    ["Mark reviewed", REVIEWED, { body: { status: "reviewed" } }, [list(entry())], markReviewed],
-    ["Allow until", ALLOW, { body: { status: "allowed", allowance: LISTED } }, [list(entry())], allowUntil],
-    ["Remove", REMOVE, { body: { status: "removed" } }, [list(), list(entry({ allowances: [LISTED] }))], remove],
+    ["Mark reviewed", REVIEWED, { body: { status: "reviewed" } }, [list(entry())], markReviewed,
+     "Marked as reviewed. It is on the Reviewed list now."],
+    ["Allow until", ALLOW, { body: { status: "allowed", allowance: LISTED } }, [list(entry())], allowUntil,
+     "Allowed. While it lasts, the entry is on the Allowed list - with Remove."],
+    ["Remove", REMOVE, { body: { status: "removed" } }, [list(), list(entry({ allowances: [LISTED] }))], remove,
+     "Removed. From the next sign-in or request it lets nothing through; the person is told."],
   ];
   const CASES = CHANGES.flatMap(([name, ...c]) => [[name, "answers", ...c, list()], [name, "is refused", ...c, BUSY]]);
-  test.each(CASES)("%s, then Employees while the lists are read again, then the read %s: nothing drawn, said, "
-    + "focused", async (_, __, key, answer, before, change, again) => {
+  test.each(CASES)("%s, then Employees while the lists are read again, then the read %s: nothing drawn or focused "
+    + "- what was done said in the toast", async (_, __, key, answer, before, change, words, again) => {
     const held = deferred();
     await admin({ [REVIEW]: [...before, () => held.promise], [key]: answer, [EMPLOYEES]: { body: [] } });
     await tap("Activity");
     await change();
     expect(server.sent(key)).toHaveLength(1);                       // it went through; the lists asked again
     await tap("Employees");
-    await lateAnswer(held, again, "Employees", "Employees");
+    const focus = document.activeElement, said = heard();
+    held.resolve(again);
+    await wait(400);
+    expect([current(), heading(), document.activeElement]).toEqual(["Employees", "Employees", focus]);
+    expect(said()).toEqual([`toast: ${words}`]);
     expect($("rv")).toBeNull();
   });
 });
@@ -266,41 +274,45 @@ describe("a dialog closed anyway while its change is on its way, then another pa
     pressEscape({ held: false });
     expect($(id).open).toBe(false);
   }
+  // ... with the words each says there (item 16 (g): said in the toast, never dropped - was FX132's N844)
   const CHANGES = [
     ["Mark reviewed", REVIEWED, { body: { status: "reviewed" } }, [list(entry())], async () => {
       await tap("Mark reviewed");
       $("review-dlg").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
       await wait(200);
       closedAnyway("review-dlg");
-    }],
+    }, "Marked as reviewed. It is on the Reviewed list now."],
     ["Allow until", ALLOW, { body: { status: "allowed", allowance: LISTED } }, [list(entry())], async () => {
       await tap("Allow until");
       $("allow-dlg").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
       await wait(200);
       closedAnyway("allow-dlg");
-    }],
+    }, "Allowed. While it lasts, the entry is on the Allowed list - with Remove."],
     ["Remove", REMOVE, { body: { status: "removed" } }, [list(), list(entry({ allowances: [LISTED] }))], async () => {
       await tap("Allowed");
       document.querySelector("#rv-list .allowances button").click();
       await wait(200);
       await tap("Yes, remove it", $("remove-dlg"));
       closedAnyway("remove-dlg");
-    }],
+    }, "Removed. From the next sign-in or request it lets nothing through; the person is told."],
   ];
-  test.each(CHANGES)("%s: the lists are not read again, and nothing is drawn, said or focused",
-    async (_, key, answer, before, change) => {
+  test.each(CHANGES)("%s: the lists are not read again, nothing is drawn or focused - what was done said in the toast",
+    async (_, key, answer, before, change, words) => {
       const held = deferred();
       await admin({ [REVIEW]: before, [key]: () => held.promise, [EMPLOYEES]: { body: [] } });
       await tap("Activity");
       await change();
       await tap("Employees");
-      const asked = server.sent(REVIEW).length;
-      await lateAnswer(held, answer, "Employees", "Employees");
+      const asked = server.sent(REVIEW).length, focus = document.activeElement, said = heard();
+      held.resolve(answer);
+      await wait(400);
+      expect([current(), heading(), document.activeElement]).toEqual(["Employees", "Employees", focus]);
+      expect(said()).toEqual([`toast: ${words}`]);
       expect(server.sent(REVIEW)).toHaveLength(asked);
     });
 
-  test("Reset two-step sign-in: the employee's page is not read again, and nothing is drawn, said or focused",
-    async () => {
+  test("Reset two-step sign-in: the employee's page is not read again, nothing is drawn or focused - what was done "
+    + "said in the toast", async () => {
       const held = deferred();
       await admin({ [RESET]: () => held.promise });
       await tap("Employees");
@@ -311,8 +323,12 @@ describe("a dialog closed anyway while its change is on its way, then another pa
       await wait(200);
       closedAnyway("reset-dlg");
       await tap("Policies");
-      const asked = server.sent(DETAIL).length;
-      await lateAnswer(held, { body: { id: "u1", email: ANN.email, two_step: false } }, "Policies", "Policies");
+      const asked = server.sent(DETAIL).length, focus = document.activeElement, said = heard();
+      held.resolve({ body: { id: "u1", email: ANN.email, two_step: false } });
+      await wait(400);
+      expect([current(), heading(), document.activeElement]).toEqual(["Policies", "Policies", focus]);
+      expect(said()).toEqual(["toast: Two-step sign-in was reset for ann@example.test - their sign-ins have ended, "
+        + "and they set it up again at their next sign-in."]);
       expect(server.sent(DETAIL)).toHaveLength(asked);
     });
 });

@@ -141,7 +141,8 @@ describe("a change on an employee's page, then \"All employees\": the list stays
     expect(server.sent(ANN_READ)).toHaveLength(asked);
   });
 
-  test("Reset two-step sign-in, its dialog closed anyway: not read again, nothing said", async () => {
+  test("Reset two-step sign-in, its dialog closed anyway: not read again - what was done said in the toast (16 g)",
+    async () => {
     const held = deferred();
     await employeesPage({ [RESET]: () => held.promise });
     await view("Ann Lee");
@@ -154,7 +155,8 @@ describe("a change on an employee's page, then \"All employees\": the list stays
     expect($("reset-dlg").open).toBe(false);
     await allEmployees();
     const asked = server.sent(ANN_READ).length;
-    await stays(held, { body: { status: "reset" } }, "Employees");
+    await stays(held, { body: { status: "reset" } }, "Employees", ["toast: Two-step sign-in was reset for "
+      + "ann@example.test - their sign-ins have ended, and they set it up again at their next sign-in."]);
     expect(server.sent(ANN_READ)).toHaveLength(asked);
   });
 });

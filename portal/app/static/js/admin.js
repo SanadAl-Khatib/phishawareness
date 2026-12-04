@@ -408,14 +408,14 @@ const Adm = (() => {
     const d=$id('reset-dlg');
     if(d && d.open) d.close();
     resetting=null;
-    // its page left meanwhile (the dialog closed anyway, another page chosen):
-    // nothing of it is read, drawn, said or focused there (FX132)
-    if(!here()) return;
+    const words='Two-step sign-in was reset for '+who.email+' - their sign-ins have ended, and they set it up again at '
+      +'their next sign-in.';
+    // its page left meanwhile (the dialog closed anyway, another page chosen): nothing of it is read, drawn or
+    // focused there (FX132) - what was done is said, in the toast for 8 s (item 16 (g): never dropped)
+    if(!here()){ App.toast(words, 8000); return; }
     // the page read again (6c review C5): signed out meanwhile, or another account - that screen says why in its
     // own alert, and the reset's words come as a toast of 8 s, which leaves it in place (C-3, N1215); not read -
     // the page says what is now true itself, and the reset button goes (no second reset of the same)
-    const words='Two-step sign-in was reset for '+who.email+' - their sign-ins have ended, and they set it up again at '
-      +'their next sign-in.';
     const still=mine(), read=await employeeDetail(who.id, true, words);
     if(read===null){ if(!still()) App.toast(words, 8000); return; }
     if(!read){
@@ -663,7 +663,7 @@ const Adm = (() => {
     // the lists again and what happened said, as after Allow until and Remove (FX110 - FX48's way): when they
     // cannot be read, their failure card leads with it and its one alert says both - nothing is said over it
     // (RF2), and a mark that went through never reads as one that failed
-    await listAgain(gone || MARKED, gone!==null, here);
+    await listAgain(gone || MARKED, gone!==null, here, gone!==null ? NOT_MARKED : '');
   }
 
   // A refusal said in a dialog: emptied, the text a moment later (announced), the focus on it - and shown,
@@ -680,14 +680,18 @@ const Adm = (() => {
   // and leads with what happened: an allowance, or its removal, went through all the same (7b review
   // R4, N465); signed out meanwhile, or another account: said as a toast of 8 s, which leaves that
   // screen's own alert in place (C-3, N1215 - it was not said at all). `here`: the page the change was pressed
-  // on - left meanwhile (its dialog closed anyway), or while the lists are read again: nothing is
-  // read, drawn, said or focused (FX132 - activity() drops a read for a page left).
-  async function listAgain(said, alert, here){
-    if(!here()) return;
+  // on - left before the answer came (its dialog closed anyway - FX20 - and another page chosen) or while the
+  // lists are read again: nothing is read, drawn or focused there (FX132 - activity() drops a read for a page
+  // left), but what happened is said, never dropped (item 16 (g); it was not said at all): a yes in the toast (its
+  // own words, 8 s); what the person must act on - an answer this page cannot read (ALLOW_UNREAD: it may have
+  // been given), a 404 - in the alert line, a 404 named (`named`: "Not allowed: "...).
+  async function listAgain(said, alert, here, named=''){
+    const elsewhere=()=>{ if(alert) App.say(named+said,'alert'); else App.toast(said, 8000); };
+    if(!here()){ elsewhere(); return; }
     const was=pageRun;
     const shown=await activity(said);
     if(was!==pageRun){ App.toast(said, 8000); return; }
-    if(!shown) return;
+    if(!shown){ if(!here()) elsewhere(); return; }    // its failure card, on its page: it says the words itself
     const h=$id('rv-h'); if(h) h.focus();
     App.say(said, alert ? 'alert' : 'status');
   }
@@ -927,7 +931,8 @@ const Adm = (() => {
     // may have been given (FX98 / FX99, N624). As after a success the dialog goes - one more Allow could give
     // a second one - and the lists are read again; the page says, as an alert, that it cannot tell
     const unread = gone===null && !(answer && answer.status==='allowed');
-    await listAgain(unread ? ALLOW_UNREAD : gone || ALLOWED_SAID, unread || gone!==null, here);
+    await listAgain(unread ? ALLOW_UNREAD : gone || ALLOWED_SAID, unread || gone!==null, here,
+                    gone!==null ? NOT_ALLOWED : '');
   }
 
   // --- Remove an active allowance, asked first (Phase 7b, N191, N214 - the console's N394; as Forget
@@ -1002,7 +1007,7 @@ const Adm = (() => {
     const d=$id('remove-dlg');
     if(d && d.open) d.close();
     removing=null;
-    await listAgain(gone || REMOVED_SAID, gone!==null, here);
+    await listAgain(gone || REMOVED_SAID, gone!==null, here, gone!==null ? NOT_REMOVED : '');
   }
 
   // The page's two lists. Only the answer to the latest call is shown (FX17,
