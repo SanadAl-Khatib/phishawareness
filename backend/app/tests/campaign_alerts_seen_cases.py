@@ -191,14 +191,14 @@ def _two_hundreds(said, who: str) -> None:
 
 def two_tabs_at_once() -> None:
     """Point 4: tab 1 has read the figures - holding the account's row - when tab 2's mark comes: tab 2
-    waits, then stores its figure over tab 1's. Both 200, one row, the later tab's figure."""
+    waits, then stores its figure over tab 1's - the larger of the two (N1513). Both 200, one row."""
     tid, camps = organisation()
     _, auth, ann = signed_in(tid)
     tab1, tab2, spring, seen = TestClient(app), TestClient(app), camps["Spring"], {}
-    _two_hundreds(_both(lambda: mark(tab1, tid, auth, {spring: 2}), FIGURES,
-                        lambda: mark(tab2, tid, auth, {spring: 1}), seen), "(tab 1, tab 2)")
+    _two_hundreds(_both(lambda: mark(tab1, tid, auth, {spring: 1}), FIGURES,
+                        lambda: mark(tab2, tid, auth, {spring: 2}), seen), "(tab 1, tab 2)")
     assert seen["waited"] is True, "tab 2 did not wait for tab 1's hold on the account"
-    assert stored(tid) == {(ann["id"], spring): 1}
+    assert stored(tid) == {(ann["id"], spring): 2}
 
 
 def _delete_campaign(remover, auth: dict, tid: str, campaign: str):

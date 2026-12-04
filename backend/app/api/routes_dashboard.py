@@ -219,11 +219,12 @@ def campaigns_seen(tenant_id: str, body: s.CampaignsSeenIn, db: Session = Depend
                    user: CurrentUser = Depends(_ANY_ROLE)):
     """Campaign alerts showed these campaigns, each with the `submitted`
     figure it showed: they are seen by this account (the user's answer
-    N1404). For each, the SMALLER of that figure and the campaigns read's
-    own figure for this account now is stored (N1501, N1503) - a submission
-    that came after the alerts' read stays new; a figure from the browser can
-    lower what is stored, never raise it above what is counted. A campaign
-    named twice: the smaller. Only the campaigns this account is served
+    N1404). For each, the smaller of the campaigns read's own figure for
+    this account now (N1503) and the larger of what is stored and the figure
+    shown is stored (`_seen_now`, N1513) - a submission that came after the
+    alerts' read stays new, a mark from an older read lowers nothing, and
+    nothing is stored above what is counted. A campaign named twice: the
+    smaller of its figures. Only the campaigns this account is served
     (N1502): any other id is passed over in silence, and the answer is the
     same. The account's row first, then those campaigns FOR KEY SHARE (the
     house's order, N1655): two tabs of one account are stored one after the
@@ -248,11 +249,23 @@ def campaigns_seen(tenant_id: str, body: s.CampaignsSeenIn, db: Session = Depend
                 served = db.execute(theirs.with_for_update(read=True, key_share=True)).scalars().all()
                 if served:
                     now = visible_figures(db, tenant_id, now_as, list(served))
+                    sn = m.CampaignAlertsSeen
+                    had = dict(db.execute(select(sn.campaign_id, sn.seen).where(
+                        sn.user_id == user.id, sn.campaign_id.in_(list(served)))).all())
                     _store_seen(db, [{"user_id": user.id, "campaign_id": cid, "tenant_id": tenant_id,
-                                      "seen": min(shown[cid], now.get(cid, {}).get("submitted", 0))}
+                                      "seen": _seen_now(now.get(cid, {}).get("submitted", 0),
+                                                        had.get(cid, 0), shown[cid])}
                                      for cid in sorted(served)])
         db.commit()
     return {"status": "seen"}
+
+
+def _seen_now(now: int, had: int, shown: int) -> int:
+    """What a mark stores (N1513, replacing N1657 - review R-2): the smaller of the server's own figure now
+    and the larger of what was stored and what the alerts showed. A mark from an older read lowers nothing a
+    newer one marked; a submission that came after the alerts' read stays new; a figure that fell (people
+    left) is brought down."""
+    return min(now, max(had, shown))
 
 
 def _as_served_now(db: Session, user: CurrentUser) -> CurrentUser | None:

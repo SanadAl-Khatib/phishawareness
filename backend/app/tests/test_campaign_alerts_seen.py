@@ -40,16 +40,29 @@ def test_an_accounts_first_look_counts_everything_and_a_mark_is_its_own(client):
     cases.a_mark_is_this_accounts_own()
 
 
-def test_a_mark_stores_the_smaller_of_the_figure_shown_and_the_figure_now(client):
-    """N1501 and N1657: never more than the server counts; a smaller figure replaces what was stored (a tab
-    with an older read makes its submissions new again - the safe way); one campaign named twice: the
-    smaller (N1653)."""
+def test_a_mark_stores_the_smaller_of_the_figure_now_and_the_larger_of_stored_and_shown(client):
+    """N1513 (replacing N1657 - review R-2): what is stored is the smaller of the server's own figure now
+    and the larger of what was stored and what the alerts showed. A submission that came after the alerts'
+    read stays new; a mark from an older read lowers nothing a newer one marked; never above what the server
+    counts; a figure that fell (someone who submitted left) is brought down. Each account's own row only.
+    One campaign named twice: the smaller of its figures (N1653)."""
     tid, camps = cases.organisation()
     _, auth, ann = cases.signed_in(tid)
+    _, other_auth, other = cases.signed_in(tid, "operator")
     spring, autumn, key = camps["Spring"], camps["Autumn"], ann["id"]
-    for shown, kept in ((999_999, 3), (1, 1), (0, 0), (2, 2)):
+    for shown, kept in ((2, 2), (1, 2), (0, 2), (999_999, 3), (2, 3)):
         assert cases.mark(client, tid, auth, {spring: shown}).status_code == 200
         assert cases.stored(tid)[(key, spring)] == kept, shown
+    assert cases.mark(client, tid, other_auth, {spring: 1}).status_code == 200      # another account: its own
+    assert cases.stored(tid)[(other["id"], spring)] == 1
+    with base.SessionLocal() as db:                       # one of Spring's three submitters leaves
+        event = (db.query(m.InteractionEvent)
+                 .filter_by(campaign_id=spring, event_type=m.EventType.submitted).first())
+        db.get(m.Employee, event.employee_id).active = False
+        db.commit()
+    assert cases.read(client, tid, auth)[spring]["submitted"] == 2
+    assert cases.mark(client, tid, auth, {spring: 2}).status_code == 200
+    assert cases.stored(tid)[(key, spring)] == 2
     for twice in ((1, 0), (0, 1)):
         r = client.post(SEEN.format(tid=tid), headers=auth, json={"campaigns": [
             {"campaign_id": autumn, "submitted": n} for n in twice]})
