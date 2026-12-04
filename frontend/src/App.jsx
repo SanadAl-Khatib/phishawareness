@@ -863,7 +863,13 @@ function Console({ initialLink }) {
           {notice && (
             <div className="banner banner-error">
               {notice}{" "}
-              <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
+              {/* the line goes with its button: a focus on it goes to the view's name - the line is about the page
+                  (T8, FX4's rule) - never to the page body; a click that gave it no focus moves nothing */}
+              <button className="btn-ghost btn-sm" aria-label="Dismiss error"
+                      onClick={(e) => {
+                        if (document.activeElement === e.currentTarget) focusNext.current = () => pageTitle.current;
+                        setNotice("");
+                      }}>Dismiss</button>
             </div>
           )}
           {/* not an end: it goes once a request from a trusted network goes through. Seen here; SAID by the alert
