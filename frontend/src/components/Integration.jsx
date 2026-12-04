@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
-import { getIntegration, rotateSecret } from "../api.js";
+import { UNREAD_CHANGE, getIntegration, rotateSecret } from "../api.js";
 import DirectoryPanel from "./integration/DirectoryPanel.jsx";
 import GoPhishControlPanel from "./integration/GoPhishControlPanel.jsx";
 import GoPhishSyncPanel from "./integration/GoPhishSyncPanel.jsx";
@@ -69,8 +69,15 @@ export default function Integration({ tenantId, role }) {
       const r = await rotateSecret(tenantId, field);
       setRevealed((m) => ({ ...m, [field]: r.value }));
       load();
-    } catch (e) { setErr(e.message); }
-    finally { setBusy(""); }
+    } catch (e) {
+      // a new value was made but cannot be shown (C-4): the one shown before no longer works - it goes, from its row
+      // and the snippet, and the row says what the server holds (R-4); a refusal made nothing: what is shown stays
+      if (e.code === UNREAD_CHANGE) {
+        setRevealed((m) => ({ ...m, [field]: null }));
+        load();
+      }
+      setErr(e.message);
+    } finally { setBusy(""); }
   };
 
   // only a page that never loaded is replaced by the error: after a rotate the
@@ -154,7 +161,8 @@ export default function Integration({ tenantId, role }) {
               <code>{'rid: "{{.RId}}"'}</code> only if your landing-page URL doesn't carry the rid.
               In GoPhish, set the page's Capture Submitted Data ON and Capture Passwords OFF (see{" "}
               <code>instrumentation/README.md</code>).
-              {!revealed.ingest_token && cfg.ingest_token_set &&
+              {/* not after a rotation that could not be shown (R-4): the value saved before no longer works */}
+              {revealed.ingest_token === undefined && cfg.ingest_token_set &&
                 " The token isn't shown here for security - paste the value you saved when you generated it."}
             </div>
           </div>
