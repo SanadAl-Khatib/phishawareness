@@ -238,8 +238,11 @@ function Console({ initialLink }) {
     setEnded(null);
     setOrgs(null);
     setSampleOff(false);
-    // a deep link waits for the sign-in (R1b) - its settings with it (R1d), its organisation for the list (R1b2)
-    const route = readRoute(window.location.hash);
+    // a deep link waits for the sign-in (R1b) - its settings with it (R1d), its organisation for the list (R1b2) -
+    // unless this tab's address was written for ANOTHER account, whose sign-in the server ended here (U-2, N1128): the
+    // next account starts on the Overview, with nothing of it; the same account goes on where it was (a page opened
+    // fresh on a link has no account before it: followed)
+    const route = ended?.email && ended.email !== s.email ? null : readRoute(window.location.hash);
     showView(routedView(route, s.role), { settings: routedSettings(route, s.role) });
     askedOrg.current = route?.org ?? null;
     setOrgRefused(false);

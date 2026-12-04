@@ -49,8 +49,10 @@ Each page of the console has an address of its own - `#/overview`, `#/people`, `
 to bookmark, to share, or to open in a new tab (a section with Ctrl, Cmd or the middle button). It keeps what the page
 shows: People's department, band and role filters and its sort, the Trends range, the Manage tab - and, for a super
 administrator, the organisation open (its id). It never holds a name, an email or People's search text. An address
-opens after the sign-in; a page the role may not open is the Overview; an organisation not on your list is not opened
-(the console says so); a filter these people do not have is left out. Back and Forward go through the pages opened -
+opens after the sign-in - but where the server ended a sign-in (after inactivity, say) and another account signs in at
+that tab, that account starts on the Overview, with nothing of the address. A page the role may not open is the
+Overview; an organisation not on your list is not opened (the console says so); a filter these people do not have is
+left out. Back and Forward go through the pages opened -
 a filter, a range or a tab changed replaces the entry, it adds none. While a dialog is open - a person's details, the
 search (Ctrl+K), a question the console asks - Back, Forward and an address typed in change nothing: the address is
 put back, and the dialog stays as it is. Close it first.
