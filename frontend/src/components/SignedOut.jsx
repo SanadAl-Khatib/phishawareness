@@ -5,8 +5,10 @@ import AuthCard from "./AuthCard.jsx";
 // The screen after the server ended a session (Phase 6a-1): why - in the
 // server's words where it gave them - and sign-in one action away.
 // `reason`: api.js endedReason {code, detail, where}.
-// Where Security is (Gate 2, G2-F 1) - the backend's words (mail/templates.py WHERE_SECURITY).
-const WHERE_SECURITY = "In the console, open Account (top right): Security is on that page.";
+// Where Security is (Gate 2, G2-F 1) - the backend's words (mail/templates.py WHERE_SECURITY); since S14 (N1507)
+// as the layout is: Account in the side menu, behind Menu on a phone.
+const WHERE_SECURITY = "In the console, open Account in the side menu (on a phone: Menu, then Account). Security "
+  + "is on that page.";
 const SCREENS = {
   signed_out: ["You are signed out", "You are signed out. Sign in to continue."],
   idle: ["Signed out after inactivity", "You were signed out after a while without activity. Sign in again."],

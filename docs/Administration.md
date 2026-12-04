@@ -134,7 +134,7 @@ have two-step sign-in of their own in the portal - see
 PhishAwareness watches every sign-in and every signed-in request, and tells
 the account's owner what it noticed - by email, and on their **Security**
 page. Every email, notice and sign-out screen that sends someone there says where it is:
-"In the console, open Account (top right): Security is on that page."
+"In the console, open Account in the side menu (on a phone: Menu, then Account). Security is on that page."
 
 **Emails to the owner.** A sign-in from a new device or a new network
 (a network none of the account's sign-ins used in 90 days - at most one
@@ -167,7 +167,7 @@ out everywhere. Five wrong codes
 from one network end the sign-in. The portal's administrator pages ask the
 same way (PhishAwareness checks the code).
 
-**The Security page** (Account, top right - every role): where the account
+**The Security page** (Account, in the side menu - every role): where the account
 is signed in now (**End** another sign-in), the sign-ins waiting for a code
 (someone typed the password - **End** it), the devices of the last 90 days
 (**Forget** one: it asks first, naming the device - its next sign-in counts

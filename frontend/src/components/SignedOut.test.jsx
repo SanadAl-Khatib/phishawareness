@@ -19,12 +19,12 @@ const SAID = {
   removed: "You were signed out because this account was disabled or removed.",
   // Phase 7a (N18, N19)
   different_browser: "You were signed out because this sign-in was used from another browser. If that wasn't you, "
-                     + "sign in again and " + "go to Security. In the console, open Account (top right): Security is on that page.",
+                     + "sign in again and " + "go to Security. In the console, open Account in the side menu (on a phone: Menu, then Account). Security is on that page.",
   reported: "You were signed out because this account's owner said a sign-in wasn't them. Check your email for "
             + "the link to choose a new password.",
   ended_by_owner: "You were signed out because this sign-in was ended from the account's Security page.",
   network_code_failed: "You were signed out because wrong codes were typed for this sign-in from a network it had "
-                       + "not used. If that wasn't you, sign in again and " + "go to Security. In the console, open Account (top right): Security is on that page.",
+                       + "not used. If that wasn't you, sign in again and " + "go to Security. In the console, open Account in the side menu (on a phone: Menu, then Account). Security is on that page.",
 };
 const ELSEWHERE = "You were signed out because this account signed in somewhere else. "
                   + "If that wasn't you, reset your password.";
