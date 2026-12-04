@@ -38,7 +38,17 @@ Everything an authenticated user reaches is scoped to their tenant by
 department. A departmental viewer is served only the campaigns that reached
 their department's people - one of its active people was targeted or has an
 event in it - and any other campaign is left out of every list and count, as
-if it did not exist. The measurement core **never stores credentials** - by construction
+if it did not exist. What an account has been shown in Campaign alerts is
+kept on the server, per account and campaign (Phase 8, N1404): the
+campaign's figure of submissions as that account is served it - a number,
+never a name or an address. A mark stores it only for campaigns the account
+is served (any other id is passed over, with the same answer) and never above
+what the server counts for that account then, so nothing that was not shown
+is called seen; it is not written to the audit log - the account's own
+reading state, as its last-seen time is. The rows go with their account,
+their campaign and their organisation, and when what the account is served
+changes - a departmental viewer's department, or a role to or from
+departmental viewer. The measurement core **never stores credentials** - by construction
 there is no password/secret column on the event path, and the ingestion
 endpoints actively reject credential-shaped fields.
 

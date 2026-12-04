@@ -201,6 +201,27 @@ class CampaignOut(BaseModel):
     notice: Optional[str] = None      # something an admin should correct
 
 
+# ---- Campaign alerts: what this account has seen (Phase 8, N1404) ----
+SEEN_MAX_CAMPAIGNS = 50               # the alerts name six (N1653)
+SEEN_MAX_FIGURE = 1_000_000
+
+
+class CampaignSeenIn(BaseModel):
+    """A campaign the alerts showed, with the `submitted` figure they showed."""
+    campaign_id: str = Field(min_length=1, max_length=36)
+    submitted: int = Field(ge=0, le=SEEN_MAX_FIGURE)
+
+
+class CampaignsSeenIn(BaseModel):
+    """What Campaign alerts showed: at most 50 campaigns, each with the figure shown (none: nothing done)."""
+    campaigns: list[CampaignSeenIn] = Field(max_length=SEEN_MAX_CAMPAIGNS)
+
+
+class CampaignsSeen(BaseModel):
+    """The same answer whatever was stored (N1502, N1654)."""
+    status: Literal["seen"]
+
+
 # ---- employees / roster ----
 class EmployeeCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)

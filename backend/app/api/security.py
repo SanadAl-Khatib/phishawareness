@@ -973,9 +973,15 @@ def enforce_tenant(user: CurrentUser, tenant_id: str):
 
 def dept_filter_for(user: CurrentUser) -> Optional[str]:
     """A departmental viewer is scoped to their own department; others see all."""
-    if user.role == "dept_viewer":
-        return user.department_scope
-    return None
+    return served_department(user.role, user.department_scope)
+
+
+def served_department(role: str, department: Optional[str]) -> Optional[str]:
+    """The department whose figures an account of `role` is served: its own
+    for a departmental viewer, None - the whole organisation - for every other
+    role (dept_filter_for's rule, for an account as the database holds it:
+    Campaign alerts' "seen", N1504)."""
+    return department if role == "dept_viewer" else None
 
 
 def visible_employee_filter(tenant_id: str, user: CurrentUser) -> list:

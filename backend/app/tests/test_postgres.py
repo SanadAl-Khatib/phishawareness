@@ -117,6 +117,40 @@ def test_a_department_viewers_campaigns_are_chosen_by_postgres():
     every_case_at_once(TestClient(app))
 
 
+# --- N1404: Campaign alerts' "seen", per account, on the server ---------------------------------------------
+from app.tests import campaign_alerts_seen_cases as seen_cases  # noqa: E402
+
+
+def test_campaign_alerts_seen_is_each_accounts_own_on_postgres():
+    """N1404: no row - everything new; a mark stores the smaller of the figure shown and the read's own
+    figure for that account (N1501, N1503) - a department viewer's their department's - as on SQLite."""
+    seen_cases.a_mark_is_this_accounts_own()
+    seen_cases.a_department_viewers_mark_agrees_with_their_read()
+
+
+@pytest.mark.parametrize("case", seen_cases.AT_ONCE, ids=lambda case: case.__name__)
+def test_campaign_alerts_seen_at_the_same_moment_on_postgres(case):
+    """N1655, N1504: two tabs of one account - the second waits for the first's hold on the account's row,
+    then stores its own figure (ON CONFLICT ... DO UPDATE: never a failure on the key); a campaign deleted, an
+    account removed or moved to another department at the same moment - waited for, or found gone or
+    changed (the campaign held FOR KEY SHARE). Never a 500."""
+    case()
+
+
+def test_the_campaign_alerts_seen_migration_on_postgres():
+    """N1650: the table, its key and its three cascades, its downgrade - on a fresh scratch schema."""
+    from sqlalchemy import text
+    schema = "campaign_alerts_seen_ci"
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    eng = create_engine(PG, connect_args={"options": f"-c search_path={schema}"})
+    try:
+        seen_cases.the_seen_table_and_its_cascades(eng)
+    finally:
+        _drop_schema(eng, schema)
+
+
 def test_integration_status_groups_by_json_source(client):
     """M7: the JSON-path GROUP BY behind the integration health panel."""
     tid, h = _org(client, n_campaigns=1)
