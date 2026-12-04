@@ -212,7 +212,9 @@ describe("(b) a choice whose dashboard read is on its way draws only while no la
   test("Policies (its read on its way), then History: History stays - nothing drawn over it", async () => {
     await dataOld();
     const held = deferred();
-    server.on(POLICIES, async () => { await held.promise; return { body: [POLICY("p1", "Acceptable use", true)] }; });
+    // History reads the dashboard first too while the data is old (item 16 (h)): its own read answers at once
+    server.on(POLICIES, [async () => { await held.promise; return { body: [POLICY("p1", "Acceptable use", true)] }; },
+                         { body: [POLICY("p1", "Acceptable use", true)] }]);
     await tap("Policies");
     expect(current()).toBe("My training");                            // read first
     await tap("History");
@@ -246,7 +248,8 @@ describe("(b) a choice whose dashboard read is on its way draws only while no la
   test("its read refused once History was chosen: no error card over History", async () => {
     await dataOld();
     const held = deferred();
-    server.on(POLICIES, async () => { await held.promise; return BUSY; });
+    // History reads the dashboard first too while the data is old (item 16 (h)): its own read answers at once
+    server.on(POLICIES, [async () => { await held.promise; return BUSY; }, { body: [POLICY("p1", "Acceptable use", true)] }]);
     await tap("Policies");
     await tap("History");
     held.resolve();

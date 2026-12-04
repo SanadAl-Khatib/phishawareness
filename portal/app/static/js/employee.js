@@ -714,7 +714,10 @@ const Emp = (() => {
     const why=held();
     if(why){ App.say(why,'alert'); if(App.focusLost()) App.focusHeading(); return; }    // a phone's drawer closed (RP3)
     const still=mine(), here=choose(name), mark=App.focusMark();
-    if(name==='history') await showHistory(); else if(cacheOld()) await dashboard(name); else render(name);
+    // History reads its own list only - its header (the banner, the counts, the rail's Policies count) is the
+    // dashboard's data: read again first when old, as for every other page (item 16 (h), N921's corner)
+    if(name==='history'){ if(!cacheOld() || await dashboard(name)) await showHistory(); }
+    else if(cacheOld()) await dashboard(name); else render(name);
     // signed out meanwhile: the focus is the next page's (RF3); another page chosen meanwhile: that one's (R2-F6)
     if(!still() || !here()) return;
     App.focusPage(mark);                 // the new page's h1 (N706)
@@ -1463,6 +1466,7 @@ const Emp = (() => {
       changedLeft+=1;                    // a pass completes the module, a miss uses an attempt: the next page reads again
       if(r.passed) App.toast('Module completed!');
       else App.toast(NOT_PASSED+title+' - '+score+' '+next, 8000);
+      historyAgain();
       return;
     }
     // The answer review only comes back once the module is passed; a failed
@@ -1517,7 +1521,7 @@ const Emp = (() => {
     // dashboard again (F1 point 2b)
     try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); }
     catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); return; }
-    if(!here()){ App.toast(ACKNOWLEDGED); changedLeft+=1; return; }
+    if(!here()){ App.toast(ACKNOWLEDGED); changedLeft+=1; historyAgain(); return; }
     // the Policies page read and drawn again outside the change's own try (L1): its failure leads with what was
     // done (N1011); drawn - or the page left meanwhile - the toast says it
     const drawn=await dashboard('policies', ACKNOWLEDGED);
@@ -1554,7 +1558,21 @@ const Emp = (() => {
 
   // "Try again" on the error card: the tab it was asked for, and the focus on
   // the dashboard's heading once it loads (final review #2)
-  async function retry(tab='training'){ if(await dashboard(tab)) App.focusHeading(); }
+  async function retry(tab='training'){
+    // History: its list is its own read, after the dashboard's (16 (h))
+    if(tab==='history'){ if(await dashboard(tab)){ await showHistory(); App.focusHeading(); } return; }
+    if(await dashboard(tab)) App.focusHeading();
+  }
+  // A change answered once its page was left made the dashboard's data old (cacheOld): History SHOWN then kept the old
+  // header until another page was chosen - it is read and drawn again; the focus stays where the person has it, and
+  // when the drawing took it, it goes where they can be (regain) (item 16 (h))
+  async function historyAgain(){
+    if(pageName!=='history' || drawnName!=='history') return;
+    const here=chosen();
+    if(!await dashboard('history') || !here()) return;
+    await showHistory();
+    if(here() && App.focusLost()) App.regain();
+  }
   // A lesson left ("Back to my training"): the dashboard read again - the lesson may have changed it - and the focus
   // on its h1, the link pressed gone with the lesson (RP3)
   const back=()=>retry('training');
