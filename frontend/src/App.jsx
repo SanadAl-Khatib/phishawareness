@@ -279,6 +279,8 @@ function Console({ initialLink }) {
 
   const orgIdNow = useRef(orgId);
   orgIdNow.current = orgId;
+  const viewNow = useRef(view);       // the view chosen, as the list's answer finds it (R56-2)
+  viewNow.current = view;
   const loadOrgs = useCallback(() => {
     const current = latestOrgs();
     setOrgsErr("");
@@ -287,11 +289,14 @@ function Console({ initialLink }) {
         if (!current()) return;
         // the focus in the Organisations view ("Try again" put it on its panel): a list that opens an organisation -
         // the address's, or the remembered one - replaces that view, so the focus goes to the view's name, never to
-        // the page body (R-5); a focus the person took elsewhere meanwhile is left where it is
+        // the page body (R-5); a focus the person took elsewhere meanwhile is left where it is - and so is one in
+        // Organisations chosen as the view, which stays ("Create and invite", "Load sample data", "Try again" there:
+        // the focus on the button pressed - R56-2)
         const inView = !!orgsView.current?.contains(document.activeElement);
         setOrgs(list);
         const opened = orgsArrived.current?.(list);
-        if (inView && (opened || list.some((o) => o.id === orgIdNow.current))) {
+        if (inView && viewNow.current !== "organisations"
+            && (opened || list.some((o) => o.id === orgIdNow.current))) {
           focusNext.current = () => pageTitle.current;
         }
       })
