@@ -99,25 +99,36 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
 - **Messages.** What a person must act on - a refusal, a failure - is said in a
   line at the top of the page and stays there until the next message or page;
   what a button started and was refused is said under that button too, in
-  sight, with the focus left where it is. Short news that asks for nothing -
-  "Syncing with PhishAwareness...", or what a change did when its page was left
-  before the answer came - comes as a note at the foot of the window, the newest
-  on top, three at most. Each stays until its **×** button ("Dismiss:" and the
-  note's words, to a screen reader) is pressed, or until a fourth pushes the
-  oldest out; "Syncing with PhishAwareness..." goes when the sync answers, and
-  signing out takes them all. A screen reader hears each note's words once. A
-  Dismiss pressed from the keyboard puts the focus back where it was before, or
-  on the screen's heading.
+  sight, with the focus left where it is. Short news comes as a note at the
+  foot of the window, the newest on top, three at most: "Syncing with
+  PhishAwareness...", and what many changes did - on their page ("Settings
+  saved.", "Policy acknowledged."; where the page cannot be read again after
+  the change, its failure card says it instead) or when it was left before the
+  answer came. Each stays until its **×** button ("Dismiss:" and the note's
+  words, to a screen reader) is pressed, or until a fourth pushes the oldest
+  out; "Syncing with PhishAwareness..." goes when the sync answers, and the
+  account leaving the tab - a sign-out, or its sign-in ending - takes them all.
+  When a sign-in ends while a change's answer is still on its way, what the
+  change did comes as a note on the "You are signed out" screen and goes when
+  **Sign in again** or **Forgot password?** is pressed; it is shown nowhere
+  else - not after **Sign out**, not on another account's screen or a link
+  page. A screen reader hears each note's words once. A Dismiss pressed from
+  the keyboard puts the focus back where it was before, or on the screen's
+  heading; pressed with the mouse or a finger, it leaves the page where it is.
+  In a window 480 px tall or less (a phone held sideways, a page zoomed to
+  400 %) the notes are in the page's flow, after its content, where they cover
+  nothing; a new one can then be out of sight until the page is scrolled to its
+  end.
 - **Installing.** The portal can be installed as an app of its own where the
   browser offers that, from its manifest (`static/manifest.webmanifest`: the name
   "Awareness & Remediation Portal", and "Awareness" under its icon; the icons
   under `static/icons/` are the console's, the same mark). **There is no offline
-  mode:** the portal has no service worker, so without its server - stopped, or
-  out of reach - neither the page nor the installed app shows anything of the
-  portal. The page's own files are asked for again at every use
-  (`Cache-Control: no-cache`) and its answers are never stored (`no-store`); a
-  page already open says that a request failed ("The portal did not answer -
-  try again.").
+  mode:** the portal has no service worker. Its server tells the browser to
+  check the page, its scripts, its style sheet and its manifest with it before
+  each use (`Cache-Control: no-cache`) - its fonts and icons carry no such
+  header and are kept as the browser chooses - and never to keep its answers
+  (`no-store`); a page already open says that a request failed ("The portal
+  did not answer - try again.").
 - **Accessibility.** How both apps were tested, what was not, and the known
   limits: `docs/ACCESSIBILITY.md`.
 

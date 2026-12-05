@@ -59,10 +59,12 @@ test("index.html links the manifest, and the icon a phone's home screen takes wi
   expect(touch.equals(readFileSync(join(CONSOLE_ICONS, "apple-touch-icon.png")))).toBe(true);
 });
 
-// U2 (5 Dec): the page registers no service worker - nothing keeps a copy of the portal to open without its server.
-// The portal's guide says what is true (it said "no service worker yet"); it is read as a file, its lines joined.
-const NO_OFFLINE = "**There is no offline mode:** the portal has no service worker, so without its server - stopped, "
-  + "or out of reach - neither the page nor the installed app shows anything of the portal.";
+// U2 (5 Dec): the page registers no service worker - nothing of the page's own keeps the portal working without its
+// server. The portal's guide says what is true (it said "no service worker yet"); it is read as a file, its lines
+// joined. Changed on purpose (the security review's S56b-4): it went on "so without its server - stopped, or out of
+// reach - neither the page nor the installed app shows anything of the portal" - more than the code proves (the
+// browser may still show a page from its history); the caching it does set is held in guide-page.test.js
+const NO_OFFLINE = "**There is no offline mode:** the portal has no service worker.";
 test("the page registers no service worker, and the portal's guide says there is no offline mode", () => {
   const js = join(STATIC, "js");
   const scripts = [INDEX, file("/app.js").toString("utf-8"),
@@ -71,6 +73,7 @@ test("the page registers no service worker, and the portal's guide says there is
   for (const text of scripts) expect(text).not.toMatch(/serviceWorker/);
   const guide = readFileSync(join(process.cwd(), "..", "docs", "PORTAL_GUIDE.md"), "utf-8").replace(/\s+/g, " ");
   expect(guide).toContain(NO_OFFLINE);
+  expect(guide).not.toContain("neither the page nor the installed app shows anything");       // S56b-4
   expect(guide).toContain("can be installed as an app of its own where the browser offers that, from its manifest");
   expect(guide).not.toMatch(/service worker yet/i);
 });
