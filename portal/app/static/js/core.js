@@ -968,7 +968,9 @@ const App = (() => {
     api(kind==='admin'?'/api/portal/admin/auth/logout?ended=1':'/api/portal/auth/logout?ended=1',
         {method:'POST', quiet:true}).catch(()=>{});      // the tab shows no account any more
   }
-  function signInAgain(kind){ if(kind==='admin') Adm.authScreen(); else Emp.authScreen('login'); }
+  // "Sign in" (the end screen, the card "Your sign-in could not be checked") is a choice too: a check still on its way
+  // ("Try again" on that card) is not this screen's - its answer draws, says and takes nothing (C-2, 16 (b)'s rule)
+  function signInAgain(kind){ entered+=1; if(kind==='admin') Adm.authScreen(); else Emp.authScreen('login'); }
 
   // The browser is now signed in to another account of this kind: nothing
   // was done here; the way on is that account's own screens, where it signs

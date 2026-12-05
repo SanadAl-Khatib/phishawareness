@@ -449,6 +449,7 @@ const Emp = (() => {
       const over=signInOver(e);
       if(over!==null){ startAgain(over); return; }
       const text=e.status ? e.message : 'The portal did not answer.';
+      proof=asked;                       // the card's sign-in is the run's: "Sign in with your password" gives it up (C-3)
       App.title('Sign-in not checked');
       App.view().innerHTML = `
         <div class="card auth-card">
@@ -669,7 +670,11 @@ const Emp = (() => {
         ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(why)}</p>
         <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>
       </div>`;
-    App.focusHeading(); App.say(lead ? App.leading(lead, TRAINING_FAILED+': '+why) : why,'alert');
+    // the focus moves only when this card took it (it was in the page drawn over) - where the person can be, its
+    // heading; never from where they have it: History read again on its own (historyAgain - nothing pressed) took it
+    // from the rail (C-4). A page chosen in the rail puts it on the heading itself (tab's focusPage)
+    if(App.focusLost()) App.regain();
+    App.say(lead ? App.leading(lead, TRAINING_FAILED+': '+why) : why,'alert');
     return false;
   }
 

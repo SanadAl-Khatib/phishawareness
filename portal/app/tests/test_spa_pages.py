@@ -276,11 +276,11 @@ def test_a_dashboard_that_did_not_load_says_so():
     assert "if(e.handled) return false;" in failed     # a 401: the signed-out screen says it
     assert "return trainingFailed(tab, e.status ? e.message : 'The portal did not answer.', lead);" in failed
     # its card - one place for a failed read and an answer it cannot draw (item 6, L1), led by what a change
-    # did
+    # did; the focus to where the person can be when the card took it - never from where they have it (C-4)
     card = _plain_function("trainingFailed")
     for part in ("App.title('Training not loaded');", "<h1>${TRAINING_FAILED}</h1>",
                  """data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>""",
-                 "App.focusHeading();", "return false;"):
+                 "if(App.focusLost()) App.regain();", "return false;"):
         assert part in card, part
     assert "const TRAINING_FAILED='Your training could not be loaded';" in APP_JS
     assert body.rstrip().endswith("return true;")
