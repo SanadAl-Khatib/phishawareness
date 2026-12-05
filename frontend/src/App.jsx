@@ -583,6 +583,10 @@ function Console({ initialLink }) {
     wasAsking.current = watch.warning;
     stayedHere.current = false;
   }, [watch.warning]);
+  // ... it belongs to the sign-in it was said for: it goes once the console stops showing - a sign-out, the server's
+  // end, another account, an account link's page - never said again to the next sign-in in this tab, another
+  // account's too, or after the link's page is cancelled (R56b-5, N1820; its region is drawn with the console)
+  useEffect(() => { if (!consoleShown) setStillNote(""); }, [consoleShown]);
   // The address follows what is shown (R1b): a move the person asked for is a new entry in the history, anything
   // else replaces the current one. Written while the console shows - and for a super administrator once their list
   // of organisations is read: until then the organisation, and so the view, is not known - but for a view that needs
