@@ -1082,7 +1082,9 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
   display: flex; align-items: center; gap: 8px; background: var(--ink-750);
   border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 10px; margin-bottom: 12px;
 }
-.int-url code { position: relative; flex: 1; overflow-x: auto; white-space: nowrap; color: var(--text); }
+/* the address wraps in its box (B4-8): all of it in sight at every width - no box that scrolls sideways, which the
+   keyboard could not reach (axe's scrollable-region-focusable at 320 px) */
+.int-url code { position: relative; flex: 1; overflow-wrap: anywhere; color: var(--text); }
 .int-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px 0; border-top: 1px solid var(--line-soft);
