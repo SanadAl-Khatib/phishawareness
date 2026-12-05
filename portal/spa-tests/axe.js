@@ -7,8 +7,10 @@
 //   contrast (`color-contrast`), a target's size (`target-size`) and whether a box that scrolls can be reached from
 //   the keyboard (`scrollable-region-focusable`) can never fail in these tests. palettes.test.js checks the colours
 //   themselves, and every visual item is looked at in a browser.
-// - The check runs on real timers (axe waits on its own): call it once the screen is drawn - the page's timers
-//   started under the test's fake ones do not run meanwhile.
+// - The check runs on real timers (axe waits on its own): call it once the screen is drawn. A test on fake timers
+//   gets its clock back at the time it had (not the wall clock's - the code review's C-5); but the fake clock is
+//   made anew, so the page's timers set before the check are DROPPED, never run: a test does not wait, across a
+//   check, for a timer set before it (the session's next check, a message's 100 ms, "Still there?").
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import process from "node:process";
@@ -23,7 +25,7 @@ const OFF = { "html-has-lang": { enabled: false }, "color-contrast": { enabled: 
               "link-in-text-block": { enabled: false } };
 
 export async function expectAccessible(where = document) {
-  const fake = vi.isFakeTimers();
+  const fake = vi.isFakeTimers(), now = Date.now();
   if (fake) vi.useRealTimers();
   try {
     const { violations } = await axe.run(where, { rules: OFF, resultTypes: ["violations"] });
@@ -32,6 +34,6 @@ export async function expectAccessible(where = document) {
       throw new Error(`axe found ${violations.length}:\n${found.join("\n")}`);
     }
   } finally {
-    if (fake) vi.useFakeTimers();
+    if (fake) { vi.useFakeTimers(); vi.setSystemTime(now); }
   }
 }
