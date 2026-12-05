@@ -77,9 +77,12 @@ const App = (() => {
   // While toasts are shown the page keeps room for them at its foot, and a control of the page scrolled into view
   // stops above them (WCAG 2.4.11 - N1752, the console's B4-3 / N1516): from the stack's top to the window's foot, and
   // 10 px of air - the style sheet's --toast-room. None shown: none kept. Measured when one comes or goes, and when
-  // the window is resized (its words wrap anew).
+  // the window is resized (its words wrap anew). A window too short to show the page and the stack (A56-1 - the
+  // sheet's line, A-9's 480 px) draws the stack in the page's flow, where it covers nothing: none kept there either.
   function toastRoom(){
-    const s=$('toasts'), r=s.children.length ? s.getBoundingClientRect() : null;
+    let inFlow=false;
+    try{ inFlow=window.matchMedia('(max-height: 480px)').matches; }catch(e){ inFlow=false; }
+    const s=$('toasts'), r=s.children.length && !inFlow ? s.getBoundingClientRect() : null;
     const room=r && r.height ? Math.ceil(window.innerHeight-r.top)+10 : 0;
     document.documentElement.style.setProperty('--toast-room', room+'px');
   }
