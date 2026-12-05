@@ -506,7 +506,12 @@ endpoints actively reject credential-shaped fields.
   loses nothing by staying on the page to save their work. A completed reset or confirmation
   link, and the sync seeing someone leave, end that employee's sessions. Each
   tab names the account it shows; a request for another account - a sign-out
-  included - is refused (409) before anything happens. The page signs out only
+  included - is refused (409) before anything happens. An employee's page drawn
+  from what the tab has read already - no request - is drawn only while the
+  browser's sign-in is still the one that was read under (its CSRF value, one per
+  sign-in): after a sign-out, or another person's sign-in, in another tab, a page
+  chosen in a tab left open is read again, and the server's answer (401, 409)
+  takes the tab off the account (Phase 8, N1955). The page signs out only
   on the server's yes (otherwise it stays signed in and says so); a sign-out
   posted by another site (no cookie, no CSRF header) changes nothing; after
   saying why a sign-in ended, the page forgets it (`?ended=1` - a newer

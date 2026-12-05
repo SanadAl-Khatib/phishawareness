@@ -644,8 +644,16 @@ const Emp = (() => {
   // cacheOld(): a change answered once its page was left (a policy acknowledged, a lesson's answers - F1 point 2b)
   // made what the pages draw from out of date: the next page chosen reads the dashboard again before it is drawn.
   // Counted (R3-F1): a read that began before such an answer does not make the data current again.
-  let changedLeft=0, readAt=0;
-  const cacheOld=()=>readAt!==changedLeft;
+  // And the data kept is current only for the browser's sign-in it was read under (item 3b, N1955): `readUnder` is
+  // that sign-in's own value - its CSRF cookie, one per sign-in, set by the sign-in's answer and removed by the
+  // sign-out's - noted when the read is SENT (an answer that comes after the sign-in changed was the one before's).
+  // Another one now, or none - signed out in another tab, or another person signed in there (one sign-in of a kind
+  // per browser) - and the page chosen reads again: the server's answer (401, 409) says the account has left. Drawn
+  // from the data kept, nothing was asked: a tab left open showed that employee's pages to whoever sat there. (A
+  // sign-out or a link page here empties the rail: nothing can be chosen until the next sign-in's own read is drawn.)
+  let changedLeft=0, readAt=0, readUnder=null;
+  const signInNow=()=>App.cookie('portal_csrf');
+  const cacheOld=()=>readAt!==changedLeft || readUnder!==signInNow();
   // The reads of the dashboard, numbered as they are sent (item 16 (h)): `dashTaken` the newest that answered - its
   // answer taken, or refused (C56-2).
   // An older one that answers after it (the same page chosen again after another while its data was old; two policies
@@ -656,13 +664,14 @@ const Emp = (() => {
   // `lead`: a change went through before this read ("I have read and agree") - its card leads with it (N1011)
   async function dashboard(tab='training', lead=''){
     const here=choose(tab), at=changedLeft, asked=++dashAsked;   // its page is chosen now (R2-F6)
+    const under=signInNow();             // the browser's sign-in this read is sent under (N1955)
     try{
       const [me,assignments,policies]=await Promise.all([
         api('/api/portal/me'), api('/api/portal/assignments'), api('/api/portal/policies')]);
       if(asked<dashTaken) return here();
       dashTaken=asked;
       App.state.empUser=me; App.setChrome();
-      cache={me,assignments,policies}; readAt=at;
+      cache={me,assignments,policies}; readAt=at; readUnder=under;
     }catch(e){
       if(e.handled) return false;      // signed out (or another account): that screen says so
       if(asked<dashTaken) return here();
