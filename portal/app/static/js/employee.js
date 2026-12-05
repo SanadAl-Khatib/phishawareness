@@ -646,7 +646,8 @@ const Emp = (() => {
   // Counted (R3-F1): a read that began before such an answer does not make the data current again.
   let changedLeft=0, readAt=0;
   const cacheOld=()=>readAt!==changedLeft;
-  // The reads of the dashboard, numbered as they are sent (item 16 (h)): `dashTaken` the newest whose answer was taken.
+  // The reads of the dashboard, numbered as they are sent (item 16 (h)): `dashTaken` the newest that answered - its
+  // answer taken, or refused (C56-2).
   // An older one that answers after it (the same page chosen again after another while its data was old; two policies
   // acknowledged one after the other) brings older data: neither kept nor drawn - nor, refused, said. Its caller hears
   // whether its page is still the one chosen: drawn there by the newer read.
@@ -665,6 +666,11 @@ const Emp = (() => {
     }catch(e){
       if(e.handled) return false;      // signed out (or another account): that screen says so
       if(asked<dashTaken) return here();
+      // the newest read so far, refused (the re-review's C56-2): an older one answering after it brings data older
+      // than the server's then - neither kept nor drawn, nor (refused) said again; this read's card and its "Try
+      // again" stay. And nothing kept passes as current (a change this read was to show - "I have read and agree" -
+      // is not in it): the next page chosen reads again
+      dashTaken=asked; readAt=-1;
       if(!here()) return false;        // another page chosen meanwhile: nothing drawn over it (R2-F6)
       // not a passing toast over the old screen: say it, and offer the way on
       // (re-review A3 - "Signed in." was announced over a failed load)
