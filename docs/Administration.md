@@ -3,10 +3,73 @@
 This covers the operator/admin control surface added on top of the scoring
 core, how to manage the database schema, and how to tune the headline score.
 
-## Management (the "Manage" tab / API)
+## The console's layout (Phase 8)
 
-Once signed in as an **operator** or **org admin**, the console gains a
-**Manage** tab with three sections:
+- **The side menu.** A rail at the left holds the console's mark and name,
+  **Collapse sidebar**, the pages this account may open - **Overview**,
+  **People**, **Trends** and, but for a department viewer, **Manage** (these
+  four with an organisation open), **Organisations** (the super
+  administrator) and **To review** (organisation administrators and the super
+  administrator) - and at its foot "Your account": the address and the role (a
+  department viewer's department too), **Account** (your two-step sign-in and
+  Security), the **Dark mode** switch and **Sign out**. Each page is a link to
+  its address (below).
+- **The top bar** says the page's name, with a line under it, and holds
+  **Search**, **Campaign alerts** (with an organisation open), the organisation
+  picker (the super administrator), **Export** (with an organisation open),
+  **Recompute** (not for a department viewer) and "Signed in until" with its
+  time - at every width.
+- **The fold.** **Collapse sidebar** folds the rail to its icons (76 px); the
+  button then reads **Expand sidebar**. Folded, each icon shows its name as a
+  tooltip, and a screen reader still hears every name. With no choice made, a
+  window 1080 px wide or narrower starts folded and follows the window's width;
+  a choice is kept in that browser (`phish_nav_collapsed`).
+- **On a phone** - a window 760 px wide or narrower - the side menu is a drawer
+  behind **Menu**, at the top bar's left. **Close menu** (first in the drawer),
+  Escape, a tap outside it, or a page chosen in it closes it; the focus goes
+  back to Menu, or to the page chosen. While it is open nothing behind it can
+  be reached - Tab goes round inside it - and the console's error lines are
+  still said.
+- **The keyboard.** A move to a page puts the focus on its name - the heading
+  in the top bar - and the browser tab's title names it ("People - Phishing
+  Risk Console"); a sign-in does the same for the page it opens. **Skip to
+  content**, first in the page, moves the focus to the page's name and leaves
+  the address as it is.
+- **The theme.** Dark or light as the system's setting says - also when that
+  changes while the console is open - until the person chooses with the
+  **Dark mode** switch; the choice is kept in that browser
+  (`phish_console_theme`), and its other tabs follow it.
+- **Search** (the command palette). **Search** in the top bar, or Ctrl+K (Cmd+K
+  on a Mac) anywhere in the console, opens one field over the page that finds
+  the pages this account may open (Account too), the organisations (the super
+  administrator), the people of the organisation open and its campaigns - a
+  department viewer is offered pages and people only. The field says what it
+  searches ("Search pages, people and campaigns"). The arrow keys move through
+  the results and Enter opens one; Escape, **Close**, Ctrl+K again or a tap
+  outside it closes it. Nothing typed is kept.
+- **Notes that stay** (toasts). The console puts a note at the foot of the
+  window for three things only: "Exported 3 selected people." after an export
+  of chosen rows, and "Filters cleared." or "Selection cleared." with **Undo**.
+  None goes by itself: each stays until its **×** (to a screen reader,
+  "Dismiss:" and its words) is pressed, its Undo is used, or the person moves to
+  another page, organisation or account. At most three are shown - plain notes
+  never push an Undo out, and a newer Undo takes an older one's place. F8 takes
+  the focus to the Undo shown, else to the newest note's Dismiss; after either,
+  the focus goes back where it was, or to the page's name. While notes are
+  shown the page keeps their height free at its foot, so they never cover what
+  has the focus. Everything else stays in the console's own lines and banners;
+  an error line has its own **Dismiss**.
+- **A department viewer** works in their department only: the Overview (its
+  line reads "Risk across the department at a glance"), People, Trends,
+  Campaign alerts and Export show its people - and only the campaigns that
+  reached them (below); Manage, Recompute and To review are not shown.
+
+## Management (the "Manage" page / API)
+
+Once signed in as an **operator** or **org admin** (or as the super
+administrator, with an organisation open), the side menu has **Manage**, with
+five tabs - **Campaigns**, **Employees**, **Users**, **Integration** and
+**Settings**:
 
 - **Campaigns** - create, list, update (status, GoPhish link), and delete
   campaigns. A campaign here is a metadata record; link it to a real
@@ -17,6 +80,11 @@ Once signed in as an **operator** or **org admin**, the console gains a
 - **Users** (org admin only) - provision console accounts, change roles,
   reset passwords, and remove users. New accounts and resets return a
   **one-time password**, shown once for you to share.
+- **Integration** - directory sync, GoPhish (its sync, campaign control and
+  webhook), the landing-page beacon, the portal's service token and - for
+  administrators - service tokens for scripts (`docs/INTEGRATIONS_GUIDE.md`).
+- **Settings** - the scoring model (below) and, for administrators, the
+  organisation's sign-in countries (below).
 
 Everything is tenant-scoped, role-gated, and written to the audit log.
 
@@ -100,7 +168,7 @@ pause always ends by itself; an administrator's reset of the person's
 two-step sign-in (below) ends it at once. Sign-ins that used up their tries,
 pauses and refused codes in the dialogs below are written to the audit log.
 
-**Your own account** (header -> **Account**):
+**Your own account** (**Account**, in the side menu):
 
 | You want to | Do this | You need |
 |---|---|---|
@@ -204,8 +272,8 @@ answered; after that it is refused until PhishAwareness answers again. And
 for 15 seconds after a check that got no answer, a change does not ask again
 (even if PhishAwareness is answering again by then).
 
-**"To review"** (the tab for organisation administrators and the super
-administrator). What the sign-in watch put on your list about the accounts
+**"To review"** (a page of the side menu, for organisation administrators and
+the super administrator). What the sign-in watch put on your list about the accounts
 you look after: sign-ins that stopped after the password, the high-risk
 events (marked **High risk**: a copied device cookie, a pause of the code
 checks, another browser, wrong codes from a new network, "This wasn't me";
@@ -432,7 +500,7 @@ organisation may tick "Also check with IPinfo Lite".
 
 ## CSV export
 
-The **⬇ Export** button (and `GET /api/v1/tenants/{tid}/manage/export/employees.csv`)
+The **Export** button in the top bar (and `GET /api/v1/tenants/{tid}/manage/export/employees.csv`)
 downloads current risk scores. A departmental viewer's export is scoped to
 their department.
 
@@ -483,10 +551,11 @@ this repository. Whatever serves it MUST send these headers (Phase 8, the securi
   `/icons/` keep their names when their content changes: a short cache only (for example a day).
 - **Types:** `X-Content-Type-Options: nosniff`, with each file's correct type - `text/html`, `text/javascript`,
   `text/css`, `font/woff2`, `image/svg+xml`, `image/png`, and `application/manifest+json` for the manifest.
-- **The installable app** (Phase 8, O2a): a browser that offers to install the console as an app of its own does so
-  from its manifest - over `https`, or on the machine it runs on (`localhost`). It has no service worker yet: the
-  installed app needs its server, as the page does. Its icons are drawn from the console's mark by
-  `frontend/scripts/icons.js` (`node scripts/icons.js` from `frontend/` after the mark changes).
+- **The installable app** (Phase 8, O2a): the console can be installed as an app of its own where the browser offers
+  that, from its manifest. **There is no offline mode:** the console has no service worker, so without the host that
+  serves it - stopped, or out of reach - neither the page nor the installed app shows anything of the console. Its
+  icons are drawn from the console's mark by `frontend/scripts/icons.js` (`node scripts/icons.js` from `frontend/`
+  after the mark changes).
 - **The backend's own headers** (`backend/app/api/security_headers.py`), on the console's files too:
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
   `Permissions-Policy: geolocation=(), microphone=(), camera=(), interest-cohort=()`,

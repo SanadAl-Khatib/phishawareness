@@ -1,9 +1,10 @@
-// Phase 8, O2a: the installable app's first part - its manifest and its icons (no service worker yet: the user's answer
-// of 29 Nov, GATE1_PHASE8.md section 10). The icons are the console's own mark (components/icons.jsx, the favicon),
-// drawn by scripts/icons.js with nothing but this repository's Node - no image tool installed: this test draws them
-// again and finds the committed files the same, pixel for pixel, and the script's mark the page's.
+// Phase 8, O2a: the installable app - its manifest and its icons, and no service worker (the user's decision of 5 Dec,
+// U2: the plan's second part, a worker, is not built - so there is no offline mode). The icons are the console's own
+// mark (components/icons.jsx, the favicon), drawn by scripts/icons.js with nothing but this repository's Node - no image
+// tool installed: this test draws them again and finds the committed files the same, pixel for pixel, and the script's
+// mark the page's.
 import { Buffer } from "node:buffer";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { inflateSync } from "node:zlib";
@@ -15,6 +16,9 @@ import { PRODUCT } from "./product.js";
 const root = process.cwd();                                                // run from frontend/
 const manifest = JSON.parse(readFileSync(join(root, "public", "manifest.webmanifest"), "utf-8"));
 const html = readFileSync(join(root, "index.html"), "utf-8");
+// what the guide says of a worker (U2): none, and so no offline mode - its lines joined
+const NO_OFFLINE = "**There is no offline mode:** the console has no service worker, so without the host that serves it "
+  + "- stopped, or out of reach - neither the page nor the installed app shows anything of the console.";
 
 // a PNG's size and its pixels, straight RGBA - each row filtered "none", as scripts/icons.js writes them
 function readPng(file) {
@@ -74,8 +78,21 @@ describe("the manifest (O2a)", () => {
     expect(words).toContain("its app manifest `/manifest.webmanifest` and the icons under `/icons/`");
     expect(words).toContain("`/fonts/`, `/favicon.svg`, `/manifest.webmanifest` and `/icons/` keep their names");
     expect(doc).toContain("`image/png`, and `application/manifest+json` for the manifest.");
-    expect(doc).toContain("It has no service worker yet");
+    // changed on purpose (U2, 5 Dec): no worker at all - it said "It has no service worker yet"
+    expect(words).toContain(NO_OFFLINE);
+    expect(words).toContain("where the browser offers that, from its manifest");
+    expect(doc).not.toMatch(/service worker yet/i);
     expect(doc).toContain("`node scripts/icons.js`");
+  });
+
+  // U2: nothing of the console registers a service worker - nothing keeps a copy of it to open without its server
+  test("no file of the console registers a service worker", () => {
+    const files = (dir) => readdirSync(dir, { recursive: true }).map(String)
+      .filter((f) => /\.(js|jsx)$/.test(f) && !/\.test\./.test(f)).map((f) => join(dir, f));
+    const texts = [html, ...[...files(join(root, "src")), ...files(join(root, "public")), ...files(join(root, "scripts"))]
+      .map((f) => readFileSync(f, "utf-8"))];
+    expect(texts.length).toBeGreaterThan(40);
+    for (const text of texts) expect(text).not.toMatch(/serviceWorker/);
   });
 
   test("the page names it - and the icon a phone's home screen takes when it reads no manifest", () => {
