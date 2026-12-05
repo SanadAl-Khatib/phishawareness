@@ -1,7 +1,12 @@
 // Phase 8, the portal plan's item 19 for the console (N1802): the administrators' guide says how the console is laid
 // out and used since Phase 8 - the side menu and its fold, the phone's Menu and drawer, the theme, Search, the notes
-// that stay until dismissed, a department viewer's views (its section "The console's layout"). Each width, key, count
-// and key press it gives is held here to the code that sets it: a change there fails here until the guide follows.
+// that stay until dismissed, a department viewer's views (its section "The console's layout"). Held here to the code
+// that sets them - a change there fails here until the guide follows: the folded rail's width, the window widths at
+// which the rail folds and becomes a drawer, the two keys kept in the browser; the notes' words, how many are shown,
+// F8, what a screen reader hears of F8, and the window height at which the notes join the page's flow; Search's
+// Ctrl+K and Cmd+K, its Close and its tap outside, no campaigns for a department viewer. NOT held here (the code
+// review's C56b-8 (c) - this header said "each ... key press"): the other keys the section names - the arrow keys and
+// Enter in Search, Escape and Tab in the drawer, Skip to content - their own tests hold them, not these words.
 // The guide is read as a file, its lines joined.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,7 +43,7 @@ test("its widths and the keys it names are the shell's and the theme's", () => {
   expect(layout).toContain(`kept in that browser (\`${THEME_KEY}\`)`);
 });
 
-test("its notes are the toasts: three kinds, three at most, F8", () => {
+test("its notes are the toasts: three kinds, three at most, F8 and what is heard of it, the short window", () => {
   const notify = read("src", "notify.js");
   for (const words of ["Filters cleared.", "Selection cleared."]) {
     expect(notify).toContain(`say("${words}", undo)`);                  // the toast itself, not the file's comment
@@ -51,6 +56,15 @@ test("its notes are the toasts: three kinds, three at most, F8", () => {
   expect(layout).toContain(`At most ${most} are shown`);
   expect(toasts).toContain('e.key !== "F8"');
   expect(layout).toContain("F8 takes the focus to the Undo shown, else to the newest note's Dismiss");
+  // what a screen reader hears of F8 (F5b; N1918 - "Press F8 to reach Dismiss." once on a page's stack) and the height
+  // under which the notes are in the page's flow, with no room kept for them (A56-1) - added by the documents'
+  // follow-up (DOC2): the guide had neither
+  expect(toasts).toContain("`${toast.text} Press F8 to reach Undo.`");
+  expect(toasts).toContain("`${toast.text} Press F8 to reach Dismiss.`");
+  expect(layout).toContain("\"Press F8 to reach Undo.\"");
+  expect(layout).toContain("\"Press F8 to reach Dismiss.\"");
+  const short = one(read("src", "styles.css"), /@media \(max-height: (\d+)px\) \{\s*\.toasts \{ position: static;/);
+  expect(layout).toContain(`In a window ${short} px tall or less`);
 });
 
 test("its Search is the palette: Ctrl+K - Cmd+K on a Mac -, its ways out, no campaigns for a department viewer", () => {

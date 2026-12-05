@@ -55,10 +55,17 @@ core, how to manage the database schema, and how to tune the headline score.
   another page, organisation or account. At most three are shown - plain notes
   never push an Undo out, and a newer Undo takes an older one's place. F8 takes
   the focus to the Undo shown, else to the newest note's Dismiss; after either,
-  the focus goes back where it was, or to the page's name. While notes are
+  the focus goes back where it was, or to the page's name. A screen reader
+  hears each note's words once, and how F8 reaches it: "Press F8 to reach
+  Undo." after every note with Undo, and "Press F8 to reach Dismiss." after
+  the first note it hears on a page while no Undo is shown. While notes are
   shown the page keeps their height free at its foot, so they never cover what
-  has the focus. Everything else stays in the console's own lines and banners;
-  an error line has its own **Dismiss**.
+  has the focus. In a window 480 px tall or less (a phone held sideways, a page
+  zoomed to 400 %) they are in the page's flow instead, after its content, and
+  no room is kept: they cover nothing there, and a new one can be out of sight
+  until the page is scrolled to its end or F8 is pressed. Everything else stays
+  in the console's own lines and banners; an error line has its own
+  **Dismiss**.
 - **A department viewer** works in their department only: the Overview (its
   line reads "Risk across the department at a glance"), People, Trends,
   Campaign alerts and Export show its people - and only the campaigns that
@@ -70,8 +77,8 @@ core, how to manage the database schema, and how to tune the headline score.
 
 Once signed in as an **operator** or **org admin** (or as the super
 administrator, with an organisation open), the side menu has **Manage**, with
-five tabs - **Campaigns**, **Employees**, **Users**, **Integration** and
-**Settings**:
+the tabs **Campaigns**, **Employees**, **Users** (administrators only - an
+operator has the other four), **Integration** and **Settings**:
 
 - **Campaigns** - create, list, update (status, GoPhish link), and delete
   campaigns. A campaign here is a metadata record; link it to a real
@@ -79,9 +86,10 @@ five tabs - **Campaigns**, **Employees**, **Users**, **Integration** and
   `GoPhish_Integration.md`), and inbound events are attributed to it.
 - **Employees** - add employees individually or **import a CSV roster**;
   update and remove people. Sample: `backend/data/sample_roster.csv`.
-- **Users** (org admin only) - provision console accounts, change roles,
-  reset passwords, and remove users. New accounts and resets return a
-  **one-time password**, shown once for you to share.
+- **Users** (organisation administrators and the super administrator) -
+  provision console accounts, change roles, reset passwords, and remove
+  users. New accounts and resets return a **one-time password**, shown once
+  for you to share.
 - **Integration** - directory sync, GoPhish (its sync, campaign control and
   webhook), the landing-page beacon, the portal's service token and - for
   administrators - service tokens for scripts (`docs/INTEGRATIONS_GUIDE.md`).
@@ -120,9 +128,9 @@ so.
 submitted credentials (up to six) and counts the submissions that are new to you. What you were shown is kept on the
 server for your account, not in the browser: opening the alerts in one browser marks them seen in every other browser
 after its next read (the Overview opened again, a reload, or - where you may - a Recompute), and another account at the
-same browser has its own count. When marking them fails, the alerts say so, and they stay new until you open them
-again. An account whose department (a department viewer's) or whose role, to or from department viewer, changes starts
-again with every submission new.
+same browser has its own count. When marking them fails, they stay new, and their next opening marks them again; the
+alerts say so while they are open - a failure answered after they were closed is not said. An account whose department
+(a department viewer's) or whose role, to or from department viewer, changes starts again with every submission new.
 
 ### The console's addresses
 Each page of the console has an address of its own - `#/overview`, `#/people`, `#/trends`, `#/manage` and the rest -
@@ -555,10 +563,11 @@ this repository. Whatever serves it MUST send these headers (Phase 8, the securi
 - **Types:** `X-Content-Type-Options: nosniff`, with each file's correct type - `text/html`, `text/javascript`,
   `text/css`, `font/woff2`, `image/svg+xml`, `image/png`, and `application/manifest+json` for the manifest.
 - **The installable app** (Phase 8, O2a): the console can be installed as an app of its own where the browser offers
-  that, from its manifest. **There is no offline mode:** the console has no service worker, so without the host that
-  serves it - stopped, or out of reach - neither the page nor the installed app shows anything of the console. Its
-  icons are drawn from the console's mark by `frontend/scripts/icons.js` (`node scripts/icons.js` from `frontend/`
-  after the mark changes).
+  that, from its manifest. **There is no offline mode:** the console has no service worker. How long a browser may
+  keep the console's files is the host's (Caching, above), and the backend tells it never to keep its answers
+  (`no-store`); a console already open says that a request failed ("The server cannot be reached - check the
+  connection and try again."). Its icons are drawn from the console's mark by `frontend/scripts/icons.js`
+  (`node scripts/icons.js` from `frontend/` after the mark changes).
 - **The backend's own headers** (`backend/app/api/security_headers.py`), on the console's files too:
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
   `Permissions-Policy: geolocation=(), microphone=(), camera=(), interest-cohort=()`,
@@ -613,10 +622,29 @@ database itself.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on push/PR: it installs the backend, runs
-the full test suite and the scoring-evaluation gate, and builds the
-frontend. Green CI means the scoring properties still hold and the UI still
-compiles.
+`.github/workflows/ci.yml` runs on every push to `main` (or `master`), on
+every pull request and when started by hand. Its six jobs, by the names
+GitHub lists them under:
+
+- **Lint (ruff)** - `ruff check` over the backend and the portal, and a check
+  that the packages the two apps' locks share have the same versions
+  (`backend/scripts/check_lock_versions.py`).
+- **Backend tests, eval, audit** - the backend's test suite (on SQLite), the
+  scoring-evaluation gate (`backend/scripts/run_eval.py`) and `pip-audit` of
+  the backend's two locks.
+- **Postgres (migrations + Postgres-only tests)** - a Postgres 16 database:
+  the backend's migrations up, checked against the models (`alembic check`),
+  down to nothing and up again; then the backend's tests that need Postgres
+  (`backend/app/tests/test_postgres.py`).
+- **Portal tests, audit** - the portal's test suite and `pip-audit` of its two
+  locks.
+- **Console lint, tests, build, audit** - ESLint, the console's tests and the
+  portal page's tests (Vitest), the console's build, and `npm audit` (high and
+  above).
+- **Audit (Windows-only packages)** - `pip-audit` of all four locks on
+  Windows, where the packages only Windows installs are checked too.
+
+Green CI means every one of these passed.
 
 
 

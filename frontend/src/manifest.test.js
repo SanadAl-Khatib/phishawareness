@@ -16,9 +16,11 @@ import { PRODUCT } from "./product.js";
 const root = process.cwd();                                                // run from frontend/
 const manifest = JSON.parse(readFileSync(join(root, "public", "manifest.webmanifest"), "utf-8"));
 const html = readFileSync(join(root, "index.html"), "utf-8");
-// what the guide says of a worker (U2): none, and so no offline mode - its lines joined
-const NO_OFFLINE = "**There is no offline mode:** the console has no service worker, so without the host that serves it "
-  + "- stopped, or out of reach - neither the page nor the installed app shows anything of the console.";
+// what the guide says of a worker (U2): none, and so no offline mode - its lines joined. Changed on purpose (the
+// security review's S56b-4): it went on "so without the host that serves it - stopped, or out of reach - neither the
+// page nor the installed app shows anything of the console" - more than the code proves (the browser may still show a
+// page from its history); now only what the code does: no worker, and the caching the host and the backend set
+const NO_OFFLINE = "**There is no offline mode:** the console has no service worker.";
 
 // a PNG's size and its pixels, straight RGBA - each row filtered "none", as scripts/icons.js writes them
 function readPng(file) {
@@ -80,6 +82,15 @@ describe("the manifest (O2a)", () => {
     expect(doc).toContain("`image/png`, and `application/manifest+json` for the manifest.");
     // changed on purpose (U2, 5 Dec): no worker at all - it said "It has no service worker yet"
     expect(words).toContain(NO_OFFLINE);
+    expect(words).not.toContain("neither the page nor the installed app shows anything");     // S56b-4
+    // ... and what is kept: the host's caching (its bullet above), the backend's answers never (`no-store`); a console
+    // already open says that a request failed - each in the code's own words (S56b-4)
+    expect(readFileSync(join(root, "..", "backend", "app", "api", "security_headers.py"), "utf-8"))
+      .toContain('headers.setdefault("Cache-Control", "no-store")');
+    expect(words).toContain("the backend tells it never to keep its answers (`no-store`)");
+    expect(readFileSync(join(root, "src", "api.js"), "utf-8"))
+      .toContain('const UNREACHABLE = "The server cannot be reached - check the connection and try again.";');
+    expect(words).toContain("(\"The server cannot be reached - check the connection and try again.\")");
     expect(words).toContain("where the browser offers that, from its manifest");
     expect(doc).not.toMatch(/service worker yet/i);
     expect(doc).toContain("`node scripts/icons.js`");
