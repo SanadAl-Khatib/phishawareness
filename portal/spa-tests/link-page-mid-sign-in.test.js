@@ -141,18 +141,23 @@ describe("an employee's sign-in on its way when a link page opens (FX131)", () =
     expect(document.body.textContent).not.toContain("AAAA-BBBB-CC");
   });
 
+  // (since the fix round's item 7 a late refusal that leaves the sign-in alive - a wrong code - gives it up, quietly:
+  // a reload would have taken it up again - link-page-step-on-its-way.test.js; one that ended it gives up nothing)
   test.each([
-    ["a wrong code", { status: 401, body: { detail: WRONG, code: "wrong_code", tries_left: 4 } }],
-    ["a sign-in that ended", { status: 401, body: { detail: START_AGAIN, code: "start_again" } }],
-  ])("a code's late refusal (%s) is not said, and does not send the tab back to the password", async (_, answer) => {
+    ["a wrong code", { status: 401, body: { detail: WRONG, code: "wrong_code", tries_left: 4 } }, 1],
+    ["a sign-in that ended", { status: 401, body: { detail: START_AGAIN, code: "start_again" } }, 0],
+  ])("a code's late refusal (%s) is not said, and does not send the tab back to the password", async (_, answer,
+    givenUp) => {
     const held = deferred();
-    await form("employee", { [LOGIN]: begins("code"), [CODE]: () => held.promise });
+    await form("employee", { [LOGIN]: begins("code"), [CODE]: () => held.promise,
+                             "POST /api/portal/auth/login/cancel": { body: { status: "cancelled" } } });
     await submit({ le: EMAIL, lp: PASSWORD });
     await submit({ cs: "000000" });
     await linkOpened();
     held.resolve(answer);
     await wait(400);
     linkPageStands();
+    expect(server.sent("POST /api/portal/auth/login/cancel")).toHaveLength(givenUp);
   });
 
   test("the password step's late yes does not draw the code step over the link's form", async () => {

@@ -300,7 +300,7 @@ const Emp = (() => {
     const f=$id('cs'), from=document.activeElement;
     App.say('Checking...');
     const {r, d, e}=await ask('/api/portal/auth/login/code',{code:f.value});
-    if(r!==run){ if(d) await unwanted(d, r); return; }
+    if(r!==run){ if(d) await unwanted(d, r); else leftLate(r, e); return; }
     if(e){ refused(e, f, from); return; }
     await finishAuth(d, d.recovery_codes_left);
   }
@@ -322,6 +322,14 @@ const Emp = (() => {
   // country; the code is used - a recovery code said so, C1) - or null.
   const signInOver=(e)=>e.code==='start_again' ? e.message : e.code==='needs_approval' ? App.stoppedText(e)
     : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
+  // A sign-in a link page left while its step was on its way (r.left: its proof): that step's late answer - no yes
+  // (a yes is signed out: unwanted), and not one that says the sign-in is over - gives it up, quietly, kept as left
+  // until heard (giveUp - 16 (e)): a reload then does not take it up again under whoever sits there (item 7)
+  function leftLate(r, e){
+    const p=r.left;
+    if(!p || (e && signInOver(e)!==null)) return;
+    leftProofs.add(p); giveUp(p);
+  }
   function startAgain(why){
     drop();
     authScreen('login');
@@ -362,7 +370,7 @@ const Emp = (() => {
   }
   async function loadKey(){
     const {r, d:k, e}=await ask('/api/portal/auth/totp/start');
-    if(r!==run) return;                   // a sign-in the page has left (C1)
+    if(r!==run){ leftLate(r, e); return; }                   // a sign-in the page has left (C1)
     if(e){
       const over=signInOver(e);
       if(over!==null){ startAgain(over); return; }
@@ -401,7 +409,7 @@ const Emp = (() => {
     const f=$id('su'), from=document.activeElement;
     App.say('Checking...');
     const {r, d, e}=await ask('/api/portal/auth/totp/confirm',{code:f.value});
-    if(r!==run){ if(d) await unwanted(d, r); return; }
+    if(r!==run){ if(d) await unwanted(d, r); else leftLate(r, e); return; }
     if(e){
       if(e.code==='no_secret'){            // another sign-in asked for a key: show the one waiting now
         f.value=''; App.fieldProblem(f, KEY_CHANGED, from); loadKey(); return;
@@ -441,11 +449,13 @@ const Emp = (() => {
   async function resume(){
     App.state.mode='employee'; App.setChrome();
     const asked=App.cookie(PENDING_CSRF), r=run;
+    r.asking=asked;                       // a link page meanwhile: given up when this answers (item 7)
     App.say('Checking your sign-in...');
     let d;
     try{ d=await App.api('/api/portal/auth/login/state',{quiet:true, asTab:false}); }
     catch(e){
-      if(r!==run) return;
+      r.asking=null;
+      if(r!==run){ leftLate(r, e); return; }
       const over=signInOver(e);
       if(over!==null){ startAgain(over); return; }
       const text=e.status ? e.message : 'The portal did not answer.';
@@ -461,7 +471,8 @@ const Emp = (() => {
       App.focusHeading(); App.say(text,'alert');
       return;
     }
-    if(r!==run) return;
+    r.asking=null;
+    if(r!==run){ leftLate(r); return; }
     prefill=d.email||prefill;
     began(d, asked);
   }
@@ -528,10 +539,13 @@ const Emp = (() => {
     // answer of any of its steps is one for a sign-in the page has left (unwanted: signed out quietly, never
     // drawn), a refusal is not said
     pageRun+=1;
-    // a code step on screen, nothing of it on its way (its sign-in begun, no code sent): given up, as "Use another
-    // account" does - quietly, kept as left until heard (item 16 (f), (e)): a reload does not take it up under the
-    // link's page. A step whose request IS on its way is left to its answer (FX131: a yes signed out at once).
-    if(step && proof && !run.out){ leftProofs.add(proof); giveUp(proof); }
+    // a code step on screen - or the card of a sign-in that could not be checked (C-3) -, nothing of it on its way:
+    // given up, as "Use another account" does - quietly, kept as left until heard (item 16 (f), (e)): a reload does
+    // not take it up under the link's page. A step whose request IS on its way (a code, the set-up's key, the read
+    // of a reload's sign-in) is left to its answer (FX131: a yes signed out at once) - an answer that is no yes and
+    // does not say the sign-in is over gives it up then (leftLate - item 7, N1607's rest)
+    if(proof && !run.out){ leftProofs.add(proof); giveUp(proof); }
+    else run.left=proof || run.asking || null;
     run.link=true; drop();
     App.linkTakesOver();
     App.state.mode='employee'; App.setChrome();
