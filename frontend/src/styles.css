@@ -1007,26 +1007,22 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
   .main { padding: 0; }
   .print-head { display: block; margin: 0 0 12px; font-size: 12px; color: var(--text-dim); }
 }
-/* Campaign alerts (F9): its badge, and its region under the button - across a phone's width */
-.alerts { position: relative; }
+/* Campaign alerts (F9): its badge, and its region under the actions' row - across a phone's width. The row holds the
+   region at every width: it hangs from the row's foot - under every line of the actions, never over one of them (the
+   fifth browser look's B5-1: held to the bell's own box above 1180 px, it lay over Recompute where a super
+   administrator's actions wrap onto a second line) - from the row's left edge, where Search and the bell are: never
+   left of the window or over the folded rail (the fourth look's B4-7, at 761-1080 px), never wider than the row */
+.topbar .actions { position: relative; }
 .alerts-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--brand);
   color: var(--ink-900); font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
-.alerts-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; padding: 14px;
-  width: min(360px, calc(100vw - 32px)); }
+.alerts-pop { position: absolute; left: 0; top: calc(100% + 6px); z-index: 25; padding: 14px;
+  width: min(360px, calc(100vw - 32px)); max-width: 100%; }
 .alerts-pop h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 /* the state line is a status region: drawn while empty (no room taken), so its words come into a region already in the
    page and are said (A-5 - hidden while empty, it appeared WITH them: BD50-1's case) */
 .alerts-state { display: block; font-size: 13px; color: var(--text-dim); }
 .alerts-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .alerts-list .link-btn { text-align: left; overflow-wrap: anywhere; }
-/* at 1180 px or less the actions take their own row under the view's name, from the content's left edge: the row holds
-   the region, from its left edge - held to the bell's right edge it started left of the window at 761-1080 px (x =
-   -14, over the folded rail: the fourth browser look's B4-7) */
-@media (max-width: 1180px) {
-  .topbar .actions { position: relative; }
-  .alerts { position: static; }
-  .alerts-pop { left: 0; right: auto; }
-}
 /* at 760 px or less across the width, from the foot of the actions' row: the row holds it (not the bell's own box),
    so it hangs under every control of the bar - the bell first - never over one (A-1: fixed at 72 px it covered
    them), and goes with the bar where the bar scrolls away (680 px or less) */
