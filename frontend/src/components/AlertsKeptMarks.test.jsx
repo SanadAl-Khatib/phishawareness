@@ -37,21 +37,20 @@ function signedIn(profile, routes) {
 }
 
 describe("a kept mark counts only on a read that may not hold it (R56-3)", () => {
+  // changed on purpose (the code review's C56b-8 (b)): its read started after Ana's 200, so the read's own number kept
+  // her mark off it (`m.at >= asked.n`) - it stayed green with `kept = []` gone from nextAccount. Now the read starts
+  // BEFORE her 200 came (her mark may count on it, as on her own read) and is given after Bo's sign-in: only his
+  // coming, which empties what was kept, keeps her mark off it
   test("a read left behind and given late carries none of another account's marks", async () => {
-    const first = deferred();
-    const newer = deferred();
-    const server = signedIn(ANA, { [MARK]: SEEN_OK, [READ]: [() => first.promise, () => newer.promise] });
-    await markCampaignsSeen("t1", [{ campaign_id: "c1", submitted: 3 }], null);   // Ana's 200: kept
-    setSession({ ...ANA, email: "bo@example.test" });                             // Bo signs in at this tab
+    const held = deferred();
+    const server = signedIn(ANA, { [MARK]: SEEN_OK, [READ]: () => held.promise });
     const seen = [];
-    const stop = alertsReads("t1", 1, (list) => seen.push(list[0].seen), () => {});
+    const stop = alertsReads("t1", 1, (list) => seen.push(list[0].seen), () => {});   // Ana's alerts' read
     await waitFor(() => expect(server.sent(READ)).toHaveLength(1));
-    const later = sharedCampaigns("t1", 1, { fresh: true });                      // the Overview shown again
-    await waitFor(() => expect(server.sent(READ)).toHaveLength(2));
-    first.resolve({ body: [CAMP("c1", 3, 0)] });                                 // Bo was never shown c1
+    await markCampaignsSeen("t1", [{ campaign_id: "c1", submitted: 3 }], null);   // her 200, after it started: kept
+    setSession({ ...ANA, email: "bo@example.test" });                             // Bo signs in at this tab
+    held.resolve({ body: [CAMP("c1", 3, 0)] });                                  // given late, after his sign-in
     await waitFor(() => expect(seen).toEqual([0]));
-    newer.resolve({ body: [CAMP("c1", 3, 0)] });
-    await later;
     stop();
   });
 
