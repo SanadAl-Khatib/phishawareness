@@ -658,23 +658,27 @@ const Emp = (() => {
   // answer taken, or refused (C56-2).
   // An older one that answers after it (the same page chosen again after another while its data was old; two policies
   // acknowledged one after the other) brings older data: neither kept nor drawn - nor, refused, said. Its caller hears
-  // whether its page is still the one chosen: drawn there by the newer read.
+  // what its page shows (`older`): drawn there by the newer read (true); that read's card, the newer read refused
+  // (null - C56b-2: nothing is drawn, focused or said over the card - History drawn from the data kept, older still,
+  // was; a change whose read it was still says what it did); another page chosen meanwhile (false).
   let dashAsked=0, dashTaken=0;
 
   // `lead`: a change went through before this read ("I have read and agree") - its card leads with it (N1011)
   async function dashboard(tab='training', lead=''){
     const here=choose(tab), at=changedLeft, asked=++dashAsked;   // its page is chosen now (R2-F6)
     const under=signInNow();             // the browser's sign-in this read is sent under (N1955)
+    // an older read's answer: what its page shows - `readAt` is -1 exactly while the newest read answered was refused
+    const older=()=>!here() ? false : readAt===-1 ? null : true;
     try{
       const [me,assignments,policies]=await Promise.all([
         api('/api/portal/me'), api('/api/portal/assignments'), api('/api/portal/policies')]);
-      if(asked<dashTaken) return here();
+      if(asked<dashTaken) return older();
       dashTaken=asked;
       App.state.empUser=me; App.setChrome();
       cache={me,assignments,policies}; readAt=at; readUnder=under;
     }catch(e){
       if(e.handled) return false;      // signed out (or another account): that screen says so
-      if(asked<dashTaken) return here();
+      if(asked<dashTaken) return older();
       // the newest read so far, refused (the re-review's C56-2): an older one answering after it brings data older
       // than the server's then - neither kept nor drawn, nor (refused) said again; this read's card and its "Try
       // again" stay. And nothing kept passes as current (a change this read was to show - "I have read and agree" -
@@ -1565,14 +1569,15 @@ const Emp = (() => {
     catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); return; }
     if(!here()){ App.toast(ACKNOWLEDGED); changedLeft+=1; historyAgain(); return; }
     // the Policies page read and drawn again outside the change's own try (L1): its failure leads with what was
-    // done (N1011); drawn - or the page left meanwhile - the toast says it
+    // done (N1011); drawn - or the page left meanwhile, or a newer read's card shown there (null, C56b-2) - the toast
+    // says it
     const drawn=await dashboard('policies', ACKNOWLEDGED);
     // the sign-in ended, or another account signed in here, while the page was read again: that screen says why
     // in its own alert - the toast says what was done, and leaves it in place (C-3) - never under the next account
     // (N1805)
     if(!still()){ App.toastLeft(ACKNOWLEDGED); return; }
-    if(drawn || !here()) App.toast(ACKNOWLEDGED);
-    if(drawn && here() && App.focusLost()) App.regain();      // the button went (RP3)
+    if(drawn!==false || !here()) App.toast(ACKNOWLEDGED);
+    if(drawn && here() && App.focusLost()) App.regain();      // the button went (RP3) - only where this read drew
   }
 
   let histAsked=0;                       // History read again: only the newest read is drawn or said
