@@ -1071,6 +1071,12 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
   border-bottom: 1px solid var(--line-soft); background: var(--ink-750); font-size: 13px; }
 .bulk-bar > span { margin-right: auto; font-weight: 600; }
 .table .pick { width: 36px; text-align: center; }
+/* People on a touch screen (B4-4): its boxes 24 x 24 px (2.5.8's size - they passed it only by the room around them)
+   and its columns' sort buttons 44 px tall, as the console's other touch targets; with a mouse nothing changes */
+@media (pointer: coarse) {
+  .table .pick input[type="checkbox"] { width: 24px; height: 24px; }
+  .table th .th-btn { min-height: 44px; }
+}
 /* People's saved view (F3): a quiet note beside its filters */
 .view-note { font-size: 12px; color: var(--text-faint); border: 1px solid var(--line); border-radius: 999px;
   padding: 3px 9px; white-space: nowrap; }
