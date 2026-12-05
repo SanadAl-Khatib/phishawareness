@@ -1,0 +1,192 @@
+// Phase 8, the fix round of the re-review, item 8: the fourth browser look's question 6 (a LOW, the manager's
+// section 4) - the portal's buttons, links and scroll boxes showed the browser's own focus ring (white, 2 px,
+// hugging the words in Chrome), while its headings and boxes took the page's accent ring. Now one ring everywhere: a
+// control the keyboard reaches - a button of the page, of the rail, of the phone bar, a link-looking button, a toast's
+// Dismiss, a link, a table's scroll box - is ringed in the accent colour, 2 px, set off from it - the console's rule
+// (`frontend/src/styles.css` `:focus-visible`). The text fields keep their look (FX36) and the main part, the skip
+// link's target, takes none. The cascade is the browser's, computed from the page's own sheet (focus-ring.test.js's
+// way - jsdom draws nothing); the browser look sees it.
+import process from "node:process";
+import { CSS, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { PALETTES, colour } from "./cascade.js";
+
+// The style sheet's rules in order - an @media block's are for other widths and left out.
+const RULES = (() => {
+  const text = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
+  const out = [];
+  let i = 0;
+  for (;;) {
+    const open = text.indexOf("{", i);
+    if (open < 0) return out;
+    const head = text.slice(i, open).trim();
+    if (head.startsWith("@")) {
+      let depth = 1, j = open + 1;
+      for (; depth && j < text.length; j += 1) depth += text[j] === "{" ? 1 : text[j] === "}" ? -1 : 0;
+      i = j;
+      continue;
+    }
+    const close = text.indexOf("}", open);
+    const decls = {};
+    for (const d of text.slice(open + 1, close).split(";")) {
+      const at = d.indexOf(":");
+      if (at > 0) decls[d.slice(0, at).trim()] = d.slice(at + 1).trim();
+    }
+    out.push({ selectors: head.split(",").map((s) => s.trim()), decls, order: out.length });
+    i = close + 1;
+  }
+})();
+const ID = /#[\w-]+/g;
+const CLASSY = /\.[\w-]+|\[[^\]]*\]|:[\w-]+/g;          // classes, attributes, pseudo-classes
+function specificity(selector) {
+  const rest = selector.replace(ID, " ");
+  return [(selector.match(ID) || []).length, (rest.match(CLASSY) || []).length,
+          (rest.replace(CLASSY, " ").match(/[a-z][\w-]*/gi) || []).length];
+}
+const moreSpecific = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+// Does `selector` apply to `el` while it has the keyboard focus (nothing hovered or pressed)?
+function applies(selector, el) {
+  if (/::|:hover|:active/.test(selector)) return false;
+  return el.matches(selector.replace(/:focus-visible|:focus/g, "") || "*");
+}
+// The value the cascade gives `prop` on the focused `el`: the declarations of `prop` - and of a shorthand that
+// sets it (`from`: shorthand -> its part) - of every rule that applies; null when none sets it.
+function cascade(el, prop, from = {}) {
+  expect(document.activeElement).toBe(el);
+  let best = null;
+  for (const rule of RULES) {
+    for (const selector of rule.selectors) {
+      if (!applies(selector, el)) continue;
+      for (const [name, value] of Object.entries(rule.decls)) {
+        const part = name === prop ? value : from[name] ? from[name](value) : undefined;
+        if (part === undefined) continue;
+        const spec = specificity(selector);
+        if (!best || moreSpecific(spec, best.spec) > 0 || (moreSpecific(spec, best.spec) === 0 && rule.order >= best.order)) {
+          best = { spec, order: rule.order, value: part };
+        }
+      }
+    }
+  }
+  return best && best.value;
+}
+// the colours: tokens followed to their hex in each palette (Phase 8, item 2 - cascade.js's)
+const lum = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+
+// A ring that shows: solid, at least 2 px, told from the card it sits on (1.4.11: 3:1), around the control.
+function expectRing(el) {
+  el.focus();
+  const outline = cascade(el, "outline");
+  expect(outline, `the ring of ${el.outerHTML}`).toMatch(/^\d+(\.\d+)?px solid \S+$/);
+  const [width, , hue] = outline.split(/\s+/);
+  expect(parseFloat(width)).toBeGreaterThanOrEqual(2);
+  for (const palette of Object.values(PALETTES)) {                   // both palettes (Phase 8, item 2)
+    expect(ratio(colour(hue, palette), colour("var(--card)", palette))).toBeGreaterThanOrEqual(3);
+  }
+  expect(parseFloat(cascade(el, "outline-offset"))).toBeGreaterThan(0);
+}
+const T0 = Date.parse("2026-11-19T09:00:00Z");
+const ADMIN = { id: "pa-1", email: "boss@acme.test", role: "org_admin", tenant_id: "t1" };
+const POLICY = { id: "p1", title: "Acceptable use", version: "1.0", acks: 0, of_users: 1, triggers_remediation: false,
+                 active: true, file_name: null };
+let server, page;
+
+const TZ = process.env.TZ;
+beforeEach(() => {
+  process.env.TZ = "UTC";
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+});
+afterEach(() => {
+  expect(server.unexpected).toEqual([]);
+  unloadPortal();
+  vi.useRealTimers();
+  process.env.TZ = TZ;
+});
+
+const $ = (id) => document.getElementById(id);
+async function adminOn(name) {
+  server = portalServer({ "GET /api/portal/admin/auth/session": session(ADMIN),
+                          "GET /api/portal/admin/overview": { body: { by_status: {}, employees: 0, modules: 0,
+                                                                      flagged: [], recent_tickets: [],
+                                                                      pending_escalations: [] } },
+                          "GET /api/portal/admin/policies": { body: [POLICY] },
+                          "GET /api/portal/admin/modules": { body: [] } });
+  page = loadPortal();
+  page.App.boot();
+  page.App.enter("admin");
+  await wait(200);
+  if (name) {
+    const b = [...$("sideNav").querySelectorAll("button")].find((x) => x.textContent.trim() === name);
+    b.click();
+    await wait(200);
+  }
+}
+
+describe("one focus ring everywhere - the accent ring (the fourth look's question 6)", () => {
+  test("a button of the page, a primary one, a ghost one, a link-looking one", async () => {
+    await adminOn("Policies");
+    for (const sel of ["button.primary", "button.danger", "button.ghost"]) {
+      const el = $("view").querySelector(sel);
+      expect(el, sel).not.toBeNull();
+      expectRing(el);
+    }
+  });
+
+  test("the rail's page buttons, the fold, the theme switch, Sign out", async () => {
+    await adminOn();
+    for (const el of [$("sideNav").querySelector("button"), $("railToggle"), $("themeBtn"), $("logoutBtn")]) {
+      expectRing(el);
+    }
+  });
+
+  test("a table's scroll box, the skip link (a link), a toast's Dismiss", async () => {
+    await adminOn("Policies");
+    expectRing($("view").querySelector(".table-scroll"));
+    expectRing($("skipLink"));
+    page.App.toast("Policy retired.");
+    expectRing($("toasts").querySelector("button"));
+  });
+
+  test("a link-looking button - Back to the start page", async () => {
+    server = portalServer({ "GET /api/portal/admin/auth/session": { status: 401, body: { detail: "Signed out.",
+                                                                                        code: "signed_out" } } });
+    page = loadPortal();
+    page.App.boot();
+    page.App.enter("admin");
+    await wait(200);
+    expectRing([...$("view").querySelectorAll("button.linkish")][0]);
+  });
+
+  // B4-10 (the fourth look: the console's main sign-in button lost its shape in a contrast theme - `border: none`):
+  // the portal's has no such part - its buttons keep the base rule's 1px solid border, which a contrast theme draws
+  test("a pin for B4-10: the sign-in card's main button keeps a solid border a contrast theme draws", async () => {
+    server = portalServer({ "GET /api/portal/admin/auth/session": { status: 401, body: { detail: "Signed out.",
+                                                                                        code: "signed_out" } } });
+    page = loadPortal();
+    page.App.boot();
+    page.App.enter("admin");
+    await wait(200);
+    const main = $("view").querySelector('button[type="submit"].primary');
+    main.focus();
+    expect(cascade(main, "border-style", { border: (v) => v.split(/\s+/)[1] })).toBe("solid");
+    expect(parseFloat(cascade(main, "border-width", { border: (v) => v.split(/\s+/)[0] }))).toBeGreaterThanOrEqual(1);
+  });
+
+  test("not on the main part (the skip link's target), the fields keep their look, a heading its own offset",
+    async () => {
+      await adminOn("Policies");
+      $("main").focus();
+      expect(cascade($("main"), "outline")).toBe("none");
+      const field = $("view").querySelector("input[type=text], input:not([type])");
+      field.focus();
+      expect(cascade(field, "outline")).toBe("2px solid transparent");
+      const h = $("view").querySelector("h1");
+      h.setAttribute("tabindex", "-1");
+      h.focus();
+      expect(cascade(h, "outline-offset")).toBe("4px");
+    });
+});

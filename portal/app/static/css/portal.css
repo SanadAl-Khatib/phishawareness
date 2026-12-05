@@ -96,6 +96,10 @@ h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
 .row.between{justify-content:space-between;align-items:center}
 .grow{flex:1}
 .spacer{height:14px}
+/* one focus ring everywhere (the fourth browser look's question 6; WCAG 2.4.7): a control the keyboard reaches - a
+   button, a link, a scroll box - is ringed in the accent colour, set off from it, as the console's; the text fields
+   keep their look (their rule below wins), a heading its wider offset, the main part none (main:focus) */
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* the shell (Phase 8, item 5a): a rail at the side - the product, its pages, the account at its foot - and the
    main part, a reading column of 1080 px at most. At 760 px or narrower the rail is a drawer over the page,
