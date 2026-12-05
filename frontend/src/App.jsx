@@ -213,7 +213,8 @@ function Console({ initialLink }) {
   });
   // THE one setter of the view (the code review's RC8 / RC9: "tab" meant the view, the sidebar's buttons and the
   // browser's tab): a move the person asks for names where the focus goes once it is drawn - the view's name (N706)
-  // - and is a new entry in the history (`push`, R1b); a sign-in opens the view its address names, with no move.
+  // - and is a new entry in the history (`push`, R1b); a sign-in opens the view its address names - the person's own
+  // move: its name takes the focus too (B4-9: the form and the button pressed went with it, the focus to the body).
   // `campaigns`: this move is a Campaign alerts entry's (above) - every other drops that ask
   const pushNext = useRef(false);
   const showView = (id, { focus = null, push = false, settings: chosen = {}, campaigns = false } = {}) => {
@@ -284,7 +285,7 @@ function Console({ initialLink }) {
     // next account starts on the Overview, with nothing of it; the same account goes on where it was (a page opened
     // fresh on a link has no account before it: followed)
     const route = ended?.email && ended.email !== s.email ? null : readRoute(window.location.hash);
-    showView(routedView(route, s.role), { settings: routedSettings(route, s.role) });
+    showView(routedView(route, s.role), { focus: () => pageTitle.current, settings: routedSettings(route, s.role) });
     askedOrg.current = route?.org ?? null;
     setOrgRefused(false);
     setNotice("");     // never show the previous session's error
