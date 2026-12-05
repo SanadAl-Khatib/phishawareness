@@ -71,6 +71,7 @@ let refusedPlace = 0;
 let passedPlace = 0;
 function nextAccount() {
   shared = null;                // another account: no campaigns read of the last one's is shared (F9)
+  kept = [];                    // ... and nothing of what the last one's marks stored is counted (R56-3)
   generation += 1;
   const over = pause;
   pause = null;
@@ -988,21 +989,26 @@ export function sharedCampaigns(tid, round, { fresh = false } = {}) {
 // What this tab's marks stored (N1514 with B4-1, N1724): a read that started before a mark's 200 came may not hold it -
 // the server answers the two in its own order - so on such a read each campaign named counts as seen what the server
 // stores for a mark (N1513: the smaller of its figure and the larger of its seen and the figure marked), by the read's
-// own figures; a read started after the 200 holds it - the server's word: each read that comes drops what it holds
-// (a read left behind is never given). So the alerts, and alerts drawn again (the console shown again after an
+// own figures; a read started after the 200 holds it - the server's word: the newest read's coming drops what it
+// holds, and a read given late (the alerts' first answer, N1725) gets only what it may not hold (R56-3: every kept
+// mark was laid on it). Only on a read of the department the mark was made under (S56-3): since N1511 a 200 for
+// another department's figures stored nothing. So the alerts, and alerts drawn again (the console shown again after an
 // account link's page, say), never count again what was just marked, and read nothing. `at`: how many reads had
-// started when its 200 came; `figures`: campaign id -> the figure marked (the server's own ids: one organisation's
-// never another's).
+// started when its 200 came; `department`: the one the mark said (null: the whole organisation); `figures`: campaign
+// id -> the figure marked (the server's own ids: one organisation's never another's).
 let kept = [];
 export const seenAfter = (c, figure) => Math.min(c.submitted, Math.max(c.seen, figure));
 function withKept(asked) {
-  return !kept.length ? asked.list : asked.list.map((c) => kept.reduce((x, m) => (m.figures.has(x.campaign_id)
+  const department = asked.list[0]?.department;
+  const counted = kept.filter((m) => m.at >= asked.n && m.department === department);
+  return !counted.length ? asked.list : asked.list.map((c) => counted.reduce((x, m) => (m.figures.has(x.campaign_id)
     ? { ...x, seen: seenAfter(x, m.figures.get(x.campaign_id)) } : x), c));
 }
 // Campaign alerts' reads: `take(list)` is given the shared answer for the organisation and round - read where none is -
-// then every read made anew (B4-1), each once: never one a newer read has left behind, nor one older than the read
-// given last; `failed(e)` the first answer's failure, while nothing was given - a later read that fails leaves the
-// alerts as they were (the Overview says it). Returns the stop.
+// then every read made anew (B4-1), each once: never one older than the read given last, and a read a newer one has
+// left behind only when it is the alerts' first answer and nothing was given yet (N1725 - they never wait on a newer
+// read that may fail); `failed(e)` the first answer's failure, while nothing was given - a later read that fails
+// leaves the alerts as they were (the Overview says it). Returns the stop.
 export function alertsReads(tid, round, take, failed) {
   const key = `${tid}|${round}`;
   let last = 0;                                       // the number of the read given last
@@ -1032,7 +1038,7 @@ export async function markCampaignsSeen(tid, campaigns, department) {
   const body = await req(`${d(tid)}/campaigns/seen`, post({ campaigns, department }));
   if (body?.status !== "seen") throw notProper(200);
   if (sameEmail(shown, who)) {
-    kept.push({ at: started, figures: new Map(campaigns.map((c) => [c.campaign_id, c.submitted])) });
+    kept.push({ at: started, department, figures: new Map(campaigns.map((c) => [c.campaign_id, c.submitted])) });
   }
 }
 // People and a person's drill-down too (Phase 8, P1 - K2's rule): the list, the person and the person's trend are

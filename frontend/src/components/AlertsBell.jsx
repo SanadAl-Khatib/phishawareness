@@ -57,6 +57,8 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   const [markFail, setMarkFail] = useState(null);
   const markedNow = useRef(marked);                // ... as the opening's mark reads it
   markedNow.current = marked;
+  const readNow = useRef(read);                    // ... and the read on show, as a mark's answer finds it
+  readNow.current = read;
   const button = useRef(null);
   const wrap = useRef(null);
 
@@ -84,18 +86,22 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   // opened, what it shows is marked as seen - when the read comes, if it opened first; once for each opening and read.
   // After a 200 each campaign named counts as seen what the server stores for the mark (N1513: the smaller of its
   // figure and the larger of what it held and the figure sent) - on the read on show, whichever it is: it started
-  // before that answer, so it may not hold the mark (B4-1, N1724); and on every read given later that started before
-  // it, here or in alerts drawn again (api.js `markCampaignsSeen` keeps it, N1514); a failure is said, and nothing is
-  // called seen
+  // before that answer, so it may not hold the mark (B4-1, N1724) - while it is of the department the mark was made
+  // under (S56-3: a 200 for another department's figures stored nothing, N1511); and on every read given later that
+  // started before it, here or in alerts drawn again (api.js `markCampaignsSeen` keeps it, N1514); a failure is said,
+  // and nothing is called seen
   useEffect(() => {
     if (!open || !read) return;
     const seenOf = (c) => seenNow(c, markedNow.current);
     const marks = marksOf(read, read.filter((c) => c.submitted > 0).slice(0, MOST), seenOf);
     if (!marks.length) return;
     // with the department this read says its figures count - one for the whole read (N1511)
-    markCampaignsSeen(tenantId, marks, read[0].department)
-      .then(() => setMarked((now) => ({ ...now,
-        ...Object.fromEntries(marks.map((c) => [c.campaign_id, c.submitted])) })))
+    const department = read[0].department;
+    markCampaignsSeen(tenantId, marks, department)
+      .then(() => {
+        if (readNow.current?.[0]?.department !== department) return;
+        setMarked((now) => ({ ...now, ...Object.fromEntries(marks.map((c) => [c.campaign_id, c.submitted])) }));
+      })
       .catch((e) => setMarkFail({ text: e.message, read, opening }));
   }, [open, read, tenantId, opening]);
   useEffect(() => { if (hold) setOpen(false); }, [hold]);
