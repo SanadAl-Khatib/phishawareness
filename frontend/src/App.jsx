@@ -3,7 +3,7 @@ import {
   downloadEmployeesCsv, forgetThisAccount, getSession, keepSessionDetails, listOrganisations, logout,
   pendingQuestion, recompute, setSession,
 } from "./api.js";
-import { useLatest } from "./hooks.js";
+import { focusIsStill, useLatest } from "./hooks.js";
 import { holdInert } from "./modality.js";
 import { takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
@@ -287,7 +287,23 @@ function Console({ initialLink }) {
   const awaitsList = (id) => isSuper && orgs === null && !orgsErr && !!PAGES[id]?.inOrg;
   const listAwaited = useRef(false);
   listAwaited.current = awaitsList(view);
-  const nameOnceKnown = () => (listAwaited.current ? null : pageTitle.current);
+  // ... a new ask each time, given only where the person left the focus (R56b-1 = A56b-1, N1819): it keeps where the
+  // focus was at its first try - once the console had drawn the move: the page body after a sign-in, Menu after the
+  // phone's drawer closed (N1920) - and a focus the person puts anywhere else meanwhile (Tab, a control pressed)
+  // drops it for good: the view's name never takes the focus from where they went (the house's focusIsStill rule, as
+  // R-5's `inView` below); the page body is no place chosen
+  const nameOnceKnown = () => {
+    let left;
+    const ask = () => {
+      if (left === undefined) left = document.activeElement;
+      if (!focusIsStill(left)) {
+        focusNext.current = null;
+        return null;
+      }
+      return listAwaited.current ? null : pageTitle.current;
+    };
+    return ask;
+  };
   const loadOrgs = useCallback(() => {
     const current = latestOrgs();
     setOrgsErr("");
@@ -337,7 +353,7 @@ function Console({ initialLink }) {
     // next account starts on the Overview, with nothing of it; the same account goes on where it was (a page opened
     // fresh on a link has no account before it: followed)
     const route = ended?.email && ended.email !== s.email ? null : readRoute(window.location.hash);
-    showView(routedView(route, s.role), { focus: nameOnceKnown, settings: routedSettings(route, s.role) });
+    showView(routedView(route, s.role), { focus: nameOnceKnown(), settings: routedSettings(route, s.role) });
     askedOrg.current = route?.org ?? null;
     setOrgRefused(false);
     setNotice("");     // never show the previous session's error
@@ -599,7 +615,7 @@ function Console({ initialLink }) {
           movedOn.current = !awaitsList(asked);
           setNavOpen(false);
         }
-        showView(asked, { focus: nameOnceKnown, settings: wanted });
+        showView(asked, { focus: nameOnceKnown(), settings: wanted });
         return;
       }
       if (!orgs.some((o) => o.id === route.org)) {
