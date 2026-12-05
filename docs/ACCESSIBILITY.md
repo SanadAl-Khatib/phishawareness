@@ -43,9 +43,10 @@ request and every push to the main branch (`.github/workflows/ci.yml`).
   on each new screen's heading (`frontend/src/Shell.test.jsx`,
   `portal/spa-tests/focus-after.test.js`); one `h1` per screen and headings
   without a gap (`portal/spa-tests/headings.test.js`); the notes that stay until
-  dismissed, and the way to their buttons
+  dismissed, and the way to their buttons - F8 in both apps
   (`frontend/src/components/ToastsF8.test.jsx`,
-  `portal/spa-tests/toasts-stay.test.js`); a table - or the landing-page
+  `portal/spa-tests/toasts-f8.test.js`, `portal/spa-tests/toasts-stay.test.js`);
+  a table - or the landing-page
   snippet - wider than a phone scrolls inside its own named box, which the
   keyboard reaches (`frontend/src/components/TableBoxes.test.jsx`,
   `frontend/src/components/IntegrationSnippetReached.test.jsx`,
@@ -65,10 +66,10 @@ request and every push to the main branch (`.github/workflows/ci.yml`).
   (Label in Name, WCAG 2.5.3). The contrast tests check the colours
   themselves, and the rest was looked at in a real browser (2.2) - where axe
   found two violations the suites had passed: the landing-page snippet's box
-  on Manage > Integration at 320 px, which the keyboard could not reach (fixed
-  since), and the two choice cards of the portal's start page, whose names
-  hold only their titles, not the line under each (Label in Name - the
-  audit's Lighthouse had listed it too; being fixed as this is written).
+  on Manage > Integration at 320 px, which the keyboard could not reach, and
+  the two choice cards of the portal's start page, whose names held only their
+  titles, not the line under each (Label in Name - the audit's Lighthouse had
+  listed it too). Both are fixed since.
 
 ### 2.2 In a real browser
 
@@ -99,8 +100,7 @@ in a browser context of their own:
   400 %.
 
 The fifth look (5 December) walked the round's fixes again - the fourth look's
-ten defects were fixed - and found five new ones: four are fixed since, and
-one, on the portal's start page (2.1), is being fixed as this is written. It
+ten defects were fixed - and found five new ones, all fixed since. It
 measured the notes that stay in those short windows, found that Chrome offers
 to install both apps (its install event fired; neither was installed), and
 applied the console's print rules on screen to a page with notes shown. On the
@@ -117,12 +117,11 @@ of medium weight - in both apps, the notes that stay until dismissed could
 cover most of a very short window, such as a phone held sideways or a page
 zoomed to 400 % - and nine small ones. The medium point is fixed: in a window
 480 px tall or less both apps put the notes in the page's flow, after its
-content (section 4 says what that costs). Seven of the small ones are fixed;
-two, both the portal's, are being built as this is written: F8 to reach a
-note's Dismiss, and three failures said under the control pressed as well as at
-the top. The review of those fixes (also 5 December) found ten small points:
-three of the console's are fixed, three were sentences of this page (corrected
-here), and four - the console's - are being worked on as this is written.
+content (section 4 says what that costs). The nine small ones are fixed too -
+the portal's last two among them: F8 to reach a note's Dismiss, and three
+failures said under the control pressed as well as at the top. The review of
+those fixes (also 5 December) found ten small points: seven, all in the
+console, are fixed, and three were sentences of this page, corrected here.
 
 ## 3. What was not tested
 
@@ -163,8 +162,8 @@ here), and four - the console's - are being worked on as this is written.
 - **Notes in a very short window.** In a window 480 px tall or less - a phone
   held sideways, a page zoomed to 400 % - both apps put their notes in the
   page's flow, after its content, where they cover nothing; a new note can
-  then be out of sight until the person scrolls to the page's end (in the
-  console, F8 also takes the focus there).
+  then be out of sight until the person scrolls to the page's end (in both
+  apps F8 also takes the focus there).
 - **A note under a dialog** (the portal). A note that comes while one of the
   portal's dialogs is open is drawn behind it, and a screen reader is not told
   of it: everything outside an open dialog is out of its reach until the
@@ -233,7 +232,8 @@ and the fold in both apps, and in the console the organisation a super
 administrator last opened and People's saved views (without it, a choice holds
 for that page only); the portal's `sessionStorage` (a sign-in a tab left,
 tried again at the next load); `navigator.clipboard` (a copy button that cannot
-copy says so, and the key or the codes stay on screen to copy by hand); and, in
+copy says so, and the key, the codes, an address, the landing-page snippet or a
+secret's new value stay on screen to copy by hand); and, in
 the console, `ResizeObserver` (the room kept for the notes is measured again
 when they change size; without it, when the window does).
 

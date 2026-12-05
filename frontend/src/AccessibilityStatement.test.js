@@ -170,6 +170,22 @@ test("its known limits are the code's: the short window, the console's top bar, 
   expect(read("frontend", "src", "components", "AlertsBell.jsx"))
     .toContain("markFail && markFail.read === read && markFail.opening === opening");
   expect(limits).toContain("When marking them as seen fails after the alerts were closed, nothing says so");
+  // DOC2's part A: F8 reaches the notes in both apps now (the portal's A56-2)
+  expect(read("frontend", "src", "components", "Toasts.jsx")).toMatch(/e\.key\s*!==\s*"F8"/);
+  expect(read("portal", "app", "static", "js", "core.js")).toMatch(/ev\.key\s*!==\s*'F8'/);
+  expect(limits).toContain("(in both apps F8 also takes the focus there)");
+});
+
+// DOC2's part A (A56b-8, C14's build): every copy button that cannot copy says so - the Integration tab's too, naming
+// what to select - and what it would have copied stays on screen
+test("its copy buttons: each that cannot copy says so, and the thing stays on screen to copy by hand", () => {
+  const util = read("frontend", "src", "components", "integration", "util.jsx");
+  expect(util).toMatch(/onSaid\(`Could not copy it - select the \$\{what\} and copy it yourself\.`\)/);
+  const tab = read("frontend", "src", "components", "Integration.jsx");
+  for (const what of ["address", "snippet", "value"]) expect(tab, what).toMatch(new RegExp(`what="${what}"`));
+  expect(read("frontend", "src", "components", "TwoStepKey.jsx")).toContain("Could not copy it - select the key");
+  expect(browsers().allowed).toContain("(a copy button that cannot copy says so, and the key, the codes, an address, "
+    + "the landing-page snippet or a secret's new value stay on screen to copy by hand)");
 });
 
 test("both guides and the README's list of documents lead to it", () => {
