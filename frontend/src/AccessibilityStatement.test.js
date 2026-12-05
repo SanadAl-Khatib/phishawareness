@@ -2,11 +2,17 @@
 // the console and the portal - its aim, how they were tested, what was not, the known limits, how to tell the project
 // of a problem. Held here: its parts are there; every file of the repository it names as evidence exists (a test file
 // renamed or gone fails here, not in a reader's hands); both guides and the README's list of documents lead to it.
-// The documents are read as files.
+// The documents are read as files. The documents' follow-up (DOC2, item a) adds: section 6 read by its parts - what
+// the code relies on, what it uses where the browser allows it, what it does not need -, each style-sheet feature in
+// EACH app's sheet (the code review's C56b-8 (a): the two were read joined), the console's `localStorage` held by what
+// the code does without it (the security review's S56b-3); what jsdom's axe cannot judge (A56b-9); the numbers and
+// rules of the known limits held to the code (A56b-10, C56b-4).
+import axe from "axe-core";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { setSession } from "./api.js";
 
 const repo = join(process.cwd(), "..");                                    // run from frontend/
 const STATEMENT = join(repo, "docs", "ACCESSIBILITY.md");
@@ -31,6 +37,7 @@ test("every file of the repository it names is there", () => {
 
 // Item 4, its section 6 "Supported browsers": each feature it says the code relies on is used by that code, and what
 // it says is not needed is not used - so a feature dropped or added in the code fails here until the section follows.
+// Read by its parts (DOC2): a feature moved from one part to another fails here too.
 const sources = (dir, pattern) => readdirSync(join(repo, dir), { recursive: true }).map(String)
   .filter((file) => pattern.test(file) && !/\.test\.|(^|[\\/])test[\\/]/.test(file))
   .map((file) => readFileSync(join(repo, dir, file), "utf-8")).join("\n");
@@ -39,13 +46,18 @@ const CODE = {
     "theme-boot.js"),
   portal: () => sources("portal/app/static", /\.(js|html)$/),
 };
-const SHEETS = () => read("frontend", "src", "styles.css") + read("portal", "app", "static", "css", "portal.css");
-// [the words in the section, the pattern in the code, whose code]
+// each app's own sheet (C56b-8 (a)): "Both apps" is held in each, never in the two joined
+const SHEET = {
+  console: () => read("frontend", "src", "styles.css"),
+  portal: () => read("portal", "app", "static", "css", "portal.css"),
+};
+// what the code relies on: [the words in that part, the pattern in the code, whose code]
 const RELIES_ON = [
   ["the `inert` attribute", /\binert\b/, ["console", "portal"]],
   ["`matchMedia`", /\bmatchMedia\(/, ["console", "portal"]],
   ["`prefers-color-scheme`", /prefers-color-scheme/, ["console", "portal"]],
   ["Unicode property escapes (`\\p{Nd}`", /\\p\{Nd\}/, ["console", "portal"]],
+  ["`localStorage` - the account signed in is kept there", /localStorage\.setItem\("phish_session"/, ["console"]],
   ["`Intl.ListFormat`", /new Intl\.ListFormat\(/, ["console"]],
   ["`timeStyle` and `hourCycle`", /timeStyle: "short", hourCycle: "h23"/, ["console"]],
   ["`AbortController`", /new AbortController\(\)/, ["console"]],
@@ -55,7 +67,10 @@ const RELIES_ON = [
   ["`TextEncoder`", /new TextEncoder\(\)/, ["portal"]],
   ["`replaceChildren`", /\.replaceChildren\(/, ["portal"]],
   ["`toggleAttribute`", /\.toggleAttribute\(/, ["portal"]],
-  ["`localStorage`", /localStorage\.(get|set)Item\(/, ["console", "portal"]],
+];
+// what the code uses where the browser allows it: [the words in that part, the pattern, whose code]
+const ALLOWED = [
+  ["`localStorage` for choices", /localStorage\.(get|set)Item\(/, ["console", "portal"]],
   ["`sessionStorage`", /sessionStorage\.(get|set)Item\(/, ["portal"]],
   ["`navigator.clipboard`", /navigator\.clipboard\.writeText\(/, ["console", "portal"]],
   ["`ResizeObserver`", /typeof ResizeObserver === "undefined" \? null : new ResizeObserver\(/, ["console"]],
@@ -64,26 +79,97 @@ const IN_SHEETS = [["`:focus-visible`", /:focus-visible/], ["`prefers-reduced-mo
   ["`forced-colors`", /forced-colors/], ["`position: sticky`", /position:\s*sticky/], ["`min()`", /\bmin\(/],
   ["`inset`", /\binset:/], ["`scroll-margin`", /scroll-margin/]];
 
-test("its browsers: each feature it says the code relies on is used there, each it calls not needed is not", () => {
+// section 6 in its parts, its lines joined
+function browsers() {
   const text = statement().replace(/\s+/g, " ");
+  const at = (words) => {
+    const found = text.indexOf(words);
+    expect(found, words).toBeGreaterThan(-1);
+    return found;
+  };
+  const start = at("## 6. Supported browsers");
+  const relies = at("**What the code relies on.**");
+  const allowed = at("**Used where the browser allows it:**");
+  const needless = at("**Not needed:**");
+  expect([start < relies, relies < allowed, allowed < needless]).toEqual([true, true, true]);
+  return { relies: text.slice(relies, allowed), allowed: text.slice(allowed, needless), needless: text.slice(needless) };
+}
+
+test("its browsers: each feature it says the code relies on is used there, each it calls not needed is not", () => {
   expect(statement()).toContain("\n## 6. Supported browsers\n");
-  const section = text.slice(text.indexOf("## 6. Supported browsers"));
+  const parts = browsers();
   const code = { console: CODE.console(), portal: CODE.portal() };
-  for (const [words, pattern, apps] of RELIES_ON) {
-    expect(section, words).toContain(words);
-    for (const app of apps) expect(code[app], `${words} in the ${app}`).toMatch(pattern);
+  for (const [rows, part] of [[RELIES_ON, parts.relies], [ALLOWED, parts.allowed]]) {
+    for (const [words, pattern, apps] of rows) {
+      expect(part, words).toContain(words);
+      for (const app of apps) expect(code[app], `${words} in the ${app}`).toMatch(pattern);
+    }
   }
   for (const [words, pattern] of IN_SHEETS) {
-    expect(section, words).toContain(words);
-    expect(SHEETS(), words).toMatch(pattern);
+    expect(parts.relies, words).toContain(words);
+    for (const app of ["console", "portal"]) expect(SHEET[app](), `${words} in the ${app}'s sheet`).toMatch(pattern);
   }
   // not needed - and not used
-  expect(section).toContain("`crypto.subtle` (the portal works out the SHA-256 it needs itself");
+  expect(parts.needless).toContain("`crypto.subtle` (the portal works out the SHA-256 it needs itself");
   expect(code.portal + code.console).not.toMatch(/crypto\.subtle\./);
-  expect(section).toContain("a service worker (neither app has one)");
+  expect(parts.needless).toContain("a service worker (neither app has one)");
   expect(code.portal + code.console).not.toMatch(/serviceWorker/);
-  expect(section).toContain("`:has()` (neither style sheet uses it)");
-  expect(SHEETS()).not.toContain(":has(");
+  expect(parts.needless).toContain("`:has()` (neither style sheet uses it)");
+  for (const app of ["console", "portal"]) expect(SHEET[app](), `:has( in the ${app}'s sheet`).not.toContain(":has(");
+});
+
+// S56b-3 = A56b-7: the console keeps the account signed in in `localStorage`, written there unguarded - where the
+// browser refuses its storage the sign-in throws (CodeStep says the failure; the console does not open), and a tab
+// with no stored account sends nothing (api.js `thisTabsAccount`)
+test("the console cannot be signed in to without localStorage, as section 6 says", () => {
+  const refuse = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("refused", "SecurityError");
+  });
+  try {
+    expect(() => setSession({ email: "ann@example.test", role: "operator", tenant_id: "t1" })).toThrow("refused");
+  } finally {
+    refuse.mockRestore();
+  }
+  expect(browsers().relies).toContain("so without it the console cannot be signed in to");
+});
+
+// A56b-9: what the suites' axe cannot judge in jsdom, as section 2.1 says - a control whose name leaves out the words
+// it shows (Label in Name, WCAG 2.5.3) is neither a violation nor a pass there (jsdom has no canvas: axe cannot
+// measure); and both helpers count violations only
+test("axe in jsdom cannot judge Label in Name, and the helpers count violations only", async () => {
+  const box = document.createElement("main");
+  box.innerHTML = '<button type="button" aria-label="Close the window">Open the report</button>';
+  document.body.append(box);
+  try {
+    const found = await axe.run(box, { runOnly: { type: "rule", values: ["label-content-name-mismatch"] } });
+    expect([found.violations, found.passes]).toEqual([[], []]);
+  } finally {
+    box.remove();
+  }
+  for (const helper of [["frontend", "src", "test", "axe.js"], ["portal", "spa-tests", "axe.js"]]) {
+    expect(read(...helper), helper.join("/")).toMatch(/resultTypes: \["violations"\] \}\);\n\s+if \(violations\.length\)/);
+  }
+  expect(statement().replace(/\s+/g, " "))
+    .toContain("or whether a control's name holds the words it shows (Label in Name, WCAG 2.5.3)");
+});
+
+// A56b-10 and C56b-4: the known limits' numbers and rules are the code's
+test("its known limits are the code's: the short window, the console's top bar, Campaign alerts' failed mark", () => {
+  const text = statement().replace(/\s+/g, " ");
+  const limits = text.slice(text.indexOf("## 4. Known limits"), text.indexOf("## 5. Telling the project"));
+  const consoleSheet = SHEET.console();
+  const portalSheet = SHEET.portal();
+  const short = /@media \(max-height: (\d+)px\) \{\s*\.toasts \{ position: static;/.exec(consoleSheet)?.[1];
+  expect(portalSheet).toContain(`@media(max-height:${short}px){\n  .toasts{position:static;`);
+  expect(limits).toContain(`In a window ${short} px tall or less`);
+  const bar = /@media \(max-width: (\d+)px\) \{\s*\.topbar \{ position: static;/.exec(consoleSheet)?.[1];
+  expect(consoleSheet).toMatch(/\.topbar \{[^}]*position: sticky; top: 0;/);
+  expect(limits).toContain(`In a window wider than ${bar} px the console's top bar stays at the top`);
+  const sticks = /@media\(max-width:760px\) and \(min-height:(\d+)px\)\{/.exec(portalSheet)?.[1];
+  expect(limits).toContain(`The portal's bar scrolls away with the page in a window less than ${sticks} px tall.`);
+  expect(read("frontend", "src", "components", "AlertsBell.jsx"))
+    .toContain("markFail && markFail.read === read && markFail.opening === opening");
+  expect(limits).toContain("When marking them as seen fails after the alerts were closed, nothing says so");
 });
 
 test("both guides and the README's list of documents lead to it", () => {
