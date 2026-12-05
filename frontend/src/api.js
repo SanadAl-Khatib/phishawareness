@@ -1276,8 +1276,16 @@ export const setEntraConfig = (tid, body) =>
   req(`${mg(tid)}/integration/entra/config`, { method: "POST", body: JSON.stringify(body) });
 export const getEntraStatus = async (tid) => asShaped(await req(`${mg(tid)}/integration/entra/status`), entraShaped);
 export const previewEntra = async (tid) => asShaped(await req(`${mg(tid)}/integration/entra/preview`), previewShaped);
-export const syncEntra = (tid) =>
-  req(`${mg(tid)}/integration/entra/sync`, { method: "POST" });
+// The directory sync's answer (upsert_roster_from_directory, Entra's and on-prem AD's) - what its line draws: the people
+// the directory sent and those new, updated and skipped, each a whole number, 0 or more; and `not_synced`, the records
+// passed over because a text of theirs holds a NUL character (N1816 - S12's own count, the manager's N1827) - an older
+// server leaves it out. An import is a change: an answer it cannot read is said as made (C-4, N1131).
+const directorySyncShaped = (r) => aRecord(r)
+  && ["total", "created", "updated", "skipped"].every((k) => aCount(r[k])) && noneOr(r.not_synced, aCount);
+const IMPORT_UNREAD = "Imported, but the server's answer could not be read - import again to see what was imported "
+  + "and what was not.";
+export const syncEntra = (tid) => change(`${mg(tid)}/integration/entra/sync`, { method: "POST" },
+  directorySyncShaped, IMPORT_UNREAD);
 
 // --- management: GoPhish full campaign lifecycle (operator control) ---
 // (O4b: what the campaign control lists - integrations/gophish_admin.py: GoPhish's id and name, a page's capture
@@ -1307,5 +1315,5 @@ const ldapShaped = (s) => directoryShaped(s)
   && texts(s, ["ldap_uri", "ldap_base_dn", "ldap_bind_dn", "ldap_user_filter"]) && bools(s, ["bind_password_set"]);
 export const getLdapStatus = async (tid) => asShaped(await req(`${mg(tid)}/integration/ldap/status`), ldapShaped);
 export const previewLdap = async (tid) => asShaped(await req(`${mg(tid)}/integration/ldap/preview`), previewShaped);
-export const syncLdap = (tid) =>
-  req(`${mg(tid)}/integration/ldap/sync`, { method: "POST" });
+export const syncLdap = (tid) => change(`${mg(tid)}/integration/ldap/sync`, { method: "POST" },
+  directorySyncShaped, IMPORT_UNREAD);

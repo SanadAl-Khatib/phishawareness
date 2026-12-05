@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
 import {
-  getEntraStatus, setEntraConfig, previewEntra, syncEntra, getLdapStatus, setLdapConfig, previewLdap, syncLdap,
+  UNREAD_CHANGE, getEntraStatus, setEntraConfig, previewEntra, syncEntra, getLdapStatus, setLdapConfig, previewLdap,
+  syncLdap,
 } from "../../api.js";
 import { useLatest } from "../../hooks.js";
 import ScrollBox from "../ScrollBox.jsx";
+import { notSyncedSaid } from "./util.jsx";
 
 export default function DirectoryPanel({ tenantId, role }) {
   const ids = useId();            // each label tied to its field (O1)
@@ -91,14 +93,22 @@ export default function DirectoryPanel({ tenantId, role }) {
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
 
+  // What an import did - and what it could not (N1816, N1827): a record passed over because a text of theirs holds a
+  // NUL character, said with the GoPhish sync's words in the line that says the import's result, before the Recompute
+  // it asks for; nothing new when there is none (or an older server says nothing of it). An answer that cannot be read
+  // is said as made there (C-4, N1131); a refusal is the alert's
   const doSync = async () => {
     if (busy) return;
     if (!window.confirm("Import directory users into the employee roster now?")) return;
     setBusy("sync"); setErr(""); setMsg("");
     try {
       const r = source === "ldap" ? await syncLdap(tenantId) : await syncEntra(tenantId);
-      setMsg(`Imported: ${r.created} new, ${r.updated} updated, ${r.skipped} skipped (of ${r.total}). Recompute to score new hires.`);
-    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+      const left = notSyncedSaid([[r.not_synced, "user(s)"]], "the directory");
+      setMsg(`Imported: ${r.created} new, ${r.updated} updated, ${r.skipped} skipped (of ${r.total}).${left ? ` ${left}` : ""} Recompute to score new hires.`);
+    } catch (e) {
+      if (e.code === UNREAD_CHANGE) setMsg(e.message);
+      else setErr(e.message);
+    } finally { setBusy(""); }
   };
 
   return (
