@@ -416,10 +416,12 @@ const Adm = (() => {
     // focused there (FX132) - what was done is said, in the toast (item 16 (g): never dropped)
     if(!here()){ App.toast(words); return; }
     // the page read again (6c review C5): signed out meanwhile, or another account - that screen says why in its
-    // own alert, and the reset's words come as a toast, which leaves it in place (C-3); not read -
-    // the page says what is now true itself, and the reset button goes (no second reset of the same)
+    // own alert, and the reset's words come as a toast, which leaves it in place (C-3); its page left while it was
+    // read again (another page chosen, "All employees") - the same toast, as for a page left before (A-3, C-1: it
+    // was said nowhere); not read - the page says what is now true itself, and the reset button goes (no second
+    // reset of the same)
     const still=mine(), read=await employeeDetail(who.id, true, words);
-    if(read===null){ if(!still()) App.toast(words); return; }
+    if(read===null){ if(!still() || !here()) App.toast(words); return; }
     if(!read){
       who.two_step=false;
       const now=$id('emp-two-step'); if(now) now.textContent='Not set up';
@@ -693,7 +695,13 @@ const Adm = (() => {
     const was=pageRun;
     const shown=await activity(said);
     if(was!==pageRun){ App.toast(said); return; }
-    if(!shown){ if(!here()) elsewhere(); return; }    // its failure card, on its page: it says the words itself
+    if(!shown){
+      if(!here()) elsewhere();
+      // another list asked for meanwhile ("Reviewed", "Allowed"): its read draws, and the focus stays on its button -
+      // what this change did is said as on its page (C-1: it was dropped, ALLOW_UNREAD with it)
+      else if(shown===null) App.say(said, alert ? 'alert' : 'status');
+      return;                                       // its failure card, on its page: it says the words itself
+    }
     const h=$id('rv-h'); if(h) h.focus();
     App.say(said, alert ? 'alert' : 'status');
   }
@@ -1023,12 +1031,15 @@ const Adm = (() => {
     try{ [rows, review]=await Promise.all([api('/api/portal/admin/activity'),
                                           api('/api/portal/admin/activity/review?state='+rvState)]); }
     catch(e){
-      if(e.handled || asked!==actAsked) return false;   // signed out (or another account): that screen says so
+      if(e.handled) return false;                       // signed out (or another account): that screen says so
+      if(asked!==actAsked) return null;                 // another list asked for meanwhile: its read draws (C-1)
       if(!here()) return false;                         // another page is shown now (FX132): nothing of this one
       // no answer: the page's own words, not the browser's ("Failed to fetch" - FX86)
       return activityFailed(e.status ? e.message : 'The portal did not answer.', lead);
     }
-    if(asked!==actAsked || !here()) return false;
+    // true: drawn; false: its failure card, or nothing of a page left; null: another list was asked for meanwhile
+    if(asked!==actAsked) return null;
+    if(!here()) return false;
     // both lists lists, every row drawn - or "could not be loaded" (FX29): an
     // answer of the wrong shape never reads as "nothing to review"
     let html;

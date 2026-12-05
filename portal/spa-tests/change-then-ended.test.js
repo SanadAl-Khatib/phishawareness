@@ -194,7 +194,9 @@ describe.each(ENDS)("the read after a change finds the sign-in %s: what the chan
       });
   });
 
-test("a reset whose page is left while it is read again - the sign-in still on: nothing said there (FX132, as before)",
+// (it pinned "nothing said there" - FX132's rule, written before item 16 (g); since the re-review's C-1 / A-3 what the
+// reset did is said in the toast, as for a page left before the answer: nothing drawn, read or focused there)
+test("a reset whose page is left while it is read again - the sign-in still on: its words in the toast (C-1, A-3)",
   async () => {
     const held = deferred();
     await reset(() => held.promise);
@@ -203,5 +205,5 @@ test("a reset whose page is left while it is read again - the sign-in still on: 
     held.resolve({ body: { ...ANN, two_step: false } });
     await wait(400);
     expect(text($("view").querySelector("h1"))).toBe("Policies");
-    expect([region("say"), region("oops"), region("toast")]).toEqual(["", "", ""]);
+    expect([region("say"), region("oops"), region("toast")]).toEqual(["", "", RESET_WORDS]);
   });
