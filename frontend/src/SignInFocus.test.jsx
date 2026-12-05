@@ -2,8 +2,8 @@
 // sign-in did not: its form, and the button pressed, went with the console's first draw, and the focus fell to the
 // page body (seen at three sign-ins: a department viewer twice, the owner at an address naming an organisation). A
 // sign-in is the person's own move: the view it opens takes the focus on its name, as any other move - the address's
-// view too, and kept when the organisation the address names opens with the list. A page opened already signed in is
-// no move: nothing takes the focus on its first draw (N706). Only fetch is replaced (src/test/server.js).
+// view too, once the organisation the address names has opened with the list (R56-4). A page opened already signed
+// in is no move: nothing takes the focus on its first draw (N706). Only fetch is replaced (src/test/server.js).
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -54,7 +54,7 @@ describe("after a sign-in the view's name has the focus (B4-9)", () => {
     expect(h1()).toHaveTextContent("People");
   });
 
-  test("an address naming an organisation: kept on the view's name once the list has opened it", async () => {
+  test("an address naming an organisation: on the view's name once the list has opened it", async () => {
     await signInAt("#/overview?org=o1", OWNER, { "GET /api/v1/organisations": { body: ORGS }, ...reads("o1") });
     await waitFor(() => expect(h1()).toHaveTextContent("Overview"));
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Organisation" })).toHaveValue("o1"));

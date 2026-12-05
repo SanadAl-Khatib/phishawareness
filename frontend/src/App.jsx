@@ -281,6 +281,12 @@ function Console({ initialLink }) {
   orgIdNow.current = orgId;
   const viewNow = useRef(view);       // the view chosen, as the list's answer finds it (R56-2)
   viewNow.current = view;
+  // a super administrator's view that needs an organisation is not known while their list is read - the heading says
+  // "Organisations" until the list opens one (R56-4 = A56-10): a sign-in's focus waits for the list, then goes to the
+  // view's name - or to "Organisations" once the list could not be read
+  const listAwaited = useRef(false);
+  listAwaited.current = isSuper && orgs === null && !orgsErr && !!PAGES[view]?.inOrg;
+  const nameOnceKnown = () => (listAwaited.current ? null : pageTitle.current);
   const loadOrgs = useCallback(() => {
     const current = latestOrgs();
     setOrgsErr("");
@@ -293,12 +299,13 @@ function Console({ initialLink }) {
         // Organisations chosen as the view, which stays ("Create and invite", "Load sample data", "Try again" there:
         // the focus on the button pressed - R56-2)
         const inView = !!orgsView.current?.contains(document.activeElement);
+        const waiting = focusNext.current;     // a sign-in's focus, waiting for this list (R56-4)
         setOrgs(list);
         const opened = orgsArrived.current?.(list);
         if (inView && viewNow.current !== "organisations"
             && (opened || list.some((o) => o.id === orgIdNow.current))) {
           focusNext.current = () => pageTitle.current;
-        }
+        } else if (waiting && !focusNext.current) focusNext.current = waiting;   // the address's opening dropped it
       })
       .catch((e) => current() && setOrgsErr(e.message));
   }, [latestOrgs]);
@@ -322,13 +329,14 @@ function Console({ initialLink }) {
     setArrival(null);
     setEnded(null);
     setOrgs(null);
+    setOrgsErr("");        // a list that could not be read was the last sign-in's
     setSampleOff(false);
     // a deep link waits for the sign-in (R1b) - its settings with it (R1d), its organisation for the list (R1b2) -
     // unless this tab's address was written for ANOTHER account, whose sign-in the server ended here (U-2, N1128): the
     // next account starts on the Overview, with nothing of it; the same account goes on where it was (a page opened
     // fresh on a link has no account before it: followed)
     const route = ended?.email && ended.email !== s.email ? null : readRoute(window.location.hash);
-    showView(routedView(route, s.role), { focus: () => pageTitle.current, settings: routedSettings(route, s.role) });
+    showView(routedView(route, s.role), { focus: nameOnceKnown, settings: routedSettings(route, s.role) });
     askedOrg.current = route?.org ?? null;
     setOrgRefused(false);
     setNotice("");     // never show the previous session's error
@@ -980,7 +988,8 @@ function Console({ initialLink }) {
               goes inert while the phone drawer is open (FR1, RS2) */}
           <div className={outside ? "banner banner-error" : undefined}>{outside}</div>
           {/* a plain live region (a view's own status region stays the only one), filled once it is in the page
-              (Announce - it comes with the console's first draw after the sign-in: nothing has the focus then);
+              (Announce - it comes with the console's first draw after the sign-in, filled after the view's name took
+              the focus: heard after the heading - B4-9);
               the sentence is SEEN at once - that copy is hidden from screen readers, which are told it once by the
               region (J2, N906); its buttons are not part of what is announced */}
           <div className={codesLeft !== null ? "banner banner-info" : undefined}>
