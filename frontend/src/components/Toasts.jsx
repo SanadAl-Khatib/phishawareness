@@ -18,21 +18,27 @@ function stacked(list, toast) {
   return next;
 }
 
-// a toast's sentence for a screen reader: its words - and, with Undo, how to reach it (F5b)
-const sentenceOf = (toast) => (toast.undo ? `${toast.text} Press F8 to reach Undo.` : toast.text);
+// a toast's sentence for a screen reader: its words - and, with Undo, how to reach it (F5b); without Undo, how to reach
+// its Dismiss when it is the toast told so (A56-7)
+const sentenceOf = (toast, told) => {
+  if (toast.undo) return `${toast.text} Press F8 to reach Undo.`;
+  return told ? `${toast.text} Press F8 to reach Dismiss.` : toast.text;
+};
 
 // The toasts' stack (Phase 8, F5 - notify.js): at most three, the newest first, each until it is dismissed (A-12).
 // Each toast's sentence is said by ONE polite region - put in after it is on the page (Announce, J2), a new one for
 // each toast, so the same words are said again; the stack is no region (its buttons are not read as news). A toast
 // never takes the focus by itself; F8 takes it to the Undo shown - else to the newest toast's Dismiss (A-4: one with
 // no Undo stays until it is dismissed) - from anywhere in the page that is not held out of reach (F5b: the stack is
-// last in the Tab order); that one button says so (aria-keyshortcuts). Undo puts back and goes; Dismiss lets it
+// last in the Tab order); that one button says so (aria-keyshortcuts) - read only once a person is on it, so the first
+// toast said on the stack while no Undo is shown says it too (A56-7). Undo puts back and goes; Dismiss lets it
 // go; the focus that went to either goes back where it came from (so does a focus left on a toast that went) - or,
 // that gone or never there, to the view's heading: never to the page body (A-12, the rule of A-14 and T8;
 // hooks.focusBack).
 export default function Toasts() {
   const [shown, setShown] = useState([]);
   const [latest, setLatest] = useState(null);        // the last toast that came: the region says it
+  const [hint, setHint] = useState({ judged: null, told: null });   // F8 to a Dismiss said: with which toast (A56-7)
   const box = useRef(null);
   const holds = useRef(false);                // the focus is in the stack
   const cameFrom = useRef(null);              // what had the focus before it came into the stack
@@ -97,9 +103,17 @@ export default function Toasts() {
   const ids = useId();
   const saying = latest && shown.some((t) => t.id === latest.id) ? latest : null;
   const undoShown = shown.some((t) => t.undo);         // F8 goes to it - else to the newest toast's Dismiss (A-4)
+  // How F8 reaches a Dismiss is said ONCE on this stack - a view's (A56-7, N1918): with the first toast the region says
+  // while no Undo is shown (the toast itself counts: an Undo's sentence names F8 already). Each toast is judged once,
+  // when the region first says it: an Undo used later does not have an older toast said again, and of two toasts in
+  // one go the one said carries it.
+  if (saying && saying.id !== hint.judged) {
+    setHint({ judged: saying.id, told: hint.told ?? (undoShown ? null : saying.id) });
+  }
   return (
     <>
-    <Announce key={saying ? saying.id : 0} className="sr-only toasts-said" text={saying ? sentenceOf(saying) : ""} />
+    <Announce key={saying ? saying.id : 0} className="sr-only toasts-said"
+              text={saying ? sentenceOf(saying, saying.id === hint.told) : ""} />
     <div className="toasts" ref={box}
          onFocus={(e) => {
            if (e.currentTarget.contains(e.relatedTarget)) return;

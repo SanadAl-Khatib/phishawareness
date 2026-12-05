@@ -43,7 +43,8 @@ describe("the toasts (F5, F5b)", () => {
     act(() => { toasts.exported(12); });
     expect(said()).toEqual(["Exported 12 selected people."]);
     pass(100);
-    expect(sentence()).toBe("Exported 12 selected people.");
+    // changed on purpose (A56-7): the stack's first toast said with no Undo shown says how F8 reaches its Dismiss
+    expect(sentence()).toBe("Exported 12 selected people. Press F8 to reach Dismiss.");
     act(() => { toasts.filtersCleared(vi.fn()); });
     pass(100);
     expect(sentence()).toBe("Filters cleared. Press F8 to reach Undo.");
