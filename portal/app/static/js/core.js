@@ -99,8 +99,8 @@ const App = (() => {
   // A toast goes - its Dismiss, its caller, a fourth that pushes it out. Its words leave the region if they are the
   // ones it says. The focus that was on it goes back where it came into the stack from, or - that gone, or never there
   // - to the screen's h1 (into the open drawer): never to the page body (the console's rule - A-14, T8). By a pointer
-  // (`byPointer`: a click with a count) the page does not move under it: back without scrolling, and a focus the
-  // press took from nowhere is left there.
+  // (`byPointer`: it went down on that very Dismiss - bindToasts, N1969) the page does not move under it: back without
+  // scrolling, and a focus the press took from nowhere is left there.
   let toastFrom=null;
   function toastOut(el, byPointer=false){
     const t=$('toast'), held=el.contains(document.activeElement);
@@ -129,9 +129,16 @@ const App = (() => {
   function bindToasts(){
     const s=$('toasts');
     s.addEventListener('focusin', (ev)=>{ if(!s.contains(ev.relatedTarget)) toastFrom=ev.relatedTarget; });
+    // A Dismiss pressed by a pointer: one that went down on that very button before its click (A56c-3, N1969). The
+    // click's count alone told a mouse's press from a key's - and some screen readers' presses carry one too (NVDA or
+    // JAWS with Firefox, TalkBack): those now go the keyboard's way back, never left on the page body. A key pressed
+    // meanwhile makes it a key's.
+    let downOn=null;
+    s.addEventListener('pointerdown', (ev)=>{ downOn=ev.target.closest('.toast-x'); });
+    s.addEventListener('keydown', ()=>{ downOn=null; });
     s.addEventListener('click', (ev)=>{
       const x=ev.target.closest('.toast-x');
-      if(x) toastOut(x.closest('.toast'), ev.detail>0);
+      if(x) toastOut(x.closest('.toast'), x===downOn);
     });
     window.addEventListener('resize', toastRoom);
     // F8 alone: the focus to the newest toast's Dismiss (A56-2) - from anywhere in the page not held out of reach: the

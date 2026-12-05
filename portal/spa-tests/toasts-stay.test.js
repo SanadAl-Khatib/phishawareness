@@ -62,8 +62,10 @@ async function press(el) {
   el.click();
   await wait(200);
 }
-// a click by a pointer (a mouse's click has a count; a key's has none)
+// a press by a pointer: it goes down on the button, then the click comes with a count - a count alone is no pointer's
+// (some screen readers' presses carry one - A56c-3, N1969: toast-dismiss-pointer.test.js)
 function pointerClick(el) {
+  el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
   el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
 }
 // every text a region takes, in order
