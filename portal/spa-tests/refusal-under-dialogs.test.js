@@ -74,6 +74,10 @@ const lines = () => [...document.querySelectorAll(".refusal-under")];
 const lineUnder = (el) => (el.nextElementSibling && el.nextElementSibling.classList.contains("refusal-under")
   ? el.nextElementSibling.textContent : null);
 const button = (label, root = $("view")) => buttonsIn(root).find((x) => x.textContent.trim() === label);
+// where a control is drawn (jsdom draws nothing): in the window when its refusal comes, the line is brought into view
+// (N1829 - refusal-line-where-you-are.test.js holds the other side)
+const at = (el, top, bottom) => { el.getBoundingClientRect = () => ({ top, bottom, height: bottom - top, left: 0,
+                                                                         right: 0, width: 0 }); };
 async function tap(label, root) {
   const b = button(label, root);
   if (!b) throw new Error(`no button "${label}"`);
@@ -112,6 +116,7 @@ async function employee(routes = {}) {
 describe("End refused, Test connection failed: said under the control too (A56-6)", () => {
   test("End refused (busy): under End, in the alert line too; the focus stays on End; brought into view", async () => {
     await employee({ "POST /api/portal/security/sessions/s2/end": BUSY });
+    at(button("End"), 600, 640);
     const end = await tap("End");
     expect(region("oops")).toBe(BUSY_WORDS);
     expect(lineUnder(end)).toBe(BUSY_WORDS);
@@ -193,6 +198,7 @@ describe("a dialog closed before its refusal came: said under the button that op
     if (who === "admin") await admin({ [key]: () => held.promise });
     else await employee({ [key]: () => held.promise });
     const opener = await send();
+    at(opener, 600, 640);
     held.resolve(BUSY);
     await wait(400);
     expect(region("oops")).toBe(BUSY_WORDS);                // as before: its own page, its own words

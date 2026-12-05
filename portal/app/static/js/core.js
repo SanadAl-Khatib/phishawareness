@@ -284,17 +284,24 @@ const App = (() => {
   // keyboard or mouse user, or a magnifier zoomed on the form, never sees it. So a refusal of a change is said under
   // that control too (`at`: the control whose press started the request - App.api keeps it), while it is still in the
   // page: in sight, the focus left where it is. The page moves only to bring that line into view once the refusal is
-  // said (say - A56-8, B5-4). The line is no live region - the alert line is the one heard; the next message takes it
-  // away (say), as the page drawn again does.
+  // said (say - A56-8, B5-4), and only while the person is there (N1829 - under). The line is no live region - the
+  // alert line is the one heard; the next message takes it away (say), as the page drawn again does.
   let pressedNow=null;
   function pressing(el){ pressedNow=el; }
   // Only under a control of the page (#view - F56c-2 = A56c-6): a dialog's opener is the focus it found, and where a
   // click gives a button no focus (Safari, Firefox on macOS) that is the page BODY - a line after it went into <html>,
   // outside the layout and every landmark, and the page was scrolled to its end to show it. The body, anything outside
   // the view (the top bar, the rail, main itself, a dialog), a control gone: the alert line alone (N1967).
+  // at least a part of it in the window
+  const inWindow=(el)=>{ const r=el.getBoundingClientRect(); return r.top<window.innerHeight && r.bottom>0; };
   function under(at, text){
     if(!at || !view().contains(at)) return;   // nor when no press started it (a page's own read)
     const line=document.createElement('p'); line.className='small refusal-under'; line.textContent=text;
+    // Is the person there? Its control in the window when the refusal comes - judged now, before the alert line's
+    // words move the page (that move is the page's, not the person's - B5-4; N1968): only then is the line brought
+    // into view (lineInSight). One who scrolled away meanwhile - a slow answer, a dialog closed anyway - is not pulled
+    // back: the alert line says it, the line waits under the control (N1829 - A56c-5; a toast's rule, clearOfToasts)
+    line._near=inWindow(at);
     at.insertAdjacentElement('afterend', line);
   }
   // The same line where the caller names the control itself (A56-6 - beside fail / failNamed, which take the one a
@@ -517,9 +524,10 @@ const App = (() => {
   // look's B5-4): the alert line's words, set just now, can push the page down - where the browser does not anchor the
   // scroll (seen at 1440 x 900) the line ended under the window's foot, the focus on the button, nothing in sight. The
   // least move - none while it is in sight - above the toasts and below the phone's bar (its margins); the focus stays.
+  // Only when its control was in the window when the refusal came (N1829 - under): one scrolled away is left there.
   function lineInSight(){
     const line=document.querySelector('.refusal-under');
-    if(line && typeof line.scrollIntoView==='function') line.scrollIntoView({block:'nearest'});
+    if(line && line._near && typeof line.scrollIntoView==='function') line.scrollIntoView({block:'nearest'});
   }
   // The modal dialogs in the order they were opened: showModal puts each above
   // the ones before it, and only the top one is read (6c review A5).

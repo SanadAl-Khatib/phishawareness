@@ -89,6 +89,7 @@ describe("the line under the control pressed is in sight once the refusal is sai
       await admin({ [CREATE]: { status: 409, body: { detail: TAKEN } } });
       await modulesFilled();
       const button = createButton();
+      at(button, 600, 640);                           // in the window when its refusal comes (N1829)
       button.focus();
       button.click();
       await wait(50);                                 // the refusal came; the alert line's words not yet
