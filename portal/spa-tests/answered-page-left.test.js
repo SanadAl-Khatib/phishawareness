@@ -5,8 +5,8 @@
 // Mark reviewed, Allow until, Remove or the reset of an employee's two-step sign-in in the toast (its own words);
 // an answer the page cannot read in the alert line; a 404 (gone meanwhile) in the alert line, named as a refusal is
 // ("Not marked as reviewed: ", "Not allowed: ", "Not removed: " - F1 point 10's words). A refusal: as before.
-import { deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn } from
-  "./harness.js";
+import { deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
 
 const T0 = Date.parse("2026-11-27T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -147,9 +147,10 @@ describe("a yes: its own words in the toast, until it is dismissed", () => {
     ["Reset two-step sign-in", { body: { status: "reset", sessions_ended: 1 } }, RESET_WORDS],
   ])("%s", async (name, answer, words) => {
     const said = await answeredOnAnotherPage(name, answer);
-    expect(said()).toEqual([`toast: ${words}`]);
+    // the sign-in's first toast: heard with how to reach its Dismiss (A56-2, N1959); shown with its words alone
+    expect(said()).toEqual([`toast: ${withF8(words)}`]);
     await wait(10_000);
-    expect($("toast").textContent).toBe(words);
+    expect($("toast").textContent).toBe(withF8(words));
     expect([...$("toasts").querySelectorAll(".toast > span")].map((s) => s.textContent)).toEqual([words]);
   });
 });

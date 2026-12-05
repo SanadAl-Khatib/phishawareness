@@ -10,7 +10,7 @@
 // keeps their height free at its foot, so a control of the page is never left under them (N1752 - the console's
 // B4-3 / N1516). jsdom has no layout: the stack's place is given by the test where it is measured.
 import process from "node:process";
-import { CSS, MIN, deferred, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait }
+import { CSS, MIN, deferred, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait, withF8 }
   from "./harness.js";
 
 const T0 = Date.parse("2026-12-05T09:00:00Z");
@@ -79,10 +79,11 @@ describe("every toast stays until it is dismissed (N1512 - the user's answer of 
     await admin({ [SYNC]: synced(3) });
     await press(syncButton());
     expect(shownWords()).toEqual([SYNCED(3)]);
-    expect(region("toast")).toBe(SYNCED(3));
+    // the tab's first toast: heard with how to reach its Dismiss (A56-2, N1959); shown with its words alone
+    expect(region("toast")).toBe(withF8(SYNCED(3)));
     await wait(10 * MIN);
     expect(shownWords()).toEqual([SYNCED(3)]);
-    expect(region("toast")).toBe(SYNCED(3));
+    expect(region("toast")).toBe(withF8(SYNCED(3)));
   });
 
   test("each toast has a Dismiss named with its words; pressed, the toast goes - and its words leave the region",
@@ -113,7 +114,8 @@ describe("every toast stays until it is dismissed (N1512 - the user's answer of 
     await wait(200);
     page.App.toast("Module created.");
     await wait(200);
-    expect(said).toEqual(["Module created.", "", "Module created."]);    // emptied, then given the words again
+    // emptied, then given the words again (the first with how to reach its Dismiss - A56-2, N1959)
+    expect(said).toEqual([withF8("Module created."), "", "Module created."]);
     page.App.toast("Policy retired.");
     await wait(200);
     await press(dismissOf("Module created."));

@@ -5,7 +5,8 @@
 // choice of view moves the page counter, as a choice of page does: the later choice wins - an earlier view's answer,
 // and the re-read of a change pressed on a view left, draw, say and focus nothing. (A change's own toast stays: it
 // says what was done - FX132.)
-import { deferred, loadPortal, portalServer, pressEscape, session, unloadPortal, wait, buttonsIn } from "./harness.js";
+import { deferred, loadPortal, portalServer, pressEscape, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
 
 const T0 = Date.parse("2026-11-27T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -137,7 +138,8 @@ describe("a change on an employee's page, then \"All employees\": the list stays
     await tap("Assign");
     await allEmployees();
     const asked = server.sent(ANN_READ).length;
-    await stays(held, { body: { status: "assigned" } }, "Employees", ["toast: Module assigned."]);
+    // the tab's first toast: heard with how to reach its Dismiss (A56-2, N1959)
+    await stays(held, { body: { status: "assigned" } }, "Employees", [`toast: ${withF8("Module assigned.")}`]);
     expect(server.sent(ANN_READ)).toHaveLength(asked);
   });
 
@@ -155,8 +157,8 @@ describe("a change on an employee's page, then \"All employees\": the list stays
     expect($("reset-dlg").open).toBe(false);
     await allEmployees();
     const asked = server.sent(ANN_READ).length;
-    await stays(held, { body: { status: "reset" } }, "Employees", ["toast: Two-step sign-in was reset for "
-      + "ann@example.test - their sign-ins have ended, and they set it up again at their next sign-in."]);
+    await stays(held, { body: { status: "reset" } }, "Employees", [`toast: ${withF8("Two-step sign-in was reset for "
+      + "ann@example.test - their sign-ins have ended, and they set it up again at their next sign-in.")}`]);
     expect(server.sent(ANN_READ)).toHaveLength(asked);
   });
 });

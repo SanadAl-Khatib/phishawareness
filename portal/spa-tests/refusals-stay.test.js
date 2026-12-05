@@ -4,8 +4,8 @@
 // the staff list", "PhishAwareness could not be asked about 1"), for 8 s. RP4's rule: what a person must act on stays
 // until the next message - a refusal in the alert line, the sync's result in the status line; the toast is for "done"
 // alone. And with no answer at all a refusal says the page's own words, never the browser's ("Failed to fetch").
-import { NETWORK, buttonsIn, deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait }
-  from "./harness.js";
+import { NETWORK, buttonsIn, deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait,
+  withF8 } from "./harness.js";
 
 const BUSY_WORDS = "The server is busy - try again in a moment.";
 const BUSY = { status: 503, body: { detail: BUSY_WORDS } };
@@ -111,7 +111,7 @@ describe("the sync's result (Run sync)", () => {
     await admin({ [SYNC]: { body: { synced: 3, changed: 0, not_on_roster: 0, unreachable: 0 } } });
     await press($("view").querySelector('[data-act="Adm.sync"]'));
     await wait(200);
-    expect(region("toast")).toBe("Synced 3 employees, 0 change(s).");
+    expect(region("toast")).toBe(withF8("Synced 3 employees, 0 change(s)."));   // the tab's first toast (A56-2)
     expect(region("say")).toBe("");
   });
 });

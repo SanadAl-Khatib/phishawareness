@@ -4,7 +4,7 @@
 // on its own screen as before; on a screen left (another tab of the card, Back to sign in, the start page) a yes is
 // a toast - the server's own sentence - and a refusal is said in the alert line, named: "Link not sent: <its
 // sentence>" (F1 point 10b's pattern, N648). No answer at all is said in the page's own words, never the browser's.
-import { NETWORK, deferred, loadPortal, portalServer, region, signedOut, unloadPortal, wait } from "./harness.js";
+import { NETWORK, deferred, loadPortal, portalServer, region, signedOut, unloadPortal, wait, withF8 } from "./harness.js";
 
 const REGISTER = "POST /api/portal/auth/register";
 const FORGOT = "POST /api/portal/auth/forgot";
@@ -69,9 +69,10 @@ describe("on a screen left before the answer came", () => {
     expect(h1()).toBe("Sign in");
     held.resolve({ status: 202, body: { message: SIGNUP_ANSWER } });
     await wait(200);
-    expect([region("say"), region("oops"), toast()]).toEqual(["", "", SIGNUP_ANSWER]);
+    // the tab's first toast: heard with how to reach its Dismiss (A56-2, N1959)
+    expect([region("say"), region("oops"), toast()]).toEqual(["", "", withF8(SIGNUP_ANSWER)]);
     await wait(10_000);
-    expect(toast()).toBe(SIGNUP_ANSWER);           // it was 8 s; since N1512 a toast stays until it is dismissed
+    expect(toast()).toBe(withF8(SIGNUP_ANSWER));   // it was 8 s; since N1512 a toast stays until it is dismissed
   });
 
   test("Forgot password, then Back to sign in: the yes is a toast", async () => {
@@ -81,7 +82,7 @@ describe("on a screen left before the answer came", () => {
     await wait(200);
     held.resolve({ status: 202, body: { message: FORGOT_ANSWER } });
     await wait(200);
-    expect([h1(), region("say"), region("oops"), toast()]).toEqual(["Sign in", "", "", FORGOT_ANSWER]);
+    expect([h1(), region("say"), region("oops"), toast()]).toEqual(["Sign in", "", "", withF8(FORGOT_ANSWER)]);
   });
 
   test("Create account, then the start page: a refusal is named in the alert line", async () => {

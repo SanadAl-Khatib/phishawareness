@@ -253,6 +253,10 @@ export async function wait(ms = 0) {
 }
 // A live region's text once the 100 ms say() delay is over.
 export const region = (id) => document.getElementById(id).textContent;
+// The first toast said since the tab last moved on (an account leaving or entering) says how to reach its Dismiss,
+// after its words (A56-2, N1959): what the toasts' region (#toast) holds for it.
+export const F8_SAID = "Press F8 to reach Dismiss.";
+export const withF8 = (words) => `${words} ${F8_SAID}`;
 export const dialog = () => document.getElementById("still");
 export const shown = (el) => !!el && !el.classList.contains("hidden");
 export function click(el) {

@@ -7,7 +7,8 @@
 // another page; a heartbeat answered late counted as a lost connection; End that went through read the Security lists
 // for a page not shown. Now each takes its page where it asks, and draws, marks, says (a failure) or starts later only
 // while that page is shown; what a change did is still said (the policy acknowledged, the lesson's result).
-import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -135,7 +136,7 @@ describe("I have read and agree, answered on another page", () => {
     server.on(POLICIES, { body: [POLICY(true)] });
     held.resolve({ body: { status: "acknowledged" } });
     await wait(400);
-    expect(said()).toEqual(["toast: Policy acknowledged."]);
+    expect(said()).toEqual([`toast: ${withF8("Policy acknowledged.")}`]);   // the tab's first toast (A56-2, N1959)
     expect(current()).toBe("My training");                            // the page chosen stays
     expect(document.activeElement).toBe(focus);
     expect(reads()).toEqual(before);                                  // nothing read for the page left
@@ -153,7 +154,7 @@ describe("I have read and agree, answered on another page", () => {
     const before = reads(), said = heard();
     await tap("I have read and agree");
     await wait(200);
-    expect(said()).toEqual(["toast: Policy acknowledged."]);
+    expect(said()).toEqual([`toast: ${withF8("Policy acknowledged.")}`]);   // the tab's first toast (A56-2, N1959)
     expect(reads()).toEqual(before.map((n) => n + 1));
     expect(current()).toBe("Policies");
     expect(text($("empbody"))).toContain("Acknowledged");
@@ -190,18 +191,19 @@ describe("Submit answers, answered once the lesson was left", () => {
     expect(server.sent(LESSON("a1"))).toHaveLength(lessons);
     return said();
   }
+  // (each the tab's first toast: heard with how to reach its Dismiss - A56-2, N1959)
   test("passed: the pass's toast, nothing marked or drawn, the training page not drawn later", async () => {
-    expect(await leftLesson(PASSED)).toEqual(["toast: Module completed!"]);
+    expect(await leftLesson(PASSED)).toEqual([`toast: ${withF8("Module completed!")}`]);
   });
   test("not passed: a sentence naming the lesson, with what is left", async () => {
     expect(await leftLesson(NOT_PASSED)).toEqual([
-      "toast: Not passed: USB safety - 0/1 (0%, need 70%). 2 attempts left before you'll need to study the lesson "
-        + "again."]);
+      `toast: ${withF8("Not passed: USB safety - 0/1 (0%, need 70%). 2 attempts left before you'll need to study "
+        + "the lesson again.")}`]);
   });
   test("the last attempt: the sentence naming the lesson, and the lesson not opened again later", async () => {
     expect(await leftLesson(RESTUDY)).toEqual([
-      "toast: Not passed: USB safety - 0/1 (0%, need 70%). That was the last attempt for now - please study the "
-        + "lesson again before retrying."]);
+      `toast: ${withF8("Not passed: USB safety - 0/1 (0%, need 70%). That was the last attempt for now - please "
+        + "study the lesson again before retrying.")}`]);
   });
 
   // since RP1 (WCAG 2.2.1) the result stays until the person moves on - by its button, no longer by a timer

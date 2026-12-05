@@ -7,7 +7,7 @@
 // allowance was given" with them, the one answer the person must act on. Now (a) is said in the toast, as for any page
 // left (N1605); (b) is said as on the page - the list asked for draws, the focus stays on its button.
 import process from "node:process";
-import { buttonsIn, deferred, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { buttonsIn, deferred, loadPortal, portalServer, region, session, unloadPortal, wait, withF8 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-27T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -93,7 +93,7 @@ describe("(a) the reset went through; its page left while it is read again: said
     await wait(200);
     expect(heading()).toBe(shown);                                   // the page chosen stays, nothing drawn over it
     expect(toasts()).toEqual([RESET_WORDS]);
-    expect(region("toast")).toBe(RESET_WORDS);
+    expect(region("toast")).toBe(withF8(RESET_WORDS));               // the tab's first toast heard (A56-2, N1959)
     expect([region("say"), region("oops")]).toEqual(["", ""]);
     expect(document.activeElement).toBe(focus);
   });

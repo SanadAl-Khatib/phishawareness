@@ -37,13 +37,20 @@ const App = (() => {
   // persistent live region (#toast, for a screen reader only - the stack is no region: its buttons are no news),
   // emptied first, the words put in a moment later, as say() does - the same words twice are said twice. The region
   // holds the newest toast's words while that toast is shown. Returns the toast's number (none: 0).
-  const TOASTS_MOST=3;
-  let toastSeq=0;
+  // F8 takes the focus to the newest toast's Dismiss (A56-2 - the console's A-4; bindToasts), and only that button
+  // says so (aria-keyshortcuts - keyNewest). A screen reader hears it before it is needed (the console's A-7, N1918 -
+  // the attribute is read only once the focus is on the button): the first toast said since the tab last moved on (an
+  // account leaving or entering - toastsGo; the portal's stack is kept across pages, N1750, where the console's is
+  // drawn anew for each view) says "Press F8 to reach Dismiss." after its words - never each toast (N1959). A toast
+  // gone before it was said does not use the words up.
+  const TOASTS_MOST=3, F8_SAID='Press F8 to reach Dismiss.';
+  let toastSeq=0, f8Said=false;
+  function sentenceOf(msg){ if(f8Said) return msg; f8Said=true; return msg+' '+F8_SAID; }
   function toast(msg){
     if(!msg) return 0;
     const t=$('toast'), id=++toastSeq; clearTimeout(t._s);
     t.textContent=''; t._said=id;
-    t._s=setTimeout(()=>{ t.textContent=msg; },100);
+    t._s=setTimeout(()=>{ t.textContent=sentenceOf(msg); },100);
     const el=document.createElement('div'), words=document.createElement('span'), x=document.createElement('button');
     el.className='toast'; el.dataset.toast=String(id);
     words.textContent=msg;
@@ -53,8 +60,15 @@ const App = (() => {
     const stack=$('toasts');
     stack.prepend(el);
     while(stack.children.length>TOASTS_MOST) toastOut(stack.lastElementChild);
+    keyNewest();
     clearOfToasts(toastRoom());
     return id;
+  }
+  // the newest toast's Dismiss - the one F8 reaches - alone says the key
+  function keyNewest(){
+    [...$('toasts').querySelectorAll('.toast-x')].forEach((x, i)=>{
+      if(i===0) x.setAttribute('aria-keyshortcuts','F8'); else x.removeAttribute('aria-keyshortcuts');
+    });
   }
   // A toast that comes over the control that has the focus (A56-3 - the console's N1719): the room and each control's
   // margin act when a control TAKES the focus; one that has it already, in the band the stack now covers, is scrolled
@@ -68,7 +82,7 @@ const App = (() => {
     if(r.top<window.innerHeight && r.bottom>window.innerHeight-room) el.scrollIntoView({block:'nearest'});
   }
   function untoast(id){ const el=id ? $('toasts').querySelector(`[data-toast="${id}"]`) : null; if(el) toastOut(el); }
-  function toastsGo(){ for(const el of [...$('toasts').children]) toastOut(el); }
+  function toastsGo(){ for(const el of [...$('toasts').children]) toastOut(el); f8Said=false; }
   // What a change did, said once its account had left the tab (C-3: its page's re-read met the end, another account,
   // a Sign out or a link page): said ONLY on the end screen the server's end drew - "You are signed out", where the
   // person who made the change still is (N1817, the security review's S56b-2 - it narrows N1805). Anywhere else it is
@@ -92,6 +106,7 @@ const App = (() => {
     const t=$('toast'), held=el.contains(document.activeElement);
     if(t._said===Number(el.dataset.toast)){ clearTimeout(t._s); t.textContent=''; t._said=0; }
     el.remove();
+    keyNewest();
     toastRoom();
     if(!held) return;
     const back=toastFrom; toastFrom=null;
@@ -119,6 +134,15 @@ const App = (() => {
       if(x) toastOut(x.closest('.toast'), ev.detail>0);
     });
     window.addEventListener('resize', toastRoom);
+    // F8 alone: the focus to the newest toast's Dismiss (A56-2) - from anywhere in the page not held out of reach: the
+    // phone's open drawer makes the stack inert (drawer), a modal dialog holds the page. No toast: the key is the
+    // browser's. Its way back is the Dismiss's own: by keyboard, where F8 was pressed (toastFrom)
+    document.addEventListener('keydown', (ev)=>{
+      if(ev.key!=='F8' || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey) return;
+      const x=s.querySelector('.toast-x');
+      if(!x || s.closest('[inert]') || document.querySelector('dialog[open]')) return;
+      ev.preventDefault(); x.focus();
+    });
   }
 
   // A cookie's value - the production name (__Host-) first.

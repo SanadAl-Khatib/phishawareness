@@ -63,7 +63,9 @@ def test_a_repeated_message_is_announced_again():
     assert ("(box || $(kind==='alert'?'oops':'say')).textContent=text; lineInSight(); },100)"
             in body[later:])
     toast = _plain_function("toast")
-    assert toast.index("t.textContent=''") < toast.index("t._s=setTimeout(()=>{ t.textContent=msg;")
+    # (Phase 8, A56-2: its sentence - the first since the tab moved on says how to reach its Dismiss)
+    timer = "t._s=setTimeout(()=>{ t.textContent=sentenceOf(msg);"
+    assert toast.index("t.textContent=''") < toast.index(timer)
 
 
 def test_sign_up_sends_only_an_address():

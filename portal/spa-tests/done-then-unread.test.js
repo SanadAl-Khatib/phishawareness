@@ -8,7 +8,7 @@
 //   replaced what the change had said ("Test ticket sent." was wiped by "The ticketing settings could not be loaded").
 //   Now the card leads with what was done, and its one alert says it first - the Security page's rule (FX130).
 import process from "node:process";
-import { buttonsIn, deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait }
+import { buttonsIn, deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, withF8 }
   from "./harness.js";
 
 const BUSY_WORDS = "The server is busy - try again in a moment.";
@@ -141,7 +141,7 @@ describe("a change that went through, its page read again: the read fails (Y2)",
       held.resolve({ body: [POLICY] });
       await wait(400);
       expect(text(h1())).toBe("Employees");
-      expect(region("toast")).toBe("Policy retired.");
+      expect(region("toast")).toBe(withF8("Policy retired."));     // the sign-in's first toast (A56-2, N1959)
     });
 
   test("Assign: the employee's page stays as it was drawn; its alert says what was done, then the failed read",

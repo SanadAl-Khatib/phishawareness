@@ -7,7 +7,8 @@
 // current again), nothing marked or drawn, nothing thrown. The same press of the employee's other changes: "I have read
 // and agree" no longer draws Policies over the page chosen; End is said without reading the lists for a page not
 // shown; a two-step change keeps its page - the page chosen meanwhile is given up, so its new codes are shown.
-import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -144,7 +145,7 @@ describe("Submit answers pressed after \"Back to my training\" was chosen", () =
       const said = toasts();
       exam.resolve(PASSED);
       await wait(400);
-      expect(said()).toEqual(["Module completed!"]);
+      expect(said()).toEqual([withF8("Module completed!")]);         // the tab's first toast (A56-2, N1959)
       const before = counts();
       await tap("Policies");                                          // the data old: read again
       expect(counts()).toEqual(before.map((n) => n + 1));
@@ -159,7 +160,7 @@ describe("Submit answers pressed after \"Back to my training\" was chosen", () =
     const said = toasts();
     exam.resolve(PASSED);
     await wait(400);
-    expect(said()).toEqual(["Module completed!"]);
+    expect(said()).toEqual([withF8("Module completed!")]);           // the tab's first toast (A56-2, N1959)
     expect(document.querySelectorAll(".choice.correct, .choice.wrong")).toHaveLength(0);   // nothing marked
     expect(text($("examresult"))).toBe("");
     gate.resolve();                                                   // the reads that began before that answer
@@ -180,8 +181,8 @@ describe("Submit answers pressed after \"Back to my training\" was chosen", () =
     const said = toasts();
     exam.resolve(NOT_PASSED);
     await wait(400);
-    expect(said()).toEqual(["Not passed: USB safety - 0/1 (0%, need 70%). 2 attempts left before you'll need to "
-      + "study the lesson again."]);
+    expect(said()).toEqual([withF8("Not passed: USB safety - 0/1 (0%, need 70%). 2 attempts left before you'll "
+      + "need to study the lesson again.")]);                         // the tab's first toast (A56-2, N1959)
   });
 });
 

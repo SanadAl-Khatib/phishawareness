@@ -6,8 +6,8 @@
 // is said even then, as a toast - the one channel that leaves that alert in place: a toast as before stays a toast;
 // words that would have stayed in a line stayed 8 s, the page's longest toast (N1215) - since N1512 every toast stays
 // until it is dismissed (toasts-stay.test.js).
-import { buttonsIn, deferred, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait }
-  from "./harness.js";
+import { buttonsIn, deferred, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait,
+  withF8 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADMIN = { id: "pa-1", email: "boss@acme.test", role: "org_admin", tenant_id: "t1" };
@@ -101,7 +101,9 @@ async function employee(routes = {}) {
 // the words still there: every toast stays until it is dismissed (N1512; `stays` - words that would have stayed in a
 // line - stayed 8 s, a toast as before went in 2.6 s)
 async function said([, , h1, alert, there], words) {
-  const heard = there ? words : "";               // not on "Signed in to another account" (N1817)
+  // not on "Signed in to another account" (N1817); on the end screen the first toast since the end: with how to
+  // reach its Dismiss (A56-2, N1959)
+  const heard = there ? withF8(words) : "";
   await wait(200);
   expect(text($("view").querySelector("h1"))).toBe(h1);
   expect([region("oops"), region("toast"), region("say")]).toEqual([alert, heard, ""]);
@@ -210,5 +212,6 @@ test("a reset whose page is left while it is read again - the sign-in still on: 
     held.resolve({ body: { ...ANN, two_step: false } });
     await wait(400);
     expect(text($("view").querySelector("h1"))).toBe("Policies");
-    expect([region("say"), region("oops"), region("toast")]).toEqual(["", "", RESET_WORDS]);
+    // the sign-in's first toast: with how to reach its Dismiss (A56-2, N1959)
+    expect([region("say"), region("oops"), region("toast")]).toEqual(["", "", withF8(RESET_WORDS)]);
   });

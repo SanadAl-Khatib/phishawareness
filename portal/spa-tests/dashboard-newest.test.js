@@ -5,7 +5,8 @@
 // newer one put older data back (a policy acknowledged shown unacknowledged again, its button back), and its refusal
 // drew a failure card over the page the newer read had drawn. Now an older read that answers after a newer one was
 // taken is neither kept nor drawn - nor, refused, said.
-import { deferred, employeePages, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
 
 const POLICIES = "GET /api/portal/policies";
 const ACK = (id) => `POST /api/portal/policies/${id}/ack`;
@@ -88,7 +89,8 @@ test("two policies acknowledged one after the other, the first one's read answer
     await wait(400);
     expect(agree()).toHaveLength(0);                                    // was: Clean desk's button back
     expect(h1()).toBe("Policies");
-    expect(toasts()).toEqual(["Policy acknowledged.", "Policy acknowledged."]);
+    // the first heard with how to reach its Dismiss (A56-2, N1959)
+    expect(toasts()).toEqual([withF8("Policy acknowledged."), "Policy acknowledged."]);
   });
 
 test("... the first one's read refused after the second's was drawn: no failure card over the page", async () => {

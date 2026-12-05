@@ -7,7 +7,9 @@
 // the one chosen meanwhile. Now home() moves one counter, and every draw takes its answer only while the page that
 // asked is still the one shown - a page's own read from its start, an action's from when it was pressed: a late
 // answer draws, says and focuses nothing (an action's own toast stays: it says what was done).
-import { deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
+import { deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
+// (each change's toast below is the sign-in's first: heard with how to reach its Dismiss - A56-2, N1959)
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -215,7 +217,7 @@ describe("the lists read again after a change, another page chosen meanwhile (FX
     held.resolve(again);
     await wait(400);
     expect([current(), heading(), document.activeElement]).toEqual(["Employees", "Employees", focus]);
-    expect(said()).toEqual([`toast: ${words}`]);
+    expect(said()).toEqual([`toast: ${withF8(words)}`]);
     expect($("rv")).toBeNull();
   });
 });
@@ -307,7 +309,7 @@ describe("a dialog closed anyway while its change is on its way, then another pa
       held.resolve(answer);
       await wait(400);
       expect([current(), heading(), document.activeElement]).toEqual(["Employees", "Employees", focus]);
-      expect(said()).toEqual([`toast: ${words}`]);
+      expect(said()).toEqual([`toast: ${withF8(words)}`]);
       expect(server.sent(REVIEW)).toHaveLength(asked);
     });
 
@@ -327,8 +329,8 @@ describe("a dialog closed anyway while its change is on its way, then another pa
       held.resolve({ body: { id: "u1", email: ANN.email, two_step: false } });
       await wait(400);
       expect([current(), heading(), document.activeElement]).toEqual(["Policies", "Policies", focus]);
-      expect(said()).toEqual(["toast: Two-step sign-in was reset for ann@example.test - their sign-ins have ended, "
-        + "and they set it up again at their next sign-in."]);
+      expect(said()).toEqual([`toast: ${withF8("Two-step sign-in was reset for ann@example.test - their sign-ins have "
+        + "ended, and they set it up again at their next sign-in.")}`]);
       expect(server.sent(DETAIL)).toHaveLength(asked);
     });
 });

@@ -9,7 +9,8 @@
 // pressed (its reads on their way), History pressed and drawn, the reads landed - Policies was drawn over History. Now
 // the choice is taken where it is made, and the dashboard's page is drawn only while it still holds: the later choice
 // wins.
-import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -93,7 +94,7 @@ describe("(a) the same page pressed again, or drawn again by a change's own re-r
     server.on(POLICIES, { body: [POLICY("p1", "Acceptable use", true)] });
     held.resolve({ body: { acknowledged: true, policy_id: "p1" } });
     await wait(400);
-    expect(said()).toEqual(["Policy acknowledged."]);
+    expect(said()).toEqual([withF8("Policy acknowledged.")]);        // the tab's first toast (A56-2, N1959)
     expect(reads()).toEqual(before.map((n) => n + 1));                // read again ...
     expect(current()).toBe("Policies");
     expect(buttons("I have read and agree")).toHaveLength(0);         // ... and drawn: acknowledged

@@ -3,7 +3,7 @@
 // dashboard's data. A policy acknowledged once its page was left made that data old: every other page reads it again
 // when chosen, but History drew the old header - chosen after the answer, or shown when it came. Now History reads the
 // dashboard first when it is old, and is read and drawn again when such an answer comes while it is shown.
-import { deferred, employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, session, unloadPortal, wait, withF8 } from "./harness.js";
 
 const ME = "GET /api/portal/me";
 const POLICIES = "GET /api/portal/policies";
@@ -75,7 +75,7 @@ test("(ii) answered while History is shown: its header drawn again from the dash
   expect([counted(), banner()]).toEqual([false, expect.stringContaining("good standing")]);
   expect($("view").querySelector("h1").textContent).toBe("History");
   expect($("empbody").textContent).toContain("USB safety");
-  expect($("toast").textContent).toBe("Policy acknowledged.");
+  expect($("toast").textContent).toBe(withF8("Policy acknowledged."));    // the tab's first toast (A56-2, N1959)
   expect(document.activeElement).not.toBe(document.body);               // never dropped to the page body
   if (focus.isConnected) expect(document.activeElement).toBe(focus);    // where the person had it, when it is still there
 });

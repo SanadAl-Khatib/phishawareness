@@ -5,7 +5,7 @@
 // the connection test's results stay in the page's message line (a failure as an alert), as does "Lesson timer
 // paused" (employee-page-late.test.js). The toast is left for "done".
 import process from "node:process";
-import { buttonsIn, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { buttonsIn, loadPortal, portalServer, region, session, unloadPortal, wait, withF8 } from "./harness.js";
 
 const SETTINGS = { body: { pa_base_url: "https://pa.acme.test", pa_tenant_id: "T-1", pa_service_token_set: true,
                            onboarding_floor: 25, inperson_after_days: 14 } };
@@ -106,7 +106,8 @@ test("Create module: no key, no title and questions that are no JSON list - each
   $("mQ").value = "[]";
   await tap("Create module");
   expect(server.sent("POST /api/portal/admin/modules")).toHaveLength(1);
-  expect(region("toast")).toBe("Module created.");                       // "done" stays a toast
+  // "done" stays a toast - the tab's first: heard with how to reach its Dismiss (A56-2, N1959)
+  expect(region("toast")).toBe(withF8("Module created."));
 });
 
 test("the test ticket's result stays in the message line - a failure as an alert", async () => {

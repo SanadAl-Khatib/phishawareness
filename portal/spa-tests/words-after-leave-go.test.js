@@ -13,8 +13,8 @@
 // screen the server's end drew ("You are signed out"): after a Sign out, on a link page, on "Signed in to another
 // account", on the card "Your sign-in could not be checked" and on a sign-in's steps they are not said at all - the
 // tests of those screens below say so now (words-on-end-screen-only.test.js holds the rule).
-import { buttonsIn, deferred, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait }
-  from "./harness.js";
+import { buttonsIn, deferred, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait,
+  withF8 } from "./harness.js";
 
 const T0 = Date.parse("2026-12-05T09:00:00Z");
 const UNTIL = "2026-12-05T17:00:00Z";
@@ -103,10 +103,11 @@ const choose = (kind) => press($(kind === "employee" ? "choose-emp-t" : "choose-
 const submit = (root) => root.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true,
                                                                                       bubbles: true }));
 const viewAnn = () => press([...document.querySelectorAll("#admbody tbody tr button")].find((b) => text(b) === "View"));
-// the words of what the change did: on the stack, and the region's
+// the words of what the change did: on the stack, and the region's - each here the first toast since the tab moved on:
+// heard with how to reach its Dismiss (A56-2, N1959)
 function wordsShown(words) {
   expect(shownWords()).toEqual([words]);
-  expect(region("toast")).toBe(words);
+  expect(region("toast")).toBe(withF8(words));
 }
 // none of them anywhere: not on the stack, not in the region a screen reader hears
 function wordsGone() {
