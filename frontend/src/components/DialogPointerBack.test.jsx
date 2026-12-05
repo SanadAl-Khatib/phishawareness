@@ -1,4 +1,4 @@
-// Phase 8, the review's A56b-6 (the accessibility review; the WAI-ARIA dialog pattern; my call N1937): Safari on a Mac
+// Phase 8, the review's A56b-6 (the accessibility review; the WAI-ARIA dialog pattern; C14's call N1939): Safari on a Mac
 // and an iPhone, and Firefox on macOS, give a clicked or tapped button no focus. A dialog keeps where the focus was when
 // it opened and gives it back there when it closes - so every dialog a pointer opened there saw the page body, and
 // A56-9 sends the body's focus to the view's name: Search, a person's drawer, Mark reviewed, Forget, Reset two-step
@@ -67,12 +67,14 @@ describe("a dialog a pointer opened gives the focus back to what was clicked - a
     expect(heading()).toHaveFocus();
   });
 
-  test("as in a browser: React draws what the click opened in a microtask after it - the control is still kept then",
-    async () => {
+  // (F56c-1: this is a SCRIPT's click - its microtasks wait for the whole dispatch; a person's click runs them before
+  // React hears it, which jsdom cannot do: DialogUserClick.test.jsx stands in for that)
+  test("a script's click outside act(): React draws what it opened in a microtask after the click - the control is "
+    + "still kept then", async () => {
       const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
       render(<Page />);
       nothingFocused();
-      globalThis.IS_REACT_ACT_ENVIRONMENT = false;          // no act(): React schedules its drawing as in a browser
+      globalThis.IS_REACT_ACT_ENVIRONMENT = false;          // no act(): React schedules its drawing in its microtask
       try {
         opener().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
         expect(screen.queryByRole("dialog")).toBeNull();     // not drawn yet: the microtask comes after the click

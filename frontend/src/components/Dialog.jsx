@@ -46,15 +46,18 @@ const shown = [];
 // The control a click was on, for that click's own turn of the page's work (A56b-6, N1939): Safari on a Mac and an
 // iPhone, and Firefox on macOS, give a clicked or tapped button no focus - a dialog it opened saw the page body as where
 // the focus was, and closed onto the view's name (A56-9), the person's place lost. A click is heard first (the
-// document's capture phase) and its nearest control kept until the microtasks of its turn have run: React draws what
-// a click's handler opened in a microtask it queues during the click, before the second of these. A dialog drawn later
-// - a request's answer, a timer, a key - takes nothing from it.
+// document's capture phase) and its nearest control kept until the page's NEXT TASK (F56c-1, N1945): for a click a
+// person makes, the browser runs the microtasks queued by each listener as soon as it returns - before React's own
+// listener, on the root, is called - and React then draws what the click's handler opened in a microtask of its own;
+// all of it before any task. Microtasks alone were let go before React heard the click (only a script's click waits
+// for the whole dispatch). A dialog drawn in a later task - a timer the handler set (queued after this one), a key, a
+// request's answer - takes nothing from it.
 const CONTROLS = "button, a[href], input, select, textarea, summary, [tabindex]";
 let clicked = null;
 document.addEventListener("click", (e) => {
   const control = e.target instanceof Element ? e.target.closest(CONTROLS) : null;
   clicked = control;
-  queueMicrotask(() => queueMicrotask(() => { if (clicked === control) clicked = null; }));
+  setTimeout(() => { if (clicked === control) clicked = null; }, 0);
 }, true);
 
 export default function Dialog({ title, labelledBy, describedBy, onCancel, side = false, hideTitle = false,
