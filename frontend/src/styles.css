@@ -1006,6 +1006,14 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .alerts-state { display: block; font-size: 13px; color: var(--text-dim); }
 .alerts-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .alerts-list .link-btn { text-align: left; overflow-wrap: anywhere; }
+/* at 1180 px or less the actions take their own row under the view's name, from the content's left edge: the row holds
+   the region, from its left edge - held to the bell's right edge it started left of the window at 761-1080 px (x =
+   -14, over the folded rail: the fourth browser look's B4-7) */
+@media (max-width: 1180px) {
+  .topbar .actions { position: relative; }
+  .alerts { position: static; }
+  .alerts-pop { left: 0; right: auto; }
+}
 /* at 760 px or less across the width, from the foot of the actions' row: the row holds it (not the bell's own box),
    so it hangs under every control of the bar - the bell first - never over one (A-1: fixed at 72 px it covered
    them), and goes with the bar where the bar scrolls away (680 px or less) */
