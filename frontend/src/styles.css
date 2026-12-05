@@ -626,10 +626,13 @@ h1[tabindex="-1"], h2[tabindex="-1"], h3[tabindex="-1"] { width: fit-content; ma
 .field { margin-bottom: 13px; }
 .field label { display: block; font-size: 12.5px; color: var(--text-dim); font-weight: 500; margin-bottom: 5px; }
 .field input { width: 100%; padding: 10px 12px; font-size: 14px; }
+/* a 1 px transparent border, unseen in the palettes: a contrast theme draws it in the system's colour, where the fill
+   is dropped - its shape stays (B4-10: "Sign in again" was bare text there); the padding 1 px less, the same size */
 .primary-btn {
   width: 100%; background: var(--brand-solid); color: var(--on-brand);
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  border: 0; padding: 11px 16px; border-radius: var(--radius); font-weight: 600; font-size: 14px; letter-spacing: 0.01em;
+  border: 1px solid transparent; padding: 10px 15px; border-radius: var(--radius); font-weight: 600; font-size: 14px;
+  letter-spacing: 0.01em;
 }
 .primary-btn:hover { background: var(--brand-solid-hover); }
 /* a disabled one does not answer the pointer: after :hover, at its weight (mainButton.test.js) */
@@ -736,7 +739,8 @@ button[aria-disabled="true"], select[aria-disabled="true"] { opacity: 0.6; curso
 .btn { border-radius: var(--radius); padding: 7px 13px; font-size: 13px; font-weight: 500; border: 1px solid var(--line); background: var(--ink-800); color: var(--text-dim); }
 .btn:hover { color: var(--text); border-color: var(--line-strong); background: var(--ink-750); }
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }   /* the danger button too (review FX12) */
-.btn-primary { background: var(--brand-solid); color: var(--on-brand); border: 0; }
+/* ... and the same border (B4-10) - as wide as a plain .btn's, so the two stand as tall side by side */
+.btn-primary { background: var(--brand-solid); color: var(--on-brand); border: 1px solid transparent; }
 /* hovered, a main button keeps a fill of its own: `.btn:hover` weighs as much and comes first (TEAL - S10's ground
    on .btn:hover had won over .btn-primary's fill); disabled, after both, the pointer changes nothing */
 .btn-primary:hover { background: var(--brand-solid-hover); color: var(--on-brand); }
