@@ -3,9 +3,9 @@
 // hugging the words in Chrome), while its headings and boxes took the page's accent ring. Now one ring everywhere: a
 // control the keyboard reaches - a button of the page, of the rail, of the phone bar, a link-looking button, a toast's
 // Dismiss, a link, a table's scroll box - is ringed in the accent colour, 2 px, set off from it - the console's rule
-// (`frontend/src/styles.css` `:focus-visible`). The text fields keep their look (FX36) and the main part, the skip
-// link's target, takes none. The cascade is the browser's, computed from the page's own sheet (focus-ring.test.js's
-// way - jsdom draws nothing); the browser look sees it.
+// (`frontend/src/styles.css` `:focus-visible`). The text fields take it too since N1804 (they kept their own look -
+// FX36) and the main part, the skip link's target, takes none. The cascade is the browser's, computed from the page's
+// own sheet (focus-ring.test.js's way - jsdom draws nothing); the browser look sees it.
 import process from "node:process";
 import { CSS, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
 import { PALETTES, colour } from "./cascade.js";
@@ -176,14 +176,14 @@ describe("one focus ring everywhere - the accent ring (the fourth look's questio
     expect(parseFloat(cascade(main, "border-width", { border: (v) => v.split(/\s+/)[0] }))).toBeGreaterThanOrEqual(1);
   });
 
-  test("not on the main part (the skip link's target), the fields keep their look, a heading its own offset",
+  // (it pinned "the fields keep their look" - a transparent outline; since N1804 a field takes the ring too)
+  test("not on the main part (the skip link's target), the fields take the ring too, a heading its own offset",
     async () => {
       await adminOn("Policies");
       $("main").focus();
       expect(cascade($("main"), "outline")).toBe("none");
       const field = $("view").querySelector("input[type=text], input:not([type])");
-      field.focus();
-      expect(cascade(field, "outline")).toBe("2px solid transparent");
+      expectRing(field);
       const h = $("view").querySelector("h1");
       h.setAttribute("tabindex", "-1");
       h.focus();

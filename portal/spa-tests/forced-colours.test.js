@@ -87,10 +87,14 @@ describe("forced colours (RP6)", () => {
   });
 });
 
-describe("a focused text field (RP6)", () => {
-  test("its ring is transparent: unseen in both palettes, drawn by a contrast theme", () => {
+// (it pinned "its ring is transparent: unseen in both palettes, drawn by a contrast theme" - RP6; since N1804 the field
+// takes the page's one ring, seen in both palettes - an outline still, which a contrast theme draws in its own colour)
+describe("a focused text field (RP6, N1804)", () => {
+  test("its ring is the page's one outline - a contrast theme draws it; the field's own rule sets none", () => {
     const [, d] = rules(outside()).find(([sel]) => sel.includes("input:focus"));
-    expect(d.outline).toBe("2px solid transparent");
-    expect(d["border-color"]).toBe("var(--accent)");           // the look of both palettes is unchanged
+    expect(d.outline).toBeUndefined();
+    expect(d["border-color"]).toBe("var(--accent)");
+    const [, ring] = rules(outside()).find(([sel]) => sel.includes(":focus-visible"));
+    expect(ring.outline).toBe("2px solid var(--accent)");
   });
 });

@@ -97,8 +97,8 @@ h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
 .grow{flex:1}
 .spacer{height:14px}
 /* one focus ring everywhere (the fourth browser look's question 6; WCAG 2.4.7): a control the keyboard reaches - a
-   button, a link, a scroll box - is ringed in the accent colour, set off from it, as the console's; the text fields
-   keep their look (their rule below wins), a heading its wider offset, the main part none (main:focus) */
+   button, a link, a scroll box, a text field (N1804) - is ringed in the accent colour, set off from it, as the
+   console's; a heading its wider offset, the main part none (main:focus) */
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* the shell (Phase 8, item 5a): a rail at the side - the product, its pages, the account at its foot - and the
@@ -271,12 +271,13 @@ input,select,textarea{width:100%;background:var(--bg2);border:1px solid var(--fi
 /* a placeholder - some say what a field means - in the faint text colour, 4.5 : 1 or more against the field in both
    palettes, at full strength (a browser lowers its opacity of its own) - never a browser's own grey (RP10) */
 ::placeholder{color:var(--faint);opacity:1}
-/* a focused text field: its border in the accent colour and a soft ring; its outline is transparent - unseen in both
-   palettes, drawn by a contrast theme, which replaces the border's colour and drops the ring (RP6) */
-input:focus,select:focus,textarea:focus{outline:2px solid transparent;border-color:var(--accent);
-  box-shadow:0 0 0 3px var(--accent-line)}
+/* a focused text field: the page's one ring (:focus-visible above - 3 : 1 or more against the card and the page in
+   both palettes; a contrast theme draws it in its own colour), and its border in the accent colour too (N1804, the
+   small re-review's question 9: the border's change alone was 2.4 : 1 in the light palette, the soft ring that went
+   with it 2.1 : 1 - WCAG 1.4.11) */
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
 /* a radio or a box draws no border colour (the browser paints it itself): its keyboard focus is a ring
-   of its own, as the console's - the text fields keep their look (7b review A1, WCAG 2.4.7) */
+   of its own, as the console's (7b review A1, WCAG 2.4.7) */
 input[type=checkbox]:focus-visible,input[type=radio]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 textarea{min-height:90px;resize:vertical}
 .formgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
