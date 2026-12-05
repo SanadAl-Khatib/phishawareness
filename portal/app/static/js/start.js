@@ -29,7 +29,11 @@ document.addEventListener('click', (ev) => {
   const act = actionOf(el.dataset.act);
   if (!act) return;
   if (el.getAttribute('aria-disabled') === 'true') return;       // busy (Phase 5c)
-  const out = act.target[act.fn](...(el.dataset.args ? JSON.parse(el.dataset.args) : []));
+  // the control pressed, for the click's own moment: a refusal of the request it starts is said under it (A-1)
+  App.pressing(el);
+  let out;
+  try { out = act.target[act.fn](...(el.dataset.args ? JSON.parse(el.dataset.args) : [])); }
+  finally { App.pressing(null); }
   if (out && typeof out.then === 'function' && el.tagName === 'BUTTON') {
     el.setAttribute('aria-disabled', 'true');
     out.finally(() => el.removeAttribute('aria-disabled'));
@@ -47,7 +51,9 @@ document.addEventListener('submit', (ev) => {
   const btn = form.querySelector('button[type="submit"]');
   if (btn && btn.getAttribute('aria-disabled') === 'true') return;      // busy
   if (!App.checkFields(form)) return;
-  const out = act.target[act.fn]();
+  App.pressing(btn || form);              // its refusal is said under the form's button (A-1)
+  let out;
+  try { out = act.target[act.fn](); } finally { App.pressing(null); }
   if (out && typeof out.then === 'function' && btn) {
     btn.setAttribute('aria-disabled', 'true');
     out.finally(() => btn.removeAttribute('aria-disabled'));

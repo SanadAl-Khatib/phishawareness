@@ -119,8 +119,11 @@ const App = (() => {
   // that code's time (each code works once, never an earlier one after a
   // later), so it would be refused as wrong and counted on the account's
   // lock. It fails with the code 'not_resent', for the next code.
+  // `pressed`: the control whose click (or form) started the request - start.js marks it for the click's own moment
+  // (pressing); a refusal of it is said under that control too (fail - the re-review's A-1), so it goes with the
+  // request, also when the request goes again after the code.
   async function api(path, {method='GET', body=null, form=null, quiet=false, asTab=true, csrf=null, as=null,
-                            pause=true, oneTimeCode=false}={}){
+                            pause=true, oneTimeCode=false, pressed=pressedNow}={}){
     const admin=path.startsWith('/api/portal/admin/');
     const asked=epoch;
     const place=++sentPlace;          // its place among the requests sent (FX68's twin)
@@ -131,7 +134,7 @@ const App = (() => {
     if(who){ opt.headers['X-Portal-As']=who; }
     if(form){ opt.body=form; }
     else if(body!=null){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
-    const r=await fetch(path,opt);
+    let r; try{ r=await fetch(path,opt); }catch(e){ if(e && typeof e==='object') e.pressed=pressed; throw e; }
     const txt=await r.text();
     let data; try{ data=txt?JSON.parse(txt):{}; }catch(e){ data={detail:txt}; }
     if(!r.ok){
@@ -140,7 +143,7 @@ const App = (() => {
         : (d && Array.isArray(d.password)) ? d.password.join(' ')
         : Array.isArray(d) ? d.map((x)=>((x.loc||[]).slice(-1)[0]||'')+': '+x.msg).join('; ')
         : ('HTTP '+r.status);
-      const err=new Error(msg); err.status=r.status; err.detail=d;
+      const err=new Error(msg); err.status=r.status; err.detail=d; err.pressed=pressed;
       err.code=data&&data.code; err.where=data&&data.where;
       // a refused code (Phase 6c): the tries this sign-in has left, or until
       // when a locked account's codes are not checked
@@ -167,14 +170,14 @@ const App = (() => {
         // step-up's code has had its time used: not sent (N125)
         if(confirms!==before){
           if(oneTimeCode) throw notResent();
-          return api(path, {method, body, form, quiet, asTab, csrf, as});
+          return api(path, {method, body, form, quiet, asTab, csrf, as, pressed});
         }
         // a plain read may be the one asked again when the tab is shown (FX16 - shownAgain)
         const probe = method==='GET' && !oneTimeCode ? {path, opt} : null;
         await paused(admin?'admin':'employee', msg, probe);
         if(probe && probe.data!==undefined) return probe.data;       // its own answer, got when the tab was shown
         if(oneTimeCode) throw notResent();
-        return api(path, {method, body, form, quiet, asTab, csrf, as});
+        return api(path, {method, body, form, quiet, asTab, csrf, as, pressed});
       }
       // an end (or another account) said for a sign-in the tab has left meanwhile
       // - signed out, or another sign-in since: nothing more is said about it,
@@ -215,10 +218,28 @@ const App = (() => {
   // in the alert line until the next message - it was a 2.6 s toast (RP4's rule, item 5). No answer at all: the
   // page's own words, never the browser's ("Failed to fetch" - N1013's rule).
   const refused=(e)=>e.status ? e.message : 'The portal did not answer - try again.';
-  function fail(e){ if(!e.handled) say(refused(e),'alert'); }
+  function fail(e){ if(!e.handled){ say(refused(e),'alert'); under(e.pressed, refused(e)); } }
   // ... of a change: when its page was left before the answer came (`here()` false), it names the change - "Not
-  // synced: <the refusal's own sentence>" (F1 point 10b, N648's pattern); on its own page as before
-  function failNamed(e, here, what){ if(!e.handled) say(here() ? refused(e) : what+refused(e),'alert'); }
+  // synced: <the refusal's own sentence>" (F1 point 10b, N648's pattern); on its own page as before. Under the control
+  // pressed too (A-1) - a page left has taken its controls with it, so nothing comes into the page shown
+  function failNamed(e, here, what){
+    if(e.handled) return;
+    const text=here() ? refused(e) : what+refused(e);
+    say(text,'alert'); under(e.pressed, text);
+  }
+  // A refusal is said where the person looks (the re-review's A-1, N1754): the alert line is at the page's top -
+  // often a screen or more above the control pressed (a long form's foot, a table's row, a phone), where a sighted
+  // keyboard or mouse user, or a magnifier zoomed on the form, never sees it. So a refusal of a change is said under
+  // that control too (`at`: the control whose press started the request - App.api keeps it), while it is still in the
+  // page: in sight, the focus left where it is, the page not moved. The line is no live region - the alert line is
+  // the one heard; the next message takes it away (say), as the page drawn again does.
+  let pressedNow=null;
+  function pressing(el){ pressedNow=el; }
+  function under(at, text){
+    if(!at) return;                       // no press started it (a page's own read): the alert line alone
+    const line=document.createElement('p'); line.className='small refusal-under'; line.textContent=text;
+    at.insertAdjacentElement('afterend', line);
+  }
 
   // --- a network outside the trusted countries (Phase 7b, N192) ----------------
   // Under Block the portal refuses a request of a running sign-in from such a
@@ -421,6 +442,7 @@ const App = (() => {
   function say(text, kind='status'){
     clearTimeout(sayLater);
     $('say').textContent=''; $('oops').textContent='';
+    for(const line of document.querySelectorAll('.refusal-under')) line.remove();    // what was refused before (A-1)
     // a status while a modal dialog is open: in that dialog's own status line
     // (the page behind it is inert - 6c review A5)
     const top=topModal(), box=kind==='status' && top ? top.querySelector('[role="status"]') : null;
@@ -1424,7 +1446,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, untoast, say, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, untoast, say, pressing, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver, sha256,

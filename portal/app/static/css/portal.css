@@ -386,6 +386,8 @@ button.tab{background:none;border:0;border-bottom:2px solid transparent;border-r
 .problems:empty{display:none}
 .field-error{margin:4px 0 0}
 .field-error:empty{display:none}
+/* a refusal said under the control pressed (A-1, N1754) - on a line of its own also in a row of buttons */
+.refusal-under{flex-basis:100%;margin:6px 0 0;color:var(--bad)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 /* a read-only field (the link page's Account) must not look typeable (re-review A6) */
 input[readonly]{background:transparent;border-style:dashed}
