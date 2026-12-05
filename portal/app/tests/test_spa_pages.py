@@ -34,18 +34,19 @@ def test_live_regions_stay_in_the_accessibility_tree_while_empty():
     """RF1 (a11y H-1): display:none or visibility:hidden takes a region out of
     the accessibility tree, and a message put into a region that appears with
     it is often not announced - empty regions collapse, the toast only fades."""
-    for part in (".notice", ".toast"):
+    for part in (".notice", ".toast", ".sr-only"):
         rules = _rules_for(part)
         assert rules, part
         for selector, body in rules:
             assert "display:none" not in body and "visibility:hidden" not in body, selector
     assert "padding:0" in dict(_rules_for(".notice:empty"))[".notice:empty"]
-    off = dict(_rules_for(".toast.off"))[".toast.off"]
-    assert "opacity:0" in off and "pointer-events:none" in off
+    # the toasts (Phase 8, N1512): each stays on its stack until it is dismissed - no fade, no clock; their
+    # words are said by ONE persistent region for a screen reader (#toast, .sr-only - clipped, never out of
+    # the tree)
     toast_div = re.search(r'<div id="toast"[^>]*>', INDEX).group(0)
-    assert 'class="toast off"' in toast_div and 'role="status"' in toast_div
+    assert 'class="sr-only"' in toast_div and 'role="status"' in toast_div
     body = _plain_function("toast")
-    assert "'hidden'" not in body and "classList.add('off')" in body
+    assert "'hidden'" not in body and "classList" not in body
 
 
 def test_a_repeated_message_is_announced_again():

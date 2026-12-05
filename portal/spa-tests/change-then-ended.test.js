@@ -4,7 +4,8 @@
 // Activity page's changes and the Security page's End and Forget said nothing of what they had done; "Send test
 // ticket" said its result in the line - which cancelled that screen's own alert. Now what the change's own answer said
 // is said even then, as a toast - the one channel that leaves that alert in place: a toast as before stays a toast;
-// words that would have stayed in a line stay 8 s, the page's longest toast (N1215).
+// words that would have stayed in a line stayed 8 s, the page's longest toast (N1215) - since N1512 every toast stays
+// until it is dismissed (toasts-stay.test.js).
 import { buttonsIn, deferred, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait }
   from "./harness.js";
 
@@ -94,14 +95,15 @@ async function employee(routes = {}) {
   page.App.enter("employee");
   await wait(200);
 }
-// that screen with its own alert, the change's words in the toast and nothing in the status line - and 3 s on, the
-// words that would have stayed in a line still there, a toast as before gone
-async function said([, , h1, alert], words, stays) {
+// that screen with its own alert, the change's words in the toast and nothing in the status line - and long after,
+// the words still there: every toast stays until it is dismissed (N1512; `stays` - words that would have stayed in a
+// line - stayed 8 s, a toast as before went in 2.6 s)
+async function said([, , h1, alert], words) {
   await wait(200);
   expect(text($("view").querySelector("h1"))).toBe(h1);
   expect([region("oops"), region("toast"), region("say")]).toEqual([alert, words, ""]);
-  await wait(3000);
-  expect([region("oops"), region("toast")]).toEqual([alert, stays ? words : ""]);
+  await wait(10_000);                              // past the 8 s that was the page's longest toast
+  expect([region("oops"), region("toast")]).toEqual([alert, words]);
 }
 
 const RESET_WORDS = "Two-step sign-in was reset for ann@example.test - their sign-ins have ended, and they set it up "
@@ -150,17 +152,17 @@ const CHANGES = [
 
 describe.each(ENDS)("the read after a change finds the sign-in %s: what the change did is still said (C-3)",
   (...end) => {
-    test.each(CHANGES)("%s", async (_, go, act, key, answer, words, read, stays) => {
+    test.each(CHANGES)("%s", async (_, go, act, key, answer, words, read) => {
       await admin({ [key]: { body: answer } });
       await go();
       server.on(read, end[1]);
       await act();
-      await said(end, words, stays);
+      await said(end, words);
     });
 
     test("the reset of an employee's two-step sign-in", async () => {
       await reset(end[1]);
-      await said(end, RESET_WORDS, true);
+      await said(end, RESET_WORDS);
     });
 
     test("Mark reviewed (the Activity page's changes)", async () => {
@@ -169,7 +171,7 @@ describe.each(ENDS)("the read after a change finds the sign-in %s: what the chan
       await tap("Activity");
       await tap("Mark reviewed");
       submit("review-dlg");
-      await said(end, "Marked as reviewed. It is on the Reviewed list now.", true);
+      await said(end, "Marked as reviewed. It is on the Reviewed list now.");
     });
 
     test("I have read and agree", async () => {
@@ -177,7 +179,7 @@ describe.each(ENDS)("the read after a change finds the sign-in %s: what the chan
       await tap("Policies");
       server.on("GET /api/portal/me", end[1]);
       await tap("I have read and agree");
-      await said(end, "Policy acknowledged.", false);
+      await said(end, "Policy acknowledged.");
     });
 
     test.each([["ended", { body: {} }, "That sign-in has ended."],
@@ -188,7 +190,7 @@ describe.each(ENDS)("the read after a change finds the sign-in %s: what the chan
         await tap("Security");
         server.on(SECURITY, end[1]);
         await tap("End");
-        await said(end, words, true);
+        await said(end, words);
       });
   });
 

@@ -29,16 +29,68 @@ const App = (() => {
   const bandClass=(b)=>BANDS.includes(b) ? b : '';
   const statusClass=(s)=>STATUSES.includes(s) ? s : '';
 
-  // The toast is a persistent live region too: it only fades (display:none would
-  // take it out of the accessibility tree) and, like say(), gets its text a
-  // moment after it was emptied. It says "done" alone (RP4's rule): what a person must act on stays in a line
-  // (say). No words: the toast shown goes, and nothing comes (item 5).
-  function toast(msg, ms=2600){
-    const t=$('toast'); clearTimeout(t._h); clearTimeout(t._s);
-    t.classList.add('off'); t.textContent='';
-    if(!msg) return;
-    t._s=setTimeout(()=>{ t.textContent=msg; t.classList.remove('off'); },100);
-    t._h=setTimeout(()=>{ t.classList.add('off'); t.textContent=''; },100+ms);
+  // The toasts (A-2, N1512 - the user's answer of 30 Nov: every message stays until it is dismissed). A toast says
+  // "done" alone (RP4's rule): what a person must act on stays in a line (say). No clock: each comes on the stack
+  // (#toasts, at the window's foot, the newest first) with a Dismiss named with its words, and stays until that is
+  // pressed or its caller takes it away (untoast - "Syncing..." when the sync answers); at most three - a fourth pushes
+  // the oldest out; the account leaving the tab takes them all (toastsGo, N1751). Its words are said once by ONE
+  // persistent live region (#toast, for a screen reader only - the stack is no region: its buttons are no news),
+  // emptied first, the words put in a moment later, as say() does - the same words twice are said twice. The region
+  // holds the newest toast's words while that toast is shown. Returns the toast's number (none: 0).
+  const TOASTS_MOST=3;
+  let toastSeq=0;
+  function toast(msg){
+    if(!msg) return 0;
+    const t=$('toast'), id=++toastSeq; clearTimeout(t._s);
+    t.textContent=''; t._said=id;
+    t._s=setTimeout(()=>{ t.textContent=msg; },100);
+    const el=document.createElement('div'), words=document.createElement('span'), x=document.createElement('button');
+    el.className='toast'; el.dataset.toast=String(id);
+    words.textContent=msg;
+    x.type='button'; x.className='ghost toast-x'; x.setAttribute('aria-label','Dismiss: '+msg);
+    const mark=document.createElement('span'); mark.setAttribute('aria-hidden','true'); mark.textContent='×';
+    x.append(mark); el.append(words, x);
+    const stack=$('toasts');
+    stack.prepend(el);
+    while(stack.children.length>TOASTS_MOST) toastOut(stack.lastElementChild);
+    toastRoom();
+    return id;
+  }
+  function untoast(id){ const el=id ? $('toasts').querySelector(`[data-toast="${id}"]`) : null; if(el) toastOut(el); }
+  function toastsGo(){ for(const el of [...$('toasts').children]) toastOut(el); }
+  // A toast goes - its Dismiss, its caller, a fourth that pushes it out. Its words leave the region if they are the
+  // ones it says. The focus that was on it goes back where it came into the stack from, or - that gone, or never there
+  // - to the screen's h1 (into the open drawer): never to the page body (the console's rule - A-14, T8). By a pointer
+  // (`byPointer`: a click with a count) the page does not move under it: back without scrolling, and a focus the
+  // press took from nowhere is left there.
+  let toastFrom=null;
+  function toastOut(el, byPointer=false){
+    const t=$('toast'), held=el.contains(document.activeElement);
+    if(t._said===Number(el.dataset.toast)){ clearTimeout(t._s); t.textContent=''; t._said=0; }
+    el.remove();
+    toastRoom();
+    if(!held) return;
+    const back=toastFrom; toastFrom=null;
+    if(back){ back.focus({preventScroll:byPointer}); if(document.activeElement===back) return; }
+    if(!byPointer) regain();
+  }
+  // While toasts are shown the page keeps room for them at its foot, and a control of the page scrolled into view
+  // stops above them (WCAG 2.4.11 - N1752, the console's B4-3 / N1516): from the stack's top to the window's foot, and
+  // 10 px of air - the style sheet's --toast-room. None shown: none kept. Measured when one comes or goes, and when
+  // the window is resized (its words wrap anew).
+  function toastRoom(){
+    const s=$('toasts'), r=s.children.length ? s.getBoundingClientRect() : null;
+    const room=r && r.height ? Math.ceil(window.innerHeight-r.top)+10 : 0;
+    document.documentElement.style.setProperty('--toast-room', room+'px');
+  }
+  function bindToasts(){
+    const s=$('toasts');
+    s.addEventListener('focusin', (ev)=>{ if(!s.contains(ev.relatedTarget)) toastFrom=ev.relatedTarget; });
+    s.addEventListener('click', (ev)=>{
+      const x=ev.target.closest('.toast-x');
+      if(x) toastOut(x.closest('.toast'), ev.detail>0);
+    });
+    window.addEventListener('resize', toastRoom);
   }
 
   // A cookie's value - the production name (__Host-) first.
@@ -663,6 +715,7 @@ const App = (() => {
   // theme switch shows what js/theme.js shows - also when the system changes it - and changes it (N707).
   function bindShell(){
     $('skipLink').addEventListener('click', (ev)=>{ ev.preventDefault(); $('main').focus(); });
+    bindToasts();                         // the toasts' stack is index.html's too (N1512)
     const sw=$('themeBtn'), prefs=window.PortalPrefs;
     if(!prefs) return;
     const shown=(theme)=>sw.setAttribute('aria-checked', String(theme!=='light'));
@@ -698,6 +751,7 @@ const App = (() => {
     document.querySelector('.phone-bar').toggleAttribute('inert', on);    // Menu lies under the drawer (B2-1)
     // the page itself, not main: main holds the page's messages, whose changes an inert region would never say
     $('view').toggleAttribute('inert', on);
+    $('toasts').toggleAttribute('inert', on);       // and the toasts' Dismiss buttons - their words stay heard (N1512)
     $('scrim').hidden=!on;
     if(on) intoDrawer();
   }
@@ -853,8 +907,9 @@ const App = (() => {
     }
     // nothing of the account stays: no dialog over the start page (the reset
     // of an employee's two-step sign-in, opened under "Still there?"), and
-    // nothing it held (6c review C3 / C4) - nor a question for its code
-    stopWatch(); endPause(); closeDialogs();
+    // nothing it held (6c review C3 / C4) - nor a question for its code, nor its toasts (N1751: they stay until
+    // dismissed, and the next person at this computer is not shown what this account did)
+    stopWatch(); endPause(); closeDialogs(); toastsGo();
     if(mode==='employee'){ state.empUser=null; } else if(mode==='admin'){ state.admin=null; }
     Emp.forget(); Adm.forget();
     state.mode=null; setChrome(); landing(); say('Signed out.');
@@ -865,8 +920,9 @@ const App = (() => {
     return 'That sign-in was at '+(w.at?when(w.at):'an unknown time')
       +(w.browser?' from '+w.browser:'')+(w.network?' (network '+w.network+')':'')+'.';
   }
+  // The account's toasts go with its pages (N1751) - what a change did, said once the screen is up (C-3), comes after
   function ended(kind, body){
-    stopWatch(); endPause(); closeDialogs();
+    stopWatch(); endPause(); closeDialogs(); toastsGo();
     if(kind==='admin'){ state.admin=null; Adm.forget(); } else { state.empUser=null; Emp.forget(); }
     state.mode=kind; setChrome(); title('Signed out');
     const w=body.where;
@@ -896,7 +952,7 @@ const App = (() => {
   // was done here; the way on is that account's own screens, where it signs
   // out (review C6) - asked as whoever it is now (the tab shows no one).
   function otherAccount(kind){
-    stopWatch(); endPause(); closeDialogs();
+    stopWatch(); endPause(); closeDialogs(); toastsGo();
     state.empUser=null; state.admin=null;
     // the tab has left those sign-ins: nothing they held stays, and an answer for them still on its way
     // lands nowhere - not on the screens of the account it goes on as (FX12; FX37's guard)
@@ -1043,7 +1099,7 @@ const App = (() => {
   // link's form is no page of that account (its "Save my password" signs out the employee session here).
   function linkTakesOver(){
     entered+=1;                            // a choice's check still on its way: its answer is not the link's (16 b)
-    stopWatch(); endPause(); closeDialogs();
+    stopWatch(); endPause(); closeDialogs(); toastsGo();
     state.empUser=null; state.admin=null;
     Adm.forget();
   }
@@ -1368,7 +1424,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, untoast, say, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver, sha256,

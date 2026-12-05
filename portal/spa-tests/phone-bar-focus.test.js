@@ -59,10 +59,11 @@ describe("on a phone, the focus on the bar never moves the page (N1124)", () => 
     for (const sel of margined) expect(sel, sel).toMatch(/^main\s/);
   });
 
+  // the bar's band is the top one: the toasts' at the page's foot (N1752) is kept at every width - toasts-stay.test.js
   test("only on a phone: wider, no bar lies over the page", () => {
-    expect(outside()).not.toMatch(/scroll-margin/);
+    expect(outside()).not.toMatch(/scroll-margin-top/);
     for (const head of ["@media(min-width:761px){", "@media(max-width:640px){"]) {
-      expect(block(head)).not.toMatch(/scroll-margin/);
+      expect(block(head)).not.toMatch(/scroll-margin-top/);
     }
   });
 

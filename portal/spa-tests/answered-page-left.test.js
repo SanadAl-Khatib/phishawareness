@@ -2,7 +2,7 @@
 // (ALLOW_UNREAD) said NOTHING when its page was left - its dialog closed anyway (FX20), another page chosen before the
 // answer came (FX132's N844 dropped every answer there). The person was never told an allowance may have been given.
 // Now what happened is said on the page shown, never dropped - and nothing is read, drawn or focused there: a yes of
-// Mark reviewed, Allow until, Remove or the reset of an employee's two-step sign-in in the toast (its own words, 8 s);
+// Mark reviewed, Allow until, Remove or the reset of an employee's two-step sign-in in the toast (its own words);
 // an answer the page cannot read in the alert line; a 404 (gone meanwhile) in the alert line, named as a refusal is
 // ("Not marked as reviewed: ", "Not allowed: ", "Not removed: " - F1 point 10's words). A refusal: as before.
 import { deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn } from
@@ -138,7 +138,8 @@ async function answeredOnAnotherPage(name, answer) {
   return said;
 }
 
-describe("a yes: its own words in the toast, 8 s", () => {
+// (it was 8 s; since N1512 every toast stays until it is dismissed - toasts-stay.test.js)
+describe("a yes: its own words in the toast, until it is dismissed", () => {
   test.each([
     ["Mark reviewed", { body: { status: "reviewed" } }, MARKED],
     ["Allow until", { body: { status: "allowed" } }, ALLOWED],
@@ -147,10 +148,9 @@ describe("a yes: its own words in the toast, 8 s", () => {
   ])("%s", async (name, answer, words) => {
     const said = await answeredOnAnotherPage(name, answer);
     expect(said()).toEqual([`toast: ${words}`]);
-    await wait(7000);
+    await wait(10_000);
     expect($("toast").textContent).toBe(words);
-    await wait(1000);
-    expect($("toast").textContent).toBe("");
+    expect([...$("toasts").querySelectorAll(".toast > span")].map((s) => s.textContent)).toEqual([words]);
   });
 });
 

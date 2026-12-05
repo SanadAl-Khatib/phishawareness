@@ -65,10 +65,11 @@ describe("on a phone the bar stays at the top (RP12)", () => {
   test("the drawer, its shade and the bar share the header's stacking context, in that order, above a toast", () => {
     const phone = block(PHONE);
     expect(z(phone, ".rail")).toBeGreaterThan(z(phone, ".scrim"));
-    expect(z(block(TALL), "header.frame")).toBeGreaterThan(z(outside(), ".toast"));
+    // the toasts' stack (N1512: each toast stays until it is dismissed) - its z-index is the stack's
+    expect(z(block(TALL), "header.frame")).toBeGreaterThan(z(outside(), ".toasts"));
     // a window too short for the bar: the header is in the flow and makes no stacking context - the drawer and its
     // shade stand above a toast by their own
-    expect(z(phone, ".scrim")).toBeGreaterThan(z(outside(), ".toast"));
+    expect(z(phone, ".scrim")).toBeGreaterThan(z(outside(), ".toasts"));
   });
 
   test("no gap above a short page on a phone (B2-2 holds): nothing gives the header more height than its bar", () => {

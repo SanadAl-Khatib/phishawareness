@@ -466,11 +466,11 @@ const Emp = (() => {
   }
   // "Email me a link" (Create account, Forgot password?): its answer is said on the screen that asked, as before. That
   // screen left before the answer came - its form is gone (another tab of the card, Back to sign in, the start page, a
-  // link page) - the answer is not that screen's: a yes is said in the toast (the server's own sentence, 8 s - words
-  // that would have stayed in a line), a refusal in the alert line, named (item 16 (a); F1 point 10b's pattern,
+  // link page) - the answer is not that screen's: a yes is said in the toast (the server's own sentence - it stays
+  // until it is dismissed, N1512), a refusal in the alert line, named (item 16 (a); F1 point 10b's pattern,
   // N648). No answer at all: the page's own words, never the browser's (N1013's rule).
   const LINK_NOT_SENT='Link not sent: ';
-  const linkSaid=(here, d)=>{ if(here()) App.say(d.message); else App.toast(d.message, 8000); };
+  const linkSaid=(here, d)=>{ if(here()) App.say(d.message); else App.toast(d.message); };
   async function doRegister(){
     const form=$id('re').form, here=()=>form.isConnected;
     prefill=$id('re').value.trim();
@@ -1151,9 +1151,9 @@ const Emp = (() => {
       // failure card leads with the sentence and its one alert says both (FX130)
       if(e.status===404){
         const shown=await loadSecurity(said);
-        // signed out during the reload (RF3), or another account: a toast of 8 s - the alert line is that
-        // screen's (C-3, N1215)
-        if(run!==secRun){ App.toast(said, 8000); return; }
+        // signed out during the reload (RF3), or another account: a toast - the alert line is that
+        // screen's (C-3)
+        if(run!==secRun){ App.toast(said); return; }
         const t=$id('sec-title'); if(t) t.focus();
         if(!shown) return;
       }
@@ -1168,8 +1168,8 @@ const Emp = (() => {
     if(!here()){ App.say(done); return; }
     const shown=await loadSecurity(done);
     // signed out during the reload (RF3), or another account: that screen says why in its own alert - what was
-    // done comes as a toast of 8 s, which leaves it in place (C-3, N1215)
-    if(run!==secRun){ App.toast(done, 8000); return; }
+    // done comes as a toast, which leaves it in place (C-3)
+    if(run!==secRun){ App.toast(done); return; }
     const t=$id('sec-title'); if(t) t.focus();
     // lists that cannot be read again: their failure card leads with what was
     // done and its one alert says both (FX130) - nothing is said over it, the
@@ -1473,7 +1473,7 @@ const Emp = (() => {
     if(!here()){
       changedLeft+=1;                    // a pass completes the module, a miss uses an attempt: the next page reads again
       if(r.passed) App.toast('Module completed!');
-      else App.toast(NOT_PASSED+title+' - '+score+' '+next, 8000);
+      else App.toast(NOT_PASSED+title+' - '+score+' '+next);
       historyAgain();
       return;
     }

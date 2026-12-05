@@ -336,8 +336,24 @@ fieldset.question .choice{clear:both}
 .verdict{margin-left:auto;font-size:.8rem;font-weight:600}
 #exam-error{color:var(--bad)}
 #exam-error:empty{margin:0}
-.toast{position:fixed;bottom:22px;right:22px;background:var(--card2);border:1px solid var(--accent);
-  padding:12px 18px;border-radius:10px;box-shadow:var(--shadow);z-index:50;max-width:340px}
+/* the toasts (N1512): a stack at the window's foot, the newest first, each until its Dismiss is pressed - under the
+   phone's bar, its drawer and its shade (the header's 55 and 60); between its toasts the pointer reaches the page */
+.toasts{position:fixed;right:22px;bottom:22px;z-index:50;display:flex;flex-direction:column;gap:8px;
+  width:max-content;max-width:min(340px,calc(100vw - 44px));pointer-events:none}
+.toast{display:flex;align-items:flex-start;gap:10px;background:var(--card2);border:1px solid var(--accent);
+  padding:8px 8px 8px 16px;border-radius:10px;box-shadow:var(--shadow);pointer-events:auto}
+.toast > span{flex:1 1 auto;min-width:0;padding-top:5px;overflow-wrap:anywhere}
+.toast-x{flex:none;min-width:32px;min-height:32px;padding:0 8px;line-height:1}
+/* while toasts are shown (N1752 - the console's N1516): their height is kept free at the main part's foot, and a
+   control of the page scrolled into view - by Tab, by a script's focus - stops above them (WCAG 2.4.11); the script
+   measures it (--toast-room). A margin of the page's own controls, as the phone bar's (N1124): never the toasts' */
+main{padding-bottom:var(--toast-room,0px)}
+main #view a[href],main #view button,main #view input,main #view select,main #view textarea,main #view iframe,
+main #view [tabindex]{scroll-margin-bottom:var(--toast-room,0px)}
+@media(max-width:760px){
+  .toasts{left:12px;right:12px;bottom:12px;width:auto;max-width:none}
+  .toast-x{min-width:44px;min-height:44px}
+}
 .videowrap{position:relative;padding-top:56%;border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);margin:10px 0}
 .videowrap iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 /* the screens drawn as a card on their own (Phase 8, item 9): one class, .wide for the longer ones; the two
@@ -365,7 +381,6 @@ button.tab{background:none;border:0;border-bottom:2px solid transparent;border-r
 .notice.bad{border-color:var(--critical-line);background:var(--critical-wash)}
 /* empty live regions collapse but stay in the accessibility tree (RF1) */
 .notice:empty{padding:0;margin:0;border:0}
-.toast.off{opacity:0;pointer-events:none}
 .problems{margin:8px 0 0 18px;padding:0}
 /* field errors are tied to their inputs by aria-describedby (RF11) */
 .problems:empty{display:none}

@@ -68,7 +68,10 @@
         <div id="left-in" class="notice bad" role="alert"></div>
       </div>
       <div id="view" class="wrap"></div>
-      <div id="toast" class="toast off" role="status"></div>
+      <!-- the toasts (N1512): each stays until its Dismiss is pressed - the newest first, at most three. The stack is
+           no live region (its buttons are no news): the region after it says each toast's words, for a screen reader -->
+      <div id="toasts" class="toasts"></div>
+      <div id="toast" class="sr-only" role="status"></div>
     </main>
   </div>
   <!-- the page's code, in this order: each part uses the ones before it (one global scope) -->

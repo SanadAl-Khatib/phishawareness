@@ -2,7 +2,7 @@
 // answered after the person changed screens was said on whatever screen was shown then - its yes in that screen's
 // status line, a refusal in its alert line, as if they were that screen's. Now the answer is said where it belongs:
 // on its own screen as before; on a screen left (another tab of the card, Back to sign in, the start page) a yes is
-// a toast - the server's own sentence, 8 s - and a refusal is said in the alert line, named: "Link not sent: <its
+// a toast - the server's own sentence - and a refusal is said in the alert line, named: "Link not sent: <its
 // sentence>" (F1 point 10b's pattern, N648). No answer at all is said in the page's own words, never the browser's.
 import { NETWORK, deferred, loadPortal, portalServer, region, signedOut, unloadPortal, wait } from "./harness.js";
 
@@ -70,10 +70,8 @@ describe("on a screen left before the answer came", () => {
     held.resolve({ status: 202, body: { message: SIGNUP_ANSWER } });
     await wait(200);
     expect([region("say"), region("oops"), toast()]).toEqual(["", "", SIGNUP_ANSWER]);
-    await wait(5000);
-    expect(toast()).toBe(SIGNUP_ANSWER);                                // 8 s: words that would have stayed in a line
-    await wait(4000);
-    expect(toast()).toBe("");
+    await wait(10_000);
+    expect(toast()).toBe(SIGNUP_ANSWER);           // it was 8 s; since N1512 a toast stays until it is dismissed
   });
 
   test("Forgot password, then Back to sign in: the yes is a toast", async () => {

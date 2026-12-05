@@ -101,7 +101,8 @@ describe("the sync's result (Run sync)", () => {
     await admin({ [SYNC]: { body: { synced: 3, changed: 1, not_on_roster: 2, unreachable: 1 } } });
     await press($("view").querySelector('[data-act="Adm.sync"]'));
     await wait(200);
-    expect($("toast").classList.contains("off")).toBe(true);           // the "Syncing..." toast gone - no empty box
+    // the "Syncing..." toast gone - no toast is left on the stack (N1512: none goes by a clock)
+    expect($("toasts").querySelectorAll(".toast")).toHaveLength(0);
     await stays("say", "Synced 3 employees, 1 change(s) - 2 not on the staff list; "
       + "PhishAwareness could not be asked about 1.");
   });
