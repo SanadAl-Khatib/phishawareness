@@ -928,6 +928,15 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 @media (max-width: 760px) {
   .toasts { left: 16px; width: auto; max-width: none; }
 }
+/* a window too short to show the page and the stack - under 480 px of height, the line the portal page's phone bar
+   scrolls away at (A-9): 400 % zoom, a phone on its side - the toasts are in the page's flow at the content's end, not
+   fixed over it (A56-1: three covered about 70 % of such a window); they still stay until dismissed, F8 still reaches
+   them, and the content keeps no room for them */
+@media (max-height: 480px) {
+  .toasts { position: static; width: auto; max-width: none; margin: 0 16px 16px; }
+  .main::after { height: 0; }
+  .main a[href], .main button, .main input, .main select, .main textarea, .main [tabindex] { scroll-margin-bottom: 0; }
+}
 /* the console printed (F7): in the LIGHT palette's values whatever the screen shows (print.test.jsx keeps them the
    light block's own), only the content - the sidebar, the top bar, the drawer and every scrim, the toasts, the palette,
    Campaign alerts and the skip link are not printed; a line at the top says what is printed */
