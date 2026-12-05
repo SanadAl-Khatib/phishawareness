@@ -16,13 +16,16 @@ const GOPHISH_LINE = "Your GoPhish server: its campaigns read and started from h
 // render is a new type every render, so React would remount the row (and
 // reset its Copy button) each time the page re-renders (audit M9).
 function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, onRotate }) {
-  // the button is tied to its row (A56b-3): described by the secret's name and, while it is shown, by the row's failure
-  // - three buttons were "Rotate" alone, and the failure, once the alert above was emptied, was tied to nothing
+  // the button is tied to its row (A56b-3): NAMED for its secret, its own word first as it is seen (N1823, WCAG 2.5.3 -
+  // "Rotate Webhook signing secret": a screen reader's list of buttons tells the three apart), and described, while it
+  // is shown, by the row's failure - three buttons were "Rotate" alone, and the failure, once the alert above was
+  // emptied, was tied to nothing. The secret's name is not its description too: never read twice
   const id = useId();
+  const word = busy ? (set ? "Rotating..." : "Generating...") : set ? "Rotate" : "Generate";
   return (
     <div className="int-row">
       <div>
-        <div className="int-label" id={`${id}-label`}>{label}</div>
+        <div className="int-label">{label}</div>
         <div className={`int-status ${set ? "ok" : "off"}`}>
           <span aria-hidden="true">{set ? "● " : "○ "}</span>{set ? "configured" : "not set"}
         </div>
@@ -38,8 +41,8 @@ function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, on
       {/* busy: aria-disabled, never disabled - it keeps the keyboard focus (RA15); its words say what it does */}
       {canRotate && (
         <button className="btn-primary btn-sm" aria-disabled={disabled || undefined} onClick={onRotate}
-                aria-describedby={failed ? `${id}-label ${id}-failed` : `${id}-label`}>
-          {busy ? (set ? "Rotating..." : "Generating...") : set ? "Rotate" : "Generate"}
+                aria-label={`${word} ${label}`} aria-describedby={failed ? `${id}-failed` : undefined}>
+          {word}
         </button>
       )}
     </div>

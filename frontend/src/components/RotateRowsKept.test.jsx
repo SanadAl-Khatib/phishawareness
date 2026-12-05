@@ -51,7 +51,8 @@ function integration(rotations) {
   return userEvent.setup();
 }
 async function rotate(user, label) {
-  await user.click(within(await waitFor(() => rowOf(label))).getByRole("button", { name: "Rotate" }));
+  // named for its secret (N1823)
+  await user.click(within(await waitFor(() => rowOf(label))).getByRole("button", { name: `Rotate ${label}` }));
 }
 
 describe("each secret's row keeps its own failure until that row is tried again (R56-5)", () => {

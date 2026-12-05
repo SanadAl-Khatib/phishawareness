@@ -55,10 +55,10 @@ describe("an unread rotation takes the value shown before away (R-4)", () => {
       const { server, user } = integration([{ body: INTEGRATION(false) }, { body: INTEGRATION(true) }],
                                            [VALUE("tok-first-1"), PAGE]);
       await user.click(within(await screen.findByText("Beacon ingest token").then((t) => t.closest(".int-row")))
-        .getByRole("button", { name: "Generate" }));
+        .getByRole("button", { name: "Generate Beacon ingest token" }));
       await waitFor(() => expect(within(row()).getByText("tok-first-1")).toBeInTheDocument());
       expect(snippet()).toHaveTextContent('token: "tok-first-1"');
-      await user.click(within(row()).getByRole("button", { name: "Rotate" }));
+      await user.click(within(row()).getByRole("button", { name: "Rotate Beacon ingest token" }));
       await waitFor(() => expect(said()).toContain(ROTATED));
       expect(within(row()).queryByText("tok-first-1")).toBeNull();
       expect(within(row()).queryByText(/copy now/)).toBeNull();
@@ -72,19 +72,19 @@ describe("an unread rotation takes the value shown before away (R-4)", () => {
   test("a first Generate whose answer cannot be read: the row follows the server - configured, Rotate", async () => {
     const { user } = integration([{ body: INTEGRATION(false) }, { body: INTEGRATION(true) }], [PAGE]);
     await user.click(within(await screen.findByText("Beacon ingest token").then((t) => t.closest(".int-row")))
-      .getByRole("button", { name: "Generate" }));
+      .getByRole("button", { name: "Generate Beacon ingest token" }));
     await waitFor(() => expect(said()).toContain(ROTATED));
     await waitFor(() => expect(row().querySelector(".int-status")).toHaveTextContent(/^. configured$/));
-    expect(within(row()).getByRole("button", { name: "Rotate" })).toBeInTheDocument();
+    expect(within(row()).getByRole("button", { name: "Rotate Beacon ingest token" })).toBeInTheDocument();
   });
 
   test("a rotation refused - nothing made: the value shown before stays", async () => {
     const { user } = integration([{ body: INTEGRATION(false) }, { body: INTEGRATION(true) }],
                                  [VALUE("tok-first-1"), { status: 503, body: { detail: "The server is busy." } }]);
     await user.click(within(await screen.findByText("Beacon ingest token").then((t) => t.closest(".int-row")))
-      .getByRole("button", { name: "Generate" }));
+      .getByRole("button", { name: "Generate Beacon ingest token" }));
     await waitFor(() => expect(within(row()).getByText("tok-first-1")).toBeInTheDocument());
-    await user.click(within(row()).getByRole("button", { name: "Rotate" }));
+    await user.click(within(row()).getByRole("button", { name: "Rotate Beacon ingest token" }));
     await waitFor(() => expect(said()).toContain("The server is busy."));
     expect(within(row()).getByText("tok-first-1")).toBeInTheDocument();
     expect(snippet()).toHaveTextContent('token: "tok-first-1"');

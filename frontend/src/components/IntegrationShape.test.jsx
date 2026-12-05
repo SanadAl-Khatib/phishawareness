@@ -118,9 +118,9 @@ describe("the Integration tab's configuration", () => {
                                          { body: { tenant_id: "t1", field: "webhook_secret", value: "s3cr3t-v4lue" } }] };
     const user = open(server);
     const row = (await screen.findByText("Webhook signing secret")).closest(".int-row");
-    await user.click(within(row).getByRole("button", { name: "Rotate" }));
+    await user.click(within(row).getByRole("button", { name: "Rotate Webhook signing secret" }));   // N1823
     await saidInAlert(ROTATED_UNREAD);
-    await user.click(within(row).getByRole("button", { name: "Rotate" }));
+    await user.click(within(row).getByRole("button", { name: "Rotate Webhook signing secret" }));   // N1823
     expect(await within(row).findByText("s3cr3t-v4lue")).toBeInTheDocument();
     });
 });

@@ -2,8 +2,10 @@
 // its own rotation failure (R56-5) - but the line was tied to nothing, and the three buttons were "Rotate" alone: a
 // screen-reader user who came back by Tab heard "Rotate, button" three times - neither which secret nor that its last
 // rotation failed (the alert at the top says a failure once, and is emptied by the next action). Now each button is
-// described by its secret's label and, while it is shown, by its row's failure - as the console's other repeated
-// buttons are tied to their row (Organisations' Open). Only fetch and the browser's "are you sure?" are replaced.
+// described, while it is shown, by its row's failure - as the console's other repeated buttons are tied to their row
+// (Organisations' Open). Changed on purpose (the manager's call N1823): the secret's label was its description too; the
+// button is NAMED for its secret now ("Rotate Webhook signing secret" - SecretRowNamed.test.jsx), so the label is no
+// longer its description - never read twice. Only fetch and the browser's "are you sure?" are replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -23,7 +25,7 @@ const WEBHOOK = "Webhook signing secret";
 const BEACON = "Beacon ingest token";
 const PORTAL = "Portal service token";
 const rowOf = (label) => screen.getByText(label).closest(".int-row");
-const buttonOf = (label) => within(rowOf(label)).getByRole("button", { name: /^(Rotate|Generate)$/ });
+const buttonOf = (label) => within(rowOf(label)).getByRole("button", { name: /^(Rotate|Generate) / });   // N1823
 
 // the first rotation's answer is a 200 that is no JSON, after the server made the value; the next ones answer a value
 function integration() {
@@ -49,26 +51,27 @@ function integration() {
 }
 
 describe("each secret's Rotate button is tied to its secret and to its row's failure (A56b-3)", () => {
-  test("each button is described by its secret's name - Rotate, or Generate for one not set", async () => {
+  // changed on purpose (N1823): each was described by its secret's label - now in its name, read once
+  test("while nothing failed a button has no description: its secret is in its name, never read twice", async () => {
     integration();
     await waitFor(() => rowOf(WEBHOOK));
-    expect(buttonOf(WEBHOOK)).toHaveAccessibleName("Rotate");
-    expect(buttonOf(WEBHOOK)).toHaveAccessibleDescription(WEBHOOK);
-    expect(buttonOf(BEACON)).toHaveAccessibleDescription(BEACON);
-    expect(buttonOf(PORTAL)).toHaveAccessibleName("Generate");
-    expect(buttonOf(PORTAL)).toHaveAccessibleDescription(PORTAL);
+    for (const label of [WEBHOOK, BEACON, PORTAL]) {
+      expect(buttonOf(label)).toHaveAccessibleName(new RegExp(`^(Rotate|Generate) ${label}$`));
+      expect(buttonOf(label)).not.toHaveAccessibleDescription();
+    }
   });
 
   test("a row's failure is its button's description while it is shown - also once another rotation emptied the "
     + "alert; the other buttons carry only their own names", async () => {
     const user = integration();
-    await user.click(within(await waitFor(() => rowOf(WEBHOOK))).getByRole("button", { name: "Rotate" }));
+    await user.click(within(await waitFor(() => rowOf(WEBHOOK)))
+      .getByRole("button", { name: "Rotate Webhook signing secret" }));
     await waitFor(() => expect(rowOf(WEBHOOK).querySelector(".int-failed")).toHaveTextContent(ROTATED));
-    expect(buttonOf(WEBHOOK)).toHaveAccessibleDescription(`${WEBHOOK} ${ROTATED}`);
-    await user.click(within(rowOf(BEACON)).getByRole("button", { name: "Rotate" }));
+    expect(buttonOf(WEBHOOK)).toHaveAccessibleDescription(ROTATED);              // changed on purpose (N1823)
+    await user.click(within(rowOf(BEACON)).getByRole("button", { name: "Rotate Beacon ingest token" }));
     await screen.findByText("tok-new");                // the alert at the top starts clean for it (R56-5)
-    expect(buttonOf(WEBHOOK)).toHaveAccessibleDescription(`${WEBHOOK} ${ROTATED}`);
-    expect(buttonOf(BEACON)).toHaveAccessibleDescription(BEACON);
-    expect(buttonOf(PORTAL)).toHaveAccessibleDescription(PORTAL);
+    expect(buttonOf(WEBHOOK)).toHaveAccessibleDescription(ROTATED);
+    expect(buttonOf(BEACON)).not.toHaveAccessibleDescription();
+    expect(buttonOf(PORTAL)).not.toHaveAccessibleDescription();
   });
 });

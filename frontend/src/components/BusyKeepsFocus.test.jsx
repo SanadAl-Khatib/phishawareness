@@ -280,17 +280,18 @@ describe("a busy control keeps the focus: aria-disabled, never disabled - a seco
     await pressHeld({ routes: integration, view: <main><Integration tenantId="t1" role="org_admin" /></main>,
       request: `POST ${M}/integration/rotate`,
       control: async () => within((await screen.findByText("Webhook signing secret")).closest(".int-row"))
-        .getByRole("button", { name: "Rotate" }),
-      working: { name: "Rotating..." } });
-    busy(within(screen.getByText("Beacon ingest token").closest(".int-row")).getByRole("button", { name: "Generate" }));
+        .getByRole("button", { name: "Rotate Webhook signing secret" }),            // named for its secret (N1823)
+      working: { name: "Rotating... Webhook signing secret" } });
+    busy(within(screen.getByText("Beacon ingest token").closest(".int-row"))
+      .getByRole("button", { name: "Generate Beacon ingest token" }));
   });
   test("a secret's Generate", async () => {
     sure();
     await pressHeld({ routes: integration, view: <main><Integration tenantId="t1" role="org_admin" /></main>,
       request: `POST ${M}/integration/rotate`,
       control: async () => within((await screen.findByText("Beacon ingest token")).closest(".int-row"))
-        .getByRole("button", { name: "Generate" }),
-      working: { name: "Generating..." } });
+        .getByRole("button", { name: "Generate Beacon ingest token" }),
+      working: { name: "Generating... Beacon ingest token" } });
   });
 });
 
@@ -461,7 +462,7 @@ describe("what Manage and Integration answer is heard: regions present from the 
     const user = userEvent.setup();
     const row = (await screen.findByText("Webhook signing secret")).closest(".int-row");
     const alerts = screen.getAllByRole("alert");
-    await user.click(within(row).getByRole("button", { name: "Rotate" }));
+    await user.click(within(row).getByRole("button", { name: "Rotate Webhook signing secret" }));
     await saidBy(alerts, REFUSED.body.detail);
   });
 });

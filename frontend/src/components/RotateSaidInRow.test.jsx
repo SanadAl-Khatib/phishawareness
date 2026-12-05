@@ -48,7 +48,8 @@ function integration(rotations) {
   return userEvent.setup();
 }
 async function rotateWebhook(user) {
-  const button = within(await waitFor(() => rowOf("Webhook signing secret"))).getByRole("button", { name: "Rotate" });
+  const button = within(await waitFor(() => rowOf("Webhook signing secret")))
+    .getByRole("button", { name: "Rotate Webhook signing secret" });               // named for its secret (N1823)
   await user.click(button);
   return button;
 }
@@ -93,7 +94,8 @@ describe("a rotation's failure is seen where its button is (A-1, the console)", 
     await rotateWebhook(user);
     await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText("The server is busy."))
       .toBeInTheDocument());
-    await user.click(within(rowOf("Webhook signing secret")).getByRole("button", { name: "Rotate" }));
+    await user.click(within(rowOf("Webhook signing secret"))
+      .getByRole("button", { name: "Rotate Webhook signing secret" }));
     await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText("whsec-new-1")).toBeInTheDocument());
     expect(within(rowOf("Webhook signing secret")).queryByText("The server is busy.")).toBeNull();
   });

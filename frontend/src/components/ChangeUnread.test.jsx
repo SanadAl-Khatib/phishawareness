@@ -50,7 +50,7 @@ describe("a change whose answer cannot be read is said as made (C-4, N1131)", ()
     render(<main><Integration tenantId="t1" role="org_admin" /></main>);
     const user = userEvent.setup();
     const row = (await screen.findByText("Webhook signing secret")).closest(".int-row");
-    await user.click(within(row).getByRole("button", { name: "Rotate" }));
+    await user.click(within(row).getByRole("button", { name: "Rotate Webhook signing secret" }));   // N1823
     await waitFor(() => expect(said("alert")).toContain(ROTATED));
     expect(said("alert")).not.toMatch(/try again/i);
   });
