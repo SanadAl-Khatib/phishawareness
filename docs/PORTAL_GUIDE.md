@@ -87,8 +87,9 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   Awareness & Remediation Portal"). **Skip to content** is first in the page's
   Tab order (Shift+Tab from a screen's heading goes back through the rail to
   it): it moves the focus past the rail to the page and leaves the address as it
-  is. Every button, link and scroll box the keyboard reaches shows the same ring
-  in the accent colour; a text field shows its border in that colour. A table
+  is. Every button, link, scroll box and text field the keyboard reaches shows
+  the same ring in the accent colour, and a text field's border turns that
+  colour too. A table
   wider than the window scrolls inside its own box, which the keyboard reaches
   and scrolls with the arrow keys.
 - **The theme.** Dark or light as the system's setting says - also when that
@@ -112,13 +113,15 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   change did comes as a note on the "You are signed out" screen and goes when
   **Sign in again** or **Forgot password?** is pressed; it is shown nowhere
   else - not after **Sign out**, not on another account's screen or a link
-  page. A screen reader hears each note's words once. A Dismiss pressed from
-  the keyboard puts the focus back where it was before, or on the screen's
-  heading; pressed with the mouse or a finger, it leaves the page where it is.
-  In a window 480 px tall or less (a phone held sideways, a page zoomed to
-  400 %) the notes are in the page's flow, after its content, where they cover
-  nothing; a new one can then be out of sight until the page is scrolled to its
-  end.
+  page. A screen reader hears each note's words once. F8 takes the focus to the
+  newest note's Dismiss - not while the phone's menu or a dialog is open - and
+  a screen reader hears "Press F8 to reach Dismiss." after the first note of
+  each sign-in. A Dismiss pressed from the keyboard puts the focus back where
+  it was before, or on the screen's heading; pressed with the mouse or a
+  finger, it leaves the page where it is. In a window 480 px tall or less (a
+  phone held sideways, a page zoomed to 400 %) the notes are in the page's
+  flow, after its content, where they cover nothing; a new one can then be out
+  of sight until the page is scrolled to its end or F8 is pressed.
 - **Installing.** The portal can be installed as an app of its own where the
   browser offers that, from its manifest (`static/manifest.webmanifest`: the name
   "Awareness & Remediation Portal", and "Awareness" under its icon; the icons
