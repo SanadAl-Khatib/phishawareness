@@ -209,6 +209,16 @@ const Adm = (() => {
   // "View" and "Try again" open an employee's page: drawn, the focus on its h1 (RP3)
   async function openEmployee(id){ const still=mine(); if(await employeeDetail(id) && still()) App.focusHeading(); }
 
+  // Why the sync passed people over (N1816 - the servers' N2015): the server's own sentence in each such person's
+  // result, said as the server gives it - as a refusal's own words are - each once, in the order met, after the line's
+  // counts; none the page can read: the count alone (N1964)
+  function whyNotSynced(r){
+    const whys=(Array.isArray(r.results) ? r.results : [])
+      .filter(x=>x && Array.isArray(x.actions) && x.actions.includes('not_synced') && typeof x.why==='string' && x.why)
+      .map(x=>x.why);
+    return [...new Set(whys)].map(w=>' '+w).join('');
+  }
+
   // Busy while it runs by the click's own aria-disabled (start.js) - never `disabled`, which takes the focus from the
   // button pressed (RP3).
   async function sync(){
@@ -220,11 +230,16 @@ const Adm = (() => {
     // answered or refused, the "Syncing..." toast goes - no toast goes by a clock (N1512); what the sync did is said
     // below: a toast, the status line, or the lead of the overview's failure card
     finally{ App.untoast(syncing); }
-    // who could not be synced, so "Synced 3" never hides a wrong organisation
+    // who could not be synced, so "Synced 3" never hides a wrong organisation - nor a person the sync passed over
+    // (N1816: a text for them it cannot store). That count is read as the house reads a count (a whole number, above
+    // 0 - else none: an older answer, or one the page cannot read) and said last, so the why after it reads as its own
+    // (N1965)
+    const notSynced=Number.isInteger(r.not_synced) && r.not_synced>0 ? r.not_synced : 0;
     const also=[r.not_on_roster?`${r.not_on_roster} not on the staff list`:'',
-                r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'']
+                r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'',
+                notSynced?`${notSynced} could not be synced`:'']
       .filter(Boolean).join('; ');
-    const words=`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.');
+    const words=`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.')+(notSynced?whyNotSynced(r):'');
     // the overview again - where it was pressed only (FX132) - outside the sync's own try (L1): a failure of that
     // read leads with what the sync did (N1011); the focus on its h1, the button gone (RP3)
     const drawn=here() ? await overview(words) : null;
@@ -232,8 +247,8 @@ const Adm = (() => {
     // why in its own alert - what the sync did comes as a toast, which leaves it in place (C-3) and stays until it
     // is dismissed (N1512) - never under the next account (N1805)
     if(!still()){ App.toastLeft(words); return; }
-    // something left to do (who is not on the staff list, who PhishAwareness could not be asked about): it stays in
-    // the status line - it was an 8 s toast (RP4's rule, item 5); all done: a toast
+    // something left to do (who is not on the staff list, who PhishAwareness could not be asked about, who the sync
+    // passed over): it stays in the status line - it was an 8 s toast (RP4's rule, item 5); all done: a toast
     if(drawn!==false || !here()){ if(also) App.say(words); else App.toast(words); }
     if(here() && App.focusLost()) App.regain();
   }
