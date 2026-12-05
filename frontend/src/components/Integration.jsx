@@ -16,10 +16,13 @@ const GOPHISH_LINE = "Your GoPhish server: its campaigns read and started from h
 // render is a new type every render, so React would remount the row (and
 // reset its Copy button) each time the page re-renders (audit M9).
 function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, onRotate }) {
+  // the button is tied to its row (A56b-3): described by the secret's name and, while it is shown, by the row's failure
+  // - three buttons were "Rotate" alone, and the failure, once the alert above was emptied, was tied to nothing
+  const id = useId();
   return (
     <div className="int-row">
       <div>
-        <div className="int-label">{label}</div>
+        <div className="int-label" id={`${id}-label`}>{label}</div>
         <div className={`int-status ${set ? "ok" : "off"}`}>
           <span aria-hidden="true">{set ? "● " : "○ "}</span>{set ? "configured" : "not set"}
         </div>
@@ -31,11 +34,12 @@ function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, on
           </div>
         )}
         {/* a rotation of this row that failed, said where its button is (A-1) - the alert above says it once */}
-        {failed && <div className="field-err int-failed">{failed}</div>}
+        {failed && <div className="field-err int-failed" id={`${id}-failed`}>{failed}</div>}
       </div>
       {/* busy: aria-disabled, never disabled - it keeps the keyboard focus (RA15); its words say what it does */}
       {canRotate && (
-        <button className="btn-primary btn-sm" aria-disabled={disabled || undefined} onClick={onRotate}>
+        <button className="btn-primary btn-sm" aria-disabled={disabled || undefined} onClick={onRotate}
+                aria-describedby={failed ? `${id}-label ${id}-failed` : `${id}-label`}>
           {busy ? (set ? "Rotating..." : "Generating...") : set ? "Rotate" : "Generate"}
         </button>
       )}
