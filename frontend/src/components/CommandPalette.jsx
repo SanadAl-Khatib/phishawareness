@@ -107,7 +107,10 @@ export default function CommandPalette({ views, organisations, tenantId, canMana
     <Dialog title="Search the console" hideTitle closeOutside className="palette" onCancel={onClose}>
       {/* a way out by touch (B4-5, N1517): Close beside the field, and a tap outside the palette */}
       <div className="palette-head">
-        <input className="input palette-field" role="combobox" aria-label={searches} aria-expanded="true"
+        {/* the field's words are its label (A56b-4): on a wider screen read by screen readers only - the placeholder
+            shows them whole -, on a phone shown above the field, whole as they wrap, the placeholder hidden there */}
+        <label htmlFor={`${ids}-field`} className="palette-label">{searches}</label>
+        <input id={`${ids}-field`} className="input palette-field" role="combobox" aria-expanded="true"
                placeholder={searches} aria-controls={`${ids}-list`} aria-autocomplete="list"
                aria-activedescendant={activeId ?? undefined}
                value={query} onKeyDown={keys}

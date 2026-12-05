@@ -1039,11 +1039,20 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 /* the palette's way out by touch (B4-5, N1517): Close beside its field - a finger's size on a touch screen */
 .palette-head { display: flex; gap: 8px; align-items: center; }
 .palette-head .palette-field { flex: 1; min-width: 0; }
-/* a phone (480 px wide or less): the field on a line of its own, Close under it at the right - the placeholder is the
-   field's only visible words, and its name (A-5); beside Close it was cut at 320-375 px (A56-4) */
+/* the field's words are its label (A56b-4) - on a wider screen read by screen readers only, out of the row's flow: the
+   placeholder shows the same words whole */
+.palette-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* a phone (480 px wide or less): the field on a line of its own, Close under it at the right - beside Close the
+   placeholder was cut at 320-375 px (A56-4). Above the field its label, whole as its words wrap: a super
+   administrator's "Search pages, organisations, people and campaigns" needs about 395 px on one line (A56b-4); the
+   placeholder, cut there, is hidden - by its opacity, which a contrast theme does not force as it forces colours */
 @media (max-width: 480px) {
   .palette-head { flex-wrap: wrap; }
+  .palette-label { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto;
+    white-space: normal; flex-basis: 100%; font-size: 12.5px; font-weight: 500; color: var(--text-dim); }
   .palette-head .palette-field { flex-basis: 100%; }
+  .palette-head .palette-field::placeholder { opacity: 0; }
   .palette-close { margin-left: auto; }
 }
 .palette-close { flex: none; }
