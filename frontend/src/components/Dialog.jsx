@@ -43,11 +43,30 @@ function stopOf(el, all) {
 // page comes back only when nothing modal holds it any more.
 const shown = [];
 
+// The control a click was on, for that click's own turn of the page's work (A56b-6, N1939): Safari on a Mac and an
+// iPhone, and Firefox on macOS, give a clicked or tapped button no focus - a dialog it opened saw the page body as where
+// the focus was, and closed onto the view's name (A56-9), the person's place lost. A click is heard first (the
+// document's capture phase) and its nearest control kept until the microtasks of its turn have run: React draws what
+// a click's handler opened in a microtask it queues during the click, before the second of these. A dialog drawn later
+// - a request's answer, a timer, a key - takes nothing from it.
+const CONTROLS = "button, a[href], input, select, textarea, summary, [tabindex]";
+let clicked = null;
+document.addEventListener("click", (e) => {
+  const control = e.target instanceof Element ? e.target.closest(CONTROLS) : null;
+  clicked = control;
+  queueMicrotask(() => queueMicrotask(() => { if (clicked === control) clicked = null; }));
+}, true);
+
 export default function Dialog({ title, labelledBy, describedBy, onCancel, side = false, hideTitle = false,
                                  closeOutside = false, className = "", children }) {
   // where the focus was - read while this first renders, before the commit
-  // moves it (StillThere, review FX6) - and the shell around it
-  const [before] = useState(() => document.activeElement);
+  // moves it (StillThere, review FX6) - and the shell around it. The page body
+  // is nothing: then the control a click of this turn was on, which the browser
+  // gave no focus (A56b-6)
+  const [before] = useState(() => {
+    const now = document.activeElement;
+    return (!now || now === document.body) && clicked?.isConnected ? clicked : now;
+  });
   const [host] = useState(() => before?.closest?.(".shell") || document.querySelector(".shell") || document.body);
   const scrim = useRef(null);
   const box = useRef(null);
