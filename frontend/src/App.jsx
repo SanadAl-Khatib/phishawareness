@@ -76,8 +76,10 @@ const notOnList = (shown) => ended("The organisation in the address is not on yo
 // counted in one numbering (`run`), and the console knows the entry it shows (`shownAt`, `run`, `shownHref`) and the
 // history's length as it last saw it (`knownLength`). A move it refuses - under a dialog or a question - is UNDONE: the
 // browser is sent back, or forward, to the entry shown, and no entry is written over (written over, the entry Back had
-// reached was lost: after the dialog, Back went nowhere, then left the console). Places are counted only within one
-// run: an entry whose side the console cannot know starts a run of its own, and nothing is counted across two runs.
+// reached was lost: after the dialog, Back went nowhere, then left the console) - but for an entry whose side the
+// console cannot know: the shown address is written over that ONE entry, never a guess (N1803, `undoMove`). Places are
+// counted only within one run: an entry whose side the console cannot know starts a run of its own, and nothing is
+// counted across two runs.
 let shownAt = 0;
 let run = null;
 let shownHref = null;
@@ -602,9 +604,11 @@ function Console({ initialLink }) {
   // Back and Forward - and an address typed in - open what they name, as a move does; never over a question ("Still
   // there?", the code to go on), over any dialog open (R-4, N1135: a person's drawer, the command palette, a view's
   // own - the view would change behind it, or go with what was typed in it) or a page the Account view holds: the
-  // move is undone (R-1 - the entry it reached is kept), and the held page says why. While the console does not show
-  // (signed out, an account link's page, a viewer with no department) the move is only counted (R56-1): the sign-in
-  // reads the address when it is done.
+  // move is undone (R-1 - the entry it reached is kept; one whose side the console cannot know is written over - N1803),
+  // and the held page says why. While the console does not show (signed out, an account link's page, a viewer with no
+  // department) the move is only counted (R56-1): the sign-in reads the address when it is done - but an account link's
+  // page Cancelled within a sign-in shows the old view again, and the address effect writes ITS address over the entry
+  // the moves reached (an older limit, R56b-4).
   const applyRoute = useRef(null);
   applyRoute.current = (route) => {
     if (!consoleShown) {
