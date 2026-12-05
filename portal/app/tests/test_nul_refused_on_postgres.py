@@ -5,7 +5,7 @@ cases of test_nul_refused.py, on Postgres.
 
 Run only with TEST_POSTGRES_URL set, as the backend's test_postgres.py - a throwaway database (its
 name ends in _ci or _test); the portal's tables are made in a schema of their own there, dropped at
-the end:
+the end. CI's postgres job runs it after the backend's (N1810):
 
     TEST_POSTGRES_URL=postgresql+psycopg2://... pytest app/tests/test_nul_refused_on_postgres.py
 """
@@ -15,7 +15,7 @@ import pytest
 
 PG = os.environ.get("TEST_POSTGRES_URL")
 if not PG:
-    pytest.skip("TEST_POSTGRES_URL is not set (a Postgres run by hand)", allow_module_level=True)
+    pytest.skip("TEST_POSTGRES_URL is not set (CI's Postgres job)", allow_module_level=True)
 
 from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402

@@ -111,6 +111,14 @@ jobs:
         env:
           TEST_POSTGRES_URL: postgresql+psycopg2://phish:phish-ci-only@localhost:5432/phish_ci
         run: python -m pytest app/tests/test_postgres.py -q
+      - name: The portal's lock too (hash-checked; its shared packages agree with the backend's)
+        working-directory: portal
+        run: python -m pip install --require-hashes -r requirements-dev.txt
+      - name: The portal's Postgres-only tests (its tables in a schema of their own)
+        working-directory: portal
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg2://phish:phish-ci-only@localhost:5432/phish_ci
+        run: python -m pytest app/tests/test_nul_refused_on_postgres.py -q
 
   portal:
     name: Portal tests, audit
