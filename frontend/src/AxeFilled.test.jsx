@@ -9,7 +9,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, test } from "vitest";
 import App from "./App.jsx";
-import { expectAccessible } from "./test/axe.js";
+import { AXE_TEST_MS, expectAccessible } from "./test/axe.js";
 import { LOGIN, fakeServer, inMinutes, sections, signIn } from "./test/server.js";
 import { ALERT_JO } from "./test/signInCountries.jsx";
 import { windowAt } from "./test/window.js";
@@ -107,7 +107,7 @@ async function manage(tab) {
 }
 const panelOf = (heading) => screen.getByRole("heading", { name: heading }).closest(".panel");
 
-describe("axe on the Overview, filled", () => {
+describe("axe on the Overview, filled", { timeout: AXE_TEST_MS }, () => {
   test("the tiles, the bands, the heatmap, two campaigns' funnels, the trend - and the note that the scores are old",
     async () => {
       signIn({ role: "org_admin", tenant_id: "t1" });
@@ -124,7 +124,7 @@ describe("axe on the Overview, filled", () => {
     });
 });
 
-describe("axe on Manage, filled", () => {
+describe("axe on Manage, filled", { timeout: AXE_TEST_MS }, () => {
   test("Campaigns: the rows with their Status selects, a campaign's notice and Delete - and the new campaign's form",
     async () => {
       const user = await manage("Campaigns");
@@ -184,7 +184,7 @@ describe("axe on Manage, filled", () => {
   });
 });
 
-describe("axe on a person's drawer, filled", () => {
+describe("axe on a person's drawer, filled", { timeout: AXE_TEST_MS }, () => {
   test("its score, each campaign's ladder of stages and the trend", async () => {
     const CAMPAIGN = (campaign_id, campaign_name, vector, reasons) => ({ campaign_id, campaign_name, tier: 2, vector,
       compromise_depth: 30, campaign_risk_severity: 41, campaign_risk_susceptibility: 30, penetration_ratio: 0.5,
@@ -216,7 +216,7 @@ describe("axe on a person's drawer, filled", () => {
   });
 });
 
-describe("axe on two dialogs", () => {
+describe("axe on two dialogs", { timeout: AXE_TEST_MS }, () => {
   test("\"Mark as reviewed?\" over To review", async () => {
     signIn({ role: "org_admin", tenant_id: "t1", email: "admin@example.test" });
     fakeServer({ ...DASHBOARD_FAILS, "GET /api/v1/review": { body: { entries: [{ id: "e1",
@@ -241,7 +241,7 @@ describe("axe on two dialogs", () => {
   });
 });
 
-describe("axe on the shell's other states", () => {
+describe("axe on the shell's other states", { timeout: AXE_TEST_MS }, () => {
   test("a phone's open drawer", async () => {
     windowAt(375);
     signIn({ role: "org_admin", tenant_id: "t1", email: "admin@example.test" });
@@ -264,7 +264,7 @@ describe("axe on the shell's other states", () => {
   });
 });
 
-describe("axe on the signed-out screens", () => {
+describe("axe on the signed-out screens", { timeout: AXE_TEST_MS }, () => {
   const SET_UP = { "GET /api/v1/setup/status": { body: { needed: false } } };
   const atStep = async (next, routes) => {
     fakeServer({ ...SET_UP, [LOGIN]: { body: { next, expires_at: inMinutes(5), email: "op@example.test" } },

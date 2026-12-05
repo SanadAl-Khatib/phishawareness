@@ -15,7 +15,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { THEME_KEY, showTheme } from "./theme.js";
-import { expectAccessible } from "./test/axe.js";
+import { AXE_TEST_MS, expectAccessible } from "./test/axe.js";
 import { accountBlock, fakeServer, sections, signIn } from "./test/server.js";
 import { ALERT_JO } from "./test/signInCountries.jsx";
 import { windowAt } from "./test/window.js";
@@ -86,6 +86,22 @@ const MANAGE = {
     created_by: "admin@example.test", created_at: AT, expires_at: "2027-09-01T10:00:00Z", last_used_at: null,
     revoked_at: null, status: "active" }] },
 };
+// each tab, its address, and what says it is loaded - its own rows or controls (C56-5): its check runs on them, never
+// on "Loading..." (Employees and Users draw their heading at once, before their read answers)
+const MANAGE_TABS = [
+  ["Campaigns", "#/manage", () => screen.findByRole("rowheader", { name: "Invoice lure" })],
+  ["Employees", "#/manage?tab=roster", () => screen.findByRole("rowheader", { name: "Ana Lima" })],
+  ["Users", "#/manage?tab=users", () => screen.findByRole("rowheader", { name: "viewer@example.test" })],
+  ["Integration", "#/manage?tab=integration", async () => {
+    await screen.findByRole("rowheader", { name: "Nightly import" });
+    await screen.findByText("connected - directory reachable");
+    await screen.findByText(/^connected to https:\/\/127\.0\.0\.1:3333/);
+  }],
+  ["Settings", "#/manage?tab=settings", async () => {
+    await screen.findByRole("slider", { name: /^Blend alpha/ });
+    await screen.findByRole("button", { name: "Save sign-in countries" });
+  }],
+];
 
 // --- To review and Account, filled ---
 const US = { code: "US", name: "United States (US)" };
@@ -132,7 +148,7 @@ async function console_(palette, profile, routes, hash = "#/overview") {
 }
 const go = (user, name) => user.click(within(sections()).getByRole("link", { name }));
 
-describe.each(PALETTES)("axe on every screen - the %s palette (O3)", (palette) => {
+describe.each(PALETTES)("axe on every screen - the %s palette (O3)", { timeout: AXE_TEST_MS }, (palette) => {
   test("the sign-in card", async () => {
     localStorage.setItem(THEME_KEY, palette);
     showTheme();
@@ -168,15 +184,15 @@ describe.each(PALETTES)("axe on every screen - the %s palette (O3)", (palette) =
     await expectAccessible(document);
   });
 
-  test("Manage: each of its five tabs, filled", async () => {
-    const { user } = await console_(palette, ADMIN, { ...DASHBOARD(), ...MANAGE }, "#/manage");
-    for (const tab of ["Campaigns", "Employees", "Users", "Integration", "Settings"]) {
-      await user.click(within(screen.getByRole("main")).getByRole("button", { name: tab }));
-      await waitFor(() => expect(within(screen.getByRole("main")).getByRole("button", { name: tab }))
-        .toHaveAttribute("aria-current", "true"));
-      await screen.findAllByRole("heading", { level: 2 });
-      await expectAccessible(document);
-    }
+  // one test for each of Manage's five tabs, so a slow one names itself (C56-5): opened by its address, checked once
+  // it is loaded - its own rows there and no part of it still loading
+  test.each(MANAGE_TABS)("Manage: %s, filled", async (tab, hash, loaded) => {
+    await console_(palette, ADMIN, { ...DASHBOARD(), ...MANAGE }, hash);
+    await waitFor(() => expect(within(screen.getByRole("main")).getByRole("button", { name: tab }))
+      .toHaveAttribute("aria-current", "true"));
+    await loaded();
+    await waitFor(() => expect(screen.getByRole("main").querySelector(".spinner")).toBeNull());
+    await expectAccessible(document);
   });
 
   test("To review: an entry Block stopped, with its allowance, and a copied device", async () => {

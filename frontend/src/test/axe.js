@@ -10,6 +10,12 @@
 //   reason, so the list says what is still owed; it empties as the items land.
 import axe from "axe-core";
 
+// How long a test of the two axe files may take (C56-5, the manager's message of 5 Dec): each draws the console and runs
+// axe over the whole page - about a second each here, but the baseline of 5 Dec, the machine under a full load, took
+// two of them past Vitest's 5 s. Given per file, to each `describe` of AxeEveryScreen.test.jsx and AxeFilled.test.jsx -
+// never to the whole suite - with the figure the console's other long tests take one by one (Account.test.jsx, 20 s).
+export const AXE_TEST_MS = 20_000;
+
 const NOT_THE_PAGE_FILE = { "html-has-lang": { enabled: false } };
 
 export async function expectAccessible(where, { skip = {} } = {}) {
