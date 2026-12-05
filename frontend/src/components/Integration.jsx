@@ -49,7 +49,8 @@ export default function Integration({ tenantId, role }) {
   const [err, setErr] = useState("");
   const [revealed, setRevealed] = useState({}); // field -> value shown once
   const [busy, setBusy] = useState("");
-  const [rowErr, setRowErr] = useState(null);       // {field, text}: a rotation's failure, in its own row too (A-1)
+  // field -> a rotation's failure, said in its own row too (A-1) - each row's until that row is tried again (R56-5)
+  const [rowErr, setRowErr] = useState({});
   const latest = useLatest();
 
   const load = useCallback(() => {
@@ -68,7 +69,7 @@ export default function Integration({ tenantId, role }) {
       `and the new value is shown only once.`)) return;
     setBusy(field);
     setErr("");                       // each action starts clean: the same error again is said again
-    setRowErr(null);
+    setRowErr((m) => ({ ...m, [field]: "" }));         // ... and its own row - another row's failure stays
     try {
       const r = await rotateSecret(tenantId, field);
       setRevealed((m) => ({ ...m, [field]: r.value }));
@@ -81,7 +82,7 @@ export default function Integration({ tenantId, role }) {
         load();
       }
       setErr(e.message);
-      setRowErr({ field, text: e.message });
+      setRowErr((m) => ({ ...m, [field]: e.message }));
     } finally { setBusy(""); }
   };
 
@@ -103,7 +104,7 @@ export default function Integration({ tenantId, role }) {
 
   const secret = (label, field, set) => (
     <SecretRow label={label} set={set} revealed={revealed[field]} canRotate={isAdmin}
-               failed={rowErr?.field === field ? rowErr.text : ""}
+               failed={rowErr[field] || ""}
                busy={busy === field} disabled={!!busy} onRotate={() => rotate(field)} />
   );
 
