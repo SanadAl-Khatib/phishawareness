@@ -1368,15 +1368,18 @@ const App = (() => {
     Emp.drop(); Adm.forget();
     entered+=1;                            // a choice's check still on its way: its answer is not this page's (16 b)
     state.mode=null; setChrome(); say(''); title('');
+    // each choice is named by everything it shows - its title, then the line under it - as a button is by its words
+    // (the fifth browser look's B5-5, WCAG 2.5.3: named by the title alone, the line as its description, a speech
+    // user saying a word of the line was not understood); the spans keep their ids (N1962)
     view().innerHTML = `
       <div class="card start-card">
       <h1 class="center choose-heading">How would you like to continue?</h1>
       <div class="choose">
-        <button type="button" class="card" aria-labelledby="choose-emp-t" aria-describedby="choose-emp-d" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
+        <button type="button" class="card" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
           <span class="choose-title" id="choose-emp-t">I'm an employee</span>
           <span class="muted" id="choose-emp-d">Do your training, take exams, and acknowledge policies.</span>
         </button>
-        <button type="button" class="card" aria-labelledby="choose-adm-t" aria-describedby="choose-adm-d" data-n="${NONCE}" data-act="App.enter" data-args='["admin"]'>
+        <button type="button" class="card" data-n="${NONCE}" data-act="App.enter" data-args='["admin"]'>
           <span class="choose-title" id="choose-adm-t">I'm an administrator</span>
           <span class="muted" id="choose-adm-d">Manage training, policies, results and escalations.</span>
         </button>

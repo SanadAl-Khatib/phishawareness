@@ -259,8 +259,10 @@ def test_every_action_on_the_account_screens_is_a_button(screen):
 def test_the_choices_and_tabs_say_what_they_are():
     landing = _plain_function("landing")
     assert landing.count('<button type="button" class="card"') == 2
+    # Phase 8, B5-5 (WCAG 2.5.3): each card is named by all it shows - its words - not by its title alone with
+    # the line under it as a description (start-cards-named.test.js reads the names)
+    assert "aria-labelledby" not in landing and "aria-describedby" not in landing
     for who in ("emp", "adm"):
-        assert f'aria-labelledby="choose-{who}-t" aria-describedby="choose-{who}-d"' in landing
         assert f'id="choose-{who}-t"' in landing and f'id="choose-{who}-d"' in landing
     screen = _plain_function("authScreen")
     assert '<div class="tabs" role="group" aria-label="Sign in or create an account">' in screen
