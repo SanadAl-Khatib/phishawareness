@@ -684,11 +684,20 @@ function Console({ initialLink }) {
       } else applyRoute.current(readRoute(window.location.hash));
       handled = window.history.state;
     };
+    // a page the browser gives back from its back-forward cache: no move was heard while it was away, but the
+    // history's length may have changed behind it (another site's entry after the console's, the forward entries
+    // cut) - read again before any move is judged; else the first entry with no stamp reached next was taken as an
+    // address typed in, and under a dialog undone by a guess (R56b-3)
+    const onShown = (e) => {
+      if (e.persisted) knownLength = window.history.length;
+    };
     window.addEventListener("popstate", onMoved);
     window.addEventListener("hashchange", onMoved);
+    window.addEventListener("pageshow", onShown);
     return () => {
       window.removeEventListener("popstate", onMoved);
       window.removeEventListener("hashchange", onMoved);
+      window.removeEventListener("pageshow", onShown);
     };
   }, []);
   // The command palette (F8): Ctrl+K - Cmd+K on a Mac - opens it anywhere in the console, and closes it; never over
