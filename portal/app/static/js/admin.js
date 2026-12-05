@@ -13,10 +13,11 @@ const Adm = (() => {
   const $id=(i)=>document.getElementById(i);
   // shownPage: the administrator page shown - home() moves it on (FX132, N642 - the final review's O-1), and so does
   // a choice of view inside the Employees page: "View", "All employees" (F1 point 2, N651). A page's
-  // answer (its draw into #admbody, its failure card, its toast) is taken only while the page that asked is
-  // still the one shown - onPage() taken where a page's read begins, and where an action is pressed (its page
-  // is read and drawn again only there): an answer for a page left draws, says and focuses nothing. pageRun
-  // (a sign-out), actAsked (another list) and App's epoch stay as they are.
+  // answer (its draw into #admbody, its failure card) is taken only while the page that asked is still the one
+  // shown - onPage() taken where a page's read begins, and where an action is pressed (its page is read and drawn
+  // again only there): an answer for a page left draws and focuses nothing - what a change did is still said, never
+  // dropped (item 16 (g): a yes in the toast, a refusal named in the alert line). pageRun (a sign-out), actAsked
+  // (another list) and App's epoch stay as they are.
   let shownPage=0;
   const onPage=()=>{ const page=shownPage; return ()=>page===shownPage; };
 
@@ -714,8 +715,8 @@ const Adm = (() => {
   // closed anyway. Never dropped.
   const NOT_MARKED='Not marked as reviewed: ', NOT_ALLOWED='Not allowed: ', NOT_REMOVED='Not removed: ',
         NOT_RESET='Not reset: ';
-  // ... and the pages' other changes (F1 point 10b): toasted, as before, through App.failNamed - Settings' code
-  // refusals in the alert line
+  // ... and the pages' other changes (F1 point 10b): said through App.failNamed - in the alert line (item 5) and, on
+  // its own page, under the control pressed too (A-1); Settings' code refusals in the alert line
   const NOT_SYNCED='Not synced: ', NOT_ASSIGNED='Not assigned: ', NOT_PUBLISHED='Not published: ',
         NOT_RETIRED='Not retired: ', NOT_CREATED='Not created: ', NOT_SAVED='Not saved: ',
         TICKET_NOT_SENT='Test ticket not sent: ', NOT_TESTED='Connection not tested: ';
