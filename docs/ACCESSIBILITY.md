@@ -138,3 +138,45 @@ runs the apps should name a contact for accessibility beside its security
 contact. A useful report says which app and which screen, the browser and its
 version, the device, and what was used - a keyboard, a screen reader (which
 one), zoom, a contrast theme.
+
+## 6. Supported browsers
+
+**Looked at:** Google Chrome on Windows - version 158 in the audit and in the
+fourth look - in every look of section 2.2: at real widths, and in its
+emulation of a touch phone, a contrast theme, motion and a slow or missing
+network.
+
+**Not looked at:** Firefox, Safari, Microsoft Edge, and any browser on a real
+phone or tablet. Nothing here says that they work or that they fail: no look
+used them.
+
+**What the code relies on.** These features set the floor - a browser without
+one of them is not supported. They are named here without a version: check
+them in the browser at hand.
+
+- *Both apps:* the `inert` attribute (an open phone drawer or dialog keeps the
+  rest of the page out of reach); `matchMedia`, followed while the page is open
+  (`prefers-color-scheme` for the theme, and the widths of the fold and the
+  phone's drawer); regular expressions with Unicode property escapes
+  (`\p{Nd}`: a two-step code's six digits, in any script); and in the style
+  sheets `:focus-visible` (the focus ring), the media features
+  `prefers-reduced-motion` and `forced-colors`, `position: sticky`, `min()`,
+  `inset` and `scroll-margin`.
+- *The console:* `Intl.ListFormat` (Search's field says what it searches),
+  `Intl.DateTimeFormat` with `timeStyle` and `hourCycle` (24-hour times),
+  `AbortController`, and JavaScript modules (its page loads its code as one).
+- *The portal's page:* the `<dialog>` element with `showModal()` (its dialogs),
+  `crypto.getRandomValues` (the page's token for its own actions),
+  `TextEncoder`, and the DOM's `replaceChildren` and `toggleAttribute`.
+
+**Used where the browser allows it:** `localStorage` (the theme and the fold as
+chosen - without it, a choice holds for that page only), the portal's
+`sessionStorage` (a sign-in a tab left, tried again at the next load),
+`navigator.clipboard` (a copy button that cannot copy says so, and the key or
+the codes stay on screen to copy by hand) and, in the console, `ResizeObserver`
+(the room kept for the notes is measured again when they change size; without
+it, when the window does).
+
+**Not needed:** `crypto.subtle` (the portal works out the SHA-256 it needs
+itself, in `portal/app/static/js/core.js`), a service worker (neither app has
+one) and `:has()` (neither style sheet uses it).
