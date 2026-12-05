@@ -9,6 +9,7 @@ employee + admin single-page app and talks to PhishAwareness only over REST.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import mimetypes
 import os
@@ -31,7 +32,7 @@ from app.accounts.signup import wait_until_done as wait_for_sign_ups
 from app.config import settings
 from app.countries import refresh as country_data
 from app.crypto import ensure_secrets_encrypted
-from app.db import NUL_REFUSED, NulInText, SessionLocal, init_db
+from app.db import NUL, NUL_ELSEWHERE, NUL_REFUSED, NulInText, SessionLocal, _holds_nul, init_db
 from app.logging_config import configure_logging
 from app.mail import mailer
 from app.mail.mailer import log_configuration as log_mail_configuration
@@ -81,10 +82,11 @@ async def run_auto_sync() -> None:
         log.exception("automatic sync failed")
         _last_sync.update(ok=False, synced=0)
         return
-    # not ok when PhishAwareness could not be asked about someone, or when most
+    # not ok when PhishAwareness could not be asked about someone, when someone
+    # could not be synced (a text for them holds a NUL - N1816), or when most
     # accounts are on no roster record (the wrong organisation - review SF-3);
     # the sync itself logs how many and why (review SF-2)
-    ok = not out.get("unreachable") and not rem.looks_misbound(
+    ok = not out.get("unreachable") and not out.get("not_synced") and not rem.looks_misbound(
         {"not_on_roster": out.get("not_on_roster", 0), "synced": out.get("synced", 0)})
     _last_sync.update(ok=ok, synced=out.get("synced", 0))
 
@@ -179,13 +181,42 @@ async def _validation_error(request, exc):
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
+def brought_nul(request) -> bool:
+    """Did the request itself bring the NUL its text met at the database
+    (Phase 8, N1816, review C56b-3)? Yes when its path or its query holds one,
+    or a JSON body the application read - its values and keys, parsed again;
+    yes too when it brought a body the application read another way - a form,
+    a file -, which cannot be looked at here and so counts as the request's.
+    Only a request seen whole, with no NUL in it, met a text it did not bring.
+    Its cookies are not read: every cookie a query uses is checked against its
+    pattern first (sessions.find, devices.well_formed), so none reaches the
+    database. As the backend's."""
+    if NUL in request.scope["path"] or _holds_nul(request.query_params.multi_items()):
+        return True
+    body = getattr(request, "_body", None)      # what request.body() read: FastAPI's way for JSON
+    if body is not None:
+        try:
+            return _holds_nul(json.loads(body))
+        except ValueError:
+            return NUL.encode() in body
+    return (request.headers.get("content-length", "0") != "0"
+            or "chunked" in request.headers.get("transfer-encoding", "").lower())
+
+
 @app.exception_handler(NulInText)
 async def _nul_in_text(request, exc: NulInText):
-    """A text bound for the database held a NUL character (app/db.py): the
-    request is refused as a malformed value is - 422, one sentence, never the
-    value - on every engine, as the backend does (Phase 8, review S56-2,
-    N1806)."""
-    return JSONResponse(status_code=422, content={"detail": NUL_REFUSED})
+    """A text bound for the database held a NUL character (app/db.py). The
+    request brought it: it is refused as a malformed value is - 422, one
+    sentence, never the value - on every engine (Phase 8, review S56-2, N1806).
+    It did not - a text kept from before this guard, or one PhishAwareness sent
+    while the request ran: 500 with a sentence of its own, never "remove it",
+    and the log names the request and where the NUL was met - never a value
+    (N1816, review C56b-3). As the backend does."""
+    if brought_nul(request):
+        return JSONResponse(status_code=422, content={"detail": NUL_REFUSED})
+    log.error("%s %s met a NUL character (0x00) in a text the request did not bring: %s",
+              request.method, request.url.path, exc.where)
+    return JSONResponse(status_code=500, content={"detail": NUL_ELSEWHERE})
 
 
 @app.exception_handler(SessionEnded)

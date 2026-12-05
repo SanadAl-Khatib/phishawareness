@@ -11,6 +11,7 @@ security email to its own users (app/mail).
 
 from __future__ import annotations
 
+import json
 import threading
 from contextlib import asynccontextmanager
 
@@ -40,7 +41,7 @@ from app.api.security import OtherAccount, SessionEnded, StepRefused, clear_pend
 from app.api.security_headers import SecurityHeadersMiddleware, crashed
 from app.config import settings
 from app.countries import refresh as country_data
-from app.db.base import NUL_REFUSED, NulInText
+from app.db.base import NUL, NUL_ELSEWHERE, NUL_REFUSED, NulInText, _holds_nul
 from app.integrations.beacon import router as beacon_router
 from app.integrations.gophish_webhook import router as gophish_router
 from app.logging_config import configure_logging, get_logger
@@ -167,14 +168,43 @@ async def _validation_error(request: Request, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
+def brought_nul(request: Request) -> bool:
+    """Did the request itself bring the NUL its text met at the database
+    (Phase 8, N1816, review C56b-3)? Yes when its path or its query holds one,
+    or a JSON body the application read - its values and keys, parsed again;
+    yes too when it brought a body the application read another way - a form,
+    a file, a stream (the GoPhish webhook) -, which cannot be looked at here
+    and so counts as the request's. Only a request seen whole, with no NUL in
+    it, met a text it did not bring. Its cookies are not read: every cookie a
+    query uses is checked against its pattern first (sessions.find,
+    devices.well_formed), so none reaches the database."""
+    if NUL in request.scope["path"] or _holds_nul(request.query_params.multi_items()):
+        return True
+    body = getattr(request, "_body", None)      # what request.body() read: FastAPI's way for JSON
+    if body is not None:
+        try:
+            return _holds_nul(json.loads(body))
+        except ValueError:
+            return NUL.encode() in body
+    return (request.headers.get("content-length", "0") != "0"
+            or "chunked" in request.headers.get("transfer-encoding", "").lower())
+
+
 @app.exception_handler(NulInText)
 async def _nul_in_text(request: Request, exc: NulInText):
-    """A text bound for the database held a NUL character (app/db/base.py):
-    the request is refused as a malformed value is - 422, one sentence, never
-    the value - on every engine; Postgres's driver made it a 500 (Phase 8,
-    review S56-2, N1806)."""
+    """A text bound for the database held a NUL character (app/db/base.py).
+    The request brought it: it is refused as a malformed value is - 422, one
+    sentence, never the value - on every engine; Postgres's driver made it a
+    500 (Phase 8, review S56-2, N1806). It did not - a text kept from before
+    this guard, or one another system sent while the request ran: 500 with a
+    sentence of its own, never "remove it", and the log names the request and
+    where the NUL was met - never a value (N1816, review C56b-3)."""
     from fastapi.responses import JSONResponse
-    return JSONResponse(status_code=422, content={"detail": NUL_REFUSED})
+    if brought_nul(request):
+        return JSONResponse(status_code=422, content={"detail": NUL_REFUSED})
+    log.error("%s %s met a NUL character (0x00) in a text the request did not bring: %s",
+              request.method, request.url.path, exc.where)
+    return JSONResponse(status_code=500, content={"detail": NUL_ELSEWHERE})
 
 
 @app.exception_handler(SessionEnded)

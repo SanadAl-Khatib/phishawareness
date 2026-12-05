@@ -6,6 +6,7 @@ We avoid Postgres-only column types so the same models run on both.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from sqlalchemy import create_engine, event
@@ -45,6 +46,12 @@ NUL = "\x00"
 # what a request whose text holds a NUL is answered - 422, as the house refuses a
 # malformed value (main.py; Phase 8, review S56-2, N1806)
 NUL_REFUSED = "The request holds a NUL character (0x00), which cannot be accepted - remove it and try again."
+# ... and what a request is answered when the NUL was in a text it did NOT bring - one
+# kept from before this guard, or one another system sent while it ran (main.py; Phase 8,
+# N1816, review C56b-3): never the request's sentence above
+NUL_ELSEWHERE = ("This could not be done: a text that did not come with the request - one kept from before, "
+                 "or one another system sent - holds a NUL character (0x00). The server log says where it "
+                 "was met.")
 
 
 class NulInText(Exception):
@@ -52,7 +59,37 @@ class NulInText(Exception):
     driver refuses such a text with a ValueError - a 500 - and a json column
     keeps it as the escape, which every ->> read of the row then fails on;
     SQLite keeps it, and its own functions cut it short. No engine is given
-    one: the request is refused (main.py)."""
+    one: a request is refused (main.py), a job passes over the one item that
+    held it (N1816). `where` names the statement and the value - never the
+    value - for a log line."""
+
+    def __init__(self, where: str):
+        super().__init__(f"a text bound for the database holds a NUL character (0x00): {where}")
+        self.where = where
+
+
+# a statement's first table: the name after its first FROM, INTO or UPDATE
+_TABLE = re.compile(r"\b(?:FROM|INTO|UPDATE)\s+(\w+)")
+
+
+def _where(statement: str, values) -> str:
+    """Where a NUL was met, for a log line (N1816): the statement's verb, its
+    first table and the name of the value that held it - a column, a bound
+    parameter, a driver statement's place - or "its own text"; never a value
+    (the statement's text holds none: values are bound). `values` as the
+    guard reads them: a list of rows, or one row of the driver's."""
+    named = statement.split(None, 1)[0]
+    table = _TABLE.search(statement)
+    if table:
+        named += " " + table.group(1)
+    if NUL in statement:
+        return f"{named}, in its own text"
+    for row in values if isinstance(values, list) else [values]:
+        pairs = row.items() if isinstance(row, dict) else enumerate(row) if isinstance(row, tuple) else ()
+        for name, value in pairs:
+            if _holds_nul(value):
+                return f"{named}, in {name}"
+    return named
 
 
 def _holds_nul(value) -> bool:
@@ -87,7 +124,7 @@ def _refuse_nul(conn, cursor, statement, parameters, context, executemany):
         context._nul_read = True
     values = context.compiled_parameters if compiled is not None else parameters
     if NUL in statement or _holds_nul(values):
-        raise NulInText("a text bound for the database holds a NUL character (0x00)")
+        raise NulInText(_where(statement, values))
 
 
 def engine_options(url: str) -> dict:

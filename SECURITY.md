@@ -599,10 +599,26 @@ endpoints actively reject credential-shaped fields.
   throughout; a forbidden-key guard blocks credential-like fields. A text
   with a NUL character (0x00) never reaches either app's database: each
   app's database layer refuses it before anything is sent - on SQLite and on
-  Postgres alike - and the request is answered 422 with one sentence
-  (Phase 8, N1806). Before, Postgres's driver refused such a text with an
-  error of its own (a 500), and a json column kept it as an escape on which
-  every later read of a value inside it (`->>`) failed.
+  Postgres alike (Phase 8, N1806). A request that brought the NUL - in its
+  path, its query or its body - is answered 422 with one sentence; one that
+  did not - the NUL was in a text another system sent while it ran, or in
+  one kept from before - is answered 500 with a sentence of its own, and the
+  server log names the request, the statement's table and the name of the
+  value, never the value (N1816). A roster file's NUL refuses the whole
+  import and names the file's row; a directory or GoPhish sync passes over
+  the one record that holds one and syncs the rest; the portal's sync passes
+  over the one person, and a ticket's row keeps a note in place of a text
+  that held one. Before, Postgres's driver refused such a text with an error
+  of its own (a 500), and a json column kept it as an escape on which every
+  later read of a value inside it (`->>`) failed. A text kept before this
+  check is not cleaned. On SQLite any text column may hold one - `SELECT
+  rowid FROM <table> WHERE instr(CAST(<column> AS BLOB), x'00') > 0` finds
+  it, and for a json column `SELECT DISTINCT t.rowid FROM <table> AS t,
+  json_tree(t.<column>) AS j WHERE instr(CAST(j.atom AS BLOB), x'00') > 0
+  OR instr(CAST(j.key AS BLOB), x'00') > 0`; on Postgres only a json column
+  can - `SELECT id FROM <table> WHERE <column>::text ~
+  '(^|[^\\])(\\\\)*\\u0000'` (an odd number of backslashes before
+  `u0000`: the escape, never the six characters `\u0000` as text).
 - **The console's safety net (the user's Gate 2 answer E2):** an error while
   a page of the console is drawn shows a card - "This page could not be
   shown", one sentence and Reload - never a blank page. The error goes to the

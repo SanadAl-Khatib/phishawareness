@@ -655,6 +655,9 @@ class GoPhishSyncResult(BaseModel):
     events_ingested: int
     skipped_existing: int
     details: list = []
+    # what GoPhish sent that holds a NUL character, which no database is given (N1816)
+    recipients_not_synced: int = 0
+    campaigns_not_synced: int = 0
 
 
 # --- first-run setup and recovery (Phase 5b-1) -----------------------------

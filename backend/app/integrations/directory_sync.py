@@ -15,7 +15,9 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from app.db import models as m
+from app.db.base import _holds_nul
 from app.db.maintenance import normalise_email
+from app.mail.mailer import mask
 from app.tenancy import lock_roster
 
 log = logging.getLogger(__name__)
@@ -68,6 +70,15 @@ def upsert_roster_from_directory(
         enabled = d.get("enabled", True)
         email = normalise_email(d["email"])
         if not email:
+            counts["skipped"] += 1
+            continue
+        # a text of this record - each is stored - holds a NUL: no database is given
+        # one, so this ONE record is passed over before anything of it is applied, and
+        # named; the rest is synced (N1816, review C56b-3)
+        held = next((field for field, value in d.items() if _holds_nul(value)), None)
+        if held:
+            log.warning("directory record %s skipped in tenant %s: its %s holds a NUL character (0x00), "
+                        "which cannot be stored", mask(email), tenant_id, held)
             counts["skipped"] += 1
             continue
         emp = by_dir.get(did) if did else None
