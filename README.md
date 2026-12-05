@@ -190,6 +190,7 @@ people.
 | `docs/PhishAwareness_Deck.pptx` | defence slide deck (25 slides) |
 | `docs/PhishAwareness_Executive_Summary.docx` | plain-language summary |
 | `docs/PORTAL_GUIDE.md` | the Awareness & Remediation Portal |
+| `docs/ACCESSIBILITY.md` | accessibility of the console and the portal - how they were tested, the known limits |
 | `docs/INTEGRATIONS_GUIDE.md` | directory sync (Entra/LDAP) + GoPhish control |
 | `SECURITY.md` | the secure-coding review and hardening |
 | `docs/Administration.md` | admin, migrations, calibration |

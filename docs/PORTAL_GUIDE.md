@@ -118,6 +118,8 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   (`Cache-Control: no-cache`) and its answers are never stored (`no-store`); a
   page already open says that a request failed ("The portal did not answer -
   try again.").
+- **Accessibility.** How both apps were tested, what was not, and the known
+  limits: `docs/ACCESSIBILITY.md`.
 
 ---
 

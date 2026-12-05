@@ -63,6 +63,8 @@ core, how to manage the database schema, and how to tune the headline score.
   line reads "Risk across the department at a glance"), People, Trends,
   Campaign alerts and Export show its people - and only the campaigns that
   reached them (below); Manage, Recompute and To review are not shown.
+- **Accessibility.** How both apps were tested, what was not, and the known
+  limits: `docs/ACCESSIBILITY.md`.
 
 ## Management (the "Manage" page / API)
 
