@@ -34,7 +34,9 @@ const sentenceOf = (toast, told) => {
 // toast said on the stack while no Undo is shown says it too (A56-7). Undo puts back and goes; Dismiss lets it
 // go; the focus that went to either goes back where it came from (so does a focus left on a toast that went) - or,
 // that gone or never there, to the view's heading: never to the page body (A-12, the rule of A-14 and T8;
-// hooks.focusBack).
+// hooks.focusBack). Pressed by a pointer, the page does not move under it (A56b-5, as the portal's N1750): in a short
+// window the toasts are at the content's end (A56-1), and a focus() that scrolls threw the page back up, away from the
+// other toasts - back without scrolling, and a focus that came from nowhere is left where it is.
 export default function Toasts() {
   const [shown, setShown] = useState([]);
   const [latest, setLatest] = useState(null);        // the last toast that came: the region says it
@@ -42,17 +44,21 @@ export default function Toasts() {
   const box = useRef(null);
   const holds = useRef(false);                // the focus is in the stack
   const cameFrom = useRef(null);              // what had the focus before it came into the stack
+  const byPointer = useRef(false);            // a Dismiss or Undo pressed with a click count: a pointer's (A56b-5)
   useEffect(() => listen((toast) => {
     setShown((list) => stacked(list, toast));
     setLatest(toast);
   }), []);
-  // the focus was on a toast that has gone (Undo or Dismiss pressed, pushed out): back where it came from
+  // the focus was on a toast that has gone (Undo or Dismiss pressed, pushed out): back where it came from. A press is
+  // read by the draw that follows it, and by no later one: a toast pushed out later was taken by no press
   useEffect(() => {
+    const pointer = byPointer.current;
+    byPointer.current = false;
     if (!holds.current || box.current.contains(document.activeElement)) return;
     holds.current = false;
     const back = cameFrom.current;
     cameFrom.current = null;
-    if (document.activeElement === document.body) focusBack(back);
+    if (document.activeElement === document.body) focusBack(back, { byPointer: pointer });
   });
   // F8: to the Undo shown, else to the newest toast's Dismiss (A-4) - never into a page held out of reach (a dialog
   // over it, "Still there?")
@@ -100,6 +106,8 @@ export default function Toasts() {
     drop(toast.id);
     toast.undo();
   };
+  // a press of Dismiss or Undo: a pointer's has a click count, a key's (Enter, Space) none
+  const pressed = (e) => { byPointer.current = e.detail > 0; };
   const ids = useId();
   const saying = latest && shown.some((t) => t.id === latest.id) ? latest : null;
   const undoShown = shown.some((t) => t.undo);         // F8 goes to it - else to the newest toast's Dismiss (A-4)
@@ -130,13 +138,16 @@ export default function Toasts() {
             <>
               {/* described by its toast's words: reached later by Tab or F8, it says what it undoes (A-13) */}
               <button type="button" className="btn btn-xs toast-undo" aria-keyshortcuts="F8"
-                      aria-describedby={`${ids}-${toast.id}`} onClick={() => undo(toast)}>Undo</button>
+                      aria-describedby={`${ids}-${toast.id}`} onClick={(e) => { pressed(e); undo(toast); }}>
+                Undo
+              </button>
               <kbd aria-hidden="true">F8</kbd>
             </>
           )}
           {/* on every toast - none goes by itself (A-12) */}
           <button type="button" className="btn-ghost btn-xs toast-dismiss" aria-label={`Dismiss: ${toast.text}`}
-                  aria-keyshortcuts={!undoShown && at === 0 ? "F8" : undefined} onClick={() => drop(toast.id)}>
+                  aria-keyshortcuts={!undoShown && at === 0 ? "F8" : undefined}
+                  onClick={(e) => { pressed(e); drop(toast.id); }}>
             <span aria-hidden="true">{"\u00d7"}</span>
           </button>
         </div>

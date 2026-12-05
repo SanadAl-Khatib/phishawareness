@@ -58,12 +58,17 @@ export function focusIsStill(from) {
 // disabled), or it is the page body - nothing had the focus when the dialog
 // opened (A56-9: Ctrl+K as the page loads; a tap on iOS Safari): then to the
 // view on show - its first heading, else the view itself (App's <main>) -
-// never to the page body.
-export function focusBack(to) {
+// never to the page body. After a pointer's press (`byPointer` - a toast's
+// Dismiss or Undo clicked, A56b-5, as the portal's N1750) the page does not
+// move under it: back without scrolling, and nothing else takes the focus -
+// one that came from nowhere is left where it is.
+export function focusBack(to, { byPointer = false } = {}) {
   if (to && to !== document.body && to.isConnected && typeof to.focus === "function") {
-    to.focus();
+    if (byPointer) to.focus({ preventScroll: true });
+    else to.focus();
     if (document.activeElement === to) return;
   }
+  if (byPointer) return;
   const view = document.querySelector("main");
   const target = view?.querySelector("h1, h2") || view;
   if (!target) return;
