@@ -75,8 +75,16 @@ def _refuse_nul(conn, cursor, statement, parameters, context, executemany):
     column's dict, not its text), else as the driver is given them (a
     statement sent as the driver's own text). SQLAlchemy calls this before
     its own error handling: NulInText goes up as raised, nothing was sent,
-    and the request's session is rolled back when it closes (get_db)."""
+    and the request's session is rolled back when it closes (get_db).
+    A large INSERT is sent in batches of 1,000 rows ("insertmanyvalues"),
+    and this is called for each batch with the same context, whose compiled
+    values hold every row of the execution: they are read at its first batch
+    only - once, not once per batch (review C56b-1)."""
     compiled = getattr(context, "compiled", None)
+    if compiled is not None:
+        if getattr(context, "_nul_read", False):
+            return
+        context._nul_read = True
     values = context.compiled_parameters if compiled is not None else parameters
     if NUL in statement or _holds_nul(values):
         raise NulInText("a text bound for the database holds a NUL character (0x00)")
