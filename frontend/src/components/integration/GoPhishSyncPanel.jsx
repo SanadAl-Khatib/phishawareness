@@ -5,6 +5,7 @@ import {
 import { focusIsStill, useLatest } from "../../hooks.js";
 import { Icon } from "../icons.jsx";
 import ScrollBox from "../ScrollBox.jsx";
+import { notSyncedSaid } from "./util.jsx";
 
 export default function GoPhishSyncPanel({ tenantId, role }) {
   const ids = useId();            // each label tied to its field (O1)
@@ -79,12 +80,26 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
     catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
 
+  // What a sync did - and what it could not (N1816): a recipient left out of its campaign, or a campaign not synced,
+  // because GoPhish sent a text of theirs that holds a NUL character. Said in the line that says the sync's result,
+  // which stays - how many of each, why, and where to look; nothing new when none was left (or an older server says
+  // nothing of it).
   const doSync = async () => {
     if (busy) return;
     setBusy("sync"); setErr(""); setMsg("");
     try {
-      const r = await syncGoPhish(tenantId);
-      setMsg(`Synced ${r.campaigns_synced} campaign(s): ${r.events_ingested} new event(s) ingested, ${r.skipped_existing} already known.`);
+      try {
+        const r = await syncGoPhish(tenantId);
+        const synced = `Synced ${r.campaigns_synced} campaign(s): ${r.events_ingested} new event(s) ingested, ${r.skipped_existing} already known.`;
+        const left = notSyncedSaid([[r.recipients_not_synced, "recipient(s)"], [r.campaigns_not_synced, "campaign(s)"]],
+                                   "GoPhish");
+        setMsg(left ? `${synced} ${left}` : synced);
+      } catch (e) {
+        // made, its answer unread (C-4, N1131): said as made where the result is said - and, as after any sync, the
+        // campaigns are read again
+        if (e.code !== UNREAD_CHANGE) throw e;
+        setMsg(e.message);
+      }
       setCamps(await listGoPhishCampaigns(tenantId));
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };

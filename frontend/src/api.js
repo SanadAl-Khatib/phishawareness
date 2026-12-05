@@ -1252,8 +1252,16 @@ export const setGoPhishConfig = async (tid, body) => change(`${mg(tid)}/integrat
   "Saved, but the server's answer could not be read - reload the page to see the connection.");
 export const listGoPhishCampaigns = async (tid) =>
   asShaped(await req(`${mg(tid)}/integration/gophish/campaigns`), gophishCampaignsShaped);
-export const syncGoPhish = (tid) =>
-  req(`${mg(tid)}/integration/gophish/sync`, { method: "POST" });
+// The sync's answer (GoPhishSyncResult) - what its line draws: the campaigns synced, the events ingested and those
+// already known, each a whole number, 0 or more; and the recipients left out of their campaign and the campaigns not
+// synced because GoPhish sent a text holding a NUL character, which no database is given (N1816, S11's `3e6fd37`) - an
+// older server leaves those two out. A sync is a change: an answer it cannot read is said as made (C-4, N1131).
+const gophishSyncShaped = (r) => aRecord(r)
+  && ["campaigns_synced", "events_ingested", "skipped_existing"].every((k) => aCount(r[k]))
+  && ["recipients_not_synced", "campaigns_not_synced"].every((k) => noneOr(r[k], aCount));
+export const syncGoPhish = (tid) => change(`${mg(tid)}/integration/gophish/sync`, { method: "POST" },
+  gophishSyncShaped,
+  "Synced, but the server's answer could not be read - sync again to see what was synced and what was not.");
 
 
 // --- management: Entra (Azure AD) directory sync ---

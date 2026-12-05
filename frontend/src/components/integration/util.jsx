@@ -12,6 +12,16 @@ export function timeAgo(iso) {
   return `${Math.floor(hrs / 24)} d ago`;
 }
 
+// What a sync could not take, in words (N1816 - S11's `3e6fd37`: a sync passes over the ONE record whose text holds a NUL
+// character, which no database is given, syncs the rest, and counts it): `counts` - [how many, "recipient(s)"] pairs,
+// said in their order where above 0 - and `source`, where the text came from. "" when none is above 0, or the server
+// sent none (an older one): nothing new is said. The server log names which (the record, masked, and its text).
+export function notSyncedSaid(counts, source) {
+  const left = counts.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`);
+  return left.length ? `Not synced: ${left.join(" and ")} - a text of theirs in ${source} holds a NUL character (0x00), `
+    + "which cannot be stored. The server log says which." : "";
+}
+
 // Copy says what it did (A56b-8, the manager's call N1818), as the console's other Copy buttons (the two-step key's,
 // the recovery codes') and the portal's do: "Copied." - or, where the browser has no clipboard (a page not served over
 // HTTPS) or refuses, how to copy it by hand (`what` names what to select): the value stays on screen. The words go to
