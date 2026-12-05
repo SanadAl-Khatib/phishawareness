@@ -208,7 +208,8 @@ export default function ServiceTokensPanel({ tenantId }) {
             <input id="token-new" ref={tokenField} className="input mono" readOnly value={made.token}
                    aria-describedby={copied === "blocked" ? "token-blocked" : undefined}
                    onFocus={(e) => e.target.select()} />
-            <button className="btn-ghost btn-sm" onClick={copy}>{copied === "yes" ? "Copied" : "Copy"}</button>
+            {/* named for what it copies, its word first and kept (C-LAST-2, A56c-7): the status region says it copied */}
+            <button className="btn-ghost btn-sm" aria-label="Copy New service token" onClick={copy}>Copy</button>
             <button className="btn btn-xs" onClick={done}>Done</button>
           </div>
           {copied === "blocked" && <div className="faint" id="token-blocked">{BLOCKED}</div>}

@@ -241,9 +241,10 @@ describe("the token shown once", () => {
   test("Copy puts it on the clipboard", async () => {
     const { user } = panel({ [`POST ${TOKENS}`]: { status: 201, body: MADE } });
     await made(user);
-    await user.click(screen.getByRole("button", { name: "Copy" }));
+    await user.click(screen.getByRole("button", { name: "Copy New service token" }));     // C-LAST-2's name
     expect(await navigator.clipboard.readText()).toBe(SECRET);
-    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+    // its word and name stay (A56c-7): the status region below says it copied
+    expect(screen.getByRole("button", { name: "Copy New service token" })).toHaveTextContent(/^Copy$/);
     // said, not only shown on the button (review FX7: a screen reader hears a name change rarely)
     expect(screen.getByRole("status")).toHaveTextContent(
       "Copied to the clipboard. Keep it safe - you will not see it again.");
@@ -254,8 +255,8 @@ describe("the token shown once", () => {
     const field = await made(user);
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
     field.setSelectionRange(0, 0);
-    await user.click(screen.getByRole("button", { name: "Copy" }));
-    expect(await screen.findByRole("button", { name: "Copy" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Copy New service token" }));
+    expect(await screen.findByRole("button", { name: "Copy New service token" })).toBeInTheDocument();
     expect(field.closest(".token-once")).toHaveTextContent(
       "Copying was blocked - the token is selected: press Ctrl+C (or Cmd+C).");
     expect(field).toHaveFocus();

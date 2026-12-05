@@ -47,11 +47,12 @@ describe("the Integration tab's Copy buttons say what they did, under their own 
     const row = await addressRow(WEBHOOK_URL);
     expect(lineUnder(row)).toHaveAttribute("role", "status");
     expect(lineUnder(row)).toBeEmptyDOMElement();
-    await user.click(within(row).getByRole("button", { name: "Copy" }));
+    await user.click(within(row).getByRole("button", { name: "Copy webhook address" }));        // C-LAST-2's name
     await says(row, "Copied.");
     expect(await navigator.clipboard.readText()).toBe(WEBHOOK_URL);
     // copied again, said again: the line is emptied first (the house's useSaid) - the same words twice are heard twice
-    await user.click(within(row).getByRole("button", { name: /^Cop(y|ied)$/ }));
+    // (the button's word stays "Copy" - A56c-7)
+    await user.click(within(row).getByRole("button", { name: "Copy webhook address" }));
     await waitFor(() => expect(lineUnder(row)).toBeEmptyDOMElement());
     await says(row, "Copied.");
   });
@@ -60,9 +61,9 @@ describe("the Integration tab's Copy buttons say what they did, under their own 
     async () => {
       const user = integration();
       vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
-      for (const url of [WEBHOOK_URL, BEACON_URL]) {
+      for (const [url, name] of [[WEBHOOK_URL, "Copy webhook address"], [BEACON_URL, "Copy beacon address"]]) {
         const row = await addressRow(url);
-        await user.click(within(row).getByRole("button", { name: "Copy" }));
+        await user.click(within(row).getByRole("button", { name }));
         await says(row, "Could not copy it - select the address and copy it yourself.");
         expect(within(row).getByText(url)).toBeInTheDocument();
       }
@@ -74,7 +75,7 @@ describe("the Integration tab's Copy buttons say what they did, under their own 
     const real = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
     try {
-      await user.click(within(head).getByRole("button", { name: "Copy" }));
+      await user.click(within(head).getByRole("button", { name: "Copy Landing-page snippet" }));
       await says(head, "Could not copy it - select the snippet and copy it yourself.");
     } finally {
       if (real) Object.defineProperty(navigator, "clipboard", real);
@@ -89,7 +90,7 @@ describe("the Integration tab's Copy buttons say what they did, under their own 
       const reveal = (await screen.findByText("tok-1")).closest(".int-reveal");
       expect(lineUnder(reveal)).toHaveAttribute("role", "status");
       vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
-      await user.click(within(reveal).getByRole("button", { name: "Copy" }));
+      await user.click(within(reveal).getByRole("button", { name: `Copy ${BEACON}` }));
       await says(reveal, "Could not copy it - select the value and copy it yourself.");
       expect(within(reveal).getByText("tok-1")).toBeInTheDocument();
     });
@@ -99,10 +100,10 @@ describe("the Integration tab's Copy buttons say what they did, under their own 
     const user = integration();
     await rotateBeacon(user);
     const first = (await screen.findByText("tok-1")).closest(".int-reveal");
-    await user.click(within(first).getByRole("button", { name: "Copy" }));
+    await user.click(within(first).getByRole("button", { name: `Copy ${BEACON}` }));
     await says(first, "Copied.");
     const head = await snippetHead();
-    await user.click(within(head).getByRole("button", { name: "Copy" }));
+    await user.click(within(head).getByRole("button", { name: "Copy Landing-page snippet" }));
     await says(head, "Copied.");
     expect(await navigator.clipboard.readText()).toContain('token:    "tok-1"');
     await rotateBeacon(user);

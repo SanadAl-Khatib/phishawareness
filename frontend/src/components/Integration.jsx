@@ -30,7 +30,7 @@ function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, on
           <span aria-hidden="true">{set ? "● " : "○ "}</span>{set ? "configured" : "not set"}
         </div>
         {revealed && (
-          <CopyRow className="int-reveal" text={revealed} what="value"
+          <CopyRow className="int-reveal" text={revealed} what="value" name={label}
                    after={<span className="faint"> - copy now; not shown again</span>}>
             <code>{revealed}</code>
           </CopyRow>
@@ -140,7 +140,10 @@ export default function Integration({ tenantId, role }) {
               submitted / reported) into the scoring pipeline. Set the secret below as the
               webhook's signing key.
             </p>
-            <CopyRow className="int-url" text={cfg.webhook_url} what="address"><code>{cfg.webhook_url}</code></CopyRow>
+            {/* each Copy named for what it copies (C-LAST-2): the two addresses told apart in a list of buttons */}
+            <CopyRow className="int-url" text={cfg.webhook_url} what="address" name="webhook address">
+              <code>{cfg.webhook_url}</code>
+            </CopyRow>
             {secret("Webhook signing secret", "webhook_secret", cfg.webhook_secret_set)}
           </div>
         </div>
@@ -156,10 +159,12 @@ export default function Integration({ tenantId, role }) {
             reads or transmits what a person types. Host <code>beacon.js</code> (in the repo under
             <code> instrumentation/</code>) on your landing page and add this snippet:
           </p>
-          <CopyRow className="int-url" text={cfg.beacon_url} what="address"><code>{cfg.beacon_url}</code></CopyRow>
+          <CopyRow className="int-url" text={cfg.beacon_url} what="address" name="beacon address">
+            <code>{cfg.beacon_url}</code>
+          </CopyRow>
           {secret("Beacon ingest token", "ingest_token", cfg.ingest_token_set)}
           <div className="int-snippet">
-            <CopyRow className="int-snippet-head" text={snippet} what="snippet">
+            <CopyRow className="int-snippet-head" text={snippet} what="snippet" name="Landing-page snippet">
               <span className="int-label" id={`${ids}-snippet`}>Landing-page snippet</span>
             </CopyRow>
             {/* code keeps its lines (N1733): where it is wider than the page it scrolls sideways in a box the keyboard
