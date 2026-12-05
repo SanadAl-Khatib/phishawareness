@@ -963,28 +963,59 @@ export const getDepartments = async (tid) => asShaped(await req(`${d(tid)}/depar
 export const getCampaigns = async (tid) => asShaped(await req(`${d(tid)}/campaigns`), campaignsShaped);
 // The campaigns read, shared by the Overview and Campaign alerts (F9 - the user: "from the campaigns read the Overview
 // already makes. No extra request"): the Overview reads afresh (`fresh`) and leaves its answer here; the alerts take
-// that answer for the same organisation and round (a Recompute is a new round), and read only where none is. A
-// failed read is not kept; another account starts with none. `list`: the answer once it came.
+// that answer for the same organisation and round (a Recompute is a new round), read only where none is - and take
+// every read made anew after it (`alertsReads`: the Overview shown again - the fourth browser look's B4-1, N1704). A
+// failed read is not kept; another account starts with none. Each read is numbered as it starts (`n`); `list`: its
+// answer once it came.
 let shared = null;
+let started = 0;                       // the campaigns reads this tab has started
+const takers = new Set();              // the alerts drawn: each is given every read of its organisation and round
 export function sharedCampaigns(tid, round, { fresh = false } = {}) {
   const key = `${tid}|${round}`;
   if (fresh || shared?.key !== key) {
     const answer = getCampaigns(tid);
-    const asked = { key, answer, list: null };
+    const asked = { key, n: ++started, answer, list: null };
     shared = asked;
-    answer.then((list) => { asked.list = list; }, () => { if (shared === asked) shared = null; });
+    answer.then((list) => {
+      asked.list = list;
+      if (shared !== asked) return;              // left behind by a read started since - or by another account
+      kept = kept.filter((m) => m.at >= asked.n);                     // this read holds them, and every later one
+      for (const give of [...takers]) give(asked);
+    }, () => { if (shared === asked) shared = null; });
   }
   return shared.answer;
 }
-// After a mark's 200 (N1514, the React re-review's R-3) the shared answer is brought up to date - each campaign named
-// seen up to the figure sent, as the alerts count it - so alerts drawn again for that answer (the console shown again
-// after an account link's page, say) do not count what was just marked, and read nothing. Only the answer the mark
-// came from (`read`): one read since says what the server holds (N1575).
-export function keepMarked(read, marks) {
-  if (!shared || shared.list !== read) return;
-  const sent = new Map(marks.map((c) => [c.campaign_id, c.submitted]));
-  const list = read.map((c) => (sent.has(c.campaign_id) ? { ...c, seen: sent.get(c.campaign_id) } : c));
-  shared = { key: shared.key, answer: Promise.resolve(list), list };
+// What this tab's marks stored (N1514 with B4-1, N1724): a read that started before a mark's 200 came may not hold it -
+// the server answers the two in its own order - so on such a read each campaign named counts as seen what the server
+// stores for a mark (N1513: the smaller of its figure and the larger of its seen and the figure marked), by the read's
+// own figures; a read started after the 200 holds it - the server's word: each read that comes drops what it holds
+// (a read left behind is never given). So the alerts, and alerts drawn again (the console shown again after an
+// account link's page, say), never count again what was just marked, and read nothing. `at`: how many reads had
+// started when its 200 came; `figures`: campaign id -> the figure marked (the server's own ids: one organisation's
+// never another's).
+let kept = [];
+export const seenAfter = (c, figure) => Math.min(c.submitted, Math.max(c.seen, figure));
+function withKept(asked) {
+  return !kept.length ? asked.list : asked.list.map((c) => kept.reduce((x, m) => (m.figures.has(x.campaign_id)
+    ? { ...x, seen: seenAfter(x, m.figures.get(x.campaign_id)) } : x), c));
+}
+// Campaign alerts' reads: `take(list)` is given the shared answer for the organisation and round - read where none is -
+// then every read made anew (B4-1), each once: never one a newer read has left behind, nor one older than the read
+// given last; `failed(e)` the first answer's failure, while nothing was given - a later read that fails leaves the
+// alerts as they were (the Overview says it). Returns the stop.
+export function alertsReads(tid, round, take, failed) {
+  const key = `${tid}|${round}`;
+  let last = 0;                                       // the number of the read given last
+  const give = (asked) => {
+    if (asked.key !== key || asked.n <= last) return;
+    last = asked.n;
+    take(withKept(asked));
+  };
+  takers.add(give);
+  sharedCampaigns(tid, round);
+  const first = shared;
+  first.answer.then(() => give(first), (e) => { if (!last) failed(e); });
+  return () => takers.delete(give);
 }
 // Campaign alerts' mark (Phase 8, N1404 = D, the user's answer of 30 Nov): what the alerts showed is seen, ON THE
 // SERVER, for this account - [{campaign_id, submitted}], each with the figure shown (backend routes_dashboard.py
@@ -994,9 +1025,15 @@ export function keepMarked(read, marks) {
 // called seen (N1571; marking again costs nothing). `department`: the one the read said its figures count, sent
 // back as it gave it (N1511): the server stores the mark only while the account is served that department still -
 // a tab that read before its viewer was moved marks nothing.
+// What a 200 stored is kept for this account's reads that may not hold it (B4-1, N1724) - never for another account
+// signed in here meanwhile (its `seen` is its own).
 export async function markCampaignsSeen(tid, campaigns, department) {
+  const who = getSession()?.email;
   const body = await req(`${d(tid)}/campaigns/seen`, post({ campaigns, department }));
   if (body?.status !== "seen") throw notProper(200);
+  if (sameEmail(shown, who)) {
+    kept.push({ at: started, figures: new Map(campaigns.map((c) => [c.campaign_id, c.submitted])) });
+  }
 }
 // People and a person's drill-down too (Phase 8, P1 - K2's rule): the list, the person and the person's trend are
 // checked for what the page and the drawer draw from (routes_dashboard.py `employees`, `employee_detail`,

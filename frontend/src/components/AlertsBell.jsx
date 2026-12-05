@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { keepMarked, markCampaignsSeen, sharedCampaigns } from "../api.js";
+import { alertsReads, markCampaignsSeen, seenAfter } from "../api.js";
 import Announce from "./Announce.jsx";
 import { Icon } from "./icons.jsx";
 
@@ -21,7 +21,7 @@ export function forgetOldAlerts() {
 // What an opening marks as seen (N1404, the manager's N1505): the campaigns it shows, each with the figure it shows;
 // then every other campaign of the read whose seen is larger than its figure, with its figure (one that fell is brought
 // down, listed or not - so a later rise is new again); at most 50, the shown first. Nothing that is as stored is named:
-// an opening with nothing to change sends no mark. `seenOf`: the read's figure, or this tab's last mark since it.
+// an opening with nothing to change sends no mark. `seenOf`: what the account was shown (`seenNow`).
 function marksOf(read, shown, seenOf) {
   const showing = new Set(shown.map((c) => c.campaign_id));
   return [
@@ -29,6 +29,9 @@ function marksOf(read, shown, seenOf) {
     ...read.filter((c) => !showing.has(c.campaign_id) && seenOf(c) > c.submitted),
   ].slice(0, MOST_MARKED).map((c) => ({ campaign_id: c.campaign_id, submitted: c.submitted }));
 }
+// What the account was shown of a campaign: the read's `seen` - or, where a mark of this tab's came since the read was
+// given, what the server stores for that mark (N1513), by the figures on show (B4-1, N1724)
+const seenNow = (c, marked) => (marked[c.campaign_id] === undefined ? c.seen : seenAfter(c, marked[c.campaign_id]));
 
 // Phase 8, F9 - "Campaign alerts", by the user's answers of 29 November: the campaigns where someone submitted
 // credentials, newest first, up to six, each "name: n submitted, m reported"; the count - in the button's name and its
@@ -36,8 +39,9 @@ function marksOf(read, shown, seenOf) {
 // the account was shown, which the server keeps (N1404 = D, the user's answer of 30 Nov; the read's `seen`). Opening
 // them marks what they show on the server, with the department the read says its figures count (N1511: the server
 // stores nothing for a read made under another department); a mark that fails is said in them, nothing is called
-// seen, and the next opening marks again. Read with the Overview's campaigns read (`sharedCampaigns`: none of its own
-// where the Overview read this round). A disclosure: the button (aria-expanded, aria-controls) over a region named
+// seen, and the next opening marks again. Read with the Overview's campaigns read - every one it makes anew, the
+// Overview shown again too (the fourth browser look's B4-1; `alertsReads`: none of its own where the Overview read this
+// round). A disclosure: the button (aria-expanded, aria-controls) over a region named
 // by its heading; Escape gives the focus back to the button, a click or the focus outside closes it, so does `hold`
 // (a dialog, "Still there?"). An entry is App's `onEntry` - `false` when App refused it.
 export default function AlertsBell({ tenantId, round, hold, onEntry }) {
@@ -46,54 +50,52 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   const [opening, setOpening] = useState(0);       // which opening this is: a failed mark is said in its own only
   const [read, setRead] = useState(null);          // the campaigns read: every campaign, with its `seen`
   const [err, setErr] = useState("");
-  const [marked, setMarked] = useState({});        // what this tab's marks stored since that read: id -> figure
+  const [marked, setMarked] = useState({});        // this tab's marks the read may not hold: id -> figure
   // a mark that failed: {text, read, opening} - said for that read and that opening only (the manager's reading of
   // a4905a9): an opening with nothing to mark says nothing, and a mark sent for an older read says nothing under a
   // newer one
   const [markFail, setMarkFail] = useState(null);
   const markedNow = useRef(marked);                // ... as the opening's mark reads it
   markedNow.current = marked;
-  const readNow = useRef(read);                    // the read on show now: a mark's answer counts for its own only
-  readNow.current = read;
   const button = useRef(null);
   const wrap = useRef(null);
 
-  // a moment after the Overview, drawn in the same commit, has started its read - so the alerts take that one
+  // a moment after the Overview, drawn in the same commit, has started its read - so the alerts take that one; then
+  // every read made anew (the Overview shown again - B4-1), none of their own
   useEffect(() => {
     let live = true;
+    let stop = () => {};
     setErr("");
     setRead(null);
     const later = setTimeout(() => {
-      sharedCampaigns(tenantId, round)
-        .then((all) => {
-          if (!live) return;
-          setRead(all);
-          setMarked({});                           // the read's `seen` holds every mark stored before it
-        })
-        .catch((e) => live && setErr(e.message));
+      stop = alertsReads(tenantId, round, (all) => {
+        if (!live) return;
+        setErr("");
+        setRead(all);
+        setMarked({});          // it holds every mark stored before it started; the others are counted in it (api.js)
+      }, (e) => live && setErr(e.message));
     }, 0);
     return () => {
       live = false;
       clearTimeout(later);
+      stop();
     };
   }, [tenantId, round]);
   // opened, what it shows is marked as seen - when the read comes, if it opened first; once for each opening and read.
-  // After a 200 each campaign named counts as seen up to the figure sent (the server stored that - or more, where
-  // another tab had marked more, or its own figure if lower now: N1513; the next read says what it holds) - for the
-  // read it was sent for: a newer one says what the server holds; the shared answer too, so alerts drawn again for
-  // that read count none of it again (N1514); a failure is said, and nothing is called seen
+  // After a 200 each campaign named counts as seen what the server stores for the mark (N1513: the smaller of its
+  // figure and the larger of what it held and the figure sent) - on the read on show, whichever it is: it started
+  // before that answer, so it may not hold the mark (B4-1, N1724); and on every read given later that started before
+  // it, here or in alerts drawn again (api.js `markCampaignsSeen` keeps it, N1514); a failure is said, and nothing is
+  // called seen
   useEffect(() => {
     if (!open || !read) return;
-    const seenOf = (c) => markedNow.current[c.campaign_id] ?? c.seen;
+    const seenOf = (c) => seenNow(c, markedNow.current);
     const marks = marksOf(read, read.filter((c) => c.submitted > 0).slice(0, MOST), seenOf);
     if (!marks.length) return;
     // with the department this read says its figures count - one for the whole read (N1511)
     markCampaignsSeen(tenantId, marks, read[0].department)
-      .then(() => {
-        keepMarked(read, marks);
-        if (readNow.current === read) setMarked((now) => ({ ...now,
-          ...Object.fromEntries(marks.map((c) => [c.campaign_id, c.submitted])) }));
-      })
+      .then(() => setMarked((now) => ({ ...now,
+        ...Object.fromEntries(marks.map((c) => [c.campaign_id, c.submitted])) })))
       .catch((e) => setMarkFail({ text: e.message, read, opening }));
   }, [open, read, tenantId, opening]);
   useEffect(() => { if (hold) setOpen(false); }, [hold]);
@@ -120,9 +122,8 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
     };
   }, [open]);
 
-  // new to this account: what it shows less what it was shown - the server's figure, or this tab's mark since the
-  // read - never below 0 (a figure that fell)
-  const fresh = (c) => Math.max(0, c.submitted - (marked[c.campaign_id] ?? c.seen));
+  // new to this account: what it shows less what it was shown (`seenNow`) - never below 0 (a figure that fell)
+  const fresh = (c) => Math.max(0, c.submitted - seenNow(c, marked));
   const list = read && read.filter((c) => c.submitted > 0);      // the campaigns with a submission
   // newest first, as the user asked: the read's own order - the server sends the newest first (backend
   // routes_dashboard.py `campaigns`, by `created_at`; the Overview's panel says "most recent first") - F9b

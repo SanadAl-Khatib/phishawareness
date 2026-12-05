@@ -3,9 +3,10 @@
 // (a Recompute is a new round). A bell drawn again for the same answer - the console shown again after an account
 // link's page was cancelled, say - took that answer as it was BEFORE its own marks, and counted again what it had just
 // marked. After a mark's 200 the shared answer is brought up to date - each campaign named seen up to the figure sent,
-// as the bell counts it - and only the answer the mark came from: one read since says what the server holds. Another
-// browser of the account follows at its next read (a reload, or a Recompute) - the guide says so. Only fetch is
-// replaced (the history is jsdom's).
+// as the bell counts it - and, since B4-1 (N1724), on every read that started before the mark's answer came (it may
+// not hold the mark); a read started after it says what the server holds. Another browser of the account follows at
+// its next read (the Overview opened again, a reload, or - where you may - a Recompute) - the guide says so. Only fetch
+// is replaced (the history is jsdom's).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -75,8 +76,9 @@ describe("a bell drawn again does not count again what it marked (R-3, N1514)", 
     expect(bell()).toHaveAccessibleName("Campaign alerts, 3 new");
   });
 
-  test("a mark answered after a newer read changes nothing in it: the newer read says what the server holds",
-    async () => {
+  // changed on purpose (B4-1, N1724): the newer read started before the mark's answer came, so it may not hold the
+  // mark - the mark counts on it, and on the bell drawn again (it said "5 new", the read's figure alone)
+  test("a mark answered after a newer read started counts on it: that read may not hold the mark", async () => {
       const late = deferred();
       const { server, user } = await console_("#/overview", { body: [CAMP("c1", 3, 0)] }, () => late.promise);
       server.on("POST /api/v1/tenants/t1/recompute", { body: { scored: 3 } });
@@ -90,15 +92,18 @@ describe("a bell drawn again does not count again what it marked (R-3, N1514)", 
       await user.click(within(sections()).getByRole("link", { name: "People" }));
       await act(async () => { late.resolve(SEEN_OK); });
       await settle();
+      expect(bell()).toHaveAccessibleName("Campaign alerts, 2 new");               // c1: 5 less the 3 marked
       await linkCancelled(user);
       await settle();
-      expect(bell()).toHaveAccessibleName("Campaign alerts, 5 new");
+      expect(bell()).toHaveAccessibleName("Campaign alerts, 2 new");
       expect(server.sent(READ)).toHaveLength(2);
     });
 
+  // changed on purpose (B4-1, N1705): the occasions of the next read, in words true for a department viewer too
   test("the administrators' guide says when another browser follows", () => {
     const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
     expect(doc).toContain("opening the alerts in one browser marks them seen in every other browser after its next "
-      + "read (a reload, or a Recompute), and another account at the same browser has its own count.");
+      + "read (the Overview opened again, a reload, or - where you may - a Recompute), and another account at the same "
+      + "browser has its own count.");
   });
 });

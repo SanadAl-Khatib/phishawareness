@@ -96,7 +96,9 @@ describe("what is new is the account's, kept on the server (N1404)", () => {
     await waitFor(() => expect(bell()).toHaveAccessibleName("Campaign alerts, 2 new"));
   });
 
-  test("... and one answered after a newer read counts for nothing there: the newer read says what is stored",
+  // changed on purpose (B4-1, N1724): a read started before the mark's answer came may not hold the mark - the server
+  // answers the two in its own order - so the mark counts on it too (it said "2 new": the read's figure alone)
+  test("... and one answered after a newer read started counts on it too: that read may not hold the mark",
     async () => {
       const late = deferred();
       const { server, user } = await console_([CAMP("c1", 3, 2)], () => late.promise);
@@ -110,7 +112,7 @@ describe("what is new is the account's, kept on the server (N1404)", () => {
       await waitFor(() => expect(bell()).toHaveAccessibleName("Campaign alerts, 2 new"));
       await act(async () => { late.resolve(SEEN_OK); });
       await settle();
-      expect(bell()).toHaveAccessibleName("Campaign alerts, 2 new");
+      expect(bell()).toHaveAccessibleName("Campaign alerts");                 // c1: the smaller of 3 and max(1, 3)
     });
 
   test("all as stored: opening sends no mark at all", async () => {
@@ -200,11 +202,12 @@ describe("the browser keeps nothing of it", () => {
     expect(refuse).toHaveBeenCalledWith(OLD("t1"));
   });
 
+  // changed on purpose (B4-1, N1705): the occasions of the next read, in words true for a department viewer too
   test("the administrators' guide says so", () => {
     const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
     expect(doc).toContain("What you were shown is kept on the server for your account, not in the browser: opening the "
-      + "alerts in one browser marks them seen in every other browser after its next read (a reload, or a Recompute), and "
-      + "another account at the same browser has its own count.");
+      + "alerts in one browser marks them seen in every other browser after its next read (the Overview opened again, "
+      + "a reload, or - where you may - a Recompute), and another account at the same browser has its own count.");
     expect(doc).toContain("When marking them fails, the alerts say so, and they stay new until you open them again.");
   });
 });
