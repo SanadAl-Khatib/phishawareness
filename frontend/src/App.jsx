@@ -249,6 +249,19 @@ function Console({ initialLink }) {
       focusNext.current = null;
     }
   });
+  // a view's name that waits for the list of organisations (`nameOnceKnown` below): while it waits, the lines that
+  // came with the move take no words - they are said once the name took the focus or the wait ended without it,
+  // after the heading (R56b-2 = A56b-2)
+  const [nameWaits, setNameWaits] = useState(false);
+  const [, setFocusMoves] = useState(0);
+  // a focus the person moves draws nothing by itself: while the name waits, each move draws, so the wait is tried
+  // at once - dropped there (N1819), its lines said
+  useEffect(() => {
+    if (!nameWaits) return undefined;
+    const moved = () => setFocusMoves((n) => n + 1);
+    document.addEventListener("focusin", moved);
+    return () => document.removeEventListener("focusin", moved);
+  }, [nameWaits]);
   // THE one setter of the view (the code review's RC8 / RC9: "tab" meant the view, the sidebar's buttons and the
   // browser's tab): a move the person asks for names where the focus goes once it is drawn - the view's name (N706)
   // - and is a new entry in the history (`push`, R1b); a sign-in opens the view its address names - the person's own
@@ -298,12 +311,21 @@ function Console({ initialLink }) {
       if (left === undefined) left = document.activeElement;
       if (!focusIsStill(left)) {
         focusNext.current = null;
+        setNameWaits(false);
         return null;
       }
-      return listAwaited.current ? null : pageTitle.current;
+      if (listAwaited.current) return null;
+      setNameWaits(false);        // given: its lines are drawn after this focus (the heading may have it already)
+      return pageTitle.current;
     };
+    ask.waitsForList = true;
+    setNameWaits(true);
     return ask;
   };
+  // ... the ask ends the wait itself, given or dropped (above); another move that replaced it ends it at the first draw
+  // with no such ask left (a view chosen meanwhile, the list's R-5 move, another account - "information from earlier
+  // draws": a move always draws)
+  if (nameWaits && !focusNext.current?.waitsForList) setNameWaits(false);
   const loadOrgs = useCallback(() => {
     const current = latestOrgs();
     setOrgsErr("");
@@ -962,7 +984,8 @@ function Console({ initialLink }) {
                 Open</button>
               {/* the organisation open, said as it changes - quiet while the notice line says the address's was not
                   opened (R1b3): its sentence names the one shown, and is heard once */}
-              <span className="sr-only" aria-live="polite">{!orgRefused && org ? `Showing ${org.name}` : ""}</span>
+              <span className="sr-only" aria-live="polite">{!orgRefused && org && !nameWaits
+                ? `Showing ${org.name}` : ""}</span>
             </div>
           )}
           {/* busy: aria-disabled, never disabled - a disabled button drops the keyboard focus (RA15, FX9's rule) */}
@@ -1007,14 +1030,15 @@ function Console({ initialLink }) {
               goes inert while the phone drawer is open (FR1, RS2) */}
           <div className={outside ? "banner banner-error" : undefined}>{outside}</div>
           {/* a plain live region (a view's own status region stays the only one), filled once it is in the page
-              (Announce - it comes with the console's first draw after the sign-in, filled after the view's name took
-              the focus: heard after the heading - B4-9);
+              (Announce - it comes with the console's first draw after the sign-in, its words once the view's name
+              took the focus - or the name's wait for the list of organisations ended without it (R56b-2): heard
+              after the heading - B4-9);
               the sentence is SEEN at once - that copy is hidden from screen readers, which are told it once by the
               region (J2, N906); its buttons are not part of what is announced */}
           <div className={codesLeft !== null ? "banner banner-info" : undefined}>
             <span aria-hidden="true">{codesLeft !== null
               ? `You signed in with a recovery code. ${codesLeftText(codesLeft)}` : ""}</span>
-            <Announce className="sr-only" text={codesLeft !== null
+            <Announce className="sr-only" text={codesLeft !== null && !nameWaits
               ? `You signed in with a recovery code. ${codesLeftText(codesLeft)}` : ""} />
             {codesLeft !== null && (
               <>
@@ -1040,8 +1064,8 @@ function Console({ initialLink }) {
           {shown === "account" && <SecurityPanel role={session.role} />}
           {shown === "review" && <ReviewList key={session.email} role={session.role} />}
           {shown === "organisations" && isSuper && (
-            <Organisations view={orgsView} orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
-                           sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
+            <Organisations view={orgsView} orgs={orgs} error={nameWaits ? "" : orgsErr} onReload={loadOrgs}
+                           current={tid} onOpen={pick} sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
           )}
           {shown === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} focusCampaigns={campaignsFocus}
                                             onCampaignsShown={() => setCampaignsFocus(false)}
