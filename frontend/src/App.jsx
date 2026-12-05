@@ -40,6 +40,8 @@ import { codesLeftText } from "./twoStep.js";
 // secret - is remembered in this browser for the next visit.
 const ORG_KEY = "phish_org";
 const ENDS_SOON_MIN = 15;     // "Signed in until" shows the minutes left from here on
+// how long the lines a move brings wait for a view's name that waits for the list of organisations (F56c-3, N1946)
+const LINES_WAIT_MS = 5000;
 // the K of Ctrl+K on every keyboard layout (R-8): a layout that writes Latin letters by its letter (Dvorak's K, never
 // its T, which sits where QWERTY's K is); one that writes none - Arabic, Hebrew, Russian, Greek - by the key's place
 const isKeyK = (e) => (/^[a-z]$/i.test(e.key ?? "") ? e.key.toLowerCase() === "k" : e.code === "KeyK");
@@ -257,12 +259,19 @@ function Console({ initialLink }) {
   const [nameWaits, setNameWaits] = useState(false);
   const [, setFocusMoves] = useState(0);
   // a focus the person moves draws nothing by itself: while the name waits, each move draws, so the wait is tried
-  // at once - dropped there (N1819), its lines said
+  // at once - dropped there (N1819), its lines said. And the lines wait for the name LINES_WAIT_MS only, from this
+  // wait's start (F56c-3, the manager's N1830, N1946): a list that never answers - the reads have no time limit - kept
+  // them unsaid; then they are said, the heading still "Organisations", while the FOCUS still waits for the list (its
+  // ask stays: the name takes it when the list comes, if the person left it where it was - N1819)
   useEffect(() => {
     if (!nameWaits) return undefined;
     const moved = () => setFocusMoves((n) => n + 1);
     document.addEventListener("focusin", moved);
-    return () => document.removeEventListener("focusin", moved);
+    const saidAnyway = setTimeout(() => setNameWaits(false), LINES_WAIT_MS);
+    return () => {
+      document.removeEventListener("focusin", moved);
+      clearTimeout(saidAnyway);
+    };
   }, [nameWaits]);
   // THE one setter of the view (the code review's RC8 / RC9: "tab" meant the view, the sidebar's buttons and the
   // browser's tab): a move the person asks for names where the focus goes once it is drawn - the view's name (N706)
