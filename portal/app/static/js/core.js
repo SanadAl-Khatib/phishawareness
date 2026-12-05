@@ -288,8 +288,12 @@ const App = (() => {
   // away (say), as the page drawn again does.
   let pressedNow=null;
   function pressing(el){ pressedNow=el; }
+  // Only under a control of the page (#view - F56c-2 = A56c-6): a dialog's opener is the focus it found, and where a
+  // click gives a button no focus (Safari, Firefox on macOS) that is the page BODY - a line after it went into <html>,
+  // outside the layout and every landmark, and the page was scrolled to its end to show it. The body, anything outside
+  // the view (the top bar, the rail, main itself, a dialog), a control gone: the alert line alone (N1967).
   function under(at, text){
-    if(!at) return;                       // no press started it (a page's own read): the alert line alone
+    if(!at || !view().contains(at)) return;   // nor when no press started it (a page's own read)
     const line=document.createElement('p'); line.className='small refusal-under'; line.textContent=text;
     at.insertAdjacentElement('afterend', line);
   }
