@@ -72,37 +72,73 @@ const routedSettings = (route, role) => (route && allowed(route.view, role) ? ro
 // notice line - seen, and heard once from its region (R1b3: the picker's hidden polite line had it alone)
 const notOnList = (shown) => ended("The organisation in the address is not on your list"
   + (shown ? ` - showing ${shown}` : ""));
-// The tab's history (R-1, with N1135): each entry the console writes carries its place in it (`at`), and the console
-// knows the place of the entry it shows (`shownAt`). A move it refuses - under a dialog or a question - is UNDONE: the
+// The tab's history (R-1 with N1135; R56-1 with N1803): each entry the console stamps carries its place in it (`at`),
+// counted in one numbering (`run`), and the console knows the entry it shows (`shownAt`, `run`, `shownHref`) and the
+// history's length as it last saw it (`knownLength`). A move it refuses - under a dialog or a question - is UNDONE: the
 // browser is sent back, or forward, to the entry shown, and no entry is written over (written over, the entry Back had
-// reached was lost: after the dialog, Back went nowhere, then left the console).
+// reached was lost: after the dialog, Back went nowhere, then left the console). Places are counted only within one
+// run: an entry whose side the console cannot know starts a run of its own, and nothing is counted across two runs.
 let shownAt = 0;
-const placeOf = () => (Number.isInteger(window.history.state?.at) ? window.history.state.at : null);
+let run = null;
+let shownHref = null;
+let knownLength = null;
+// the state of the entry the last move left the browser on (most moves come twice: popstate, then hashchange) - none
+// once the console writes an entry of its own: the next event is a new move, even back onto that entry
+let handled = null;
+const newRun = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+// the entry the browser is on, as the console stamped it - {at, run} - else null
+function stampOf() {
+  const state = window.history.state;
+  return Number.isInteger(state?.at) && typeof state?.run === "string" ? state : null;
+}
+// ... an entry with no stamp is NEW - an address typed in, which the browser put right after the entry shown, cutting
+// what came after it - when the history's length changed: a Back or Forward never changes it (every move is heard, so
+// one change is one entry). One the console never stamped otherwise - an older build's, or one made while no console
+// listened - lies on a side nobody can know
+const isNew = () => window.history.length !== knownLength;
 function writeAddress(hash, push) {
   const url = `${window.location.pathname}${window.location.search}${hash}`;
   if (push) {
     shownAt += 1;
-    window.history.pushState({ at: shownAt }, "", url);
-  } else window.history.replaceState({ at: shownAt }, "", url);
+    window.history.pushState({ at: shownAt, run }, "", url);
+  } else window.history.replaceState({ at: shownAt, run }, "", url);
+  shownHref = url;
+  knownLength = window.history.length;
+  handled = null;
 }
-// ... the entry the browser is on is the one shown now - one with no place yet is an address typed in (the browser
-// put it after the entry shown) or the page's first: it is given its place
+// ... the entry the browser is on is the one shown now: a stamped one gives its run and place; a new one takes the next
+// place; any other starts a run of its own (a page's start; an entry whose side is not known)
 function settleHere() {
-  const at = placeOf();
-  if (at !== null) {
-    shownAt = at;
-    return;
+  const stamped = stampOf();
+  if (stamped) {
+    shownAt = stamped.at;
+    run = stamped.run;
+  } else {
+    if (run !== null && isNew()) shownAt += 1;
+    else {
+      run = newRun();
+      shownAt = 1;
+    }
+    window.history.replaceState({ at: shownAt, run }, "");
   }
-  shownAt += 1;
-  window.history.replaceState({ at: shownAt }, "");
+  shownHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  knownLength = window.history.length;
 }
 // ... a move refused, undone - false when there was none to undo (the entry shown: an undo's own landing; never go(0),
-// which reloads). An entry with no place - an address typed in - is undone by one step back (followed later, by
-// Forward, it is given its place then).
+// which reloads). An entry of the run shown is gone back or forward to exactly; a new one - an address typed in - is
+// stamped with the next place and undone by one step back (closed, Forward opens it: nothing lost, N1710); one whose
+// side is not known is never undone by a guess: the shown address is written over that ONE entry, and nothing moves
+// (N1803 - a guess went further back, out of the console, or into a loop)
 function undoMove() {
-  const at = placeOf();
-  if (at === shownAt) return false;
-  window.history.go(at === null ? -1 : shownAt - at);
+  const stamped = stampOf();
+  if (stamped?.run === run) {
+    if (stamped.at === shownAt) return false;
+    window.history.go(shownAt - stamped.at);
+  } else if (!stamped && isNew()) {
+    window.history.replaceState({ at: shownAt + 1, run }, "");
+    knownLength = window.history.length;
+    window.history.go(-1);
+  } else window.history.replaceState({ at: shownAt, run }, "", shownHref);
   return true;
 }
 // ... and the Overview's line for a department viewer, whose Overview is their department's - not "across the
@@ -501,9 +537,9 @@ function Console({ initialLink }) {
   // (R-10: written after EVERY render, one that came between the address's change and its hashchange - a later task -
   // wrote the old address over the new, and the Back or the address typed in was lost without a word).
   const addressKnown = consoleShown && !(isSuper && orgs === null && PAGES[view].inOrg);
-  // the console shows the entry the browser is on - at its start, after a sign-in, after an account link's page (R-1):
-  // before the address is written there
-  useEffect(() => { if (consoleShown) settleHere(); }, [consoleShown]);
+  // the entry the browser is on is counted from the page's start - signed in or not (R56-1: an entry made while the
+  // console did not show had no place) - before the address is written there; every move after it is (below)
+  useEffect(() => { settleHere(); }, []);
   useEffect(() => {
     const push = pushNext.current;
     pushNext.current = false;
@@ -514,12 +550,15 @@ function Console({ initialLink }) {
   // Back and Forward - and an address typed in - open what they name, as a move does; never over a question ("Still
   // there?", the code to go on), over any dialog open (R-4, N1135: a person's drawer, the command palette, a view's
   // own - the view would change behind it, or go with what was typed in it) or a page the Account view holds: the
-  // move is undone (R-1 - the entry it reached is kept), and the held page says why. Before the console shows,
-  // nothing: the sign-in reads the address when it is done. Heard as the address's #part changes - for Back and
-  // Forward too (every entry the console writes has a #part of its own).
+  // move is undone (R-1 - the entry it reached is kept), and the held page says why. While the console does not show
+  // (signed out, an account link's page, a viewer with no department) the move is only counted (R56-1): the sign-in
+  // reads the address when it is done.
   const applyRoute = useRef(null);
   applyRoute.current = (route) => {
-    if (!consoleShown) return;
+    if (!consoleShown) {
+      settleHere();
+      return;
+    }
     if (watch.warning || confirming !== null || held || document.querySelector('[role="dialog"]')) {
       if (undoMove() && held) setHeldAsks((n) => n + 1);
       return;
@@ -574,21 +613,29 @@ function Console({ initialLink }) {
     }
     showView(asked, { focus: () => pageTitle.current, settings: wanted });
   };
-  // ONE listener, in this order (R-10): a link pasted into a tab where the console is already open changes only the
-  // #fragment - no reload, so main.jsx does not see it: taken here first (out of the address), and its page shows -
-  // the empty address it leaves is no route to put back; anything else is a route, or the console's own again
+  // ONE handler for every move, in this order (R-10): a link pasted into a tab where the console is already open
+  // changes only the #fragment - no reload, so main.jsx does not see it: taken here first (out of the address; its entry
+  // counted as an address typed in), and its page shows - the empty address it leaves is no route to put back; anything
+  // else is a route, or the console's own again. Heard at popstate - every Back, Forward and address typed in, also
+  // between two entries with the same address, which bring no hashchange (R56-1) - and at hashchange; each move once:
+  // its second event finds the entry it handled (`handled`)
   useEffect(() => {
-    const onAddress = () => {
+    const onMoved = () => {
+      if (window.history.state !== null && window.history.state === handled) return;
       const token = takeLinkToken();
       if (token !== null) {
+        settleHere();
         setArrival(null);          // the previous link's "password is set" note is over
         setLink(token);
-        return;
-      }
-      applyRoute.current(readRoute(window.location.hash));
+      } else applyRoute.current(readRoute(window.location.hash));
+      handled = window.history.state;
     };
-    window.addEventListener("hashchange", onAddress);
-    return () => window.removeEventListener("hashchange", onAddress);
+    window.addEventListener("popstate", onMoved);
+    window.addEventListener("hashchange", onMoved);
+    return () => {
+      window.removeEventListener("popstate", onMoved);
+      window.removeEventListener("hashchange", onMoved);
+    };
   }, []);
   // The command palette (F8): Ctrl+K - Cmd+K on a Mac - opens it anywhere in the console, and closes it; never over
   // another dialog, "Still there?" or the code question. "Still there?", another organisation or account, a sign-out
