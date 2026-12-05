@@ -44,12 +44,80 @@ tool and never touches lure generation, delivery, or credential capture.
 | Employee auth | Native accounts, PBKDF2 (200k rounds) + two-step sign-in (an authenticator app's code or a recovery code; section 9a); server-side sessions (httpOnly cookie + session-bound CSRF, 30 min idle / 8 h) | Roster-only sign-up with an emailed link |
 | Admin auth | **Delegated** to PhishAwareness `/auth/verify` (password + authenticator code, one call) | Admins reuse their PA login and two-step sign-in (set up in the console); it starts a portal admin session there (never a console one), whose token the portal keeps encrypted and re-checks before every change and at most once a minute for reading (a sign-in ended there changes nothing here while PhishAwareness answers; reading follows within a minute. While PhishAwareness does not answer, a change goes on for up to 5 minutes after its last good answer, then is refused; for 15 s after a check it did not answer, a change does not ask again) |
 | PA client | `httpx`, per-tenant service token (header) | Section 7 |
-| Front end | Single-page app (vanilla JS), served by the portal: `static/js/core.js`, `employee.js`, `admin.js`, `start.js` in that order; `js/theme.js` in `<head>`; the style sheet `css/portal.css`. `static/app.js` only reloads a page a browser kept from before Phase 8 (it asks for that file), once | Employee + admin in one app, no build step. A rail at the side - the product, its pages, and "Your account": who is signed in and until when (in sight at every width - folded, the rail shows that time alone, and on a phone the bar with "Menu" says it; the bar stays at the top while the page scrolls in a window at least 480 px tall - lower, it scrolls away with the page), the "Dark mode" switch, Sign out - beside the page; it folds to its icons ("Collapse sidebar", then "Expand sidebar"; folded by itself at 1080 px or narrower until the person chooses; folded, each icon has its name as a tooltip), and on a phone it opens over the page from "Menu" and closes with "Close menu" - while it is open nothing else can be reached, and the page's messages are still said. Each screen puts the keyboard focus on its own heading when it is drawn; "Skip to content" comes first in the Tab order. Its own fonts (`static/fonts/`). Dark or light as the system says, also while the page is open, until the person chooses; the choice is kept in that browser (`portal_theme` - nothing of an account is kept there). Installable as an app of its own from its manifest (`static/manifest.webmanifest`; its icons under `static/icons/` are the console's, the same mark) - over `https`, or on the machine it runs on; no service worker yet: the installed app needs the portal's server, as the page does |
+| Front end | Single-page app (vanilla JS), served by the portal: `static/js/core.js`, `employee.js`, `admin.js`, `start.js` in that order; `js/theme.js` in `<head>`; the style sheet `css/portal.css`; its own fonts (`static/fonts/`). `static/app.js` only reloads a page a browser kept from before Phase 8 (it asks for that file), once | Employee + admin in one app, no build step. The layout, the keyboard, the theme, the messages and installing: section 2a |
 | Automation | Optional background sync loop (`PORTAL_AUTO_SYNC_SECONDS`) | Launcher sets 300s |
 
 The portal deliberately reuses the backend's Python 3.12 virtual environment, so
 there is nothing extra to install and the whole stack still starts from one
 `Start-PhishAwareness.bat`.
+
+## 2a. The page in a browser (Phase 8)
+
+Employees and administrators use the same page. Its start page asks "How would
+you like to continue?" - **I'm an employee** or **I'm an administrator**.
+
+- **The layout.** A rail at the side holds the portal's mark and name (with
+  "Employee" or "Administrator" under it), the pages of the account signed in,
+  and at its foot "Your account": the address signed in, when the sign-in ends
+  ("Sign-in ends by 17:05 at the latest"), the **Dark mode** switch and **Sign
+  out**. An
+  employee's pages are My training, Policies (with how many policies wait to be
+  acknowledged), History, Two-step sign-in and Security; an administrator's are
+  Overview, Employees, Policies and Modules - and, for an organisation
+  administrator or the super administrator, Ticketing, Settings and Activity.
+  Beside the rail the page is a column at most 1080 px wide.
+- **The fold.** **Collapse sidebar**, at the rail's top, folds it to a column of
+  icons 76 px wide; the button then reads **Expand sidebar**. Folded, each icon
+  shows its name as a tooltip, a screen reader still hears every name, and the
+  time the sign-in ends stays in sight. With no choice made, a window 1080 px
+  wide or narrower starts folded and follows the window's width; a choice is
+  kept in that browser (`portal_nav_collapsed`).
+- **On a phone** - a window 760 px wide or narrower - the rail is a drawer, and a
+  bar at the top holds **Menu**, the portal's mark and name (cut with "..."
+  where it does not fit; the open drawer shows it whole) and, on a line of its
+  own, when the sign-in ends. In a window at least 480 px tall the bar stays at
+  the top while the page scrolls; in a lower one it scrolls away with the page.
+  **Menu** opens the drawer over the page, the focus on the page shown; **Close
+  menu** (first in the drawer), Escape, a tap on the shade beside it, or a page
+  chosen in it closes it. While it is open nothing behind it can be reached -
+  Tab goes round inside it - and the page's messages are still said.
+- **The keyboard.** When a screen is drawn, and when a page is chosen in the
+  rail, the focus goes to its heading - the screen's name - so a screen reader
+  says where the person is; the browser tab's title names it too ("Security -
+  Awareness & Remediation Portal"). **Skip to content** is first in the page's
+  Tab order (Shift+Tab from a screen's heading goes back through the rail to
+  it): it moves the focus past the rail to the page and leaves the address as it
+  is. Every button, link and scroll box the keyboard reaches shows the same ring
+  in the accent colour; a text field shows its border in that colour. A table
+  wider than the window scrolls inside its own box, which the keyboard reaches
+  and scrolls with the arrow keys.
+- **The theme.** Dark or light as the system's setting says - also when that
+  changes while the page is open - until the person chooses with the **Dark
+  mode** switch. The choice is kept in that browser (`portal_theme`; nothing of
+  an account is kept there); a browser that keeps nothing holds it for that
+  page only.
+- **Messages.** What a person must act on - a refusal, a failure - is said in a
+  line at the top of the page and stays there until the next message or page;
+  what a button started and was refused is said under that button too, in
+  sight, with the focus left where it is. Short news that asks for nothing -
+  "Syncing with PhishAwareness...", or what a change did when its page was left
+  before the answer came - comes as a note at the foot of the window, the newest
+  on top, three at most. Each stays until its **×** button ("Dismiss:" and the
+  note's words, to a screen reader) is pressed, or until a fourth pushes the
+  oldest out; "Syncing with PhishAwareness..." goes when the sync answers, and
+  signing out takes them all. A screen reader hears each note's words once. A
+  Dismiss pressed from the keyboard puts the focus back where it was before, or
+  on the screen's heading.
+- **Installing.** The portal can be installed as an app of its own where the
+  browser offers that, from its manifest (`static/manifest.webmanifest`: the name
+  "Awareness & Remediation Portal", and "Awareness" under its icon; the icons
+  under `static/icons/` are the console's, the same mark). **There is no offline
+  mode:** the portal has no service worker, so without its server - stopped, or
+  out of reach - neither the page nor the installed app shows anything of the
+  portal. The page's own files are asked for again at every use
+  (`Cache-Control: no-cache`) and its answers are never stored (`no-store`); a
+  page already open says that a request failed ("The portal did not answer -
+  try again.").
 
 ---
 
@@ -124,7 +192,8 @@ and an optional link to an external open-source resource, followed by an exam.
 * **Exams** are multiple-choice with a configurable pass threshold (default 70%).
   A module is only **completed** when the dwell is satisfied *and* the exam is
   passed; every attempt is recorded. After a pass the right answers and any wrong pick are marked in words (not
-  by colour alone), with their explanations; the result stays on the screen until the employee moves on.
+  by colour alone), with their explanations; the result stays on the screen until the employee moves on. A miss
+  marks no answer and says why: "The right answers are shown once you pass."
 
 **Seeded open-source content.** The library ships with authored lessons that link
 to real, free resources, so an org can start immediately and swap in its own:
@@ -266,7 +335,7 @@ code: in the app, add an account and scan it (or type the key shown under it -
 app's entry is called **Awareness Portal**. Then the portal shows **ten
 recovery codes**, once: copy them or download them as a text file and keep
 them away from the phone - each signs you in a single time when the app is not
-at hand. The training dashboard opens only after "I have saved them". Setting
+at hand. **My training** opens only after "I have saved them". Setting
 up must be finished within 30 minutes (the page says by when); otherwise sign
 in again with the password. If the app still has an "Awareness Portal" entry
 from an earlier try that was not finished, delete it - its codes do not work.
@@ -281,7 +350,7 @@ again within a day); the page says until when. "Use another account" gives
 the sign-in up. Reloading the page in the middle of a sign-in takes it up
 where it was.
 
-**Your own two-step sign-in** (the dashboard's **Two-step sign-in** page):
+**Your own two-step sign-in** (the **Two-step sign-in** page, in the rail):
 
 | You want to | Do this | You need |
 |---|---|---|
@@ -373,7 +442,7 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   `/api/v1/auth/portal-session`) carry when (`reported_at`, with its clock
   `now`), and the networks of the administrator's portal sign-ins before it
   count as new again (the portal reads the time by its own clock).
-- **The employee's Security page** (a dashboard page, "Security"; API
+- **The employee's Security page** (**Security**, in the rail; API
   `/api/portal/security`): this sign-in, the sign-ins waiting for a code
   (End), the devices of 90 days (Forget - it asks first, naming the device:
   its next sign-in counts as new, a sign-in running on it is not ended), the
@@ -602,7 +671,7 @@ SQLite files"), with how to make a VACUUM.
 1. `Start-PhishAwareness.bat` (root) starts the API, web console, portal, and
    GoPhish, and opens the console and the portal.
 2. In the **console** (`:5173`): create the demo org and sign in.
-3. In the **portal** (`:8100`) -> **Administrator**: sign in with the same
+3. In the **portal** (`:8100`) -> **I'm an administrator**: sign in with the same
    operator email/password and the code your authenticator app shows (the
    console asked you to set that up at your first sign-in). This wires which PhishAwareness backend/tenant
    the portal points at. In PhishAwareness -> Manage -> Integration,
@@ -615,7 +684,7 @@ SQLite files"), with how to make a VACUUM.
    PhishAwareness you signed in through no longer answers (it moved), Settings
    cannot change the connection: the server operator sets the new one in the
    portal database's `settings` row (or clears it and sets `PA_BASE_URL`).
-4. Portal -> **Employee** -> *Create account* (the link to set the password
+4. Portal -> **I'm an employee** -> *Create account* (the link to set the password
    arrives by email - in development, in the dev outbox), then sign in and set
    up two-step sign-in (section 9a): you are placed in onboarding.
    Complete the lesson (the exam unlocks after the dwell) and pass it - the

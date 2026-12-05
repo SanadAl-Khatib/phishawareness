@@ -1,7 +1,8 @@
-// Phase 8, the portal plan's item 17a: the installable app's first part - its manifest and its icons (no service worker
-// yet: the user's answer of 29 Nov, GATE1_PHASE8.md section 10). The icons are the console's (N702: one mark for both
-// apps, on the same tile): the same files - held equal here, so a new mark there is not missed here.
-import { readFileSync } from "node:fs";
+// Phase 8, the portal plan's item 17a: the installable app - its manifest and its icons, and no service worker (the
+// user's decision of 5 Dec, U2: the plan's second part, a worker, is not built - so there is no offline mode). The
+// icons are the console's (N702: one mark for both apps, on the same tile): the same files - held equal here, so a new
+// mark there is not missed here.
+import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import process from "node:process";
 import { CSS, loadPortal, unloadPortal } from "./harness.js";
@@ -56,4 +57,20 @@ test("index.html links the manifest, and the icon a phone's home screen takes wi
   const touch = file("/icons/apple-touch-icon.png");
   expect(pngSize(touch)).toBe("180x180");
   expect(touch.equals(readFileSync(join(CONSOLE_ICONS, "apple-touch-icon.png")))).toBe(true);
+});
+
+// U2 (5 Dec): the page registers no service worker - nothing keeps a copy of the portal to open without its server.
+// The portal's guide says what is true (it said "no service worker yet"); it is read as a file, its lines joined.
+const NO_OFFLINE = "**There is no offline mode:** the portal has no service worker, so without its server - stopped, "
+  + "or out of reach - neither the page nor the installed app shows anything of the portal.";
+test("the page registers no service worker, and the portal's guide says there is no offline mode", () => {
+  const js = join(STATIC, "js");
+  const scripts = [INDEX, file("/app.js").toString("utf-8"),
+                   ...readdirSync(js).map((name) => readFileSync(join(js, name), "utf-8"))];
+  expect(scripts.length).toBeGreaterThan(5);
+  for (const text of scripts) expect(text).not.toMatch(/serviceWorker/);
+  const guide = readFileSync(join(process.cwd(), "..", "docs", "PORTAL_GUIDE.md"), "utf-8").replace(/\s+/g, " ");
+  expect(guide).toContain(NO_OFFLINE);
+  expect(guide).toContain("can be installed as an app of its own where the browser offers that, from its manifest");
+  expect(guide).not.toMatch(/service worker yet/i);
 });
