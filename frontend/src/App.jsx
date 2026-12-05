@@ -283,9 +283,10 @@ function Console({ initialLink }) {
   viewNow.current = view;
   // a super administrator's view that needs an organisation is not known while their list is read - the heading says
   // "Organisations" until the list opens one (R56-4 = A56-10): a sign-in's focus waits for the list, then goes to the
-  // view's name - or to "Organisations" once the list could not be read
+  // view's name - or to "Organisations" once the list could not be read; so does an address's (N1914, applyRoute)
+  const awaitsList = (id) => isSuper && orgs === null && !orgsErr && !!PAGES[id]?.inOrg;
   const listAwaited = useRef(false);
-  listAwaited.current = isSuper && orgs === null && !orgsErr && !!PAGES[view]?.inOrg;
+  listAwaited.current = awaitsList(view);
   const nameOnceKnown = () => (listAwaited.current ? null : pageTitle.current);
   const loadOrgs = useCallback(() => {
     const current = latestOrgs();
@@ -589,14 +590,16 @@ function Console({ initialLink }) {
     // another organisation (a super administrator's): opened if it is on their list, on the view the address names
     if (isSuper && route.org && route.org !== tid) {
       // ... their list not read yet, or its read failed: not judged - it waits for the list, as at the sign-in (R-9 a;
-      // a "Try again" that reads it opens it); the address is left as it is
+      // a "Try again" that reads it opens it); the address is left as it is. Its view's name takes the focus once the
+      // list says the view, as the sign-in's does - never while the heading still says "Organisations" (N1914); the
+      // phone's drawer, closed by the move, gives the focus to Menu meanwhile - never to the page body (N1920)
       if (orgs === null) {
         askedOrg.current = route.org;
         if (drawerOpen) {
-          movedOn.current = true;
+          movedOn.current = !awaitsList(asked);
           setNavOpen(false);
         }
-        showView(asked, { focus: () => pageTitle.current, settings: wanted });
+        showView(asked, { focus: nameOnceKnown, settings: wanted });
         return;
       }
       if (!orgs.some((o) => o.id === route.org)) {
