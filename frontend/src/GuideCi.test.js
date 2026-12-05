@@ -37,3 +37,18 @@ test("it runs on every push to main, every pull request and by hand - as the sec
   expect(section()).toContain("runs on every push to `main` (or `master`), on every pull request and when started by "
     + "hand");
 });
+
+// DOC2's part A (S11's N1810): the Postgres job runs the backend's Postgres-only tests and, from the portal's folder,
+// the portal's - each test file it runs is named in the section, with its app's folder
+test("every test file the Postgres job runs is named in the section", () => {
+  const workflow = read(".github", "workflows", "ci.yml");
+  const job = workflow.slice(workflow.indexOf("\n  postgres:\n"), workflow.indexOf("\n  portal:\n"));
+  const steps = job.split("\n      - name: ").filter((step) => /python -m pytest /.test(step));
+  expect(steps.length).toBeGreaterThan(1);
+  const text = section();
+  for (const step of steps) {
+    const folder = /\n {8}working-directory: (\w+)\n/.exec(step)?.[1] ?? "backend";    // the job's own default
+    const file = /python -m pytest (\S+\.py)/.exec(step)[1];
+    expect(text, `${folder}/${file}`).toContain(`\`${folder}/${file}\``);
+  }
+});

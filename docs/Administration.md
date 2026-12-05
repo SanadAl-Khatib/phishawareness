@@ -107,7 +107,11 @@ saved has to be typed again. The error itself goes to the browser's console
 CSV roster columns: `full_name,email,department,job_title` plus optional
 `manager_email,seniority_level` (seniority one of Staff/Manager/Director/
 Exec). Existing people are matched by email and updated; new emails are
-created. Credential-like columns are rejected.
+created. Credential-like columns are rejected. A file that holds a NUL
+character (0x00) - invisible on screen; a file saved as UTF-16 has one after
+every letter - is refused whole, before anything is imported, and the refusal
+names its row: for row 1, the column names, it asks for the file to be saved as
+CSV UTF-8.
 
 ### Roles at a glance
 | Capability | super_admin | org_admin | operator | dept_viewer |
@@ -634,8 +638,10 @@ GitHub lists them under:
   the backend's two locks.
 - **Postgres (migrations + Postgres-only tests)** - a Postgres 16 database:
   the backend's migrations up, checked against the models (`alembic check`),
-  down to nothing and up again; then the backend's tests that need Postgres
-  (`backend/app/tests/test_postgres.py`).
+  down to nothing and up again; then the tests that need Postgres - the
+  backend's (`backend/app/tests/test_postgres.py`) and, with the portal's lock
+  installed too, the portal's (`portal/app/tests/test_nul_refused_on_postgres.py`,
+  its tables in a schema of their own).
 - **Portal tests, audit** - the portal's test suite and `pip-audit` of its two
   locks.
 - **Console lint, tests, build, audit** - ESLint, the console's tests and the
