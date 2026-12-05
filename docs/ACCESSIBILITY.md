@@ -164,7 +164,7 @@ here), and four - the console's - are being worked on as this is written.
   held sideways, a page zoomed to 400 % - both apps put their notes in the
   page's flow, after its content, where they cover nothing; a new note can
   then be out of sight until the person scrolls to the page's end (in the
-  console, F8 also takes the focus to it).
+  console, F8 also takes the focus there).
 - **A note under a dialog** (the portal). A note that comes while one of the
   portal's dialogs is open is drawn behind it, and a screen reader is not told
   of it: everything outside an open dialog is out of its reach until the
