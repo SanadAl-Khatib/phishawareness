@@ -5,7 +5,7 @@ import GoPhishControlPanel from "./integration/GoPhishControlPanel.jsx";
 import GoPhishSyncPanel from "./integration/GoPhishSyncPanel.jsx";
 import ServiceTokensPanel from "./integration/ServiceTokensPanel.jsx";
 import StatusPanel from "./integration/StatusPanel.jsx";
-import { Copy } from "./integration/util.jsx";
+import { CopyRow } from "./integration/util.jsx";
 import ScrollBox from "./ScrollBox.jsx";
 import { useLatest } from "../hooks.js";
 
@@ -27,11 +27,10 @@ function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, on
           <span aria-hidden="true">{set ? "● " : "○ "}</span>{set ? "configured" : "not set"}
         </div>
         {revealed && (
-          <div className="int-reveal">
+          <CopyRow className="int-reveal" text={revealed} what="value"
+                   after={<span className="faint"> - copy now; not shown again</span>}>
             <code>{revealed}</code>
-            <Copy text={revealed} />
-            <span className="faint"> - copy now; not shown again</span>
-          </div>
+          </CopyRow>
         )}
         {/* a rotation of this row that failed, said where its button is (A-1) - the alert above says it once */}
         {failed && <div className="field-err int-failed" id={`${id}-failed`}>{failed}</div>}
@@ -138,9 +137,7 @@ export default function Integration({ tenantId, role }) {
               submitted / reported) into the scoring pipeline. Set the secret below as the
               webhook's signing key.
             </p>
-            <div className="int-url">
-              <code>{cfg.webhook_url}</code><Copy text={cfg.webhook_url} />
-            </div>
+            <CopyRow className="int-url" text={cfg.webhook_url} what="address"><code>{cfg.webhook_url}</code></CopyRow>
             {secret("Webhook signing secret", "webhook_secret", cfg.webhook_secret_set)}
           </div>
         </div>
@@ -156,15 +153,12 @@ export default function Integration({ tenantId, role }) {
             reads or transmits what a person types. Host <code>beacon.js</code> (in the repo under
             <code> instrumentation/</code>) on your landing page and add this snippet:
           </p>
-          <div className="int-url">
-            <code>{cfg.beacon_url}</code><Copy text={cfg.beacon_url} />
-          </div>
+          <CopyRow className="int-url" text={cfg.beacon_url} what="address"><code>{cfg.beacon_url}</code></CopyRow>
           {secret("Beacon ingest token", "ingest_token", cfg.ingest_token_set)}
           <div className="int-snippet">
-            <div className="int-snippet-head">
+            <CopyRow className="int-snippet-head" text={snippet} what="snippet">
               <span className="int-label" id={`${ids}-snippet`}>Landing-page snippet</span>
-              <Copy text={snippet} />
-            </div>
+            </CopyRow>
             {/* code keeps its lines (N1733): where it is wider than the page it scrolls sideways in a box the keyboard
                 reaches - Tab, then the arrow keys - named by its label, as the console's tables (the fifth browser
                 look's B5-3: the <pre> scrolled by itself, out of the keyboard's reach) */}
