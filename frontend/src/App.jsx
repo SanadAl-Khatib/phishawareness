@@ -830,9 +830,11 @@ function Console({ initialLink }) {
             .join(" - ")}
         </div>
         <div className="topbar">
-          <button type="button" className="menu-btn" aria-label="Menu" aria-expanded={drawerOpen}
+          {/* its word shown beside the icon, as the portal page's - the place sentence's "Menu, then Account" is what
+              the eye sees (B4-6, N1518); the word is its name */}
+          <button type="button" className="menu-btn" aria-expanded={drawerOpen}
                   aria-controls="app-nav" ref={menuButton} onClick={() => setNavOpen(true)}>
-            <Icon name="menu" />
+            <Icon name="menu" /><span>Menu</span>
           </button>
           <PageTitle text={titleOf(pageName)} />
           <div className="page-head">

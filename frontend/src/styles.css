@@ -344,8 +344,10 @@ a { color: var(--brand); }
   .sidebar.open { transform: none; visibility: visible; }
   .scrim { position: fixed; inset: 0; z-index: 45; background: var(--scrim); }
   .rail-toggle { display: none; }
-  .menu-btn { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; flex: none;
-    background: var(--ink-800); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--text); }
+  /* the icon and the word "Menu" side by side (B4-6, N1518) - room for both, at least a 44 px target */
+  .menu-btn { display: inline-grid; grid-auto-flow: column; place-items: center; gap: 8px; min-width: 44px;
+    height: 44px; padding: 0 12px; flex: none; background: var(--ink-800); border: 1px solid var(--line);
+    border-radius: var(--radius-sm); color: var(--text); font-size: 13px; }
   .menu-btn .icon { margin: 0; }
   /* the drawer's own way out (FR1, RA3): first in it, a 44 px target */
   .drawer-close { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 44px;
