@@ -1194,8 +1194,12 @@ const Emp = (() => {
         if(run!==secRun){ App.toastLeft(said); return; }
         const t=$id('sec-title'); if(t) t.focus();
         if(!shown) return;
+        App.say(said,'alert');           // the lists drawn again: the row and its button are gone
+        return;
       }
-      App.say(said,'alert');
+      // refused: under the control too, in sight (A56-6) - End's, or, its dialog closed anyway (FX20), the button that
+      // opened it (Forget's row - N1960)
+      App.sayUnder(dlg ? dlg.from() : e.pressed, said);
       return;
     }
     if(run!==secRun) return;
@@ -1279,6 +1283,7 @@ const Emp = (() => {
   }
   const forgetHooks={
     close(){ const d=$id('forget-dlg'); if(d && d.open) d.close(); },
+    from(){ return forgetFrom; },        // the row's Forget that opened it: a refusal after it closed is said there
     // said in the dialog, the focus on it; false: it was closed anyway (FX20)
     refused(said){
       const d=$id('forget-dlg'), p=$id('forget-err');
@@ -1350,8 +1355,10 @@ const Emp = (() => {
       App.say('');
       const p=$id('wasnt-err'), said=e.status ? e.message : 'The portal did not answer - try again.';
       // closed anyway meanwhile (FX20): said in the page - in the closed dialog
-      // it would be neither shown nor heard; named when the page was left too (F1 point 10b)
-      if(!p || !$id('wasnt-dlg').open){ App.say(here() ? said : NOT_REPORTED+said,'alert'); return; }
+      // it would be neither shown nor heard; named when the page was left too (F1 point 10b). Under the button that
+      // opened it too, while its page is the one chosen (A56-6, N1960) - a page being left can still be drawn while
+      // the next one is read: nothing is put into it
+      if(!p || !$id('wasnt-dlg').open){ App.sayUnder(here() && wasntFrom, here() ? said : NOT_REPORTED+said); return; }
       p.textContent='';
       setTimeout(()=>{ p.textContent=said; },100);
       p.focus();

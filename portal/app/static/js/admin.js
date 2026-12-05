@@ -403,6 +403,9 @@ const Adm = (() => {
       // its page left meanwhile (the dialog closed anyway, another page chosen): said in the page shown now,
       // naming the change - nothing marked or focused there (F1 point 10, N648); its own page: as before
       if(!here()){ App.say(NOT_RESET+text,'alert'); return; }
+      // the dialog closed anyway (FX20): its field is not to be seen - said in the page, and under the button that
+      // opened it, where the focus went back (A56-6, N1960)
+      if(!$id('reset-dlg').open){ App.sayUnder(resetFrom, text); return; }
       App.refusedAt(f, e, text, from);
       return;
     }
@@ -650,8 +653,9 @@ const Adm = (() => {
       if(x.status!==404){
         App.say('');
         const p=$id('review-err'), said=x.status ? x.message : 'The portal did not answer - try again.';
-        // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
-        if(!$id('review-dlg').open){ App.say(named(here, NOT_MARKED, said),'alert'); return; }
+        // closed anyway meanwhile (FX20): said in the page, not in the closed dialog - and under the entry's button
+        // that opened it, where the focus went back (A56-6, N1960); a page left has taken that button with it
+        if(!$id('review-dlg').open){ App.sayUnder(markFrom, named(here, NOT_MARKED, said)); return; }
         p.textContent='';
         setTimeout(()=>{ p.textContent=said; },100);
         p.focus();
@@ -918,8 +922,9 @@ const Adm = (() => {
           || x.status===503 || !x.status;
         if(code && spent) code.value='';
         const said = code && !x.status ? RESET_NO_ANSWER : App.refusalText(x);
-        // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
-        if(!$id('allow-dlg').open){ App.say(named(here, NOT_ALLOWED, said),'alert'); return; }
+        // closed anyway meanwhile (FX20): said in the page, not in the closed dialog - and under the button that
+        // opened it (A56-6, N1960)
+        if(!$id('allow-dlg').open){ App.sayUnder(allowFrom, named(here, NOT_ALLOWED, said)); return; }
         // a refusal of your code is said at its field, as on the page's other code forms (6c's FX13,
         // refusedAt; 7b review A8, N460): a wrong one marks it, and the focus goes back into it for the
         // next code; the code to go on first, a lock, a spent one - in the alert, the field not marked
@@ -1006,7 +1011,8 @@ const Adm = (() => {
       if(x.status!==404){
         App.say('');
         const said=x.status ? x.message : 'The portal did not answer - try again.';
-        if(!$id('remove-dlg').open){ App.say(named(here, NOT_REMOVED, said),'alert'); return; }
+        // closed anyway meanwhile (FX20): under the button that opened it too (A56-6, N1960)
+        if(!$id('remove-dlg').open){ App.sayUnder(removeFrom, named(here, NOT_REMOVED, said)); return; }
         sayIn('remove-err', said);
         return;
       }
@@ -1507,10 +1513,12 @@ const Adm = (() => {
     await done(here, 'Settings saved.', settings);         // drawn again outside the change's own try (L1)
   }
   async function testSettings(){
-    const here=onPage();
+    const here=onPage(), at=App.controlPressed();      // its button, taken in the click's own moment
     try{ const r=await api('/api/portal/admin/settings/test',{method:'POST'});
-      App.say(r.ok ? `Connected (${r.employees} employees).` : 'Connection test failed: '+(r.error||'error'),
-              r.ok ? 'status' : 'alert');                 // it stays - not a passing toast (RP4)
+      // it stays - not a passing toast (RP4); the test failed - no refusal of the request: under its button too
+      // (A56-6, N1960)
+      if(r.ok) App.say(`Connected (${r.employees} employees).`);
+      else App.sayUnder(at, 'Connection test failed: '+(r.error||'error'));
     }catch(e){ App.failNamed(e, here, NOT_TESTED); }
   }
 
