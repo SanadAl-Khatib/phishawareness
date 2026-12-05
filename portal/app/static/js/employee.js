@@ -564,7 +564,7 @@ const Emp = (() => {
           <h1>${dead?'This link cannot be used':'The link could not be checked'}</h1>
           <p>${App.esc(failed.message)}</p>
           ${dead?'':`<button type="button" class="primary" data-n="${NONCE}" data-act="Emp.linkPage">Try again</button> `}
-          <button type="button" class="${dead?'primary':'ghost'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Go to sign in</button>
+          <button type="button" class="${dead?'primary':'ghost'}" data-n="${NONCE}" data-act="App.signInAgain" data-args='["employee"]'>Go to sign in</button>
         </div>`;
       App.focusHeading(); App.say(failed.message,'alert'); return;
     }
@@ -615,7 +615,7 @@ const Emp = (() => {
       if(out) App.leftOver('employee');  // whoever was signed in here is out - a sign-in this tab left too (N654)
       App.stopWatch(); App.state.empUser=null;
       App.setChrome();                 // the header no longer names them (RF19)
-      authScreen('login');
+      App.signInAgain('employee');     // a sign-in begun: what was said over the link page goes (N1805)
       if(out){ App.say('Your password is set - sign in with it.'); }
       else{ App.say('Your password is set. This browser may still be signed in to the account that was open here - sign in now, or close the browser before you leave.','alert'); }
     }catch(e){
@@ -1171,8 +1171,8 @@ const Emp = (() => {
       if(e.status===404){
         const shown=await loadSecurity(said);
         // signed out during the reload (RF3), or another account: a toast - the alert line is that
-        // screen's (C-3)
-        if(run!==secRun){ App.toast(said); return; }
+        // screen's (C-3) - never under the next account (N1805)
+        if(run!==secRun){ App.toastLeft(said); return; }
         const t=$id('sec-title'); if(t) t.focus();
         if(!shown) return;
       }
@@ -1187,8 +1187,8 @@ const Emp = (() => {
     if(!here()){ App.say(done); return; }
     const shown=await loadSecurity(done);
     // signed out during the reload (RF3), or another account: that screen says why in its own alert - what was
-    // done comes as a toast, which leaves it in place (C-3)
-    if(run!==secRun){ App.toast(done); return; }
+    // done comes as a toast, which leaves it in place (C-3) - never under the next account (N1805)
+    if(run!==secRun){ App.toastLeft(done); return; }
     const t=$id('sec-title'); if(t) t.focus();
     // lists that cannot be read again: their failure card leads with what was
     // done and its one alert says both (FX130) - nothing is said over it, the
@@ -1553,8 +1553,9 @@ const Emp = (() => {
     // done (N1011); drawn - or the page left meanwhile - the toast says it
     const drawn=await dashboard('policies', ACKNOWLEDGED);
     // the sign-in ended, or another account signed in here, while the page was read again: that screen says why
-    // in its own alert - the toast says what was done, and leaves it in place (C-3)
-    if(!still()){ App.toast(ACKNOWLEDGED); return; }
+    // in its own alert - the toast says what was done, and leaves it in place (C-3) - never under the next account
+    // (N1805)
+    if(!still()){ App.toastLeft(ACKNOWLEDGED); return; }
     if(drawn || !here()) App.toast(ACKNOWLEDGED);
     if(drawn && here() && App.focusLost()) App.regain();      // the button went (RP3)
   }

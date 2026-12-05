@@ -189,7 +189,8 @@ def test_a_used_link_updates_the_header_and_sign_out_forgets_the_address():
     the next person at this computer."""
     body = _function("doLink")
     cleared = body.index("App.stopWatch(); App.state.empUser=null;")
-    assert cleared < body.index("App.setChrome();") < body.index("authScreen('login');")
+    # the sign-in form after it: a sign-in begun, through signInAgain (N1805, N1952)
+    assert cleared < body.index("App.setChrome();") < body.index("App.signInAgain('employee');")
     assert "Emp.forget();" in _function("logout")
     forget = _plain_function("forget")
     assert "prefill='';" in forget and "linkToken=null;" in forget

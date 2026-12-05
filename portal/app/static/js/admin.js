@@ -230,8 +230,8 @@ const Adm = (() => {
     const drawn=here() ? await overview(words) : null;
     // the sign-in ended, or another account signed in here, while the overview was read again: that screen says
     // why in its own alert - what the sync did comes as a toast, which leaves it in place (C-3) and stays until it
-    // is dismissed (N1512)
-    if(!still()){ App.toast(words); return; }
+    // is dismissed (N1512) - never under the next account (N1805)
+    if(!still()){ App.toastLeft(words); return; }
     // something left to do (who is not on the staff list, who PhishAwareness could not be asked about): it stays in
     // the status line - it was an 8 s toast (RP4's rule, item 5); all done: a toast
     if(drawn!==false || !here()){ if(also) App.say(words); else App.toast(words); }
@@ -422,7 +422,7 @@ const Adm = (() => {
     // was said nowhere); not read - the page says what is now true itself, and the reset button goes (no second
     // reset of the same)
     const still=mine(), read=await employeeDetail(who.id, true, words);
-    if(read===null){ if(!still() || !here()) App.toast(words); return; }
+    if(read===null){ if(!still()) App.toastLeft(words); else if(!here()) App.toast(words); return; }
     if(!read){
       who.two_step=false;
       const now=$id('emp-two-step'); if(now) now.textContent='Not set up';
@@ -695,7 +695,7 @@ const Adm = (() => {
     if(!here()){ elsewhere(); return; }
     const was=pageRun;
     const shown=await activity(said);
-    if(was!==pageRun){ App.toast(said); return; }
+    if(was!==pageRun){ App.toastLeft(said); return; }     // its sign-in left meanwhile (C-3; N1805)
     if(!shown){
       if(!here()) elsewhere();
       // another list asked for meanwhile ("Reviewed", "Allowed"): its read draws, and the focus stays on its button -
@@ -1086,8 +1086,11 @@ const Adm = (() => {
   // its toast says what was done - or, when that read fails or its answer cannot be drawn, the page's failure card
   // leads with it (N1011). The button pressed goes with the page drawn again - the focus goes to the page's h1
   // (RP3; a read that failed puts it on its own card).
+  // Its sign-in left while the page was read again (C-3): said on the screen that follows, never under the next
+  // account (N1805) - nothing of the page's own is done there.
   async function done(here, words, draw){
-    const drawn=here() ? await draw(words) : null;
+    const still=mine(), drawn=here() ? await draw(words) : null;
+    if(!still()){ App.toastLeft(words); return; }
     if(drawn!==false || !here()) App.toast(words);
     if(!here()) return;
     if(here() && App.focusLost()) App.regain();         // with the phone's drawer open: into it (N1014)
@@ -1307,8 +1310,8 @@ const Adm = (() => {
     // the test's own try (L1) - or as the lead of that read's failure (N1011)
     const drawn=here() ? await ticketing(words) : null;
     // the sign-in ended, or another account signed in here, while the settings were read again: a toast - never
-    // the line, which would cancel that screen's own alert (C-3)
-    if(!still()){ App.toast(words); return; }
+    // the line, which would cancel that screen's own alert (C-3) - and never under the next account (N1805)
+    if(!still()){ App.toastLeft(words); return; }
     if(drawn!==false || !here()) App.say(words, r.ok ? 'status' : 'alert');
     if(here() && App.focusLost()) App.regain();      // the button went (RP3)
   }

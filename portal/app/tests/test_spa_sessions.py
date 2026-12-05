@@ -75,7 +75,8 @@ def test_the_signed_out_screen_says_why_and_offers_the_way_back():
     assert "<h1>You are signed out</h1>" in ended and "${esc(body.detail)}" in ended
     assert "body.code==='signed_in_elsewhere'" in ended and "whereText(w)" in ended
     assert 'data-act="App.signInAgain" data-args=\'["${kind}"]\'' in ended
-    assert "data-act=\"Emp.authScreen\" data-args='[\"forgot\"]'" in ended   # "reset your password"
+    # "reset your password" - a sign-in begun: through signInAgain, so what was said there goes (N1805, N1952)
+    assert "data-act=\"App.signInAgain\" data-args='[\"employee\",\"forgot\"]'" in ended
     assert "focusHeading();" in ended
     assert "say(said ? body.detail+' '+said : body.detail, 'alert');" in ended   # where too (C7)
     assert ended.index("stopWatch();") < ended.index("view().innerHTML")
@@ -198,4 +199,5 @@ def test_a_used_link_signs_this_browser_out_at_the_server():
     link = _fn("doLink")
     # whoever is signed in here - not this tab's account (review CR-L2)
     assert "App.api('/api/portal/auth/logout',{method:'POST',quiet:true,asTab:false})" in link
-    assert link.index("/api/portal/auth/logout") < link.index("authScreen('login');")
+    # the sign-in form after it: a sign-in begun (N1805, N1952)
+    assert link.index("/api/portal/auth/logout") < link.index("App.signInAgain('employee');")

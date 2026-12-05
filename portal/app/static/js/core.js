@@ -58,6 +58,12 @@ const App = (() => {
   }
   function untoast(id){ const el=id ? $('toasts').querySelector(`[data-toast="${id}"]`) : null; if(el) toastOut(el); }
   function toastsGo(){ for(const el of [...$('toasts').children]) toastOut(el); }
+  // What a change did, said once its account had left the tab (C-3: its page's re-read met the end, another account,
+  // a Sign out or a link page): said on the screen that follows - where the person who made the change is - while the
+  // tab shows no account. Answered only once an account is in the tab again (a stalled re-read, the next sign-in made
+  // meanwhile), it is not said at all: no words of one account under the next (N1805 - the re-review's S56-1 / C56-1).
+  // Said, it goes when the tab moves on: a sign-in begun (signInAgain), an account entering (enter, bind).
+  function toastLeft(msg){ return state.admin || state.empUser ? 0 : toast(msg); }
   // A toast goes - its Dismiss, its caller, a fourth that pushes it out. Its words leave the region if they are the
   // ones it says. The focus that was on it goes back where it came into the stack from, or - that gone, or never there
   // - to the screen's h1 (into the open drawer): never to the page body (the console's rule - A-14, T8). By a pointer
@@ -905,8 +911,10 @@ const App = (() => {
     if(document.fonts && document.fonts.ready) document.fonts.ready.then(()=>wideStops(view()));
   }
 
-  // The tab now shows this account (a sign-in, or the server's answer at load).
+  // The tab now shows this account (a sign-in, or the server's answer at load). No toast said before it stays: what a
+  // change of the sign-in before did is never on screen under this one (N1805).
   function bind(mode, s){
+    toastsGo();
     endPause();                       // a question for the last sign-in's code is over
     leftOver(mode);                   // this browser's session of this kind is this tab's now: one left is gone (N654)
     if(mode==='employee'){ state.empUser={...(state.empUser||{}), id:s.id, email:s.email}; }
@@ -956,7 +964,7 @@ const App = (() => {
     // "Forgot password?" for a newer sign-in elsewhere - and for a "This
     // wasn't me" whose link could not be sent (FX27)
     const forgot = kind==='employee' && (body.code==='signed_in_elsewhere' || body.forgot===true)
-      ? ` <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button>` : '';
+      ? ` <button type="button" class="ghost" data-n="${NONCE}" data-act="App.signInAgain" data-args='["employee","forgot"]'>Forgot password?</button>` : '';
     view().innerHTML = `
       <div class="card auth-card">
         <h1>You are signed out</h1>
@@ -972,8 +980,15 @@ const App = (() => {
         {method:'POST', quiet:true}).catch(()=>{});      // the tab shows no account any more
   }
   // "Sign in" (the end screen, the card "Your sign-in could not be checked") is a choice too: a check still on its way
-  // ("Try again" on that card) is not this screen's - its answer draws, says and takes nothing (C-2, 16 (b)'s rule)
-  function signInAgain(kind){ entered+=1; if(kind==='admin') Adm.authScreen(); else Emp.authScreen('login'); }
+  // ("Try again" on that card) is not this screen's - its answer draws, says and takes nothing (C-2, 16 (b)'s rule).
+  // A sign-in begun: what a change did, said once its account had left, goes with the screen that said it (N1805).
+  // Every way to a sign-in form from a screen that is not one comes here - the end screen's "Forgot password?"
+  // (`tab`), a link page's "Go to sign in" and the form after its "Save my password" (N1952); the forms' own tabs do
+  // not (what they said for a form left stays - 16 (a))
+  function signInAgain(kind, tab='login'){
+    entered+=1; toastsGo();
+    if(kind==='admin') Adm.authScreen(); else Emp.authScreen(tab);
+  }
 
   // The browser is now signed in to another account of this kind: nothing
   // was done here; the way on is that account's own screens, where it signs
@@ -1320,6 +1335,7 @@ const App = (() => {
   let entered=0;
   async function enter(mode){
     const n=++entered, latest=()=>n===entered;
+    toastsGo();                            // the tab moves on: what was said once an account had left goes (N1805)
     // a sign-in this tab left whose sign-out did not work (N654): tried once more first - signed out (or not this
     // browser's any more): the sign-in form below, as if nothing was left; still not: that session's pages, as any
     // signed-in session's (the line has told about it). Its record goes then, or when the check finds that session
@@ -1451,7 +1467,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, untoast, say, pressing, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, untoast, toastLeft, say, pressing, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver, sha256,
