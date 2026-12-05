@@ -58,8 +58,8 @@ def test_a_repeated_message_is_announced_again():
     empty = max(body.index("$('say').textContent=''"), body.index("$('oops').textContent=''"))
     later = body.index("sayLater=setTimeout(")
     assert cancel < empty < later
-    # 6c review A5: into the top open dialog's status line when it has one - then (Phase 8, A56-8) the line under a
-    # control pressed is brought into view, once the words are in
+    # 6c review A5: into the top open dialog's status line when it has one - then (Phase 8, A56-8) the line
+    # under a control pressed is brought into view, once the words are in
     assert ("(box || $(kind==='alert'?'oops':'say')).textContent=text; lineInSight(); },100)"
             in body[later:])
     toast = _plain_function("toast")
