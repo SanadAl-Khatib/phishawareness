@@ -41,6 +41,47 @@ def _sqlite_foreign_keys(dbapi_conn, _record):
         cur.close()
 
 
+NUL = "\x00"
+# what a request whose text holds a NUL is answered - 422, as the house refuses a
+# malformed value (main.py; Phase 8, review S56-2, N1806)
+NUL_REFUSED = "The request holds a NUL character (0x00), which cannot be accepted - remove it and try again."
+
+
+class NulInText(Exception):
+    """A text bound for the database holds a NUL character (0x00). Postgres's
+    driver refuses such a text with a ValueError - a 500 - and a json column
+    keeps it as the escape, which every ->> read of the row then fails on;
+    SQLite keeps it, and its own functions cut it short. No engine is given
+    one: the request is refused (main.py)."""
+
+
+def _holds_nul(value) -> bool:
+    """Does `value` - a bound value as Python has it: a text, or the dict or
+    list a JSON column stores, its keys too - hold a NUL? Bytes are not text."""
+    if isinstance(value, str):
+        return NUL in value
+    if isinstance(value, dict):
+        return any(_holds_nul(key) or _holds_nul(item) for key, item in value.items())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_holds_nul(item) for item in value)
+    return False
+
+
+@event.listens_for(Engine, "before_cursor_execute")
+def _refuse_nul(conn, cursor, statement, parameters, context, executemany):
+    """No text with a NUL reaches a database (S56-2, N1806) - on every Engine,
+    as the listener above: the statement's own text, and every value bound
+    into it - as Python has them when the statement was compiled (a JSON
+    column's dict, not its text), else as the driver is given them (a
+    statement sent as the driver's own text). SQLAlchemy calls this before
+    its own error handling: NulInText goes up as raised, nothing was sent,
+    and the request's session is rolled back when it closes (get_db)."""
+    compiled = getattr(context, "compiled", None)
+    values = context.compiled_parameters if compiled is not None else parameters
+    if NUL in statement or _holds_nul(values):
+        raise NulInText("a text bound for the database holds a NUL character (0x00)")
+
+
 def engine_options(url: str) -> dict:
     """create_engine() keyword arguments for this database URL. Postgres gets
     a bounded pool and a statement time limit (audit L6). Outside development

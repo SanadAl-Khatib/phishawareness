@@ -18,7 +18,7 @@ from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant
 from app.api.schemas import _FORBIDDEN_KEYS
 from app.api.security import CurrentUser, dept_filter_for, enforce_tenant
 from app.db import models as m
-from app.db.base import get_db
+from app.db.base import NulInText, get_db
 from app.tenancy import lock_roster
 
 router = APIRouter()
@@ -201,6 +201,8 @@ def _import_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.ImportRes
                 # same email wouldn't see this one and would add a duplicate
                 db.flush()
                 created += 1
+        except NulInText:        # a NUL in the file: the whole import is refused, nothing stored (main.py)
+            raise
         except Exception as ex:  # keep going; report the row
             skipped += 1
             errors.append(f"row {i}: {type(ex).__name__}")

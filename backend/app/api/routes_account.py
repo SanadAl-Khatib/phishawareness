@@ -34,7 +34,7 @@ from app.api import schemas as s
 from app.api.manage.common import _audit
 from app.api.security import RESET_BY_OWNER, hash_password, is_password_hash
 from app.db import models as m
-from app.db.base import get_db
+from app.db.base import NulInText, get_db
 from app.logging_config import get_logger
 from app.mail import mailer, templates
 from app.timeutil import as_utc
@@ -159,6 +159,8 @@ def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
 def forgot_password(body: s.ForgotPassword, db: Session = Depends(get_db)):
     try:
         _send_reset_link(db, body.email.strip().lower())
+    except NulInText:   # the request's own text, refused as malformed - it says nothing of accounts (main.py)
+        raise
     except Exception:   # deliberate: the answer must not depend on it - but the log says
         db.rollback()
         log.exception("forgot password: a reset link for %s could not be prepared",

@@ -179,6 +179,18 @@ def test_integration_status_groups_by_json_source(client):
     assert j["other_events"] == seeded + 2
 
 
+# --- S56-2 (N1806): a NUL in a request's text never reaches Postgres --------------------------------------
+from app.tests import nul_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", nul_cases.ENGINE + nul_cases.THROUGH_THE_APP, ids=lambda c: c.__name__)
+def test_a_nul_never_reaches_postgres(case):
+    """psycopg2 refused a str holding a NUL with a ValueError - a 500, before any account on the sign-in
+    and the beacon - and a json column kept the escape \\u0000, which made the integration status read
+    above fail for good: the engine refuses first, and the request is answered 422, as on SQLite."""
+    case()
+
+
 def test_startup_migration_is_a_no_op_on_an_upgraded_database():
     """app.db.migrate on Postgres (advisory lock included): the CI database
     is already at head, so startup finds nothing to do."""

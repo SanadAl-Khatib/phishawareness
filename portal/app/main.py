@@ -31,7 +31,7 @@ from app.accounts.signup import wait_until_done as wait_for_sign_ups
 from app.config import settings
 from app.countries import refresh as country_data
 from app.crypto import ensure_secrets_encrypted
-from app.db import SessionLocal, init_db
+from app.db import NUL_REFUSED, NulInText, SessionLocal, init_db
 from app.logging_config import configure_logging
 from app.mail import mailer
 from app.mail.mailer import log_configuration as log_mail_configuration
@@ -177,6 +177,15 @@ async def _validation_error(request, exc):
     an address. Drop them, as the backend does (its review a5eeb0e)."""
     errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+@app.exception_handler(NulInText)
+async def _nul_in_text(request, exc: NulInText):
+    """A text bound for the database held a NUL character (app/db.py): the
+    request is refused as a malformed value is - 422, one sentence, never the
+    value - on every engine, as the backend does (Phase 8, review S56-2,
+    N1806)."""
+    return JSONResponse(status_code=422, content={"detail": NUL_REFUSED})
 
 
 @app.exception_handler(SessionEnded)

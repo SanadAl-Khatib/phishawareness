@@ -40,6 +40,7 @@ from app.api.security import OtherAccount, SessionEnded, StepRefused, clear_pend
 from app.api.security_headers import SecurityHeadersMiddleware, crashed
 from app.config import settings
 from app.countries import refresh as country_data
+from app.db.base import NUL_REFUSED, NulInText
 from app.integrations.beacon import router as beacon_router
 from app.integrations.gophish_webhook import router as gophish_router
 from app.logging_config import configure_logging, get_logger
@@ -164,6 +165,16 @@ async def _validation_error(request: Request, exc: RequestValidationError):
     from fastapi.responses import JSONResponse
     errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+@app.exception_handler(NulInText)
+async def _nul_in_text(request: Request, exc: NulInText):
+    """A text bound for the database held a NUL character (app/db/base.py):
+    the request is refused as a malformed value is - 422, one sentence, never
+    the value - on every engine; Postgres's driver made it a 500 (Phase 8,
+    review S56-2, N1806)."""
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=422, content={"detail": NUL_REFUSED})
 
 
 @app.exception_handler(SessionEnded)
