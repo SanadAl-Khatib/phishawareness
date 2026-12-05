@@ -376,11 +376,12 @@ a { color: var(--brand); }
 
 /* WCAG 2.4.11 (FR1, RA1): a control the keyboard reaches in the content is never left under the sticky top bar -
    each focusable thing of the content keeps a margin as tall as the bar when the browser scrolls it into view (one
-   row; two up to 1180 px; and the organisation picker's row up to 760 px); none at 680 px or less, where the bar
-   scrolls away with the page. Never the page's own scroll-padding: that moved the page to its top whenever the focus
-   moved onto something inside the bar or the rail (the third browser look's B3-1, N1121). The narrowest rule comes
-   last: it wins. */
-.main a[href], .main button, .main input, .main select, .main textarea, .main [tabindex] { scroll-margin-top: 88px; }
+   row - and above 1180 px its actions on two lines, where they wrap: a super administrator's at 1181 to about 1400 px,
+   a bar of about 103 px, with the 17 px of air the one-row margin kept (C-LAST-1); two rows up to 1180 px; and the
+   organisation picker's row up to 760 px); none at 680 px or less, where the bar scrolls away with the page. Never
+   the page's own scroll-padding: that moved the page to its top whenever the focus moved onto something inside the
+   bar or the rail (the third browser look's B3-1, N1121). The narrowest rule comes last: it wins. */
+.main a[href], .main button, .main input, .main select, .main textarea, .main [tabindex] { scroll-margin-top: 120px; }
 @media (max-width: 1180px) {
   .main a[href], .main button, .main input, .main select, .main textarea, .main [tabindex] { scroll-margin-top: 180px; }
 }
