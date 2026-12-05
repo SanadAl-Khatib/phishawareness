@@ -9,7 +9,10 @@
 // administrator", "Continue as that account", "Try again"; a sign-in that goes through). And words whose re-read
 // answers only once the next account is shown are not said at all: no words of one account are on screen under the
 // next. The sign-in forms' own tabs are no way on: what an emailed link's request said for a form left (item 16 (a))
-// stays across them.
+// stays across them. Since N1817 (the security review's S56b-2 - it narrows N1805) those words are said ONLY on the end
+// screen the server's end drew ("You are signed out"): after a Sign out, on a link page, on "Signed in to another
+// account", on the card "Your sign-in could not be checked" and on a sign-in's steps they are not said at all - the
+// tests of those screens below say so now (words-on-end-screen-only.test.js holds the rule).
 import { buttonsIn, deferred, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait }
   from "./harness.js";
 
@@ -148,7 +151,8 @@ async function resetThenLeave(leave) {
 }
 const signOut = () => press($("logoutBtn"));
 
-describe("what a change did, said after its account left, goes when the tab moves on (S56-1 = C56-1, N1805)", () => {
+describe("what a change did, said after its account left, goes when the tab moves on (S56-1 = C56-1, N1805) - and is "
+  + "said only on the end screen (N1817)", () => {
   test("the end screen: said there - and gone with \"Sign in again\"", async () => {
     await admin();
     await reset(signedOut("idle", "Ended for idling."));
@@ -162,14 +166,14 @@ describe("what a change did, said after its account left, goes when the tab move
     wordsGone();
   });
 
-  test("another account: said there - and gone with \"Continue as that account\", at once, before its check answers",
+  test("another account: not said there (N1817) - nor after \"Continue as that account\", before or after its check",
     async () => {
       await admin();
       await reset({ status: 409, body: { detail: "This browser is now signed in to another account.",
                                          code: "other_account" } });
       await wait(400);
       expect(h1()).toBe("Signed in to another account");
-      wordsShown(RESET_WORDS);
+      wordsGone();
       const check = deferred();
       server.on(ADM_SESSION, () => check.promise);
       await tap("Continue as that account");
@@ -180,21 +184,21 @@ describe("what a change did, said after its account left, goes when the tab move
       wordsGone();
     });
 
-  test("Sign out with the change's re-read on its way: said on the start page - and gone with \"I'm an employee\"",
-    async () => {
+  test("Sign out with the change's re-read on its way: not said on the start page (N1817) - nor after \"I'm an "
+    + "employee\"", async () => {
       await admin({ [EMP_SESSION]: signedOut() });
       await resetThenLeave(signOut);
       expect(h1()).toBe("How would you like to continue?");
-      wordsShown(RESET_WORDS);
+      wordsGone();
       await choose("employee");
       expect(h1()).toBe("Sign in");
       wordsGone();
     });
 
-  test("... and gone with \"I'm an administrator\" too", async () => {
+  test("... nor after \"I'm an administrator\"", async () => {
     await admin();
     await resetThenLeave(signOut);
-    wordsShown(RESET_WORDS);
+    wordsGone();
     server.on(ADM_SESSION, signedOut());
     await choose("admin");
     expect(h1()).toBe("Administrator sign in");
@@ -202,7 +206,7 @@ describe("what a change did, said after its account left, goes when the tab move
   });
 
   test.each([["Sign in", "Administrator sign in"], ["Try again", "Overview"]])(
-    "the card \"Your sign-in could not be checked\": said there - and gone with \"%s\"", async (way, next) => {
+    "the card \"Your sign-in could not be checked\": not said there (N1817) - nor after \"%s\"", async (way, next) => {
       await admin();
       await resetThenLeave(async () => {
         await signOut();
@@ -211,14 +215,14 @@ describe("what a change did, said after its account left, goes when the tab move
         expect(h1()).toBe("Your sign-in could not be checked");
       });
       expect(h1()).toBe("Your sign-in could not be checked");
-      wordsShown(RESET_WORDS);
+      wordsGone();
       server.on(ADM_SESSION, session(ADMIN));
       await tap(way);
       expect(h1()).toBe(next);
       wordsGone();
     });
 
-  test("a sign-in that goes through: words that came on the sign-in form are gone when the account is shown",
+  test("a sign-in's steps: the words do not come on the sign-in form (N1817) - nor when the account is shown",
     async () => {
       await admin({ "POST /api/portal/admin/auth/login": { body: { admin: OTHER, signed_in_until: UNTIL } } });
       await resetThenLeave(async () => {
@@ -228,7 +232,7 @@ describe("what a change did, said after its account left, goes when the tab move
         expect(h1()).toBe("Administrator sign in");
       });
       expect(h1()).toBe("Administrator sign in");
-      wordsShown(RESET_WORDS);
+      wordsGone();
       server.on(ADM_SESSION, session(OTHER));
       $("ae").value = OTHER.email;
       $("ap").value = "a long passphrase";
@@ -252,7 +256,7 @@ describe("what a change did, said after its account left, goes when the tab move
     wordsGone();
   });
 
-  test("a link page whose link cannot be used: said over it - and gone with \"Go to sign in\"", async () => {
+  test("a link page whose link cannot be used: not said over it (N1817) - nor after \"Go to sign in\"", async () => {
     await admin({ [INSPECT]: { status: 400, body: { detail: "This link has expired." } } });
     await resetThenLeave(async () => {
       window.location.hash = "#link=tok-123";
@@ -260,20 +264,21 @@ describe("what a change did, said after its account left, goes when the tab move
       expect(h1()).toBe("This link cannot be used");
     });
     expect(h1()).toBe("This link cannot be used");
-    wordsShown(RESET_WORDS);
+    wordsGone();
     await tap("Go to sign in");
     expect(h1()).toBe("Sign in");
     wordsGone();
   });
 
-  test("a link page's \"Save my password\": said over it - and gone with the sign-in form that follows", async () => {
+  test("a link page's \"Save my password\": not said over it (N1817) - nor on the sign-in form that follows",
+    async () => {
     await admin({ [INSPECT]: { body: { purpose: "reset", email: "bob@example.test" } },
                   [COMPLETE]: { body: { email: "bob@example.test" } }, [EMP_OUT]: { body: { status: "signed_out" } } });
     await resetThenLeave(async () => {
       window.location.hash = "#link=tok-123";
       await wait(200);
     });
-    wordsShown(RESET_WORDS);
+    wordsGone();
     $("np1").value = "a new long passphrase";
     $("np2").value = "a new long passphrase";
     submit($("view"));
@@ -375,9 +380,10 @@ describe("words whose re-read answers once the next account is shown are not sai
       wordsGone();
     });
 
-    // the screen that follows, nobody entered yet: said there (N1805) - the same changes
-    test.each(ADMIN_CHANGES)("(a pin) an administrator's %s answered on the start page: said there",
-      async (_, go, act, key, answer, words, read) => {
+    // the screen that follows a Sign out, nobody entered yet: not said there either (N1817 - logout()'s own rule,
+    // N1751: the next person at this computer is not shown what this account did) - the same changes
+    test.each(ADMIN_CHANGES)("an administrator's %s answered on the start page: not said there (N1817)",
+      async (_, go, act, key, answer, _words, read) => {
         await admin({ [key]: answerOf(answer) });
         await go();
         const held = deferred();
@@ -388,11 +394,11 @@ describe("words whose re-read answers once the next account is shown are not sai
         held.resolve({ body: {} });
         await wait(400);
         expect(h1()).toBe("How would you like to continue?");
-        wordsShown(words);
+        wordsGone();
       });
 
-    test.each(EMPLOYEE_CHANGES)("(a pin) an employee's %s answered on the start page: said there",
-      async (_, go, act, key, answer, words, read) => {
+    test.each(EMPLOYEE_CHANGES)("an employee's %s answered on the start page: not said there (N1817)",
+      async (_, go, act, key, answer, _words, read) => {
         await employee({ [key]: answerOf(answer) });
         await go();
         const held = deferred();
@@ -403,7 +409,7 @@ describe("words whose re-read answers once the next account is shown are not sai
         held.resolve({ body: read === SECURITY ? LISTS : {} });
         await wait(400);
         expect(h1()).toBe("How would you like to continue?");
-        wordsShown(words);
+        wordsGone();
       });
   });
 

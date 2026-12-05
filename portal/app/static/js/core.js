@@ -70,11 +70,18 @@ const App = (() => {
   function untoast(id){ const el=id ? $('toasts').querySelector(`[data-toast="${id}"]`) : null; if(el) toastOut(el); }
   function toastsGo(){ for(const el of [...$('toasts').children]) toastOut(el); }
   // What a change did, said once its account had left the tab (C-3: its page's re-read met the end, another account,
-  // a Sign out or a link page): said on the screen that follows - where the person who made the change is - while the
-  // tab shows no account. Answered only once an account is in the tab again (a stalled re-read, the next sign-in made
-  // meanwhile), it is not said at all: no words of one account under the next (N1805 - the re-review's S56-1 / C56-1).
-  // Said, it goes when the tab moves on: a sign-in begun (signInAgain), an account entering (enter, bind).
-  function toastLeft(msg){ return state.admin || state.empUser ? 0 : toast(msg); }
+  // a Sign out or a link page): said ONLY on the end screen the server's end drew - "You are signed out", where the
+  // person who made the change still is (N1817, the security review's S56b-2 - it narrows N1805). Anywhere else it is
+  // not said at all: after an explicit Sign out (the start page - logout()'s own rule, N1751: the next person at this
+  // computer is not shown what this account did), on a link page, on "Signed in to another account" (the browser is
+  // another person's now), on the card "Your sign-in could not be checked", while a sign-in's steps are on screen, and
+  // under any account in the tab (N1805). The page knows that screen by what is drawn (N1957): its card's mark, which
+  // only ended() draws and every other screen replaces. Said, it goes when the tab moves on: a sign-in begun
+  // (signInAgain), an account entering (enter, bind).
+  const END_SCREEN='signed-out';
+  function toastLeft(msg){
+    return state.admin || state.empUser || !view().querySelector('#'+END_SCREEN) ? 0 : toast(msg);
+  }
   // A toast goes - its Dismiss, its caller, a fourth that pushes it out. Its words leave the region if they are the
   // ones it says. The focus that was on it goes back where it came into the stack from, or - that gone, or never there
   // - to the screen's h1 (into the open drawer): never to the page body (the console's rule - A-14, T8). By a pointer
@@ -962,7 +969,8 @@ const App = (() => {
     // nothing of the account stays: no dialog over the start page (the reset
     // of an employee's two-step sign-in, opened under "Still there?"), and
     // nothing it held (6c review C3 / C4) - nor a question for its code, nor its toasts (N1751: they stay until
-    // dismissed, and the next person at this computer is not shown what this account did)
+    // dismissed, and the next person at this computer is not shown what this account did) - nor, later, what a change
+    // of its answers once it has gone: the start page is no end screen, so toastLeft says nothing there (N1817)
     stopWatch(); endPause(); closeDialogs(); toastsGo();
     if(mode==='employee'){ state.empUser=null; } else if(mode==='admin'){ state.admin=null; }
     Emp.forget(); Adm.forget();
@@ -987,7 +995,7 @@ const App = (() => {
     const forgot = kind==='employee' && (body.code==='signed_in_elsewhere' || body.forgot===true)
       ? ` <button type="button" class="ghost" data-n="${NONCE}" data-act="App.signInAgain" data-args='["employee","forgot"]'>Forgot password?</button>` : '';
     view().innerHTML = `
-      <div class="card auth-card">
+      <div class="card auth-card" id="${END_SCREEN}">
         <h1>You are signed out</h1>
         <p>${esc(body.detail)}</p>${where}
         <button type="button" class="primary" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${kind}"]'>Sign in again</button>${forgot}

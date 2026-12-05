@@ -46,12 +46,14 @@ const LISTS = {
   unfinished: [{ id: "s2", browser: null, network: null, started_at: AT }],
   devices: [], sign_ins: [], events: [], wrong_passwords: [],
 };
-// the two ends a read can meet: the screen drawn, and the words of its own alert
+// the two ends a read can meet: the screen drawn, the words of its own alert - and whether what the change did is said
+// there: only on the end screen the server's end drew (N1817 - the security review's S56b-2); "Signed in to another
+// account" is another person's browser now: nothing of it there
 const ENDS = [
-  ["ended (401)", signedOut("idle", "Ended for idling."), "You are signed out", "Ended for idling."],
+  ["ended (401)", signedOut("idle", "Ended for idling."), "You are signed out", "Ended for idling.", true],
   ["another account (409)", { status: 409, body: { detail: "This browser is now signed in to another account.",
                                                     code: "other_account" } },
-   "Signed in to another account", "This browser is now signed in to another account."],
+   "Signed in to another account", "This browser is now signed in to another account.", false],
 ];
 let server;
 
@@ -98,12 +100,14 @@ async function employee(routes = {}) {
 // that screen with its own alert, the change's words in the toast and nothing in the status line - and long after,
 // the words still there: every toast stays until it is dismissed (N1512; `stays` - words that would have stayed in a
 // line - stayed 8 s, a toast as before went in 2.6 s)
-async function said([, , h1, alert], words) {
+async function said([, , h1, alert, there], words) {
+  const heard = there ? words : "";               // not on "Signed in to another account" (N1817)
   await wait(200);
   expect(text($("view").querySelector("h1"))).toBe(h1);
-  expect([region("oops"), region("toast"), region("say")]).toEqual([alert, words, ""]);
+  expect([region("oops"), region("toast"), region("say")]).toEqual([alert, heard, ""]);
+  expect($("toasts").children).toHaveLength(there ? 1 : 0);
   await wait(10_000);                              // past the 8 s that was the page's longest toast
-  expect([region("oops"), region("toast")]).toEqual([alert, words]);
+  expect([region("oops"), region("toast")]).toEqual([alert, heard]);
 }
 
 const RESET_WORDS = "Two-step sign-in was reset for ann@example.test - their sign-ins have ended, and they set it up "
@@ -150,7 +154,8 @@ const CHANGES = [
    "GET /api/portal/admin/ticket-config", true],
 ];
 
-describe.each(ENDS)("the read after a change finds the sign-in %s: what the change did is still said (C-3)",
+describe.each(ENDS)("the read after a change finds the sign-in %s: what the change did is said on the end screen "
+  + "only (C-3; N1817)",
   (...end) => {
     test.each(CHANGES)("%s", async (_, go, act, key, answer, words, read) => {
       await admin({ [key]: { body: answer } });
