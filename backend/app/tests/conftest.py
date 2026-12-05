@@ -12,6 +12,12 @@ import os
 # reaches a test - nor any subprocess a test starts (test_env_file.py).
 os.environ["USE_DOTENV"] = "0"
 os.environ.setdefault("SECRET_KEY", "test-only-jwt-signing-key-0123456789abcdef")
+# The test process's database is the shared in-memory one, whichever module is collected first:
+# one that imported the application before any module set DATABASE_URL built the engine on the
+# default URL - a FILE in the folder pytest runs in (./phishawareness.db: in a developer's checkout,
+# their own database) - and a test that assumes the shared in-memory database met a WAL-mode file
+# (D-NEW-2, chat 56). A module that sets DATABASE_URL itself still does; so does a job's environment.
+os.environ.setdefault("DATABASE_URL", "sqlite://")
 # Tests never reach the internet: the password policy checks the bundled
 # list only; test_passwords.py fakes Have I Been Pwned at the network call.
 os.environ.setdefault("PASSWORD_BREACH_CHECK", "local")
