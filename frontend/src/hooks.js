@@ -60,18 +60,19 @@ export function focusIsStill(from) {
 // view on show - its first heading, else the view itself (App's <main>) -
 // never to the page body. After a pointer's press (`byPointer` - a toast's
 // Dismiss or Undo clicked, A56b-5, as the portal's N1750) the page does not
-// move under it: back without scrolling, and nothing else takes the focus -
-// one that came from nowhere is left where it is.
+// move under it: back without scrolling - and, that gone or never there, the
+// view's heading without scrolling: never the page body either (A56c-3,
+// N1948 - a screen reader's press taken for a pointer's lost its place there).
 export function focusBack(to, { byPointer = false } = {}) {
   if (to && to !== document.body && to.isConnected && typeof to.focus === "function") {
     if (byPointer) to.focus({ preventScroll: true });
     else to.focus();
     if (document.activeElement === to) return;
   }
-  if (byPointer) return;
   const view = document.querySelector("main");
   const target = view?.querySelector("h1, h2") || view;
   if (!target) return;
   if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
-  target.focus();
+  if (byPointer) target.focus({ preventScroll: true });
+  else target.focus();
 }

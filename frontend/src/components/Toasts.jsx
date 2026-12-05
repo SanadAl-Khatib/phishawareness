@@ -25,6 +25,11 @@ const sentenceOf = (toast, told) => {
   return told ? `${toast.text} Press F8 to reach Dismiss.` : toast.text;
 };
 
+// a pointer that went down for a screen reader's press, as React Aria knows them (`isVirtualPointerEvent`): one of no
+// size - but on Android, where a finger's touch can have none - or TalkBack's 1 x 1 "mouse" with no pressure (A56c-3)
+const virtualPointer = (e) => (e.width === 0 && e.height === 0 && !/Android/i.test(navigator.userAgent || ""))
+  || (e.width === 1 && e.height === 1 && e.pressure === 0 && e.detail === 0 && e.pointerType === "mouse");
+
 // The toasts' stack (Phase 8, F5 - notify.js): at most three, the newest first, each until it is dismissed (A-12).
 // Each toast's sentence is said by ONE polite region - put in after it is on the page (Announce, J2), a new one for
 // each toast, so the same words are said again; the stack is no region (its buttons are not read as news). A toast
@@ -36,7 +41,9 @@ const sentenceOf = (toast, told) => {
 // that gone or never there, to the view's heading: never to the page body (A-12, the rule of A-14 and T8;
 // hooks.focusBack). Pressed by a pointer, the page does not move under it (A56b-5, as the portal's N1750): in a short
 // window the toasts are at the content's end (A56-1), and a focus() that scrolls threw the page back up, away from the
-// other toasts - back without scrolling, and a focus that came from nowhere is left where it is.
+// other toasts - back without scrolling, that gone or never there the heading without scrolling (A56c-3, N1948). A
+// press is a pointer's only when a real pointer went down on that same button just before (N1947): a screen reader's
+// press can carry a click count too, and is the keyboard's.
 export default function Toasts() {
   const [shown, setShown] = useState([]);
   const [latest, setLatest] = useState(null);        // the last toast that came: the region says it
@@ -44,7 +51,8 @@ export default function Toasts() {
   const box = useRef(null);
   const holds = useRef(false);                // the focus is in the stack
   const cameFrom = useRef(null);              // what had the focus before it came into the stack
-  const byPointer = useRef(false);            // a Dismiss or Undo pressed with a click count: a pointer's (A56b-5)
+  const byPointer = useRef(false);            // a Dismiss or Undo pressed by a pointer (A56b-5, A56c-3)
+  const downOn = useRef(null);                // the button a real pointer last went down on (A56c-3)
   useEffect(() => listen((toast) => {
     setShown((list) => stacked(list, toast));
     setLatest(toast);
@@ -106,8 +114,11 @@ export default function Toasts() {
     drop(toast.id);
     toast.undo();
   };
-  // a press of Dismiss or Undo: a pointer's has a click count, a key's (Enter, Space) none
-  const pressed = (e) => { byPointer.current = e.detail > 0; };
+  // a press of Dismiss or Undo is a pointer's when a real pointer went down on that same button just before and its
+  // click has a count (A56c-3, N1947): a key's (Enter, Space) has none, and a screen reader's may have one (NVDA and JAWS
+  // with Firefox, TalkBack) - with no pointer gone down on the button, or a virtual one: then it is the keyboard's
+  const pointerDown = (e) => { downOn.current = virtualPointer(e) ? null : e.currentTarget; };
+  const pressed = (e) => { byPointer.current = e.detail > 0 && downOn.current === e.currentTarget; };
   const ids = useId();
   const saying = latest && shown.some((t) => t.id === latest.id) ? latest : null;
   const undoShown = shown.some((t) => t.undo);         // F8 goes to it - else to the newest toast's Dismiss (A-4)
@@ -138,7 +149,8 @@ export default function Toasts() {
             <>
               {/* described by its toast's words: reached later by Tab or F8, it says what it undoes (A-13) */}
               <button type="button" className="btn btn-xs toast-undo" aria-keyshortcuts="F8"
-                      aria-describedby={`${ids}-${toast.id}`} onClick={(e) => { pressed(e); undo(toast); }}>
+                      aria-describedby={`${ids}-${toast.id}`} onPointerDown={pointerDown}
+                      onClick={(e) => { pressed(e); undo(toast); }}>
                 Undo
               </button>
               <kbd aria-hidden="true">F8</kbd>
@@ -146,7 +158,7 @@ export default function Toasts() {
           )}
           {/* on every toast - none goes by itself (A-12) */}
           <button type="button" className="btn-ghost btn-xs toast-dismiss" aria-label={`Dismiss: ${toast.text}`}
-                  aria-keyshortcuts={!undoShown && at === 0 ? "F8" : undefined}
+                  aria-keyshortcuts={!undoShown && at === 0 ? "F8" : undefined} onPointerDown={pointerDown}
                   onClick={(e) => { pressed(e); drop(toast.id); }}>
             <span aria-hidden="true">{"\u00d7"}</span>
           </button>
