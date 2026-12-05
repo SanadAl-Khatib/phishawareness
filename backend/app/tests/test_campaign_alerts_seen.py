@@ -4,9 +4,11 @@ server, per account - a new endpoint and a new table, approved with that answer.
 The campaigns read (`GET .../dashboard/campaigns`) carries each campaign's `seen`: how many of its
 submissions THIS account has been shown - 0 without a row, so an account's first look counts everything as
 new, once. The mark (`POST .../dashboard/campaigns/seen`) names the campaigns the alerts showed, each with the
-figure they showed; the server stores the smaller of that and its own figure now - the read's own count for
-that account (N1501, N1503) - and only for the campaigns the account is served: any other id is passed over
-in silence, the answer the same (N1502). Every role served the read may mark; CSRF and the tab's account as
+figure they showed, and the department the read gave; the server stores the smaller of its own figure now -
+the read's own count for that account (N1503) - and the larger of what was stored and the figure shown
+(N1513 - it replaced N1501's smaller of the two, built as N1657), only when what the account is served now
+is that department (N1511), and only for the campaigns it is served: any other id is passed over in silence,
+the answer the same (N1502). Every role served the read may mark; CSRF and the tab's account as
 for every change; a busy database stores nothing (503). The rows go with their account, their campaign and
 their organisation - and when what the account is served changes (N1504). No audit row (N1658). The cases
 shared with Postgres: campaign_alerts_seen_cases.py.

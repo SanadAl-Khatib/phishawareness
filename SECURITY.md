@@ -45,8 +45,9 @@ never a name or an address. Each campaign of the campaigns read says the
 department whose people its figures count (none for the whole
 organisation); a mark says it back and is stored only when that is still
 what the account is served (N1511), only for campaigns the account is served
-(any other campaign id is passed over, with the same answer; an id that is
-not a campaign id's shape is refused - 422), and as the smaller of what the
+(any other campaign id is passed over, with the same answer; a mark naming
+an id that is not of a campaign id's shape is refused whole - 422, nothing
+stored), and as the smaller of what the
 server counts for that account then and the larger of what was stored and
 what the alerts showed (N1513): an older page lowers nothing a newer one
 marked, and a submission that came after the alerts' read stays new. It is
@@ -593,7 +594,13 @@ endpoints actively reject credential-shaped fields.
   left in an unused part of a page - and what else stays are in section 5,
   "Deleted data in the SQLite files". Postgres is not changed.
 - **Validation:** Pydantic models enforce types, enums, and length caps
-  throughout; a forbidden-key guard blocks credential-like fields.
+  throughout; a forbidden-key guard blocks credential-like fields. A text
+  with a NUL character (0x00) never reaches either app's database: each
+  app's database layer refuses it before anything is sent - on SQLite and on
+  Postgres alike - and the request is answered 422 with one sentence
+  (Phase 8, N1806). Before, Postgres's driver refused such a text with an
+  error of its own (a 500), and a json column kept it as an escape on which
+  every later read of a value inside it (`->>`) failed.
 - **The console's safety net (the user's Gate 2 answer E2):** an error while
   a page of the console is drawn shows a card - "This page could not be
   shown", one sentence and Reload - never a blank page. The error goes to the

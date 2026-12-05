@@ -2,23 +2,26 @@
 server, per account. The cases the SQLite tests (test_campaign_alerts_seen.py) and test_postgres.py run alike.
 
 * What an account has seen of a campaign is the campaign's `submitted` figure as the campaigns read serves
-  it to that account - one count, one place (N1503). A mark stores the smaller of the figure the alerts
-  showed and that figure now (N1501), only for the campaigns the account is served (N1502); no row: nothing
-  seen (everything is new, once).
+  it to that account - one count, one place (N1503). A mark stores the smaller of that figure now and the
+  larger of what was stored and the figure the alerts showed (N1513 - it replaced N1501's smaller of the two,
+  built as N1657), only when what the account is served now is the department its read named (N1511), and
+  only for the campaigns it is served (N1502); no row: nothing seen (everything is new, once).
 * Two tabs of one account mark at the same moment - made certain on the engine (`after_cursor_execute`, as
-  allow_until_deletion_cases.py): tab 1 is held right after its last read before the write (the figures)
-  and tab 2's whole mark comes then. Tab 1 holds the account's row (sessions.lock_person - SQLite: the write
-  lock; Postgres: FOR UPDATE): tab 2 waits for it, then stores its own figure over tab 1's - never a failure
-  on the key (N1655).
+  allow_until_deletion_cases.py): tab 1 is held right after it has read the figures (FIGURES - what is
+  stored and the write come after) and tab 2's whole mark comes then. Tab 1 holds the account's row
+  (sessions.lock_person - SQLite: the write lock; Postgres: FOR UPDATE): tab 2 waits for it, then stores the
+  larger of the two figures (N1513) - never a failure on the key (N1655).
 * A campaign deleted at the same moment (Manage's real route), in both orders: the mark first - it holds the
   campaign (Postgres: FOR KEY SHARE; SQLite: the write lock), the deletion waits, then takes the new row
   with it (ON DELETE CASCADE); the deletion first - the mark waits for it, finds the campaign gone and
   stores nothing. Without the holds either order ends in a foreign key error: a 500. So does an account
   removed while its own mark comes: the mark waits, finds it gone, stores nothing.
 * A viewer moved to another department at the same moment (N1504), in both orders: the mark first - the
-  change waits for the viewer's row, then drops what was just stored; the change first - the mark waits,
-  then finds the viewer served other figures than it began with, and stores nothing. Never a row of the
-  department they left.
+  change waits for the viewer's row, then drops what was just stored; the change first (a department, or
+  another role) - the mark waits, reads the account again under its row, finds it served something other
+  than the department its read named (N1511), and stores nothing; moved and moved back before the mark takes
+  the row - it is served that department again, and the mark is stored, counted for what it is served now
+  (N1664). Never a row of the department they left.
 * The migration (c7d8e9f0a1b2): the table, its key, its cascades, its downgrade.
 """
 from __future__ import annotations
@@ -38,7 +41,7 @@ from app.tests.test_department_viewer_campaigns import _campaign, _event, _perso
 
 SEEN_REVISION = "c7d8e9f0a1b2"
 BEFORE = "b6c7d8e9f0a1"
-# the one count (N1503) - the mark's last read before its write
+# the one count (N1503) - read by the mark under the account's row; what is stored comes after it (N1513)
 FIGURES = ("SELECT INTERACTION_EVENTS.CAMPAIGN_ID AS INTERACTION_EVENTS_CAMPAIGN_ID, "
            "INTERACTION_EVENTS.EVENT_TYPE AS INTERACTION_EVENTS_EVENT_TYPE, COUNT(DISTINCT")
 DELETE_CAMPAIGN = "DELETE FROM CAMPAIGNS"                 # Manage's deletion of a campaign, its own row
