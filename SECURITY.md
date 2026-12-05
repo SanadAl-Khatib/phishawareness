@@ -600,11 +600,15 @@ endpoints actively reject credential-shaped fields.
   with a NUL character (0x00) never reaches either app's database: each
   app's database layer refuses it before anything is sent - on SQLite and on
   Postgres alike (Phase 8, N1806). A request that brought the NUL - in its
-  path, its query or its body - is answered 422 with one sentence; one that
-  did not - the NUL was in a text another system sent while it ran, or in
-  one kept from before - is answered 500 with a sentence of its own, and the
-  server log names the request, the statement's table and the name of the
-  value, never the value (N1816). A roster file's NUL refuses the whole
+  path, its query or its body - is answered 422 with one sentence, and so is
+  every request whose body the application read as a form, a file or a
+  stream, or did not read at all: the server does not look at such a body
+  again, so it counts as the request's (N2019), and a 422 writes no log
+  line. A request that did not bring it - the NUL was in a text another
+  system sent while it ran, or in one kept from before - is answered 500
+  with a sentence of its own, and the server log names the request, the
+  statement's table and the name of the value, never the value (N1816). A
+  roster file's NUL refuses the whole
   import and names the file's row; a directory or GoPhish sync passes over
   the one record that holds one and syncs the rest; the portal's sync passes
   over the one person, and a ticket's row keeps a note in place of a text
