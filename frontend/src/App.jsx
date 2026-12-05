@@ -31,6 +31,7 @@ import Trends from "./components/Trends.jsx";
 import ThemeSwitch from "./components/ThemeSwitch.jsx";
 import { Icon, Mark } from "./components/icons.jsx";
 import { PRODUCT, titleOf } from "./product.js";
+import { ended } from "./sentence.js";
 import TwoStepPanel from "./components/TwoStepPanel.jsx";
 import { codesLeftText } from "./twoStep.js";
 
@@ -69,7 +70,8 @@ const routedView = (route, role) => (route && allowed(route.view, role) ? route.
 const routedSettings = (route, role) => (route && allowed(route.view, role) ? route.settings : {});
 // ... and an organisation it names that is not on the super administrator's list, never opened (R1b2): said in the
 // notice line - seen, and heard once from its region (R1b3: the picker's hidden polite line had it alone)
-const notOnList = (shown) => `The organisation in the address is not on your list${shown ? ` - showing ${shown}` : ""}.`;
+const notOnList = (shown) => ended("The organisation in the address is not on your list"
+  + (shown ? ` - showing ${shown}` : ""));
 // The tab's history (R-1, with N1135): each entry the console writes carries its place in it (`at`), and the console
 // knows the place of the entry it shows (`shownAt`). A move it refuses - under a dialog or a question - is UNDONE: the
 // browser is sent back, or forward, to the entry shown, and no entry is written over (written over, the entry Back had

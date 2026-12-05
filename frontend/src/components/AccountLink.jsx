@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { completeLink, inspectLink } from "../api.js";
 import { useLatest } from "../hooks.js";
+import { ended } from "../sentence.js";
 import { localDateTime } from "../time.js";
 import AuthCard from "./AuthCard.jsx";
 
@@ -26,7 +27,7 @@ const UNUSABLE = "This link is not valid any more - it may have expired or alrea
 function explain({ purpose, email, organisation }) {
   if (purpose === "setup") return `Choose the password of the super administrator, ${email}.`;
   if (purpose === "invite") {
-    return `${email} is invited to ${organisation || "PhishAwareness"}. Choose a password to accept.`;
+    return `${email} is invited to ${ended(organisation || "PhishAwareness")} Choose a password to accept.`;
   }
   return `Choose a new password for ${email}.`;
 }

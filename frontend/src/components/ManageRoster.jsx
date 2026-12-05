@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listRoster, createEmployee, deleteEmployee, importRoster, updateEmployee } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
+import { ended } from "../sentence.js";
 import ScrollBox from "./ScrollBox.jsx";
 
 const SENIORITY = ["", "Staff", "Manager", "Director", "Exec"];
@@ -86,7 +87,7 @@ export default function ManageRoster({ tenantId }) {
     try {
       await deleteEmployee(tenantId, eid);
       await load();
-      setOk(`Removed ${name}.`);
+      setOk(ended(`Removed ${name}`));
       if (focusIsStill(from)) message.current?.focus();      // its row is gone: the line that says so
     } catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
