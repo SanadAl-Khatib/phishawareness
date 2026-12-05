@@ -5,7 +5,8 @@
 // a long table; on a phone nearly every change): nothing in the window changed - a screen reader heard it, a sighted
 // keyboard or mouse user did not see it, and a magnifier user zoomed on the form never would. Now the refusal is also
 // said right under the control that was pressed, while its page is the one shown: in sight where the person looks;
-// the focus stays where it is; the page does not move; heard once (that line is no live region - the alert line is
+// the focus stays where it is; the page moves only to bring that line into view (A56-8 - in-sight-of-toasts.test.js);
+// heard once (that line is no live region - the alert line is
 // the one heard); the next message, or the page drawn again, takes it away. A refusal for a page left is named in
 // the alert line alone (F1 point 10b) - nothing is put into a page it was not about.
 import process from "node:process";

@@ -197,8 +197,10 @@ main:focus{outline:none}
      (N1140; the third browser look measured 103 px while the portal's name took a row of its own) - and 10 px of
      air. A margin of the controls', never a padding of the page's: the bar's own Menu button lies in such a band, and
      each time the focus came onto it the browser scrolled the page to its top (N1124; the console's B3-1,
-     measured). Only where the bar sticks: where it scrolls away it covers nothing */
-  main a[href],main button,main input,main select,main textarea,main iframe,main [tabindex]{scroll-margin-top:88px}
+     measured). Only where the bar sticks: where it scrolls away it covers nothing. The line a refusal puts under a
+     control, brought into view by the script (A56-8), keeps it too */
+  main a[href],main button,main input,main select,main textarea,main iframe,main [tabindex],
+  main .refusal-under{scroll-margin-top:88px}
 }
 /* reduce motion: the phone's drawer opens and closes at once. Each rule that moves it is named again with its own
    selector - a rule of a lower specificity loses, whatever comes last - and this block comes after them (RP7) */
@@ -350,10 +352,11 @@ fieldset.question .choice{clear:both}
 .toast-x{flex:none;min-width:32px;min-height:32px;padding:0 8px;line-height:1}
 /* while toasts are shown (N1752 - the console's N1516): their height is kept free at the main part's foot, and a
    control of the page scrolled into view - by Tab, by a script's focus - stops above them (WCAG 2.4.11); the script
-   measures it (--toast-room). A margin of the page's own controls, as the phone bar's (N1124): never the toasts' */
+   measures it (--toast-room). A margin of the page's own controls, as the phone bar's (N1124): never the toasts' - and
+   of the line a refusal puts under a control, brought into view by the script once said (A56-8) */
 main{padding-bottom:var(--toast-room,0px)}
 main #view a[href],main #view button,main #view input,main #view select,main #view textarea,main #view iframe,
-main #view [tabindex]{scroll-margin-bottom:var(--toast-room,0px)}
+main #view [tabindex],main #view .refusal-under{scroll-margin-bottom:var(--toast-room,0px)}
 @media(max-width:760px){
   .toasts{left:12px;right:12px;bottom:12px;width:auto;max-width:none}
   .toast-x{min-width:44px;min-height:44px}

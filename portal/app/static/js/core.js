@@ -53,8 +53,19 @@ const App = (() => {
     const stack=$('toasts');
     stack.prepend(el);
     while(stack.children.length>TOASTS_MOST) toastOut(stack.lastElementChild);
-    toastRoom();
+    clearOfToasts(toastRoom());
     return id;
+  }
+  // A toast that comes over the control that has the focus (A56-3 - the console's N1719): the room and each control's
+  // margin act when a control TAKES the focus; one that has it already, in the band the stack now covers, is scrolled
+  // clear of it - the least move, its own margin above the stack - and the focus stays. Only a control of the page
+  // (#view), only one in the window (scrolled away, the person reads elsewhere: left there), only while the stack lies
+  // over the page (room kept). No pointer press moves the page: a toast is not one (N1750).
+  function clearOfToasts(room){
+    const el=document.activeElement;
+    if(!room || !el || !view().contains(el) || typeof el.scrollIntoView!=='function') return;
+    const r=el.getBoundingClientRect();
+    if(r.top<window.innerHeight && r.bottom>window.innerHeight-room) el.scrollIntoView({block:'nearest'});
   }
   function untoast(id){ const el=id ? $('toasts').querySelector(`[data-toast="${id}"]`) : null; if(el) toastOut(el); }
   function toastsGo(){ for(const el of [...$('toasts').children]) toastOut(el); }
@@ -91,6 +102,7 @@ const App = (() => {
     const s=$('toasts'), r=s.children.length && !inFlow ? s.getBoundingClientRect() : null;
     const room=r && r.height ? Math.ceil(window.innerHeight-r.top)+10 : 0;
     document.documentElement.style.setProperty('--toast-room', room+'px');
+    return room;
   }
   function bindToasts(){
     const s=$('toasts');
@@ -240,8 +252,9 @@ const App = (() => {
   // often a screen or more above the control pressed (a long form's foot, a table's row, a phone), where a sighted
   // keyboard or mouse user, or a magnifier zoomed on the form, never sees it. So a refusal of a change is said under
   // that control too (`at`: the control whose press started the request - App.api keeps it), while it is still in the
-  // page: in sight, the focus left where it is, the page not moved. The line is no live region - the alert line is
-  // the one heard; the next message takes it away (say), as the page drawn again does.
+  // page: in sight, the focus left where it is. The page moves only to bring that line into view once the refusal is
+  // said (say - A56-8, B5-4). The line is no live region - the alert line is the one heard; the next message takes it
+  // away (say), as the page drawn again does.
   let pressedNow=null;
   function pressing(el){ pressedNow=el; }
   function under(at, text){
@@ -456,7 +469,15 @@ const App = (() => {
     // (the page behind it is inert - 6c review A5)
     const top=topModal(), box=kind==='status' && top ? top.querySelector('[role="status"]') : null;
     if(box) box.textContent='';
-    if(text){ sayLater=setTimeout(()=>{ (box || $(kind==='alert'?'oops':'say')).textContent=text; },100); }
+    if(text){ sayLater=setTimeout(()=>{ (box || $(kind==='alert'?'oops':'say')).textContent=text; lineInSight(); },100); }
+  }
+  // The line under the control pressed (A-1) is brought into view once the refusal is said (A56-8 - the fifth browser
+  // look's B5-4): the alert line's words, set just now, can push the page down - where the browser does not anchor the
+  // scroll (seen at 1440 x 900) the line ended under the window's foot, the focus on the button, nothing in sight. The
+  // least move - none while it is in sight - above the toasts and below the phone's bar (its margins); the focus stays.
+  function lineInSight(){
+    const line=document.querySelector('.refusal-under');
+    if(line && typeof line.scrollIntoView==='function') line.scrollIntoView({block:'nearest'});
   }
   // The modal dialogs in the order they were opened: showModal puts each above
   // the ones before it, and only the top one is read (6c review A5).
