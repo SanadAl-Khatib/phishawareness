@@ -617,12 +617,15 @@ endpoints actively reject credential-shaped fields.
   later read of a value inside it (`->>`) failed. A text kept before this
   check is not cleaned. On SQLite any text column may hold one - `SELECT
   rowid FROM <table> WHERE instr(CAST(<column> AS BLOB), x'00') > 0` finds
-  it, and for a json column `SELECT DISTINCT t.rowid FROM <table> AS t,
-  json_tree(t.<column>) AS j WHERE instr(CAST(j.atom AS BLOB), x'00') > 0
-  OR instr(CAST(j.key AS BLOB), x'00') > 0`; on Postgres only a json column
-  can - `SELECT id FROM <table> WHERE <column>::text ~
-  '(^|[^\\])(\\\\)*\\u0000'` (an odd number of backslashes before
-  `u0000`: the escape, never the six characters `\u0000` as text).
+  it, and for a json column `SELECT rowid FROM <table> WHERE
+  instr(replace(<column>, '\\', ''), '\u0000') > 0` (once each escaped
+  backslash `\\` is taken out, the stored text holds the escape `\u0000`
+  only where a NUL was - never for the six characters `\u0000` as text; no
+  JSON function is needed, so any SQLite the backend's Python can use runs
+  it); on Postgres only a json column can - `SELECT id FROM <table> WHERE
+  <column>::text ~ '(^|[^\\])(\\\\)*\\u0000'` (an odd number of
+  backslashes before `u0000`: the escape, never the six characters `\u0000`
+  as text). Tests run each of the three on its engine (review S56c-3).
 - **The console's safety net (the user's Gate 2 answer E2):** an error while
   a page of the console is drawn shows a card - "This page could not be
   shown", one sentence and Reload - never a blank page. The error goes to the

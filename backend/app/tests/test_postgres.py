@@ -1746,3 +1746,29 @@ def test_the_summarys_organisation_lock_lets_its_other_inserts_go_on_postgres(mo
     monkeypatch.setattr(upkeep, "_organisation_admins", inside)
     upkeep.summarise(datetime.now(timezone.utc))
     assert seen == ["went in"]
+
+
+def test_the_query_that_finds_a_kept_nul_finds_it_and_nothing_else():
+    """Review S56c-3: the query SECURITY.md gives for Postgres, as written (kept_nul_queries.py), on a
+    json column holding the escape \\u0000 as a row kept before the guard could - Postgres's driver
+    never stored a NUL in a text column, so only a json column can hold one: found in a value, a key
+    and after a backslash of the value's own; never the six characters \\u0000 as text. The rows go at
+    the end - a json column with the escape fails every ->> read of it."""
+    import uuid
+
+    from sqlalchemy import text
+
+    from app.tests import kept_nul_queries as kept
+    action = "kept_nul_" + uuid.uuid4().hex[:12]
+    with base.SessionLocal() as s:
+        ids = kept.audit_rows(s, action)
+    try:
+        kept.keep_as_before(base.engine, "audit_log", "detail",
+                            {ids[case]: kept.json_text(value) for case, (value, _) in kept.JSON_ROWS.items()})
+        query = kept.filled(kept.documented()["postgres_json"], "audit_log", "detail")
+        with base.engine.connect() as c:
+            found = {row[0] for row in c.exec_driver_sql(query)}
+        assert found & set(ids.values()) == {ids[case] for case, (_, held) in kept.JSON_ROWS.items() if held}
+    finally:
+        with base.engine.begin() as c:
+            c.execute(text("DELETE FROM audit_log WHERE action = :action"), {"action": action})
