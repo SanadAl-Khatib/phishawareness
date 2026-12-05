@@ -56,7 +56,9 @@ submitting reads as nothing new (N1503). A mark is not written to the audit
 log - the account's own reading state, as its last-seen time is. The rows
 go with their account, their campaign and their organisation, and when what
 the account is served changes - a departmental viewer's department, or a
-role to or from departmental viewer. The measurement core **never stores credentials** - by construction
+role to or from departmental viewer.
+
+The measurement core **never stores credentials** - by construction
 there is no password/secret column on the event path, and the ingestion
 endpoints actively reject credential-shaped fields.
 
