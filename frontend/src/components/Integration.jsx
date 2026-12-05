@@ -6,6 +6,7 @@ import GoPhishSyncPanel from "./integration/GoPhishSyncPanel.jsx";
 import ServiceTokensPanel from "./integration/ServiceTokensPanel.jsx";
 import StatusPanel from "./integration/StatusPanel.jsx";
 import { Copy } from "./integration/util.jsx";
+import ScrollBox from "./ScrollBox.jsx";
 import { useLatest } from "../hooks.js";
 
 // GoPhish's section: what it holds, in one line (F2)
@@ -157,10 +158,13 @@ export default function Integration({ tenantId, role }) {
           {secret("Beacon ingest token", "ingest_token", cfg.ingest_token_set)}
           <div className="int-snippet">
             <div className="int-snippet-head">
-              <span className="int-label">Landing-page snippet</span>
+              <span className="int-label" id={`${ids}-snippet`}>Landing-page snippet</span>
               <Copy text={snippet} />
             </div>
-            <pre>{snippet}</pre>
+            {/* code keeps its lines (N1733): where it is wider than the page it scrolls sideways in a box the keyboard
+                reaches - Tab, then the arrow keys - named by its label, as the console's tables (the fifth browser
+                look's B5-3: the <pre> scrolled by itself, out of the keyboard's reach) */}
+            <ScrollBox className="int-snippet-box" labelledBy={`${ids}-snippet`}><pre>{snippet}</pre></ScrollBox>
             <div className="faint">
               The beacon identifies each person by GoPhish's recipient id, which it reads from
               the landing-page URL (<code>?rid=...</code>) - no email address or campaign id goes
