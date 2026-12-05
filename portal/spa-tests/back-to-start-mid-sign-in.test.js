@@ -176,18 +176,21 @@ describe("the employee's password step on its way, then \"Back to the start page
     await stays(held, { status: 401, body: { detail: "Incorrect email or password." } });
   });
 
-  test("the address typed stays for the next sign-in (as before)", async () => {
-    const held = deferred();
-    await form("employee", { [EMP_SESSION]: [signedOut(), signedOut(), session()], [LOGIN]: () => held.promise });
-    send(employee);
-    await wait(200);
-    await back();
-    await stays(held, { status: 401, body: { detail: "Incorrect email or password." } });
-    page.App.enter("employee");
-    await wait(200);
-    expect(h1()).toBe("Sign in");
-    expect($("le").value).toBe(EMAIL);
-  });
+  // (it pinned "the address typed stays for the next sign-in (as before)"; since N1822 the start page empties it: the
+  // next "I'm an employee" may be the next person at this computer - typed-address-own-steps.test.js)
+  test("the address typed does not stay for the next sign-in once the start page was gone back to (N1822)",
+    async () => {
+      const held = deferred();
+      await form("employee", { [EMP_SESSION]: [signedOut(), signedOut(), session()], [LOGIN]: () => held.promise });
+      send(employee);
+      await wait(200);
+      await back();
+      await stays(held, { status: 401, body: { detail: "Incorrect email or password." } });
+      page.App.enter("employee");
+      await wait(200);
+      expect(h1()).toBe("Sign in");
+      expect($("le").value).toBe("");
+    });
 });
 
 describe("\"Back to the start page\" with nothing on its way (as before)", () => {

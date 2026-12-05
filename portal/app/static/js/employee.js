@@ -29,7 +29,13 @@ const Emp = (() => {
   // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
   // H3), "Forgot password?" sends a link, and the account link page sets the
   // password. `prefill` keeps the address between these screens.
+  // Only inside one person's own steps (N1822, N1963): the card's own screens (Sign in, Create account, Forgot
+  // password?, Back to sign in - RF24), a sign-in's code step, and a link page's "Save my password" with the sign-in
+  // form it draws ("sign in with it"). The start page empties it (unfill - "Back to the start page", a Sign out's
+  // start page, the page's first draw): the next person's "I'm an employee" never shows the last person's address;
+  // a Sign out and an end screen empty it too (forget).
   let prefill='';
+  function unfill(){ prefill=''; }
   const TITLES={login:'Sign in', register:'Create your account', forgot:'Forgot your password?'};
 
   function authScreen(tab='login'){
@@ -1632,7 +1638,7 @@ const Emp = (() => {
   // on its h1, the link pressed gone with the lesson (RP3)
   const back=()=>retry('training');
 
-  return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget, drop,
+  return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget, drop, unfill,
            signIn, unfinished, givenUpAtLoad, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
            downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
            secReload, secEnd, secForget, askForget, closeForget, doForget, askWasntMe, closeWasntMe, doWasntMe,

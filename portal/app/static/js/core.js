@@ -1364,8 +1364,10 @@ const App = (() => {
     // the start page holds no sign-in: one still on its way is left there (Phase 7b, F1 point 1 - N651, FX131's
     // rule N641) - the employee's run dropped, the administrator's counter moved: a late yes is signed out at once,
     // quietly, as that administrator (Adm.unwanted) or not taken (the employee's password step signs nobody in),
-    // a late refusal is not said - nothing of it is drawn over this page (after Sign out, at load: none on its way)
-    Emp.drop(); Adm.forget();
+    // a late refusal is not said - nothing of it is drawn over this page (after Sign out, at load: none on its way).
+    // Nor an address typed on the employee's card: the next "I'm an employee" - maybe the next person - finds the
+    // field empty (N1822)
+    Emp.drop(); Emp.unfill(); Adm.forget();
     entered+=1;                            // a choice's check still on its way: its answer is not this page's (16 b)
     state.mode=null; setChrome(); say(''); title('');
     // each choice is named by everything it shows - its title, then the line under it - as a button is by its words
