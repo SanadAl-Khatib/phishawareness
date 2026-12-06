@@ -8,7 +8,7 @@ import { holdInert } from "./modality.js";
 import { screenReplaced, showingAccount } from "./away.js";
 import { takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
-import { readRoute, routeHash } from "./route.js";
+import { accountMark, readRoute, routeHash } from "./route.js";
 import { useShell } from "./shell.js";
 import { localDate, localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
@@ -95,6 +95,19 @@ let shownAt = 0;
 let run = null;
 let shownHref = null;
 let knownLength = null;
+// ... and the account each entry is written for (N1562): the mark of the account signed in now (route.js accountMark;
+// null while nobody is) goes into every entry the console writes - an entry of ANOTHER account is never opened for
+// this one (applyRoute: written over, as an address that is no route); one with no mark is nobody's
+let whoNow = null;
+const foreignTo = (mark) => {
+  const who = window.history.state?.who;
+  return typeof who === "string" && mark !== null && who !== mark;
+};
+// the address a page opens on: none of it when its entry is another account's than the one stored now (N1562)
+function ownRoute() {
+  const stored = getSession();
+  return stored && foreignTo(accountMark(stored.email)) ? null : readRoute(window.location.hash);
+}
 // the state of the entry the last move left the browser on (most moves come twice: popstate, then hashchange) - none
 // once the console writes an entry of its own: the next event is a new move, even back onto that entry
 let handled = null;
@@ -113,8 +126,8 @@ function writeAddress(hash, push) {
   const url = `${window.location.pathname}${window.location.search}${hash}`;
   if (push) {
     shownAt += 1;
-    window.history.pushState({ at: shownAt, run }, "", url);
-  } else window.history.replaceState({ at: shownAt, run }, "", url);
+    window.history.pushState({ at: shownAt, run, who: whoNow }, "", url);
+  } else window.history.replaceState({ at: shownAt, run, who: whoNow }, "", url);
   shownHref = url;
   knownLength = window.history.length;
   handled = null;
@@ -132,7 +145,7 @@ function settleHere() {
       run = newRun();
       shownAt = 1;
     }
-    window.history.replaceState({ at: shownAt, run }, "");
+    window.history.replaceState({ at: shownAt, run, who: whoNow }, "");
   }
   shownHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   knownLength = window.history.length;
@@ -148,10 +161,10 @@ function undoMove() {
     if (stamped.at === shownAt) return false;
     window.history.go(shownAt - stamped.at);
   } else if (!stamped && isNew()) {
-    window.history.replaceState({ at: shownAt + 1, run }, "");
+    window.history.replaceState({ at: shownAt + 1, run, who: whoNow }, "");
     knownLength = window.history.length;
     window.history.go(-1);
-  } else window.history.replaceState({ at: shownAt, run }, "", shownHref);
+  } else window.history.replaceState({ at: shownAt, run, who: whoNow }, "", shownHref);
   return true;
 }
 // ... and the Overview's line for a department viewer, whose Overview is their department's - not "across the
@@ -212,10 +225,10 @@ function Console({ initialLink }) {
   const [sampleOff, setSampleOff] = useState(false);   // "Load sample data" answered 404
   const [leaving, setLeaving] = useState(false);       // the server is ending the session
   // the view the person chose (showView, the one setter) - at first the one the address names (R1b)
-  const [view, setView] = useState(() => routedView(readRoute(window.location.hash), getSession()?.role));
+  const [view, setView] = useState(() => routedView(ownRoute(), getSession()?.role));
   // the view's settings (R1d): its own choices, which its address keeps - the view says when they change; a move to a
   // view starts it with none (its first look), an address opens it with those it names
-  const [settings, setSettings] = useState(() => routedSettings(readRoute(window.location.hash), getSession()?.role));
+  const [settings, setSettings] = useState(() => routedSettings(ownRoute(), getSession()?.role));
   const [choice, setChoice] = useState(null);     // picked in the top bar, not opened yet
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -308,7 +321,7 @@ function Console({ initialLink }) {
   const isSuper = session?.role === "super_admin";
   // The organisation the address names (R1b2): a super administrator's - opened once their list says it is there,
   // else not opened and said in the notice line (`orgRefused` keeps the picker's polite line from saying it too)
-  const askedOrg = useRef(readRoute(window.location.hash)?.org ?? null);
+  const askedOrg = useRef(ownRoute()?.org ?? null);
   const [orgRefused, setOrgRefused] = useState(false);
   // ... and a second such address in a row is said again (chat 53's known point): its sentence is the same, so the
   // notice's region would not change - it is emptied a moment and filled again (useSaid's way), the line on screen
@@ -415,7 +428,9 @@ function Console({ initialLink }) {
     // unless this tab's address was written for ANOTHER account, whose sign-in the server ended here (U-2, N1128): the
     // next account starts on the Overview, with nothing of it; the same account goes on where it was (a page opened
     // fresh on a link has no account before it: followed)
-    const route = ended?.email && ended.email !== s.email ? null : readRoute(window.location.hash);
+    // (N1562: nor an entry written for another account - the page's own, whatever screen came between)
+    const route = (ended?.email && ended.email !== s.email) || foreignTo(accountMark(s.email)) ? null
+      : readRoute(window.location.hash);
     showView(routedView(route, s.role), { focus: nameOnceKnown(), settings: routedSettings(route, s.role) });
     askedOrg.current = route?.org ?? null;
     setOrgRefused(false);
@@ -584,6 +599,10 @@ function Console({ initialLink }) {
   // shows an account's screens - said before paint (the security review's change 9); and once another screen has
   // taken their place - signed out, another account, no department, a link's page - the cover goes: that screen is
   // in the page by now and holds nothing of the account (R4, change 10)
+  // the account the history's entries are written for from now (N1562) - before any is written (layout, before paint)
+  useLayoutEffect(() => {
+    whoNow = session ? accountMark(session.email) : null;
+  }, [session]);
   useLayoutEffect(() => {
     showingAccount(consoleShown);
     if (!consoleShown) screenReplaced();
@@ -677,6 +696,13 @@ function Console({ initialLink }) {
     }
     settleHere();
     const here = routeHash({ view: shown, org: isSuper ? tid : null, settings });
+    // an entry written while ANOTHER account was signed in on this tab (N1562): never opened for this one - the view on
+    // show stays, and the console's own address is written over that entry, as for an address that is no route (R-10)
+    if (foreignTo(whoNow)) {
+      if (addressKnown && window.location.hash !== here) writeAddress(here, false);
+      else if (addressKnown) window.history.replaceState({ ...window.history.state, who: whoNow }, "");
+      return;
+    }
     // an address that is no route ("#x" typed in, or none after Back to the page's first entry): the console's own
     // again, at once (R-10 - no later render writes it any more)
     if (!route) {

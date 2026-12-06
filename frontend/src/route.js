@@ -49,6 +49,18 @@ export function settingsOf(view, from) {
   return out;
 }
 
+// The mark of the account an entry of the tab's history was written for (N1562): kept in the entry's own state - never
+// in the address - and no address in it: a hash of the account's address (FNV-1a, 32 bits), the same for the same
+// account at every sign-in, so its own entries stay its own across a sign-out and a reload (N1128)
+export function accountMark(email) {
+  let h = 0x811c9dc5;
+  for (const ch of String(email).toLowerCase()) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `m${h.toString(36)}`;
+}
+
 // the address of a route: the organisation first, then the view's settings in a fixed order
 export function routeHash({ view, org = null, settings = {} }) {
   const known = VIEWS.includes(view) ? view : "overview";
