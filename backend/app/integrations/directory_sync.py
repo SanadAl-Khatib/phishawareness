@@ -87,9 +87,11 @@ def upsert_roster_from_directory(
         emp = by_dir.get(did) if did else None
         if emp is not None and emp.email != email:
             if email in by_email:
+                # masked, as every line of the sync: a person's address, and a line
+                # break in it cannot forge the next line (S12's note (b))
                 log.warning("directory rename of %s to %s skipped in tenant %s: "
                             "that address already belongs to another record",
-                            emp.email, email, tenant_id)
+                            mask(emp.email), mask(email), tenant_id)
                 counts["conflicts"] += 1
             else:
                 by_email.pop(emp.email, None)
@@ -105,7 +107,7 @@ def upsert_roster_from_directory(
             elif did and old and old != did and old.startswith(mine):
                 if old in in_this_run:
                     log.warning("two %s accounts claim %s in tenant %s; record left as is",
-                                source, email, tenant_id)
+                                source, mask(email), tenant_id)
                     counts["conflicts"] += 1
                     continue
                 by_dir.pop(old, None)            # re-created under a new id
