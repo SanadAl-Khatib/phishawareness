@@ -443,7 +443,7 @@ function paused(sentence, probe = null) {
     let reject;
     const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
     questions += 1;
-    pause = { promise, resolve, reject, id: questions, sentence, probe: null, probing: false };
+    pause = { promise, resolve, reject, id: questions, sentence, probe: null, probing: false, typed: "" };
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("phish-confirm-again", { detail: { sentence, id: questions } }));
     }
@@ -456,6 +456,17 @@ function paused(sentence, probe = null) {
 // answered busy) is not lost (FX16).
 export function pendingQuestion() {
   return pause ? { id: pause.id, sentence: pause.sentence } : null;
+}
+// What was typed for the question waiting now (the seventh browser look; chat 58): kept ON the question - in this
+// page's memory only, never in the browser's storage, never in the address - so it lives exactly as long as the
+// question: given back only for its own id (its dialog drawn again: an account link's page took the tab, then its
+// Cancel - App), gone with it (answered here or in another tab, another account, an end: `pause` is let go) and at a
+// sign-out (logout()). A next question starts with nothing.
+export function typedFor(id) {
+  return pause && pause.id === id ? pause.typed : "";
+}
+export function keepTyped(id, code) {
+  if (pause && pause.id === id) pause.typed = code;
 }
 function pauseOver(over) {
   confirms += 1;
@@ -830,6 +841,7 @@ export async function confirmNetwork(code) {
 // never be heard (re-review M1).
 const LOGOUT_WAIT_MS = 8000;
 export async function logout() {
+  if (pause) pause.typed = "";     // a sign-out forgets what was typed for the question - also one answered busy
   const account = thisTabsAccount();
   // a tab that has left (O5) with another account stored now is the other case: its cookie is that account's
   if (account === "other" || (account === "left" && getSession() !== null)) {

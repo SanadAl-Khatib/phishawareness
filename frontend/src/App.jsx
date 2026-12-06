@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  downloadEmployeesCsv, forgetThisAccount, getSession, keepSessionDetails, listOrganisations, logout,
-  pendingQuestion, recompute, setSession,
+  downloadEmployeesCsv, forgetThisAccount, getSession, keepSessionDetails, keepTyped, listOrganisations, logout,
+  pendingQuestion, recompute, setSession, typedFor,
 } from "./api.js";
 import { focusIsStill, useLatest } from "./hooks.js";
 import { holdInert } from "./modality.js";
@@ -1155,8 +1155,11 @@ function Console({ initialLink }) {
             onClose={() => setPalette(false)} />
         )}
         {confirming !== null && (
-          // keyed by the question: the next one gets a fresh dialog, never this one's code or busy state (FX16)
-          <ConfirmNetwork key={confirming.id} sentence={confirming.sentence}
+          // keyed by the question: the next one gets a fresh dialog, never this one's code or busy state (FX16) - but
+          // what was typed for THIS question is given back when its dialog is drawn again (an account link's page took
+          // the tab, then its Cancel): api.js keeps it with the question, in the page's memory only (the seventh look)
+          <ConfirmNetwork key={confirming.id} sentence={confirming.sentence} typed={typedFor(confirming.id)}
+                          onTyped={(code) => keepTyped(confirming.id, code)}
                           onConfirmed={() => setConfirming(null)} onSignOut={signOut} />
         )}
       </div>
