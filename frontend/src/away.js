@@ -27,12 +27,24 @@ import { PRODUCT } from "./product.js";
 // * While covered, keys reach only the cover and the code question (change 6): a hidden dialog's Tab trap, Escape,
 //   Ctrl+K, F8 hear nothing; a key's default stays (Tab moves between what is shown, Enter presses the button).
 // * The cover is no dialog (change 13: the history refuses moves under a dialog) and writes no address.
+// * G1b - a value shown only once (the review's changes 4 and 5, N2306, N2310): a screen that shows one says so while
+//   it does (`holdSecret`). At the RETURN - in the `pageshow` handler, covered, before anything can uncover - each one
+//   is dropped from the page and from memory, whatever the server answers then: never shown again; never at
+//   `pagehide` (one that led nowhere must not take a key from a person who only went to their app). A screen of a
+//   sign-in NOT FINISHED, or an account link's page (`unfinished`), is covered at `pagehide` though no account is
+//   shown, and once covered never uncovered - no session question can confirm it: "This page was left", "Start
+//   again" loads the page fresh.
 export const AWAY = "data-away";
 export const COVER_TITLE = "Checking your sign-in";
 export const COVER_ASKING = "This page is hidden until the server confirms that you are still signed in.";
 export const COVER_NO_ANSWER = "The server did not answer, so your sign-in could not be checked. This page stays "
   + "hidden until it is.";
 const TRY_AGAIN = "Try again";
+export const LEFT_TITLE = "This page was left";
+export const LEFT_TEXT = "It is not shown again after you have left it. Start again to go on.";
+const START_AGAIN = "Start again";
+// where a signed-in screen's value was, after the return (G1b) - each screen adds how to get a new one
+export const SHOWN_ONCE = "This was shown once and is not shown again after the page was left.";
 const LED_NOWHERE_MS = 500;              // N2308
 const SHOWN_OVER = ".over-cover";        // the code question (ConfirmNetwork's dialog): shown above the cover (R5)
 
@@ -43,6 +55,8 @@ let focusBefore = null;                  // where the focus was when the page wa
 let asker = null;                        // the session watch's question, while it runs
 let timer = null;
 let cover = null;                        // {root, heading, text, button}
+const secrets = new Set();               // the screens that show a value shown only once now: {drop, unfinished}
+let left = false;                        // a sign-in not finished, or a link's page, was covered: for good
 
 const html = () => document.documentElement;
 export const awayNumber = () => number;
@@ -55,6 +69,15 @@ export function setAsker(ask) {
   asker = ask;
   return () => { if (asker === ask) asker = null; };
 }
+
+// A screen shows a value shown only once (G1b): `drop` takes it from the page and from memory at a return from the
+// cache; `unfinished` - a sign-in not finished or a link's page - is covered for good. What it returns lets it go.
+export function holdSecret(drop, { unfinished = false } = {}) {
+  const entry = { drop, unfinished };
+  secrets.add(entry);
+  return () => { secrets.delete(entry); };
+}
+const unfinishedShown = () => [...secrets].some((entry) => entry.unfinished);
 
 // The product's mark (icons.jsx Mark, N702) - drawn here without React: the cover is the page's own
 function mark() {
@@ -106,6 +129,13 @@ function say(sentence, offer) {
   if (cover.text.textContent !== sentence) cover.text.textContent = sentence;
   cover.button.hidden = !offer;
 }
+// the cover's words for a page that is never shown again (G1b) - set before the cover is (pagehide) or kept (pageshow)
+function sayLeft() {
+  if (!cover) return;
+  cover.heading.textContent = LEFT_TITLE;
+  cover.button.textContent = START_AGAIN;
+  say(LEFT_TEXT, true);
+}
 
 function coverNow() {
   html().setAttribute(AWAY, "");
@@ -116,33 +146,46 @@ function coverNow() {
 function leave() {
   clearTimeout(timer);
   html().removeAttribute(AWAY);
+  left = false;
   if (cover) {
     cover.root.hidden = true;
+    cover.heading.textContent = COVER_TITLE;
+    cover.button.textContent = TRY_AGAIN;
     say(COVER_ASKING, false);
   }
 }
 
 function onPageHide() {
-  if (!showing) return;
+  const unfinished = unfinishedShown();
+  if (!showing && !unfinished) return;
   if (!isCovered()) focusBefore = document.activeElement;     // first: a hidden control loses the focus (change 8)
+  if (unfinished) {                                           // G1b: covered for good - its words before it shows
+    left = true;
+    sayLeft();
+  }
   coverNow();
   clearTimeout(timer);
-  timer = setTimeout(() => asker?.(), LED_NOWHERE_MS);        // N2308: only a page still running asks
+  if (!left) timer = setTimeout(() => asker?.(), LED_NOWHERE_MS);    // N2308: only a page still running asks
 }
 
 function onPageShow(e) {
-  if (!e.persisted || !showing) return;
+  if (!e.persisted || (!showing && !left && !unfinishedShown())) return;
   if (!isCovered()) focusBefore = document.activeElement;     // a page whose pagehide did not run
   clearTimeout(timer);
+  if (unfinishedShown()) left = true;
+  if (left) sayLeft();
+  else say(COVER_ASKING, false);
   coverNow();
-  say(COVER_ASKING, false);
-  (document.querySelector(`${SHOWN_OVER} input`) || cover?.heading)?.focus();
-  asker?.();
+  for (const entry of [...secrets]) entry.drop();             // G1b (N2310): at the return, before any answer
+  (left ? cover?.heading : document.querySelector(`${SHOWN_OVER} input`) || cover?.heading)?.focus();
+  if (!left) asker?.();
 }
 
-// "Try again" (R6): asks at once - the cover checks again; with no question left to ask, the page is loaded fresh
+// "Try again" (R6): asks at once - the cover checks again; with no question left to ask - or "Start again" on a page
+// that is never shown again (G1b) - the page is loaded fresh
 function tryAgain() {
-  if (!asker) {
+  if (left || !asker) {
+    leave();
     window.location.reload();
     return;
   }
@@ -154,7 +197,7 @@ function tryAgain() {
 // The session question's 200 for this tab's account (R3): only for the number that holds now - the question was sent
 // after the page came back. The focus goes back where it was, unless the person has moved it meanwhile.
 export function uncover(at) {
-  if (at !== number || !isCovered()) return false;
+  if (left || at !== number || !isCovered()) return false;
   const now = document.activeElement;
   const lost = !now || now === document.body || Boolean(cover?.root.contains(now));
   leave();
@@ -166,13 +209,14 @@ export function uncover(at) {
 // No usable answer to a question of the number that holds now (R6): the cover stays and says so - `sentence`: the
 // server's own, under Block; else the plan's
 export function noAnswer(at, sentence = "") {
-  if (at !== number || !isCovered()) return;
+  if (left || at !== number || !isCovered()) return;
   say(sentence || COVER_NO_ANSWER, true);
 }
 
 // Another screen has taken the account's place - signed out, another account, no department, a link's page, the
 // card of a page that could not be drawn (R4, change 10): drawn by now, it holds nothing of the account
 export function screenReplaced() {
+  if (left) return;                      // never shown again: "Start again" alone (G1b)
   if (isCovered()) leave();
   focusBefore = null;
 }

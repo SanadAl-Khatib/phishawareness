@@ -6,8 +6,8 @@
 // the cover away. No answer: the cover says so, with "Try again". While covered, keys reach only the cover and the
 // code question. The module as main.jsx installs it, before the first draw.
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, awayNumber, installAway, isCovered, noAnswer, screenReplaced,
-         setAsker, showingAccount, uncover } from "./away.js";
+import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, LEFT_TEXT, LEFT_TITLE, awayNumber, holdSecret, installAway,
+         isCovered, noAnswer, screenReplaced, setAsker, showingAccount, uncover } from "./away.js";
 
 installAway();
 const page = (type, persisted) => {
@@ -217,4 +217,81 @@ test("the cover is no dialog and names itself by its heading (change 13, R7)", (
   expect(heading()).toHaveAttribute("tabindex", "-1");
   expect(heading()).toHaveAttribute("aria-describedby", cover().querySelector("[role=status]").id);
   expect(cover()).toHaveTextContent("Phishing Risk Console");
+});
+
+// G1b - the one-time secrets (the review's changes 4 and 5, N2306, N2310): a value shown only once is never shown again
+// after a return from the cache - dropped at the RETURN, in the handler, before anything can uncover; never at a
+// pagehide (one that led nowhere must not take the key from a person who only went to their app). A screen of a
+// sign-in not finished, or a link's page, is covered for good: "Start again" loads the page fresh.
+describe("one-time secrets (G1b)", () => {
+  test("a signed-in screen's secret is dropped at the return, before the question is asked - not at pagehide", () => {
+    const order = [];
+    const forget = holdSecret(() => order.push("dropped"));
+    setAsker(() => order.push("asked"));
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    expect(order).toEqual([]);
+    window.dispatchEvent(page("pageshow", false));                    // not from the cache: nothing
+    expect(order).toEqual([]);
+    window.dispatchEvent(page("pageshow", true));
+    expect(order).toEqual(["dropped", "asked"]);
+    expect(heading()).toHaveTextContent(COVER_TITLE);
+    expect(uncover(awayNumber())).toBe(true);                         // the rest: as R3
+    forget();
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    expect(order).toEqual(["dropped", "asked", "asked"]);             // let go: not dropped again
+    uncover(awayNumber());
+  });
+
+  test("a sign-in not finished: covered at pagehide though no account is shown - this page was left, Start again; "
+    + "its secret dropped at the return; never uncovered, nothing asked", () => {
+    vi.useFakeTimers();
+    const ask = vi.fn();
+    setAsker(ask);
+    showingAccount(false);
+    const drop = vi.fn();
+    const forget = holdSecret(drop, { unfinished: true });
+    window.dispatchEvent(page("pagehide", true));
+    expect(isCovered()).toBe(true);
+    expect(heading()).toHaveTextContent(LEFT_TITLE);
+    expect(said()).toBe(LEFT_TEXT);
+    expect(tryAgain().hidden).toBe(false);
+    expect(tryAgain()).toHaveTextContent("Start again");
+    vi.advanceTimersByTime(1000);
+    expect(ask).not.toHaveBeenCalled();                               // nothing to ask: no session confirms it
+    expect(drop).not.toHaveBeenCalled();
+    window.dispatchEvent(page("pageshow", true));
+    expect(drop).toHaveBeenCalledTimes(1);
+    expect(ask).not.toHaveBeenCalled();
+    expect(heading()).toHaveFocus();
+    forget();
+    showingAccount(true);                                             // the sign-in done underneath meanwhile
+    expect(uncover(awayNumber())).toBe(false);
+    screenReplaced();
+    noAnswer(awayNumber());
+    expect(isCovered()).toBe(true);
+    expect(said()).toBe(LEFT_TEXT);
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    tryAgain().click();                                               // Start again: the page loaded fresh
+    expect(reload).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+    expect(isCovered()).toBe(false);
+    expect(heading()).toHaveTextContent(COVER_TITLE);                 // the page's own cover as before, next time
+  });
+
+  test("a pagehide that led nowhere on a sign-in not finished: the cover stays (no question can confirm it)", () => {
+    vi.useFakeTimers();
+    showingAccount(false);
+    const forget = holdSecret(() => {}, { unfinished: true });
+    window.dispatchEvent(page("pagehide", true));
+    vi.advanceTimersByTime(5000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(isCovered()).toBe(true);
+    forget();
+    vi.stubGlobal("location", { ...window.location, reload: () => {} });
+    tryAgain().click();
+    vi.unstubAllGlobals();
+  });
 });

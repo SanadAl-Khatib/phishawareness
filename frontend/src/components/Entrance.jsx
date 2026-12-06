@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { hasUnfinishedSignIn, setupStatus, signInState, whoseSessionNow } from "../api.js";
+import { holdSecret } from "../away.js";
 import { useLatest } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
 import CodeStep from "./CodeStep.jsx";
@@ -44,6 +45,16 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
   const [step, setStep] = useState(null);       // the unfinished sign-in: {next, email, expires_at}
   const [setUp, setSetUp] = useState(null);     // {profile, codes}: set up - the codes still to be saved
   const latest = useLatest();
+  // a sign-in not finished shows a value shown only once - the two-step key, the recovery codes: a page the browser
+  // gives back from its cache never shows it again - covered for good, "Start again" (Phase 8, G1b - away.js); at
+  // the return it leaves the page and memory (SetUpTwoStep's key goes with it)
+  useEffect(() => {
+    if (mode !== "set_up" && mode !== "codes") return undefined;
+    return holdSecret(() => {
+      setMode("signin");
+      setSetUp(null);
+    }, { unfinished: true });
+  }, [mode]);
 
   const check = useCallback(() => {
     const current = latest();

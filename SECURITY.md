@@ -1112,8 +1112,14 @@ endpoints actively reject credential-shaped fields.
   switcher's - are taken from the last frame painted before the page was
   left: outside the page's control, they can show what it showed. (2) The
   cover hides, it does not erase: a page kept in the cache holds its data in
-  its memory and its document until it comes back and an answer ends it.
-  (3) A plain load or a reload of the console draws its menu from the stored
+  its memory and its document until it comes back and an answer ends it - a
+  value shown only once too (an authenticator key, recovery codes, a link's
+  token and the passwords typed with it, a value just made in Manage >
+  Integration): it is dropped only at the return, then never shown again
+  (G1b; not at the leaving, which may lead nowhere - a person who only went
+  to the authenticator app keeps the key), and a sign-in not finished or a
+  link's page is not shown again at all ("This page was left" - "Start
+  again" loads the console fresh). (3) A plain load or a reload of the console draws its menu from the stored
   profile - the e-mail, role and department - before the server's first
   answer (no page came back from the cache there; N2309).
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer

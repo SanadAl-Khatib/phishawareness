@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listServiceTokens, makeServiceToken, revokeServiceToken } from "../../api.js";
 import { focusIsStill, useLatest } from "../../hooks.js";
+import { SHOWN_ONCE, holdSecret } from "../../away.js";
 import { localDate, localDateTime } from "../../time.js";
 import ScrollBox from "../ScrollBox.jsx";
 
@@ -36,6 +37,15 @@ export default function ServiceTokensPanel({ tenantId }) {
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState("");       // id of the token being revoked
   const [made, setMade] = useState(null);           // {name, token} - shown once
+  // ... and never again after a return from the browser's cache: it leaves the page and memory then, and the panel
+  // says so (Phase 8, G1b - away.js)
+  useEffect(() => {
+    if (!made) return undefined;
+    return holdSecret(() => {
+      setMade(null);
+      setSaid(`${SHOWN_ONCE} If you did not copy it, revoke it below and make a new token.`);
+    });
+  }, [made]);
   const [copied, setCopied] = useState("");         // "" | "yes" | "blocked"
   const latest = useLatest();
   const heading = useRef(null);

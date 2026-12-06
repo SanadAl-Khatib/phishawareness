@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getTwoStep, renewRecoveryCodes, replaceCancel, replaceConfirm, replaceStart } from "../api.js";
 import { useLatest, useSaid } from "../hooks.js";
+import { SHOWN_ONCE, holdSecret } from "../away.js";
 import { KEY_GONE, KEY_TRIED_OUT, codesLeftText, keyWaitsUntil } from "../twoStep.js";
 import CodeForm from "./CodeForm.jsx";
 import RecoveryCodes from "./RecoveryCodes.jsx";
@@ -72,6 +73,21 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
     sayHeld("");                    // what was said about the last hold is over
   }, [holding, onHold, sayHeld]);
   useEffect(() => () => onHold?.(false), [onHold]);
+  // new recovery codes and the new app's key are shown once: a page the browser gives back from its cache never shows
+  // them again - at the return they leave the page and memory (the hold ends with them) and the panel says how to get
+  // new ones (Phase 8, G1b - away.js); the rest is shown again once the server confirms the sign-in
+  useEffect(() => {
+    if (view !== "codes" && view !== "new-app") return undefined;
+    const how = view === "codes" ? "If you did not save them, make new recovery codes."
+      : "Change authenticator app again to get a new key.";
+    return holdSecret(() => {
+      setCodes(null);
+      setKey(null);
+      setView("idle");
+      setSaid(`${SHOWN_ONCE} ${how}`);
+      load();
+    });
+  }, [view, load]);
   const holdingNow = useRef(holding);
   holdingNow.current = holding;
   useEffect(() => {

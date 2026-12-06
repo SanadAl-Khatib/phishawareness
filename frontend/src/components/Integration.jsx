@@ -8,6 +8,7 @@ import StatusPanel from "./integration/StatusPanel.jsx";
 import { CopyRow } from "./integration/util.jsx";
 import ScrollBox from "./ScrollBox.jsx";
 import { useLatest } from "../hooks.js";
+import { SHOWN_ONCE, holdSecret } from "../away.js";
 
 // GoPhish's section: what it holds, in one line (F2)
 const GOPHISH_LINE = "Your GoPhish server: its campaigns read and started from here, its events sent here by its webhook.";
@@ -68,6 +69,17 @@ export default function Integration({ tenantId, role }) {
       .catch((e) => current() && setErr(e.message));
   }, [tenantId, latest]);
   useEffect(() => { load(); }, [load]);
+  // a value just made is shown once: a page the browser gives back from its cache never shows it again - at the
+  // return it leaves its row and the snippet, and its row says so (Phase 8, G1b - away.js)
+  useEffect(() => {
+    const shown = Object.keys(revealed).filter((field) => revealed[field]);
+    if (!shown.length) return undefined;
+    return holdSecret(() => {
+      setRevealed((m) => ({ ...m, ...Object.fromEntries(shown.map((field) => [field, null])) }));
+      setRowErr((m) => ({ ...m, ...Object.fromEntries(shown.map((field) =>
+        [field, `${SHOWN_ONCE} If you did not copy it, rotate it to get a new one.`])) }));
+    });
+  }, [revealed]);
 
   const rotate = async (field) => {
     if (busy) return;                 // one secret at a time: the others refuse while it is on its way
