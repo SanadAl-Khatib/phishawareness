@@ -69,9 +69,10 @@ test("its notes: a change's words, the end screen's note, a Dismiss by pointer, 
   holds(admin, /if\s*\(\s*drawn\s*!==\s*false\s*\|\|\s*!here\(\)\s*\)\s*App\.toast\(\s*words\s*\)/);
   holds(admin, /\bdone\(\s*here\s*,\s*'Settings saved\.'/);
   holds(employee, /\bACKNOWLEDGED\s*=\s*'Policy acknowledged\.'/);
-  // changed on purpose (DOC2's part A): it read `if(drawn || !here())` - D11's C56b-2 made it `drawn!==false`; either
-  // way the acknowledgement is a note once its page was drawn again, or left
-  holds(employee, /if\s*\(\s*drawn(\s*!==\s*false)?\s*\|\|\s*!here\(\)\s*\)\s*App\.toast\(\s*ACKNOWLEDGED\s*\)/);
+  // changed on purpose (DOC2's part A): it read `if(drawn || !here())` - D11's C56b-2 made it `drawn!==false`, and only
+  // that is held, as the change's words above are (DOC3, the review's S57-3: `drawn` can be null - so `drawn ||` again
+  // would be C56b-2 reverted)
+  holds(employee, /if\s*\(\s*drawn\s*!==\s*false\s*\|\|\s*!here\(\)\s*\)\s*App\.toast\(\s*ACKNOWLEDGED\s*\)/);
   expect(page).toContain("on their page (\"Settings saved.\", \"Policy acknowledged.\";");
   // said once its account left: only on the end screen, gone when a sign-in begins there (N1805 with N1817)
   holds(core, /state\.admin\s*\|\|\s*state\.empUser\s*\|\|\s*!view\(\)\.querySelector\(\s*'#'\s*\+\s*END_SCREEN\s*\)\s*\?\s*0\s*:\s*toast\(\s*msg\s*\)/);
