@@ -54,6 +54,18 @@ async function ownerSignsIn(list) {
 }
 // the clock moved to `ms` after `from`
 const until = (from, ms) => wait(from + ms - Date.now());
+// how many times `node`'s text changes from now on, read by the function returned (a live region says each change;
+// one whose text never changes is not said again)
+function changesOf(node) {
+  const seen = [];
+  const observer = new MutationObserver((records) => seen.push(...records));
+  observer.observe(node, { childList: true, characterData: true, subtree: true });
+  return () => {
+    seen.push(...observer.takeRecords());
+    observer.disconnect();
+    return seen.length;
+  };
+}
 
 describe("the lines a sign-in brings wait for the view's name a few seconds only (F56c-3, N1830)", () => {
   test("a list that never answers: held five seconds, then said - the heading still \"Organisations\", the focus "
@@ -81,22 +93,53 @@ describe("the lines a sign-in brings wait for the view's name a few seconds only
     expect(codesRegion()).toHaveTextContent(LINE);
   });
 
-  test("each wait holds its lines its own five seconds: one ended early, the next begun - its lines are not let go "
-    + "by the first one's clock", async () => {
+  // F57-3 (b), N2182 - CHANGED ON PURPOSE: this test pinned the line held again by the next wait and said a second time
+  // when it ended ("You signed in with a recovery code ..." heard twice); a line already said now stays as it was
+  test("a line already said is not taken back by a later wait, nor said again: one wait ended early (its line said), "
+    + "the next begun - the line stays as it was", async () => {
     const began = await ownerSignsIn(NEVER);
     await until(began, 1000);
     // the person puts the focus elsewhere: this wait is over, its line said (N1819)
     act(() => { within(accountBlock()).getByRole("button", { name: "Sign out" }).focus(); });
     await wait(0);
     expect(codesRegion()).toHaveTextContent(LINE);
-    // ... then types an address for another organisation's Trends, the list still read: a new wait, the line held again
+    const changes = changesOf(codesRegion());
+    // ... then types an address for another organisation's Trends, the list still read: a new wait - the line is kept
     await until(began, 2000);
     await act(async () => { window.location.hash = "#/trends?org=t2"; });
     await wait(0);
-    expect(codesRegion().textContent).toBe("");
-    await until(began, 6000);                       // the first wait's five seconds are over - not this one's
-    expect(codesRegion().textContent).toBe("");
+    expect(codesRegion()).toHaveTextContent(LINE);
     await until(began, 7400);
     expect(codesRegion()).toHaveTextContent(LINE);
+    expect(changes()).toBe(0);
+  });
+
+  test("a second wait begun while the first still holds has its own five seconds: the line is said five seconds after "
+    + "the second move, not at the first one's (F57-3 (a), N2181)", async () => {
+    const began = await ownerSignsIn(NEVER);
+    await until(began, 2000);
+    // an address typed for another organisation's Trends while the first wait holds (no focus moved): a new wait
+    await act(async () => { window.location.hash = "#/trends?org=t2"; });
+    await wait(0);
+    await until(began, 5200);                       // the first wait's five seconds are over - not this one's
+    expect(codesRegion().textContent).toBe("");
+    await until(began, 6800);
+    expect(codesRegion().textContent).toBe("");
+    await until(began, 7200);
+    expect(codesRegion()).toHaveTextContent(LINE);
+  });
+
+  test("the list's failure, said, is not taken back by a later wait, nor said again (F57-3 (b), N2182)", async () => {
+    await ownerSignsIn({ status: 500, body: { detail: "The list is not there." } });
+    await wait(0);
+    const failure = screen.getAllByRole("alert").find((el) => el.classList.contains("banner-error"));
+    expect(failure.textContent).not.toBe("");
+    const said = failure.textContent;
+    const changes = changesOf(failure);
+    // an address for another organisation, the list not read: a new wait (it ends at once - the failure is known)
+    await act(async () => { window.location.hash = "#/trends?org=t2"; });
+    await wait(0);
+    expect(failure).toHaveTextContent(said);
+    expect(changes()).toBe(0);
   });
 });

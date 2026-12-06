@@ -42,6 +42,13 @@ const ORG_KEY = "phish_org";
 const ENDS_SOON_MIN = 15;     // "Signed in until" shows the minutes left from here on
 // how long the lines a move brings wait for a view's name that waits for the list of organisations (F56c-3, N1946)
 const LINES_WAIT_MS = 5000;
+// a line that waits for the view's name (R56b-2): no words while a wait `holds` - but a line already said is neither
+// taken back by a later wait nor said a second time when it ends: the same text stays as it was (F57-3 (b), N2182)
+function useHeldLine(text, holds) {
+  const said = useRef("");
+  if (!holds) said.current = text;
+  return holds && text !== said.current ? "" : text;
+}
 // the K of Ctrl+K on every keyboard layout (R-8): a layout that writes Latin letters by its letter (Dvorak's K, never
 // its T, which sits where QWERTY's K is); one that writes none - Arabic, Hebrew, Russian, Greek - by the key's place
 const isKeyK = (e) => (/^[a-z]$/i.test(e.key ?? "") ? e.key.toLowerCase() === "k" : e.code === "KeyK");
@@ -257,12 +264,14 @@ function Console({ initialLink }) {
   // came with the move take no words - they are said once the name took the focus or the wait ended without it,
   // after the heading (R56b-2 = A56b-2)
   const [nameWaits, setNameWaits] = useState(false);
+  const [waitNo, setWaitNo] = useState(0);          // each wait's own number: a wait begun while one holds is new
   const [, setFocusMoves] = useState(0);
   // a focus the person moves draws nothing by itself: while the name waits, each move draws, so the wait is tried
   // at once - dropped there (N1819), its lines said. And the lines wait for the name LINES_WAIT_MS only, from this
   // wait's start (F56c-3, the manager's N1830, N1946): a list that never answers - the reads have no time limit - kept
   // them unsaid; then they are said, the heading still "Organisations", while the FOCUS still waits for the list (its
-  // ask stays: the name takes it when the list comes, if the person left it where it was - N1819)
+  // ask stays: the name takes it when the list comes, if the person left it where it was - N1819). A second wait begun
+  // while the first still holds starts its own LINES_WAIT_MS (F57-3 (a), N2181 - `waitNo`)
   useEffect(() => {
     if (!nameWaits) return undefined;
     const moved = () => setFocusMoves((n) => n + 1);
@@ -272,7 +281,7 @@ function Console({ initialLink }) {
       document.removeEventListener("focusin", moved);
       clearTimeout(saidAnyway);
     };
-  }, [nameWaits]);
+  }, [nameWaits, waitNo]);
   // THE one setter of the view (the code review's RC8 / RC9: "tab" meant the view, the sidebar's buttons and the
   // browser's tab): a move the person asks for names where the focus goes once it is drawn - the view's name (N706)
   // - and is a new entry in the history (`push`, R1b); a sign-in opens the view its address names - the person's own
@@ -330,6 +339,7 @@ function Console({ initialLink }) {
       return pageTitle.current;
     };
     ask.waitsForList = true;
+    setWaitNo((n) => n + 1);
     setNameWaits(true);
     return ask;
   };
@@ -536,6 +546,11 @@ function Console({ initialLink }) {
   // once the list confirms it still exists (a stale id opens nothing).
   const org = isSuper ? (orgs || []).find((o) => o.id === orgId) || null : null;
   const tid = isSuper ? (org ? org.id : null) : session?.tenant_id ?? null;
+  // the two lines a later wait could take back (F57-3 (b)); "Showing <organisation>" cannot: a later wait begins only
+  // while the list is not known - no organisation is shown then
+  const codesLine = useHeldLine(codesLeft !== null
+    ? `You signed in with a recovery code. ${codesLeftText(codesLeft)}` : "", nameWaits);
+  const orgsFailure = useHeldLine(orgsErr, nameWaits);
   // "account" is the person's own (their two-step sign-in, their Security page) and "review" the
   // administrators' "To review" list (Phase 7a, N20 - the super admin's spans organisations):
   // neither needs an organisation open
@@ -1064,8 +1079,7 @@ function Console({ initialLink }) {
           <div className={codesLeft !== null ? "banner banner-info" : undefined}>
             <span aria-hidden="true">{codesLeft !== null
               ? `You signed in with a recovery code. ${codesLeftText(codesLeft)}` : ""}</span>
-            <Announce className="sr-only" text={codesLeft !== null && !nameWaits
-              ? `You signed in with a recovery code. ${codesLeftText(codesLeft)}` : ""} />
+            <Announce className="sr-only" text={codesLine} />
             {codesLeft !== null && (
               <>
                 {" "}
@@ -1090,7 +1104,7 @@ function Console({ initialLink }) {
           {shown === "account" && <SecurityPanel role={session.role} />}
           {shown === "review" && <ReviewList key={session.email} role={session.role} />}
           {shown === "organisations" && isSuper && (
-            <Organisations view={orgsView} orgs={orgs} error={nameWaits ? "" : orgsErr} onReload={loadOrgs}
+            <Organisations view={orgsView} orgs={orgs} error={orgsFailure} onReload={loadOrgs}
                            current={tid} onOpen={pick} sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
           )}
           {shown === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} focusCampaigns={campaignsFocus}
