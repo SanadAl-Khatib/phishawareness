@@ -603,8 +603,11 @@ endpoints actively reject credential-shaped fields.
   path, its query or its body - is answered 422 with one sentence, and so is
   every request whose body the application read as a form, a file or a
   stream, or did not read at all: the server does not look at such a body
-  again, so it counts as the request's (N2019), and a 422 writes no log
-  line. A request that did not bring it - the NUL was in a text another
+  again, so it counts as the request's (N2019). A 422 writes no line in
+  either app's own log; the web server's access log - uvicorn's, on by
+  default as the backend's Dockerfile and the portal's README start it -
+  still records each request's method, path and query and its status, a NUL
+  in them written as `%00`. A request that did not bring it - the NUL was in a text another
   system sent while it ran, or in one kept from before - is answered 500
   with a sentence of its own, and the server log names the request, the
   statement's table and the name of the value, never the value (N1816). A
