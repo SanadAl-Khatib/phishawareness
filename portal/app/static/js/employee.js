@@ -59,6 +59,7 @@ const Emp = (() => {
         ${tab==='login'?loginForm():tab==='register'?registerForm():forgotForm()}
         <p class="small center" style="margin-top:14px"><button type="button" class="linkish" data-n="${NONCE}" data-act="${tab==='forgot'?'Emp.authScreen':'App.landing'}">${tab==='forgot'?'Back to sign in':'Back to the start page'}</button></p>
       </div>`;
+    App.uncover();                       // a page left for good (G1b): its cover goes once this is drawn in its place
     App.focusHeading();
   }
   // Each form is sent by the one submit listener: Enter works, the fields are
@@ -292,6 +293,7 @@ const Emp = (() => {
           <button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.otherKind">${recovery?'Use your authenticator app':'Use a recovery code'}</button>
           <button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.leave">Use another account</button></p>
       </div>`;
+    App.uncover();                       // a page left for good (G1b): its cover goes once this is drawn in its place
     App.focusHeading();
   }
   // The other kind of code: the focus goes to the field (the button pressed
@@ -371,12 +373,14 @@ const Emp = (() => {
         <div id="su-body"><p class="muted">Loading...</p></div>
         <p class="small center step-links"><button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.leave">Use another account</button></p>
       </div>`;
+    App.uncover();                       // a page left for good (G1b): its cover goes once this is drawn in its place
     App.focusHeading();
     return loadKey();
   }
   async function loadKey(){
     const {r, d:k, e}=await ask('/api/portal/auth/totp/start');
     if(r!==run){ leftLate(r, e); return; }                   // a sign-in the page has left (C1)
+    if(!$id('su-body')) return;          // its page left and dropped meanwhile (G1b - dropOnce): nothing drawn or kept
     if(e){
       const over=signInOver(e);
       if(over!==null){ startAgain(over); return; }
@@ -409,7 +413,7 @@ const Emp = (() => {
   }
   // "Try again" goes when pressed: the focus is handed to the heading first
   function retryKey(){ App.focusHeading(); return loadKey(); }
-  function copyKey(){ if(key) return App.copyKey(key.secret); }
+  function copyKey(){ if(key && key.secret) return App.copyKey(key.secret); }
   async function doSetUp(){
     if(busy()) return;
     const f=$id('su'), from=document.activeElement;
@@ -474,6 +478,7 @@ const Emp = (() => {
           <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.resume">Try again</button>
           <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.leave">Sign in with your password</button>
         </div>`;
+      App.uncover();                     // a page left for good (G1b): its cover goes once this is drawn in its place
       App.focusHeading(); App.say(text,'alert');
       return;
     }
@@ -559,6 +564,7 @@ const Emp = (() => {
     let info=null, failed=null;
     try{ info=await App.api('/api/portal/account/link/inspect',{method:'POST',body:{token:linkToken}}); }
     catch(e){ failed=e; }
+    if(linkToken===null) return;         // the page left and its token dropped meanwhile (G1b - dropOnce): nothing drawn
     if(!info){
       // only a 400 means the link itself is no good; anything else (no
       // network, too many tries, a server error) may pass - the same link
@@ -636,6 +642,31 @@ const Emp = (() => {
     }
   }
   const $id=(i)=>document.getElementById(i);
+  // --- values shown once, and the back-forward cache (Phase 8, Gate 2's G1b - plan_p8_g1.md section 7; the security
+  // review's changes 4 and 5, the manager's N2306 and N2310) -----------------------------------------------------
+  // An authenticator's key and its QR code, recovery codes, a link's token and the passwords typed on its page are
+  // never shown again after the page comes back from the browser's back-forward cache, whatever the server answers -
+  // a session alone could not show them again. They go AT THE RETURN (App's pageshow), not at pagehide: one that led
+  // nowhere must not take the key from a person who only went to their authenticator app (the cached page holds them
+  // until it comes back - the cover hides, it does not erase). The set-up of a sign-in and a link's page: nothing can
+  // confirm them - covered for good, the whole page goes (App: "This page was left", Start again). A signed-in page:
+  // the value alone, one line in its place, how to get a new one; the page holds the dashboard no longer for it.
+  const GONE='This was shown once and is not shown again after the page was left.';
+  const GONE_CODES=GONE+' If you did not save them, make new recovery codes.';
+  const GONE_KEY=GONE+' Change authenticator app again to get a new key.';
+  const goneHtml=(text)=>`<p>${App.esc(text)}</p>`;
+  // a screen no session can confirm, with such a value: a link's page (its token - also while it is checked), the
+  // set-up of a sign-in (its key - also while it loads)
+  const onceUnfinished=()=>linkToken!==null || !!$id('su-body');
+  function dropOnce(){
+    if(onceUnfinished()){ linkToken=null; key=null; App.view().innerHTML=''; return; }
+    for(const box of App.view().querySelectorAll('.once')){
+      box.insertAdjacentHTML('afterend', goneHtml(box.dataset.once==='key' ? GONE_KEY : GONE_CODES));
+      box.remove();
+    }
+    shown=null;
+    if(key && key.secret) key={until:key.until};      // the deadline stays - it is no secret (the form's hint)
+  }
   // a sign-out leaves nothing typed here for the next person at this
   // computer: the address and any link not used yet (review RF19) - nor
   // anything shown (6c review C4): a sign-in in the middle, the recovery
@@ -807,7 +838,10 @@ const Emp = (() => {
   // view: idle | renew | replace | new-app | codes
   const idleTs=()=>({view:'idle', working:false, left:null, loadErr:'', then:''});
   let ts=idleTs(), tsAsked=0;
-  const held=()=>ts.working ? WAIT : ts.view==='codes' ? SAVE_FIRST : ts.view==='new-app' ? FINISH_NEW_APP : '';
+  // (codes or a key dropped at a return from the back-forward cache hold nothing - G1b; leaving the page then gives
+  // up its view, as any page change does - render)
+  const held=()=>ts.working ? WAIT : ts.view==='codes' && shown ? SAVE_FIRST
+    : ts.view==='new-app' && key && key.secret ? FINISH_NEW_APP : '';
 
   function renderTwoStep(){
     $id('empbody').innerHTML = `
@@ -1641,6 +1675,7 @@ const Emp = (() => {
   const back=()=>retry('training');
 
   return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget, drop, unfill,
+           onceUnfinished, dropOnce,
            signIn, unfinished, givenUpAtLoad, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
            downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
            secReload, secEnd, secForget, askForget, closeForget, doForget, askWasntMe, closeWasntMe, doWasntMe,

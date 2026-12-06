@@ -719,12 +719,12 @@ const App = (() => {
   }
   // The key as the authenticator app needs it: the QR code to scan, and the
   // same key as text (in groups of four) with "Copy key" - `id`: the key's
-  // element, `act`: the copy action.
+  // element, `act`: the copy action. A value shown once: its box is marked (`once` - G1b, Emp.dropOnce).
   function keyHtml(k, id, act){
-    return `${qrSvg(k.qr)}
+    return `<div class="once" data-once="key">${qrSvg(k.qr)}
       <p class="small muted">Cannot scan it? Type this key into the app instead (time-based, 6 digits):</p>
       <p class="key-row"><code class="key" id="${id}">${esc(k.secret)}</code>
-      <button type="button" class="ghost" data-n="${NONCE}" data-act="${act}">Copy key</button></p>`;
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="${act}">Copy key</button></p></div>`;
   }
   async function copyKey(secret){
     try{ await navigator.clipboard.writeText(secret.replace(/\s/g,'')); say('Key copied.'); }
@@ -735,11 +735,12 @@ const App = (() => {
   // copied, or saved as a text file.
   const CODES_FILE='awareness-portal-recovery-codes.txt';
   const REVOKE_AFTER_MS=60000;          // how long the file's address outlives the click
+  // A value shown once: its box is marked (`once` - G1b, Emp.dropOnce).
   function codesHtml(codes, prefix){
-    return `<p>Each of these codes signs you in once when you cannot use your authenticator app. They are shown only now - keep them somewhere safe, not on the phone that has the app.</p>
+    return `<div class="once" data-once="codes"><p>Each of these codes signs you in once when you cannot use your authenticator app. They are shown only now - keep them somewhere safe, not on the phone that has the app.</p>
       <ul class="codes" role="list" aria-label="Recovery codes">${codes.map((c)=>`<li><code>${esc(c)}</code></li>`).join('')}</ul>
       <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="${prefix}.copyCodes">Copy</button>
-      <button type="button" class="ghost" data-n="${NONCE}" data-act="${prefix}.downloadCodes">Download as a text file</button></div>`;
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="${prefix}.downloadCodes">Download as a text file</button></div></div>`;
   }
   async function copyCodes(codes){
     try{ await navigator.clipboard.writeText(codes.join('\n')); say('Copied.'); }
@@ -1315,7 +1316,7 @@ const App = (() => {
   // While the code question waits, shownAgain asks its paused read again instead - nothing more is sent. (No
   // sign-in watched: poll asks nothing.) A restore is covered first: the cover, below.
   function askNow(){ if(!pause) poll(); }
-  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') askNow(); });
+  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') awayStill(); });
 
   // --- the cover (Phase 8, Gate 2's G1 - the user's choice of 6 Dec: the manager's N2300-N2305 and N2308, with the
   // security review of that plan, its changes 1-3, 6-10 and 13) --------------------------------------------------
@@ -1331,13 +1332,19 @@ const App = (() => {
   // again". The code to go on alone shows above it - it holds nothing of the account and is the only way to the 200.
   // The cover hides; it does not erase (the cached page keeps its data). Nothing new on the server, and no unload
   // listener (it would keep the page out of the cache).
+  const AWAY_H='Checking your sign-in', AWAY_AGAIN='Try again';
   const AWAY_ASKING='This page is hidden until the server confirms that you are still signed in.';
   const AWAY_NO_ANSWER='The server did not answer, so your sign-in could not be checked. This page stays hidden until '
     +'it is.';
   const AWAY_ASK_MS=500;               // a pagehide that led nowhere (N2308): a page still running asks after this
+  // A screen of a sign-in not finished, or a link's page, with a value shown once on it (G1b - N2306: the set-up's key,
+  // a link's token and the passwords typed there): no session can confirm it, so once covered it is never shown again -
+  // also after a pagehide that led nowhere. Its cover says so, and Start again starts afresh
+  const LEFT_H='This page was left', LEFT_AGAIN='Start again';
+  const LEFT_SAID='It is not shown again after you have left it. Start again to go on.';
   // away: covered; awayNo: the cover's number, moved each time it is set (change 2); awayFrom: the focus when it was
   // set, read before the page is hidden (a hidden element loses it); restacking: the code question moved above it
-  let away=false, awayNo=0, awayFrom=null, awayTimer=null, awayLater=null, restacking=false;
+  let away=false, awayNo=0, awayFrom=null, awayTimer=null, awayLater=null, restacking=false, awayLeft=false;
   // The server's own answer to "am I signed in?" (change 3): its three times, each a date. Any other 200 - a proxy's
   // sign-in page a redirect led to (api() reads a body that is no JSON as {detail}) - is no answer: nothing to show the
   // page on, and heard() could compute nothing from it - it asked again at once, in a loop
@@ -1345,10 +1352,17 @@ const App = (() => {
     && ['now','idle_until','signed_in_until'].every((k)=>typeof s[k]==='string' && !isNaN(Date.parse(s[k])));
   // Set in the pagehide and pageshow handlers themselves (R1, R2): the focus read first, then the attribute - nothing
   // moved, nothing said. No sign-in watched: nothing to hide (false)
+  // ... and a screen of a sign-in not finished, or a link's page (G1b): covered for good (awayLeft) - its cover's words
+  // set while it is not drawn yet, so the page is cached with them and nothing is said
   function coverNow(){
-    if(!watch) return false;
-    if(!away) awayFrom=document.activeElement;
+    const left=!watch && Emp.onceUnfinished();
+    if(!watch && !left && !away) return false;
+    if(!away){
+      awayFrom=document.activeElement;
+      if(left){ awayText(true, true); $('away-p').textContent=LEFT_SAID; }
+    }
     away=true; awayNo+=1;
+    if(left) awayLeft=true;
     document.documentElement.setAttribute('data-away','');
     return true;
   }
@@ -1356,16 +1370,23 @@ const App = (() => {
   // a moment - only asks: a frozen page's timer does not fire, and pageshow clears it
   window.addEventListener('pagehide', ()=>{
     if(!coverNow()) return;
-    clearTimeout(awayTimer); awayTimer=setTimeout(()=>{ if(away) askNow(); }, AWAY_ASK_MS);
+    clearTimeout(awayTimer); awayTimer=setTimeout(()=>{ if(away) awayStill(); }, AWAY_ASK_MS);
   });
+  // ... and when the tab is shown again: a covered page asks - only asks; one left for good says so (G1b)
+  function awayStill(){ if(away && awayLeft) leftShown(); else askNow(); }
+  // Back: what was shown once goes first - at the return, in the handler, whatever the server answers (G1b - N2310:
+  // not at pagehide, which may have led nowhere)
   window.addEventListener('pageshow', (ev)=>{
     if(!ev.persisted) return;
     clearTimeout(awayTimer);
     if(!coverNow()) return;
+    Emp.dropOnce();
+    if(awayLeft){ leftShown(); return; }
     awayWords(AWAY_ASKING, false);
     raise();
     askNow();
   });
+  function leftShown(){ awayWords(LEFT_SAID, true, true); raise(); }
   // The cover in the top layer, above every modal dialog open (change 7: each makes all outside it inert - the cover's
   // heading and "Try again" too); the code to go on above the cover (R5), opened again after it - its own close
   // handler held off meanwhile. The focus there (change 8)
@@ -1385,10 +1406,16 @@ const App = (() => {
   }
   // The cover's sentence, heard: its own polite live region (no status line - say() never writes there), emptied and
   // set a moment later, as say() does. `again`: "Try again" shown
-  function awayWords(text, again){
-    $('awayAgain').classList.toggle('hidden', !again);
+  function awayWords(text, again, left=false){
+    awayText(left, again);
     clearTimeout(awayLater); $('away-p').textContent='';
     awayLater=setTimeout(()=>{ $('away-p').textContent=text; }, 100);
+  }
+  // ... its heading and its button: the cover's own (checking), or a page's left for good (G1b)
+  function awayText(left, again){
+    $('away-h').textContent=left ? LEFT_H : AWAY_H;
+    $('awayAgain').textContent=left ? LEFT_AGAIN : AWAY_AGAIN;
+    $('awayAgain').classList.toggle('hidden', !again);
   }
   // No usable answer (R6): the cover stays and says why, with "Try again" - said once, not again at each question
   function awayFailed(text){
@@ -1401,20 +1428,30 @@ const App = (() => {
   // review's change 10; the page never reloads itself - review C6)
   function awayAgain(){
     if(!away) return;
+    if(awayLeft){ startAgain(); return; }
     if(!watch){ landing(); return; }
     $('away-h').focus();
     awayWords(AWAY_ASKING, false);
     askNow();
+  }
+  // Start again (G1b): what is left of that page goes first, under the cover (after a pagehide that led nowhere it is
+  // still there), then what a fresh load does: a sign-in in the middle is taken up where it is - the set-up with the
+  // key the server keeps for it -, else the start page. The cover goes only once one of THOSE screens is drawn in its
+  // place (landing; the sign-in's screens - Emp), never before (the manager's rule for G1b, F58-2)
+  function startAgain(){
+    Emp.dropOnce();
+    if(Emp.unfinished()) Emp.resume(); else landing();
   }
   // The cover goes: the server's yes (`back` - the focus where it was: an element still in the page and not in a
   // closed dialog, else where a lost focus goes), or a screen drawn in the account's place, which takes the focus
   // itself (R4, change 10). Its words back to index.html's, unheard - it is hidden by then
   function uncover(back){
     if(!away) return;
-    away=false; clearTimeout(awayTimer); clearTimeout(awayLater);
+    away=false; awayLeft=false; clearTimeout(awayTimer); clearTimeout(awayLater);
     document.documentElement.removeAttribute('data-away');
     const d=$('away'); if(d.open) d.close();
-    $('away-p').textContent=AWAY_ASKING; $('awayAgain').classList.add('hidden');
+    $('away-h').textContent=AWAY_H; $('away-p').textContent=AWAY_ASKING;
+    $('awayAgain').textContent=AWAY_AGAIN; $('awayAgain').classList.add('hidden');
     const to=awayFrom; awayFrom=null;
     if(!back) return;
     const box=to && to.closest ? to.closest('dialog') : null;

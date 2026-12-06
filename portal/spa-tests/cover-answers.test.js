@@ -57,7 +57,7 @@ function changes(el) {
 function atUncover() {
   const html = document.documentElement, seen = [];
   html.removeAttribute = function removeAttribute(name) {
-    if (name === "data-away") seen.push($("view").textContent.replace(/\s+/g, " ").trim());
+    if (name === "data-away" && $("view")) seen.push($("view").textContent.replace(/\s+/g, " ").trim());
     return Element.prototype.removeAttribute.call(this, name);
   };
   return seen;

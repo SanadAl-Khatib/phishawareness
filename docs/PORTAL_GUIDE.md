@@ -139,9 +139,13 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   Back - comes back covered: "Checking your sign-in" hides it, all but the
   code to go on when the server asks for it, until the server confirms that
   the person is still signed in; only then is it shown as it was, and a
-  sign-in that ended meanwhile shows "You are signed out". With the server
-  stopped it stays hidden, says that the sign-in could not be checked and
-  offers "Try again"; a reload shows the browser's own error page.
+  sign-in that ended meanwhile shows "You are signed out". A value shown only
+  once - an authenticator app's key, recovery codes - is not shown again: a
+  line in its place says how to get a new one; the set-up of a sign-in and a
+  link's page are not shown again at all ("This page was left", with "Start
+  again"). With the server stopped it stays hidden, says that the sign-in
+  could not be checked and offers "Try again"; a reload shows the browser's
+  own error page.
 - **Accessibility.** How both apps were tested, what was not, and the known
   limits: `docs/ACCESSIBILITY.md`.
 
