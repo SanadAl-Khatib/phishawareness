@@ -559,6 +559,26 @@ const App = (() => {
     for(let i=modals.length-1; i>=0; i--) if(modals[i].open) return modals[i];
     return null;
   }
+  // The control a click was on, for that click's own turn of the page's work (N2107 - the console's A56b-6, F56c-1 and
+  // F57-1): Safari on a Mac and an iPhone, and Firefox on macOS, give a clicked or tapped button no focus - the focus
+  // stays on the page body, or goes to the nearest ancestor that can take it (main, a table's box, a dialog) - and a
+  // dialog kept THAT as its opener: closed, the person's place was lost, and a refusal after it was closed anyway had
+  // no control to be said under (under - N1967). A click is heard first (the document's capture phase - bindShell) and
+  // its nearest control kept until the page's next task: a dialog the click's own handler opens takes it; one opened
+  // later - a request's answer (the code to go on), a timer ("Still there?") - takes nothing from it.
+  const CONTROLS='button, a[href], input, select, textarea, summary, [tabindex]';
+  let clicked=null;
+  function noteClick(ev){
+    const control=ev.target instanceof Element ? ev.target.closest(CONTROLS) : null;
+    clicked=control;
+    setTimeout(()=>{ if(clicked===control) clicked=null; }, 0);
+  }
+  // A dialog's opener: where the focus is - but the control this turn's click was on when the focus sits on the page
+  // body (or nowhere) or on an ancestor of it (Chrome's focused button contains itself: the same)
+  function opener(){
+    const now=document.activeElement;
+    return clicked && clicked.isConnected && (!now || now.contains(clicked)) ? clicked : now;
+  }
 
   // A form's fields, checked before it is sent (the forms are novalidate: the
   // browser's own bubbles are not read reliably). Each problem goes into its
@@ -839,6 +859,7 @@ const App = (() => {
   // theme switch shows what js/theme.js shows - also when the system changes it - and changes it (N707).
   function bindShell(){
     $('skipLink').addEventListener('click', (ev)=>{ ev.preventDefault(); $('main').focus(); });
+    document.addEventListener('click', noteClick, true);     // a dialog's opener (N2107 - opener)
     bindToasts();                         // the toasts' stack is index.html's too (N1512)
     const sw=$('themeBtn'), prefs=window.PortalPrefs;
     if(!prefs) return;
@@ -1567,7 +1588,7 @@ const App = (() => {
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
   return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, sayUnder, controlPressed, esc, bandClass, statusClass, toast, untoast, toastLeft, say, pressing, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
-           clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
+           clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, opener, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver, sha256,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,

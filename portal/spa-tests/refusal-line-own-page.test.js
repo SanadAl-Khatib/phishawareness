@@ -58,15 +58,19 @@ async function alertAlone(words) {
   expect(scrolled).toEqual([]);
 }
 
-describe("a dialog's opener that was the page body (F56c-2 = A56c-6)", () => {
+// The opener is now the button the click was on, not the page body the browser left the focus on (N2107 - the
+// portal's twin of the console's F56c-1, dialog-opener-click.test.js): the line goes under that button again - a
+// control of the page. It was the alert line alone, the opener being the body.
+describe("a dialog opened by a click that gave its button no focus (F56c-2 = A56c-6, with N2107)", () => {
   test("Mark reviewed opened by a click that gave its button no focus (Safari, Firefox on macOS), closed anyway, then "
-    + "refused: the alert line alone - no line after <body>, the page not moved to the document's end", async () => {
+    + "refused: under that button - nothing after <body>, the page not moved to the document's end", async () => {
     const held = deferred();
     await admin({ [REVIEWED]: () => held.promise });
     button("Activity", $("sideNav")).click();
     await wait(200);
     document.activeElement.blur();                    // the click gives the button no focus: the page body has it
-    button("Mark reviewed").click();
+    const opener = button("Mark reviewed");
+    opener.click();
     await wait(200);
     expect($("review-dlg").open).toBe(true);
     $("review-dlg").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
@@ -75,7 +79,12 @@ describe("a dialog's opener that was the page body (F56c-2 = A56c-6)", () => {
     pressEscape({ held: false });                     // closed by the browser itself (a second Escape - FX20)
     expect($("review-dlg").open).toBe(false);
     held.resolve(BUSY);
-    await alertAlone(BUSY_WORDS);
+    await wait(200);
+    expect(region("oops")).toBe(BUSY_WORDS);
+    expect(lines()).toHaveLength(1);
+    expect(opener.nextElementSibling).toBe(lines()[0]);
+    expect(document.documentElement.lastElementChild).toBe(document.body);
+    expect(scrolled).toEqual([]);                      // jsdom draws nothing: the button is not in the window (N1829)
   });
 });
 

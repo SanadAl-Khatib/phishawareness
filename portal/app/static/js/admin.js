@@ -383,7 +383,7 @@ const Adm = (() => {
         <div class="row"><button type="submit" class="danger">Reset two-step sign-in</button>
         <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeReset">Cancel</button></div>
       </form>`;
-    resetFrom=document.activeElement;
+    resetFrom=App.opener();
     App.modal(d); $id('rc').focus();
   }
   // Cancel / Escape: not while the code is being checked - and said so (A4)
@@ -640,7 +640,7 @@ const Adm = (() => {
         <div class="row"><button type="submit" class="primary">Mark reviewed</button>
         <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeReview">Cancel</button></div>
       </form>`;
-    markFrom=document.activeElement;
+    markFrom=App.opener();
     App.modal(d); $id('review-note').focus();
   }
   function closeReview(){
@@ -822,7 +822,7 @@ const Adm = (() => {
         <div class="row"><button type="submit" class="primary">Allow</button>
         <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeAllow">Cancel</button></div>
       </form>`;
-    allowFrom=document.activeElement;
+    allowFrom=App.opener();
     App.modal(d);
     d.querySelector('input[name="allow-scope"]:checked').focus();
   }
@@ -1002,7 +1002,7 @@ const Adm = (() => {
       <p class="small" id="remove-err" role="alert" tabindex="-1"></p>
       <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeRemove">Cancel</button>
       <button type="button" class="danger" data-n="${NONCE}" data-act="Adm.doRemove">Yes, remove it</button></div>`;
-    removeFrom=document.activeElement;
+    removeFrom=App.opener();
     App.modal(d);
     d.querySelector('button').focus();      // Cancel first
   }

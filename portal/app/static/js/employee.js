@@ -1271,7 +1271,7 @@ const Emp = (() => {
       <p class="small" id="forget-err" role="alert" tabindex="-1"></p>
       <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.closeForget">Cancel</button>
       <button type="button" class="danger" id="forget-yes" data-n="${NONCE}" data-act="Emp.doForget">Yes, forget it</button></div>`;
-    forgetFrom=document.activeElement;
+    forgetFrom=App.opener();
     App.modal(d);
     d.querySelector('button').focus();
   }
@@ -1335,7 +1335,7 @@ const Emp = (() => {
       <p class="small" id="wasnt-err" role="alert" tabindex="-1"></p>
       <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.closeWasntMe">Cancel</button>
       <button type="button" class="danger" data-n="${NONCE}" data-act="Emp.doWasntMe">Yes, it wasn't me</button></div>`;
-    wasntFrom=document.activeElement;
+    wasntFrom=App.opener();
     App.modal(d);
     d.querySelector('button').focus();
   }
