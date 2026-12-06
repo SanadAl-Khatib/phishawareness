@@ -121,7 +121,7 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   each sign-in said where F8 can reach it - not one said while a dialog or the
   phone's menu is open. A Dismiss pressed from the keyboard, or by a screen
   reader, puts the focus back where it was before, or on the screen's heading;
-  pressed with the mouse or a finger, it leaves the page where it is. In a window 480 px tall or less (a
+  pressed with the mouse or a finger, it does the same without moving the page. In a window 480 px tall or less (a
   phone held sideways, a page zoomed to 400 %) the notes are in the page's
   flow, after its content, where they cover nothing; a new one can then be out
   of sight until the page is scrolled to its end or F8 is pressed.

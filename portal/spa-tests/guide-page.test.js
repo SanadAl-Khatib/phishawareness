@@ -84,12 +84,19 @@ test("its notes: a change's words, the end screen's note, a Dismiss by pointer, 
   // `toastOut(x.closest('.toast'), ev.detail>0)` - since D12's N1969 a press is a pointer's only when a pointer went
   // down on that very button before its click (a key pressed meanwhile undoes it); a screen reader's press, a count
   // and no pointer, goes the keyboard's way
-  holds(core, /downOn\s*=\s*ev\.target\.closest\(\s*'\.toast-x'\s*\)/);
+  // changed on purpose (DOC3's last pass, the baseline at b1d1544): it read `downOn=ev.target.closest('.toast-x')` -
+  // D13's N2201 counts a virtual pointer's (TalkBack's) going down as none, and N2200 gives a pointer's press with
+  // nowhere to go back to the screen's heading without scrolling (`regain(byPointer)`), never the page body
+  holds(core, /downOn\s*=\s*virtualPointer\(\s*ev\s*\)\s*\?\s*null\s*:\s*ev\.target\.closest\(\s*'\.toast-x'\s*\)/);
+  holds(core, /\bregain\(\s*byPointer\s*\);?\s*\}/);
+  holds(core, /function regain\(\s*still\s*=\s*false\s*\)\s*\{\s*if\s*\(\s*drawerOpen\(\)\s*\)\s*intoDrawer\(\);\s*else\s*focusHeading\(\s*still\s*\);?\s*\}/);
+  holds(core, /if\s*\(\s*still\s*\)\s*h\.focus\(\s*\{\s*preventScroll\s*:\s*true\s*\}\s*\);\s*else\s*h\.focus\(\);/);
   holds(core, /addEventListener\(\s*'keydown'\s*,\s*\(\)\s*=>\s*\{\s*downOn\s*=\s*null;?\s*\}\s*\)/);
   holds(core, /toastOut\(\s*x\.closest\(\s*'\.toast'\s*\)\s*,\s*x\s*===\s*downOn\s*\)/);
   holds(core, /back\.focus\(\s*\{\s*preventScroll\s*:\s*byPointer\s*\}\s*\)/);
   expect(page).toContain("A Dismiss pressed from the keyboard, or by a screen reader, puts the focus back where it "
-    + "was before, or on the screen's heading; pressed with the mouse or a finger, it leaves the page where it is.");
+    + "was before, or on the screen's heading; pressed with the mouse or a finger, it does the same without moving the "
+    + "page.");
   // the short window: the stack in the page's flow, no room kept (A56-1) - the sheet's height, the script's own
   const short = one(read("css", "portal.css"), /@media\(max-height:(\d+)px\)\{\s*\.toasts\{position:static/);
   holds(core, new RegExp(`inFlow\\s*=\\s*window\\.matchMedia\\(\\s*'\\(max-height:\\s*${short}px\\)'\\s*\\)\\.matches`));
