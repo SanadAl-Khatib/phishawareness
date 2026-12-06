@@ -82,6 +82,7 @@ const routedSettings = (route, role) => (route && allowed(route.view, role) ? ro
 // notice line - seen, and heard once from its region (R1b3: the picker's hidden polite line had it alone)
 const notOnList = (shown) => ended("The organisation in the address is not on your list"
   + (shown ? ` - showing ${shown}` : ""));
+const SAID_AGAIN_MS = 100;          // ... said again: its region emptied this long first (hooks.js useSaid's 100 ms)
 // The tab's history (R-1 with N1135; R56-1 with N1803): each entry the console stamps carries its place in it (`at`),
 // counted in one numbering (`run`), and the console knows the entry it shows (`shownAt`, `run`, `shownHref`) and the
 // history's length as it last saw it (`knownLength`). A move it refuses - under a dialog or a question - is UNDONE: the
@@ -309,6 +310,24 @@ function Console({ initialLink }) {
   // else not opened and said in the notice line (`orgRefused` keeps the picker's polite line from saying it too)
   const askedOrg = useRef(readRoute(window.location.hash)?.org ?? null);
   const [orgRefused, setOrgRefused] = useState(false);
+  // ... and a second such address in a row is said again (chat 53's known point): its sentence is the same, so the
+  // notice's region would not change - it is emptied a moment and filled again (useSaid's way), the line on screen
+  // staying as it is
+  const noticeNow = useRef(notice);
+  noticeNow.current = notice;
+  const [refusedAgain, setRefusedAgain] = useState(0);
+  const [hushed, setHushed] = useState(false);
+  useEffect(() => {
+    if (!refusedAgain) return undefined;
+    setHushed(true);
+    const timer = setTimeout(() => setHushed(false), SAID_AGAIN_MS);
+    return () => clearTimeout(timer);
+  }, [refusedAgain]);
+  function refuseOrg(text) {
+    setOrgRefused(true);
+    if (noticeNow.current === text) setRefusedAgain((n) => n + 1);
+    setNotice(text);
+  }
   const orgsArrived = useRef(null);
 
   const orgIdNow = useRef(orgId);
@@ -452,8 +471,7 @@ function Console({ initialLink }) {
       if (asked !== orgId) openOrg(asked);
       return true;
     }
-    setOrgRefused(true);
-    setNotice(notOnList(list.find((o) => o.id === orgId)?.name));
+    refuseOrg(notOnList(list.find((o) => o.id === orgId)?.name));
     setSettings({});
     return false;
   };
@@ -683,8 +701,7 @@ function Console({ initialLink }) {
         return;
       }
       if (!orgs.some((o) => o.id === route.org)) {
-        setOrgRefused(true);
-        setNotice(notOnList(org?.name));
+        refuseOrg(notOnList(org?.name));
         writeAddress(here, false);
         return;
       }
@@ -1179,7 +1196,7 @@ function Console({ initialLink }) {
       <div className="sr-only" role="alert">{outside}</div>
       {/* ... and the console's own error line (a Recompute, an Export, a sign-out that failed - X5, N1018): a region of
           its own, so neither sentence is said again when the other comes (an alert is read whole) */}
-      <div className="sr-only" role="alert">{notice}</div>
+      <div className="sr-only" role="alert">{hushed ? "" : notice}</div>
       <Announce className="sr-only still-signed-in" text={stillNote} />
       <Announce className="sr-only ends-soon"
                 text={endsSoon ? `This sign-in ends at ${localTime(until)} - then you need to sign in again.` : ""} />
