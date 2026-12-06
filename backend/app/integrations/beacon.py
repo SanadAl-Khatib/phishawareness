@@ -42,7 +42,7 @@ from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 from app.integrations.recipients import PENDING_TTL, record_landing_events
-from app.logging_config import get_logger
+from app.logging_config import get_logger, one_line
 from app.tenancy import shared_credential_allowed
 
 log = get_logger(__name__)
@@ -172,7 +172,7 @@ def ingest_beacon(
     #    which tenant ids exist (audit M14); the reason goes to the log.
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
-        log.info("beacon refused: unknown tenant %s", tenant_id)
+        log.info("beacon refused: unknown tenant %s", one_line(tenant_id))   # the caller's text (N2108)
         raise HTTPException(401, _BAD_TOKEN)
     token = tenant.ingest_token
     if not token and shared_credential_allowed(tenant):

@@ -24,6 +24,14 @@ LOGGER_NAME = "phishawareness"
 _FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 
 
+def one_line(text, limit: int = 200) -> str:
+    """Text from outside (GoPhish's, a directory's, a public endpoint's
+    caller's) made safe for a log line: printable characters only - a line
+    break cannot forge the next line - and at most `limit` of them. The
+    portal's twin (its re-review RR3), here since Phase 8 (N2108)."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))[:limit]
+
+
 def configure_logging() -> logging.Logger:
     """Install the app's log handler. Idempotent - the test suite imports the
     application repeatedly in one process, and a second handler would double

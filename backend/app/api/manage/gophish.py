@@ -18,6 +18,7 @@ from app.db.maintenance import normalise_email
 from app.integrations import gophish_admin as _gpa
 from app.integrations import gophish_sync as _gp
 from app.integrations.recipients import MIXED_GOPHISH_ERROR, is_mixed, record_recipients
+from app.logging_config import one_line
 
 log = logging.getLogger(__name__)
 
@@ -276,7 +277,8 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
     except _gp.GoPhishError as e:
         # never skip the check silently (audit L4); a missing connection
         # stops the launch itself just below
-        log.warning("launch in tenant %s: landing-page check failed: %s", tenant_id, e)
+        # GoPhish's own message on one line (N2108)
+        log.warning("launch in tenant %s: landing-page check failed: %s", tenant_id, one_line(e))
         warning = ("Could not check the landing page's capture settings in GoPhish "
                    f"({e}). Make sure 'Capture Passwords' is OFF on '{body.page}'.")
 
@@ -286,7 +288,7 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
         emails = _gpa.group_emails(t, body.group)
     except _gp.GoPhishError as e:
         emails = None
-        log.warning("launch in tenant %s: group check failed: %s", tenant_id, e)
+        log.warning("launch in tenant %s: group check failed: %s", tenant_id, one_line(e))
         warning = " ".join(filter(None, [warning, (
             f"Could not check GoPhish group '{body.group}' for people who have left.")]))
     if emails:

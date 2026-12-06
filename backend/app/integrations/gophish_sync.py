@@ -21,7 +21,7 @@ from app.db.base import NUL, _holds_nul
 from app.db.maintenance import normalise_email
 from app.integrations import outbound
 from app.integrations.recipients import record_recipients
-from app.logging_config import get_logger
+from app.logging_config import get_logger, one_line
 from app.mail.mailer import mask
 from app.tenancy import is_only_tenant, lock_roster
 from app.timeutil import as_utc
@@ -237,12 +237,13 @@ def _campaign_people(db, tenant_id, emails, ids):
 
 def _campaign_not_synced(out: dict, tenant_id: str, ext: str, held: str) -> None:
     """A campaign GoPhish listed whose id, or name for a new link, holds a NUL:
-    not synced, said in the answer's details and named in the log (N1816)."""
-    shown = ext.replace(NUL, "?")
+    not synced, said in the answer's details and named in the log (N1816) -
+    on one line, whatever else the id holds (N2108)."""
     log.warning("gophish sync: campaign %s not synced in tenant %s: its %s holds a NUL character (0x00), "
-                "which cannot be stored", shown, tenant_id, held)
+                "which cannot be stored", one_line(ext), tenant_id, held)
     out["campaigns_not_synced"] += 1
-    out["details"].append({"gophish_id": shown, "name": None, "not_synced": CAMPAIGN_NOT_SYNCED})
+    out["details"].append({"gophish_id": ext.replace(NUL, "?"), "name": None,
+                           "not_synced": CAMPAIGN_NOT_SYNCED})
 
 
 def sync_tenant(db, tenant_id):
@@ -383,7 +384,8 @@ def sync_tenant(db, tenant_id):
         out["recipients_not_synced"] += len(left)
         for em, held in left.items():
             log.warning("gophish sync: recipient %s left out of campaign %s in tenant %s: their %s holds a "
-                        "NUL character (0x00), which cannot be stored", mask(em), ext, tenant_id, held)
+                        "NUL character (0x00), which cannot be stored",
+                        mask(em), one_line(ext), tenant_id, held)
 
     db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action="sync_gophish",
                       detail={"campaigns": out["campaigns_synced"],
