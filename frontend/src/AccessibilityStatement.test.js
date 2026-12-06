@@ -251,20 +251,23 @@ test("its last review: each Copy of the Integration tab is named for what it cop
 });
 
 // DOC3's last pass - the sixth look's defect fixed since (C16's N2183); the seventh look (6 December): its tool, its
-// one defect B7-1 - a known limit of section 4, held to the console's sheet (no rule brings a focused control wholly
-// into a table's box) - and what it did not check; the confirming review of the last fixes (2.3), held to both apps
-test("its seventh look and the confirming review: the pane, B7-1 as a known limit, the opener in both apps", () => {
+// one defect B7-1 - CHANGED ON PURPOSE (chat 58): fixed since, no longer a known limit of section 4, held to the
+// console's ScrollBox (a control the keyboard focuses in a table's box is brought wholly into its sight) - and what
+// it did not check; the confirming review of the last fixes (2.3), held to both apps
+test("its seventh look and the confirming review: the pane, B7-1 fixed since, the opener in both apps", () => {
   const text = statement().replace(/\s+/g, " ");
   expect(text).toContain("it found one new small defect, fixed since - in the console, an account link pasted");
   expect(text).toContain("the seventh used the desktop app's own browser pane");
-  expect(text).toContain("It found one new small defect, not fixed: at phone widths, in the console's Manage > "
-    + "Campaigns, Tab can leave a focused status control mostly outside its table's scroll box");
+  expect(text).toContain("It found one new small defect, fixed since: at phone widths, in the console's Manage > "
+    + "Campaigns, Tab could leave a focused status control mostly outside its table's scroll box - never wholly "
+    + "hidden; now a control the keyboard focuses in a table's box is brought wholly into its sight, the box alone "
+    + "scrolling.");
   expect(text).toContain("It did not check:");
-  const sheet = SHEET.console();
-  expect(sheet).toMatch(/\.scroll-x \{ position: relative; overflow-x: auto; \}/);
-  expect(sheet).not.toMatch(/scroll-padding-inline/);
+  const box = read("frontend", "src", "components", "ScrollBox.jsx");
+  expect(box).toMatch(/export function intoSight\(box, el\)/);
+  expect(box).toMatch(/onFocus=\{onFocus\}/);
   const limits = text.slice(text.indexOf("## 4. Known limits"), text.indexOf("## 5. Telling the project"));
-  expect(limits).toContain("**A focused control in a table's box on a phone** (the console).");
+  expect(limits).not.toContain("A focused control in a table's box on a phone");
   // the confirming review: the clicked button taken wherever the focus sits on something that holds it - both apps
   expect(read("frontend", "src", "components", "Dialog.jsx"))
     .toMatch(/clicked\?\.isConnected\s*&&\s*\(\s*!now\s*\|\|\s*now\.contains\(\s*clicked\s*\)\s*\)\s*\?\s*clicked\s*:\s*now/);

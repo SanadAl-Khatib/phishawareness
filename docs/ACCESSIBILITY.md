@@ -170,10 +170,12 @@ the desktop app's own browser pane (Chromium): one browser profile for every
 person (each signed out, and the page's storage cleared, between people), no
 network throttling (slowed or failed reads were staged in the page), no forced
 colours and no touch, and the pane told the page of no change of width or
-palette after it loaded. It found one new small defect, not fixed: at phone
-widths, in the console's Manage > Campaigns, Tab can leave a focused status
-control mostly outside its table's scroll box - never wholly hidden (section
-4). It did not check: a screen reader, Firefox or Safari; the console's
+palette after it loaded. It found one new small defect, fixed since: at phone
+widths, in the console's Manage > Campaigns, Tab could leave a focused status
+control mostly outside its table's scroll box - never wholly hidden; now a
+control the keyboard focuses in a table's box is brought wholly into its
+sight, the box alone scrolling. It did not check: a screen reader, Firefox or
+Safari; the console's
 operator and department viewer; the employee's pages at 1440 px and the
 knowledge check; the dialogs at 1440 px and the portal's dialogs; the two syncs
 (nothing was connected); a mouse's press of a note when nothing had the focus;
@@ -283,10 +285,6 @@ screen reader.
   result is drawn under the Submit button - on a narrow screen mostly below
   the window's foot - and nothing scrolls it into view; the focus stays on
   Submit, and a screen reader hears the result at once.
-- **A focused control in a table's box on a phone** (the console). At phone
-  widths, in Manage > Campaigns, Tab can leave a focused status control mostly
-  outside its table's scroll box: a part of it and its ring stay in sight, the
-  rest needs the box scrolled.
 
 ## 5. Telling the project of a problem
 
