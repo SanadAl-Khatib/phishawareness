@@ -74,10 +74,11 @@ request and every push to the main branch (`.github/workflows/ci.yml`).
 ### 2.2 In a real browser
 
 An audit measured both apps before Phase 8 changed anything (28 November 2026),
-and six looks followed its rounds (28 November, twice on 29 November, twice on
-5 December, and 6 December). Each used Google Chrome on Windows (version 158 in
-the audit, the fourth look and the fifth) through its developer tools, every
-person in a browser context of their own:
+and seven looks followed its rounds (28 November, twice on 29 November, twice
+on 5 December, and twice on 6 December). The audit and the first six looks used
+Google Chrome on Windows (version 158 in the audit, the fourth look and the
+fifth) through its developer tools, every person in a browser context of their
+own; the seventh used the desktop app's own browser pane (below):
 
 - the screens at 320, 360, 768, 1024 and 1440 px wide, and at the widths where
   the side menu folds and where it becomes a drawer, in both palettes - each
@@ -109,9 +110,9 @@ Lighthouse's accessibility score was 100 on each (86 to 100 in the audit), and
 axe found one rule broken - on that start page.
 
 The sixth look (6 December) walked the last round's fixes: the fifth look's
-five defects were fixed, and it found one new small defect, not fixed - in the
-console, an account link pasted into the address bar while a dialog is open
-takes over, and when its page is cancelled the dialog comes back open, emptied
+five defects were fixed, and it found one new small defect, fixed since - in the
+console, an account link pasted into the address bar while the search was open
+took over, and when its page was cancelled the search came back open, emptied
 of what was typed. It walked the console's Back and Forward under its dialogs,
 the notes in short windows in both apps, F8 to a note's Dismiss at 320 x 228
 px, the portal's text fields' focus ring on one form in both palettes and a
@@ -154,6 +155,30 @@ time did not reach (its record lists them).
 | portal | Admin - Activity | snapshot | desktop | 98 / 100 | 100 / 100 | `portal-admin-activity-desktop/` |
 | portal | Employee - Security | snapshot | desktop | 98 / 100 | 100 / 100 | `portal-employee-security-desktop/` |
 
+The seventh look (6 December) walked what the sixth had left. By keyboard
+alone - every control in the order a Tab takes it, proven by real Tab,
+Shift+Tab, Enter, Escape and F8 presses - it walked the console's twelve
+screens as the super administrator at 1440 and 360 px, and its views as an
+organisation administrator at 1440 px in the dark palette; the portal
+administrator's seven pages at 360 and 1440 px, and the employee's five pages
+and a lesson at 360 px; both rails, folded and unfolded, and both phone
+drawers. It looked at the signed-out screens of both apps at 1440, 768, 360
+and 320 px in both palettes, the console's five dialogs at 360 px, the light
+palette at 1024, 768 and 360 px, and a text field's focus ring at 320, 768 and
+1440 px in both palettes. Chrome's developer tools could not start, so it used
+the desktop app's own browser pane (Chromium): one browser profile for every
+person (each signed out, and the page's storage cleared, between people), no
+network throttling (slowed or failed reads were staged in the page), no forced
+colours and no touch, and the pane told the page of no change of width or
+palette after it loaded. It found one new small defect, not fixed: at phone
+widths, in the console's Manage > Campaigns, Tab can leave a focused status
+control mostly outside its table's scroll box - never wholly hidden (section
+4). It did not check: a screen reader, Firefox or Safari; the console's
+operator and department viewer; the employee's pages at 1440 px and the
+knowledge check; the dialogs at 1440 px and the portal's dialogs; the two syncs
+(nothing was connected); a mouse's press of a note when nothing had the focus;
+and the points its time did not reach (its record lists them).
+
 ### 2.3 By reading the code
 
 Accessibility reviews read the code of both apps against WCAG 2.2 after each
@@ -179,6 +204,17 @@ so. Each is now named for what it copies -
 once -, its word stays "Copy", and a line under it says what it did
 ("Copied."). All seven points are fixed in the code; none was seen in Safari,
 Firefox or a screen reader (section 3).
+The confirming review of those fixes (also 6 December) found that the medium
+point's fix had worked only where the browser left the focus on the page body:
+Safari and Firefox on macOS put it on the clicked button's nearest focusable
+ancestor - the page's main region, a table's box, a dialog's box. Now the
+clicked button is taken wherever the focus sits on something that holds it, in
+both apps. It found three small points, fixed too: the portal's Dismiss now
+follows both of the console's rules - a screen reader's virtual pointer counts
+as the keyboard, and the focus never falls to the page body -, and in the
+console each wait for a view's name has its own five seconds, and a line
+already said is not said again. None was seen in Safari, Firefox or with a
+screen reader.
 
 ## 3. What was not tested
 
@@ -237,6 +273,10 @@ Firefox or a screen reader (section 3).
   result is drawn under the Submit button - on a narrow screen mostly below
   the window's foot - and nothing scrolls it into view; the focus stays on
   Submit, and a screen reader hears the result at once.
+- **A focused control in a table's box on a phone** (the console). At phone
+  widths, in Manage > Campaigns, Tab can leave a focused status control mostly
+  outside its table's scroll box: a part of it and its ring stay in sight, the
+  rest needs the box scrolled.
 
 ## 5. Telling the project of a problem
 
@@ -250,9 +290,10 @@ one), zoom, a contrast theme.
 ## 6. Supported browsers
 
 **Looked at:** Google Chrome on Windows - version 158 in the audit, the fourth
-look and the fifth - in every look of section 2.2: at real widths, and in its
-emulation of a touch phone, a contrast theme, motion, a slow or missing network
-and short windows.
+look and the fifth - in the audit and the first six looks of section 2.2: at
+real widths, and in its emulation of a touch phone, a contrast theme, motion, a
+slow or missing network and short windows; and the desktop app's own browser
+pane (Chromium) in the seventh, at real widths.
 
 **Not looked at:** Firefox, Safari, Microsoft Edge, and any browser on a real
 phone or tablet. Nothing here says that they work or that they fail: no look

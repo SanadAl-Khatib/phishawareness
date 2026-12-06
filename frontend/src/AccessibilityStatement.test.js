@@ -250,6 +250,34 @@ test("its last review: each Copy of the Integration tab is named for what it cop
     + "once -, its word stays \"Copy\", and a line under it says what it did (\"Copied.\").");
 });
 
+// DOC3's last pass - the sixth look's defect fixed since (C16's N2183); the seventh look (6 December): its tool, its
+// one defect B7-1 - a known limit of section 4, held to the console's sheet (no rule brings a focused control wholly
+// into a table's box) - and what it did not check; the confirming review of the last fixes (2.3), held to both apps
+test("its seventh look and the confirming review: the pane, B7-1 as a known limit, the opener in both apps", () => {
+  const text = statement().replace(/\s+/g, " ");
+  expect(text).toContain("it found one new small defect, fixed since - in the console, an account link pasted");
+  expect(text).toContain("the seventh used the desktop app's own browser pane");
+  expect(text).toContain("It found one new small defect, not fixed: at phone widths, in the console's Manage > "
+    + "Campaigns, Tab can leave a focused status control mostly outside its table's scroll box");
+  expect(text).toContain("It did not check:");
+  const sheet = SHEET.console();
+  expect(sheet).toMatch(/\.scroll-x \{ position: relative; overflow-x: auto; \}/);
+  expect(sheet).not.toMatch(/scroll-padding-inline/);
+  const limits = text.slice(text.indexOf("## 4. Known limits"), text.indexOf("## 5. Telling the project"));
+  expect(limits).toContain("**A focused control in a table's box on a phone** (the console).");
+  // the confirming review: the clicked button taken wherever the focus sits on something that holds it - both apps
+  expect(read("frontend", "src", "components", "Dialog.jsx"))
+    .toMatch(/clicked\?\.isConnected\s*&&\s*\(\s*!now\s*\|\|\s*now\.contains\(\s*clicked\s*\)\s*\)\s*\?\s*clicked\s*:\s*now/);
+  const core = read("portal", "app", "static", "js", "core.js");
+  expect(core)
+    .toMatch(/clicked\s*&&\s*clicked\.isConnected\s*&&\s*\(\s*!now\s*\|\|\s*now\.contains\(\s*clicked\s*\)\s*\)\s*\?\s*clicked\s*:\s*now/);
+  expect(core).toMatch(/downOn\s*=\s*virtualPointer\(\s*ev\s*\)\s*\?\s*null/);
+  expect(core).toMatch(/\bregain\(\s*byPointer\s*\)/);
+  expect(read("frontend", "src", "App.jsx")).toMatch(/\bwaitNo\b/);
+  expect(text).toContain("Now the clicked button is taken wherever the focus sits on something that holds it, in "
+    + "both apps.");
+});
+
 test("both guides and the README's list of documents lead to it", () => {
   const link = "`docs/ACCESSIBILITY.md`";
   expect(read("docs", "Administration.md")).toContain(link);
