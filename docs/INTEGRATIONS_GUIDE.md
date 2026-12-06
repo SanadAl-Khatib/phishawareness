@@ -56,8 +56,14 @@ In **Manage -> Integration -> Directory sync**:
    (a green "connected" state means Graph is reachable).
 2. **Preview** shows the first users mapped to roster fields - sanity-check the
    mapping.
-3. **Import users** upserts the whole directory into the roster, then run a
-   **Recompute** so any new hires are scored.
+3. **Import users** upserts the directory into the roster and says how many
+   people were new, updated and skipped (a record with no address, or a new one
+   whose account is disabled), of how many. A record with a text that holds a
+   NUL character (0x00), which cannot be stored, is passed over and the rest is
+   imported; the line then says how many, "Not synced: <n> user(s) - a text of
+   theirs in the directory holds a NUL character (0x00), which cannot be
+   stored. The server log says which." Then run a **Recompute** so any new hires
+   are scored.
 
 Server env fallback (optional): `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`,
 `ENTRA_CLIENT_SECRET`.
@@ -139,6 +145,13 @@ A launched campaign is linked to a local campaign by GoPhish id (`external_ref`)
 As GoPhish records opens/clicks/submits, the existing **GoPhish sync** (or the
 webhook) pulls that event *metadata* in and the engine scores it - so a campaign
 you launched here shows up on the dashboards automatically.
+
+A recipient or a campaign that GoPhish sends with a text holding a NUL
+character (0x00), which cannot be stored, is passed over and named in the
+server log - the rest is synced -, and the line after **Sync now** says how
+many: "Not synced: <n> recipient(s) and <m> campaign(s) - a text of theirs in
+GoPhish holds a NUL character (0x00), which cannot be stored. The server log
+says which." (one count alone when the other is 0).
 
 ---
 
