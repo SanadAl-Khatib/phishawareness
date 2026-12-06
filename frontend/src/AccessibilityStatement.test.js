@@ -188,6 +188,68 @@ test("its copy buttons: each that cannot copy says so, and the thing stays on sc
     + "the landing-page snippet or a secret's new value stay on screen to copy by hand)");
 });
 
+// DOC3 (chat 57, DOC2's part B) - the sixth look (6 December): its paragraph in 2.2 - what it walked, what a stopped
+// server left on screen (its A.7), what it did not walk - and its Part C table as it stands in its record (BEFORE = the
+// audit of 28 November, AFTER = 6 December, each row with its source). The count of looks is the count of the dates it
+// lists: a later look changes the number, adds its date and a paragraph of its own - nothing here.
+const NUMBERS = { five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const TIMES = { once: 1, twice: 2, "three times": 3 };
+const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+test("its looks: as many as the dates it lists, the last with a paragraph of its own; the sixth's Part C table", () => {
+  const text = statement().replace(/\s+/g, " ");
+  const looks = /\(28 November 2026\), and (\w+) looks followed its rounds \(([^)]+)\)/.exec(text);
+  expect(looks, "the looks and their dates").not.toBeNull();
+  const days = looks[2].split(/,\s+(?:and\s+)?|\s+and\s+/).map((day) => {
+    const found = /^(?:(once|twice|three times) on )?\d{1,2} (?:November|December)$/.exec(day);
+    expect(found, day).not.toBeNull();
+    return TIMES[found[1] ?? "once"];
+  });
+  const count = NUMBERS[looks[1]];
+  expect(days.reduce((sum, n) => sum + n, 0), looks[0]).toBe(count);
+  expect(text).toMatch(new RegExp(`The ${ORDINALS[count - 1]} look \\(\\d{1,2} December\\)`));
+  expect(text).not.toContain(`The ${ORDINALS[count]} look`);
+  // the sixth look: Lighthouse again; what a stopped server leaves on screen; what it did not walk
+  expect(text).toContain("Lighthouse 13.6.0 in the audit, the first two looks, the fifth and the sixth;");
+  expect(text).toContain("from the browser's back-forward cache");
+  expect(text).toContain("a reload showed Chrome's own error page");
+  expect(text).toContain("It did not walk:");
+  expect(text).not.toContain("Lighthouse on phone-sized screens");       // all ten are made now: not "not tested"
+  // its Part C table: 18 rows, the audit's ten phone-sized runs among them, accessibility 100 on every row
+  const rows = statement().split("\n").filter((line) => /^\| (console|portal) \|/.test(line));
+  expect(rows).toHaveLength(18);
+  for (const row of rows) {
+    const [, , mode, preset, before, after, source] = row.split("|").slice(1, -1).map((cell) => cell.trim());
+    expect(mode, row).toMatch(/^(navigation|snapshot)$/);
+    expect(preset, row).toMatch(/^(mobile|desktop)$/);
+    expect(before, row).toMatch(/^\d{2,3} \/ \d{2,3}$/);
+    expect(after, row).toMatch(/^100 \/ \d{2,3}$/);
+    expect(source, row).not.toBe("");
+  }
+  expect(rows.filter((row) => / \| mobile \| /.test(row))).toHaveLength(10);
+});
+
+// DOC3 - the last review (6 December, 2.3) and its Copy point as C15 built it (C-LAST-2 with A56c-7): each Copy of the
+// console's Integration tab is named for what it copies, its word stays "Copy", and a line under it says what it did
+test("its last review: each Copy of the Integration tab is named for what it copies, its word stays Copy", () => {
+  const util = read("frontend", "src", "components", "integration", "util.jsx");
+  expect(util).toMatch(/aria-label=\{`Copy \$\{name\}`\}/);
+  expect(util).toMatch(/>Copy<\/button>/);
+  expect(util).not.toMatch(/"Copied"|>Copied</);                         // the word no longer turns
+  expect(util).toMatch(/onSaid\("Copied\."\)/);
+  const tab = read("frontend", "src", "components", "Integration.jsx");
+  for (const name of ["webhook address", "beacon address", "Landing-page snippet"]) {
+    expect(tab, name).toMatch(new RegExp(`name="${name}"`));
+  }
+  expect(tab).toMatch(/what="value"\s+name=\{label\}/);
+  expect(read("frontend", "src", "components", "integration", "ServiceTokensPanel.jsx"))
+    .toMatch(/aria-label="Copy New service token"/);
+  const text = statement().replace(/\s+/g, " ");
+  expect(text).toContain("after each round of Phase 8, from 29 November to 6 December 2026;");
+  expect(text).toContain("Each is now named for what it copies - \"Copy webhook address\", \"Copy beacon address\", "
+    + "\"Copy Landing-page snippet\", \"Copy New service token\", and \"Copy\" with its secret's name for a value shown "
+    + "once -, its word stays \"Copy\", and a line under it says what it did (\"Copied.\").");
+});
+
 test("both guides and the README's list of documents lead to it", () => {
   const link = "`docs/ACCESSIBILITY.md`";
   expect(read("docs", "Administration.md")).toContain(link);

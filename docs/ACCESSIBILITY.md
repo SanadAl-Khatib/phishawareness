@@ -74,10 +74,10 @@ request and every push to the main branch (`.github/workflows/ci.yml`).
 ### 2.2 In a real browser
 
 An audit measured both apps before Phase 8 changed anything (28 November 2026),
-and five looks followed its rounds (28 November, twice on 29 November, and
-twice on 5 December). Each used Google Chrome on Windows (version 158 in the
-audit, the fourth look and the fifth) through its developer tools, every person
-in a browser context of their own:
+and six looks followed its rounds (28 November, twice on 29 November, twice on
+5 December, and 6 December). Each used Google Chrome on Windows (version 158 in
+the audit, the fourth look and the fifth) through its developer tools, every
+person in a browser context of their own:
 
 - the screens at 320, 360, 768, 1024 and 1440 px wide, and at the widths where
   the side menu folds and where it becomes a drawer, in both palettes - each
@@ -86,7 +86,7 @@ in a browser context of their own:
   console's only (the portal's security policy refuses an outside script),
   from the second look on in the portal's too, put in by the developer tools
   with its policy left as it is; and Lighthouse 13.6.0 in the audit, the first
-  two looks and the fifth;
+  two looks, the fifth and the sixth;
 - the keyboard, with real keys: the skip link, the focus after a sign-in and
   after a page change, the side menu and its fold, the phone's drawer, the
   dialogs, the tables' scroll boxes, the notes that stay - their Dismiss, and
@@ -108,10 +108,54 @@ applied the console's print rules on screen to a page with notes shown. On the
 Lighthouse's accessibility score was 100 on each (86 to 100 in the audit), and
 axe found one rule broken - on that start page.
 
+The sixth look (6 December) walked the last round's fixes: the fifth look's
+five defects were fixed, and it found one new small defect, not fixed - in the
+console, an account link pasted into the address bar while a dialog is open
+takes over, and when its page is cancelled the dialog comes back open, emptied
+of what was typed. It walked the console's Back and Forward under its dialogs,
+the notes in short windows in both apps, F8 to a note's Dismiss at 320 x 228
+px, the portal's text fields' focus ring on one form in both palettes and a
+contrast theme, and the refusal both apps give a text that holds a NUL
+character, said where a refusal is said. With the servers stopped, Back to
+either app from another site showed its page as it was, from the browser's
+back-forward cache - the portal's administrator's page with its data -, Back
+and Forward between the console's own pages still drew them, every read
+failing, and a reload showed Chrome's own error page. It made the eight
+phone-sized Lighthouse runs of the audit's ten that the fifth look had left,
+and ran eight desktop screens again. In its table (BEFORE is the audit's, AFTER
+the look's; B5 is the fifth look, and the last column names the report in the
+project's record) Lighthouse's accessibility score is 100 on every row - no
+score fell - and axe found no violation. It did not walk: the keyboard alone
+through every screen, the second palette at every width, the signed-out
+screens, the dialogs and drawers, the console's administrator, operator and
+department viewer, the portal's link pages, and ten of the round's points its
+time did not reach (its record lists them).
+
+| App | Screen | Mode | Preset | BEFORE (28 Nov) | AFTER (6 Dec, `ff0c526`) | Source of AFTER |
+|---|---|---|---|---|---|---|
+| console | Sign-in card | navigation | mobile | 100 / 77 | 100 / 81 | `console-signin-mobile/` |
+| console | Overview | snapshot | mobile | 100 / 100 | 100 / 100 | `console-overview-mobile412/` |
+| console | Trends | snapshot | mobile | 100 / 100 | 100 / 100 | `console-trends-mobile412/` |
+| console | Manage - Campaigns | snapshot | mobile | 100 / 100 | 100 / 100 | `console-manage-campaigns-mobile412/` |
+| console | Account (two-step + Security) | snapshot | mobile | 100 / 100 | 100 / 100 | `console-account-mobile412/` |
+| portal | Start page | navigation | mobile | 98 / 77 | 100 / 81 | `portal-start-mobile/` |
+| portal | Admin - Overview | snapshot | mobile | 98 / 100 | 100 / 100 | `portal-admin-overview-mobile412/` |
+| portal | Admin - Employees | snapshot | mobile | 98 / 100 | 100 / 100 | `portal-admin-employees-mobile412b/` |
+| console | People | snapshot | mobile | 94 / 100 | 100 / 100 | B5, 5 Dec (`browser_p8_after5.md` Part C) |
+| portal | Employee - My training | snapshot | mobile | 98 / 100 | 100 / 100 | B5, 5 Dec |
+| console | People | snapshot | desktop | 94 / 100 | 100 / 100 | `console-people-desktop/` (B5: 100 / 100) |
+| console | Manage - Integration | snapshot | desktop | 89 / 100 | 100 / 100 | `console-integration-desktop/` (B5: 100 / 100) |
+| console | Organisations (super admin) | snapshot | desktop | 100 / 100 | 100 / 100 | `console-organisations-desktop/` |
+| portal | Start page | navigation | desktop | 98 / 77 | 100 / 81 | `portal-start-desktop/` (B5: 100 / 81) |
+| portal | Admin - Modules | snapshot | desktop | 86 / 100 | 100 / 100 | `portal-admin-modules-desktop/` |
+| portal | Admin - Settings | snapshot | desktop | 92 / 100 | 100 / 100 | `portal-admin-settings-desktop/` |
+| portal | Admin - Activity | snapshot | desktop | 98 / 100 | 100 / 100 | `portal-admin-activity-desktop/` |
+| portal | Employee - Security | snapshot | desktop | 98 / 100 | 100 / 100 | `portal-employee-security-desktop/` |
+
 ### 2.3 By reading the code
 
 Accessibility reviews read the code of both apps against WCAG 2.2 after each
-round of Phase 8, from 29 November to 5 December 2026; each review's findings
+round of Phase 8, from 29 November to 6 December 2026; each review's findings
 went into the next round of fixes. The re-review of 5 December found one point
 of medium weight - in both apps, the notes that stay until dismissed could
 cover most of a very short window, such as a phone held sideways or a page
@@ -122,6 +166,17 @@ the portal's last two among them: F8 to reach a note's Dismiss, and three
 failures said under the control pressed as well as at the top. The review of
 those fixes (also 5 December) found ten small points: seven, all in the
 console, are fixed, and three were sentences of this page, corrected here.
+The last review (6 December) found one point of medium weight - in the
+console, a dialog opened by a click in Safari (on a Mac or an iPhone) or in
+Firefox on macOS gave the focus back to the view's name when it closed, not to
+the button clicked - and six small ones; among them, each Copy button of the
+console's Integration tab was named only "Copy", and its word turned to
+"Copied" beside a line saying so. Each is now named for what it copies -
+"Copy webhook address", "Copy beacon address", "Copy Landing-page snippet",
+"Copy New service token", and "Copy" with its secret's name for a value shown
+once -, its word stays "Copy", and a line under it says what it did
+("Copied."). All seven points are fixed in the code; none was seen in Safari,
+Firefox or a screen reader (section 3).
 
 ## 3. What was not tested
 
@@ -139,15 +194,12 @@ console, are fixed, and three were sentences of this page, corrected here.
   in part.
 - **A real contrast theme.** Windows' contrast themes were emulated by Chrome's
   forced colours, never switched on in Windows itself.
-- **Printing.** Nothing was printed or seen in a print preview; the fifth look
-  only applied the console's print rules on screen.
+- **Printing.** Nothing was printed or seen in a print preview; the fifth and
+  the sixth look only applied the console's print rules on screen.
 - **Other keyboard layouts** and other languages than the computer's.
 - **An installed app.** Chrome offers to install both apps; neither was
   installed, so no installed app was used.
 - **A production build of the console.** The looks used its development server.
-- **Lighthouse on phone-sized screens, lately.** After the second look only the
-  fifth measured any - two of the audit's ten (People in the console, My
-  training in the portal).
 - **What an organisation adds, and what lies outside the pages:** a lesson's
   text and its video (whose captions and audio description are its
   provider's), a policy's file, the outside sites the seeded lessons link to,
