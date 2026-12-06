@@ -107,9 +107,16 @@ def _check_subject(value: str) -> str:
     return value
 
 
+# what an address may contain (RFC 5322 atext, dots, @); anything else is dropped - as the portal's
+_NOT_IN_AN_ADDRESS = re.compile("[^A-Za-z0-9.!#$%&'*+/=?^_`{|}~@-]")
+
+
 def _mask(address: str) -> str:
-    """For logs: n***@corp.test."""
-    local, _, domain = str(address).rpartition("@")
+    """For logs: n***@corp.test. Only characters an address can have, at most
+    200, as the portal's (review RF16): an address a directory or GoPhish
+    sent - or a crafted one - cannot put a NUL into a log line, break it or
+    forge the next one (Phase 8, N2026)."""
+    local, _, domain = _NOT_IN_AN_ADDRESS.sub("", str(address))[:200].rpartition("@")
     return f"{local[:1]}***@{domain}" if local else "***"
 
 

@@ -61,9 +61,12 @@ class NulInText(Exception):
     SQLite keeps it, and its own functions cut it short. No engine is given
     one: a request is refused (main.py), a job passes over the one item that
     held it (N1816). `where` names the statement and the value - never the
-    value - for a log line."""
+    value - for a log line, with a NUL of it shown as "?": the statement's
+    first word is taken as written, and its own text may hold one there (a
+    log line never does - N2027)."""
 
     def __init__(self, where: str):
+        where = where.replace(NUL, "?")
         super().__init__(f"a text bound for the database holds a NUL character (0x00): {where}")
         self.where = where
 
