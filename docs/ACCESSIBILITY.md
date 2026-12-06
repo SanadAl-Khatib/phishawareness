@@ -116,16 +116,18 @@ of what was typed. It walked the console's Back and Forward under its dialogs,
 the notes in short windows in both apps, F8 to a note's Dismiss at 320 x 228
 px, the portal's text fields' focus ring on one form in both palettes and a
 contrast theme, and the refusal both apps give a text that holds a NUL
-character, said where a refusal is said. With the servers stopped, Back to
-either app from another site showed its page as it was, from the browser's
-back-forward cache - the portal's administrator's page with its data -, Back
-and Forward between the console's own pages still drew them, every read
-failing, and a reload showed Chrome's own error page. It made the eight
+character, said where a refusal is said. With the servers stopped, Back to the
+portal from another site showed its page as it was, from the browser's
+back-forward cache - the administrator's page with its data (the console is
+kept in that cache too: seen with its server running) -, Back and Forward
+between the console's own pages still drew them, every read failing, and a
+reload showed Chrome's own error page in both apps. It made the eight
 phone-sized Lighthouse runs of the audit's ten that the fifth look had left,
 and ran eight desktop screens again. In its table (BEFORE is the audit's, AFTER
 the look's; B5 is the fifth look, and the last column names the report in the
 project's record) Lighthouse's accessibility score is 100 on every row - no
-score fell - and axe found no violation. It did not walk: the keyboard alone
+score fell - and axe, run again on the portal's start page and on Manage >
+Integration at 320 px, found no violation. It did not walk: the keyboard alone
 through every screen, the second palette at every width, the signed-out
 screens, the dialogs and drawers, the console's administrator, operator and
 department viewer, the portal's link pages, and ten of the round's points its
@@ -170,8 +172,8 @@ The last review (6 December) found one point of medium weight - in the
 console, a dialog opened by a click in Safari (on a Mac or an iPhone) or in
 Firefox on macOS gave the focus back to the view's name when it closed, not to
 the button clicked - and six small ones; among them, each Copy button of the
-console's Integration tab was named only "Copy", and its word turned to
-"Copied" beside a line saying so. Each is now named for what it copies -
+console's Integration tab turned its word to "Copied" beside a line saying
+so. Each is now named for what it copies -
 "Copy webhook address", "Copy beacon address", "Copy Landing-page snippet",
 "Copy New service token", and "Copy" with its secret's name for a value shown
 once -, its word stays "Copy", and a line under it says what it did
