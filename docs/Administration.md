@@ -55,8 +55,9 @@ core, how to manage the database schema, and how to tune the headline score.
   another page, organisation or account. At most three are shown - plain notes
   never push an Undo out, and a newer Undo takes an older one's place. F8 takes
   the focus to the Undo shown, else to the newest note's Dismiss; after either,
-  the focus goes back where it was, or to the page's name. A screen reader
-  hears each note's words once, and how F8 reaches it: "Press F8 to reach
+  the focus goes back where it was, or to the page's name. Pressed with the
+  mouse or a finger, a note's × or Undo does the same without moving the page.
+  A screen reader hears each note's words once, and how F8 reaches it: "Press F8 to reach
   Undo." after every note with Undo, and "Press F8 to reach Dismiss." after
   the first note it hears on a page while no Undo is shown. While notes are
   shown the page keeps their height free at its foot, so they never cover what
@@ -570,7 +571,10 @@ this repository. Whatever serves it MUST send these headers (Phase 8, the securi
   that, from its manifest. **There is no offline mode:** the console has no service worker. How long a browser may
   keep the console's files is the host's (Caching, above), and the backend tells it never to keep its answers
   (`no-store`); a console already open says that a request failed ("The server cannot be reached - check the
-  connection and try again."). Its icons are drawn from the console's mark by `frontend/scripts/icons.js`
+  connection and try again."). With the server stopped, a console page the browser kept in its back-forward cache -
+  left for another site, then come back to with Back - is shown as it was, with its data, and Back or Forward between
+  the console's own pages still draws them, their reads failing; a reload shows the browser's own error page. Its
+  icons are drawn from the console's mark by `frontend/scripts/icons.js`
   (`node scripts/icons.js` from `frontend/` after the mark changes).
 - **The backend's own headers** (`backend/app/api/security_headers.py`), on the console's files too:
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,

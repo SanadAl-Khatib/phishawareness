@@ -67,6 +67,17 @@ test("its notes are the toasts: three kinds, three at most, F8 and what is heard
   expect(layout).toContain(`In a window ${short} px tall or less`);
 });
 
+// DOC3 (chat 57, C15's N1948 with N1947): a note's × or Undo pressed with the mouse or a finger gives the focus back as
+// the keyboard's way does - where it was, else the page's name - without moving the page; never to the page body
+test("its notes: a press with the mouse or a finger gives the focus back as the keyboard's does, the page not moved", () => {
+  const hooks = read("src", "hooks.js");
+  expect(hooks).toMatch(/if \(byPointer\) to\.focus\(\{ preventScroll: true \}\);\s*else to\.focus\(\);/);
+  expect(hooks).toMatch(/if \(byPointer\) target\.focus\(\{ preventScroll: true \}\);\s*else target\.focus\(\);/);
+  expect(read("src", "components", "Toasts.jsx")).toMatch(/focusBack\(back, \{ byPointer: pointer \}\)/);
+  expect(layout).toContain("after either, the focus goes back where it was, or to the page's name. Pressed with the "
+    + "mouse or a finger, a note's × or Undo does the same without moving the page.");
+});
+
 test("its Search is the palette: Ctrl+K - Cmd+K on a Mac -, its ways out, no campaigns for a department viewer", () => {
   expect(read("src", "App.jsx")).toContain('aria-keyshortcuts="Control+K Meta+K"');
   const palette = read("src", "components", "CommandPalette.jsx");

@@ -96,6 +96,21 @@ describe("the manifest (O2a)", () => {
     expect(doc).toContain("`node scripts/icons.js`");
   });
 
+  // DOC3 (chat 57) - what a stopped server leaves on screen (the sixth look's A.7, with S56b-4): a page the browser kept
+  // in its back-forward cache comes back as it was, with its data - the console has no `unload` listener that would
+  // keep it out of that cache, and it reads its history again when shown from there (`pageshow`); a reload shows the
+  // browser's own error page
+  test("the guide says what a stopped server leaves on screen: a kept page as it was, a reload the browser's error page", () => {
+    const sources = readdirSync(join(root, "src"), { recursive: true }).map(String)
+      .filter((f) => /\.(js|jsx)$/.test(f) && !/\.test\./.test(f)).map((f) => readFileSync(join(root, "src", f), "utf-8"));
+    for (const text of sources) expect(text).not.toMatch(/addEventListener\(\s*["']unload["']/);
+    expect(readFileSync(join(root, "src", "App.jsx"), "utf-8")).toMatch(/window\.addEventListener\(\s*"pageshow",/);
+    const words = readFileSync(join(root, "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
+    expect(words).toContain("With the server stopped, a console page the browser kept in its back-forward cache - left "
+      + "for another site, then come back to with Back - is shown as it was, with its data, and Back or Forward between "
+      + "the console's own pages still draws them, their reads failing; a reload shows the browser's own error page.");
+  });
+
   // U2: nothing of the console registers a service worker - nothing keeps a copy of it to open without its server
   test("no file of the console registers a service worker", () => {
     const files = (dir) => readdirSync(dir, { recursive: true }).map(String)
