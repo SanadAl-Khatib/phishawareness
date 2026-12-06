@@ -97,7 +97,7 @@ endpoints actively reject credential-shaped fields.
   token's last use and the super admin's visit note are written on the
   request's own connection and committed at once; when the database is busy
   the last-seen write backs off for 10 s instead of slowing every request.
-  A console page the browser gives back from its back-forward cache (Back or
+  A page of either app the browser gives back from its back-forward cache (Back or
   Forward to a page that was left) shows nothing of the account on the
   browser's word alone (Phase 8, the user's Gate 2 choice G1): it is covered
   in its `pagehide` handler itself and again at `pageshow`, and uncovered only
