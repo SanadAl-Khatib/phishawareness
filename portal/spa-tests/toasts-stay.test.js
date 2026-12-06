@@ -196,7 +196,9 @@ describe("where the focus goes when a toast goes - never to the page body", () =
     expect(document.activeElement).toBe(h1());
   });
 
-  test("a pointer's Dismiss: back where the focus was, the page not moved; from nowhere it stays nowhere", async () => {
+  // from nowhere: the heading without scrolling - never the page body (F57-2, the console's N1948; it was the body)
+  test("a pointer's Dismiss: back where the focus was, the page not moved; from nowhere the heading, the page not "
+    + "moved", async () => {
     await admin();
     page.App.toast("Module created.");
     page.App.toast("Policy retired.");
@@ -211,9 +213,11 @@ describe("where the focus goes when a toast goes - never to the page body", () =
     document.activeElement.blur();
     const y = dismissOf("Module created.");
     y.focus();
+    const head = vi.spyOn(h1(), "focus");
     pointerClick(y);
     expect(shownWords()).toEqual([]);
-    expect(document.activeElement).toBe(document.body);                  // not the heading: the page stays where it is
+    expect(document.activeElement).toBe(h1());
+    expect(head).toHaveBeenCalledWith({ preventScroll: true });          // the page stays where it is
   });
 
   test("a toast pushed out by a fourth while its Dismiss has the focus: back where the focus came from", async () => {

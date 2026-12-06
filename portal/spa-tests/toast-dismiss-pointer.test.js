@@ -1,6 +1,7 @@
 // Phase 8, chat 56 - the review's second part: A56c-3 (accessibility, LOW - the portal's half), with the manager's
 // message of 02:00. A note's Dismiss pressed by a pointer leaves the page where it is (N1750): the focus goes back
-// without scrolling, and one the press took from nowhere is left there. "A pointer's" was judged by the click's count
+// without scrolling - and one the press took from nowhere goes to the screen's heading without scrolling (chat 57,
+// F57-2 - it was left there, on the page body; toast-dismiss-virtual.test.js). "A pointer's" was judged by the click's count
 // (a mouse's click has one, a key's has none) - and some screen readers' presses carry a count too (NVDA or JAWS with
 // Firefox, TalkBack): reading in browse mode, the focus nowhere, F8, then Enter on the newest Dismiss - the focus was
 // left on the page body, where a screen reader's place falls away (the house's rule: never to the page body - A-12,
@@ -103,7 +104,8 @@ describe("a screen reader's press (a count, no pointer down) goes the keyboard's
 });
 
 describe("a pointer's press - it went down on that very button - leaves the page where it is (N1750, as before)", () => {
-  test("back where the focus was, without scrolling; from nowhere the focus stays nowhere", async () => {
+  // from nowhere: the heading without scrolling - never the page body (F57-2, the console's N1948; it was the body)
+  test("back where the focus was, without scrolling; from nowhere the heading, without scrolling", async () => {
     await admin();
     page.App.toast("Module created.");
     page.App.toast("Policy retired.");
@@ -116,8 +118,10 @@ describe("a pointer's press - it went down on that very button - leaves the page
     expect(back).toHaveBeenCalledWith({ preventScroll: true });
     document.activeElement.blur();
     dismissOf("Module created.").focus();
+    const head = vi.spyOn(h1(), "focus");
     pointerPress(dismissOf("Module created."));
-    expect(document.activeElement).toBe(document.body);   // not the heading: the page stays where it is
+    expect(document.activeElement).toBe(h1());
+    expect(head).toHaveBeenCalledWith({ preventScroll: true });   // the page stays where it is
   });
 
   test("a pointer went down on it, then a key pressed it (Enter): the key's - the screen's heading", async () => {

@@ -104,7 +104,8 @@ const App = (() => {
   // ones it says. The focus that was on it goes back where it came into the stack from, or - that gone, or never there
   // - to the screen's h1 (into the open drawer): never to the page body (the console's rule - A-14, T8). By a pointer
   // (`byPointer`: it went down on that very Dismiss - bindToasts, N1969) the page does not move under it: back without
-  // scrolling, and a focus the press took from nowhere is left there.
+  // scrolling - and, that gone or never there, the h1 without scrolling: never the page body either (F57-2, the
+  // console's N1948 - a press misjudged as a pointer's lost its place there).
   let toastFrom=null;
   function toastOut(el, byPointer=false){
     const t=$('toast'), held=el.contains(document.activeElement);
@@ -115,7 +116,7 @@ const App = (() => {
     if(!held) return;
     const back=toastFrom; toastFrom=null;
     if(back){ back.focus({preventScroll:byPointer}); if(document.activeElement===back) return; }
-    if(!byPointer) regain();
+    regain(byPointer);
   }
   // While toasts are shown the page keeps room for them at its foot, and a control of the page scrolled into view
   // stops above them (WCAG 2.4.11 - N1752, the console's B4-3 / N1516): from the stack's top to the window's foot, and
@@ -130,15 +131,21 @@ const App = (() => {
     document.documentElement.style.setProperty('--toast-room', room+'px');
     return room;
   }
+  // A pointer that went down for a screen reader's press, as React Aria knows them (`isVirtualPointerEvent` - the
+  // console's virtualPointer): one of no size - but on Android, where a finger's touch can have none - or TalkBack's
+  // 1 x 1 "mouse" with no pressure (F57-2)
+  const virtualPointer=(ev)=>(ev.width===0 && ev.height===0 && !/Android/i.test(navigator.userAgent || ''))
+    || (ev.width===1 && ev.height===1 && ev.pressure===0 && ev.detail===0 && ev.pointerType==='mouse');
   function bindToasts(){
     const s=$('toasts');
     s.addEventListener('focusin', (ev)=>{ if(!s.contains(ev.relatedTarget)) toastFrom=ev.relatedTarget; });
     // A Dismiss pressed by a pointer: one that went down on that very button before its click (A56c-3, N1969). The
     // click's count alone told a mouse's press from a key's - and some screen readers' presses carry one too (NVDA or
-    // JAWS with Firefox, TalkBack): those now go the keyboard's way back, never left on the page body. A key pressed
-    // meanwhile makes it a key's.
+    // JAWS with Firefox): those go the keyboard's way back. TalkBack's double-tap sends a pointerdown of its own - a
+    // virtual one: it counts as none (F57-2, the console's N1947), so its press goes the keyboard's way back too. A key
+    // pressed meanwhile makes it a key's.
     let downOn=null;
-    s.addEventListener('pointerdown', (ev)=>{ downOn=ev.target.closest('.toast-x'); });
+    s.addEventListener('pointerdown', (ev)=>{ downOn=virtualPointer(ev) ? null : ev.target.closest('.toast-x'); });
     s.addEventListener('keydown', ()=>{ downOn=null; });
     s.addEventListener('click', (ev)=>{
       const x=ev.target.closest('.toast-x');
@@ -738,10 +745,13 @@ const App = (() => {
     document.title = t ? t+' - '+PRODUCT : PRODUCT;
   }
 
-  // A new screen: the focus goes to its h1 - the screen's name - so a screen reader reads it (N706).
-  function focusHeading(){
+  // A new screen: the focus goes to its h1 - the screen's name - so a screen reader reads it (N706). `still`: without
+  // scrolling (after a pointer's press - toastOut, F57-2)
+  function focusHeading(still=false){
     const h=view().querySelector('h1');
-    if(h){ h.setAttribute('tabindex','-1'); h.focus(); }
+    if(!h) return;
+    h.setAttribute('tabindex','-1');
+    if(still) h.focus({preventScroll:true}); else h.focus();
   }
   // Content of the page's own - a lesson's, a policy's: an administrator's HTML, sanitised by the server - drawn under
   // the screen's h1: its headings are shifted so its top level is `top` and no level is skipped (agent D's finding
@@ -774,8 +784,9 @@ const App = (() => {
     return b ? 'page:'+b.dataset.args : at;
   }
   // The focus was lost (focusLost): it goes where the person can be - with the phone's drawer open, into the drawer,
-  // on its marked page (the page behind it is inert: its h1 cannot take the focus); else the screen's h1 (N1014 c)
-  function regain(){ if(drawerOpen()) intoDrawer(); else focusHeading(); }
+  // on its marked page (the page behind it is inert: its h1 cannot take the focus); else the screen's h1 (N1014 c) -
+  // `still`: without scrolling (focusHeading)
+  function regain(still=false){ if(drawerOpen()) intoDrawer(); else focusHeading(still); }
 
   // What a change said that went through, leading a failure that came after it (N1011): said first, as a sentence
   // of its own - then the failure. No lead: the failure alone.
