@@ -97,6 +97,15 @@ endpoints actively reject credential-shaped fields.
   token's last use and the super admin's visit note are written on the
   request's own connection and committed at once; when the database is busy
   the last-seen write backs off for 10 s instead of slowing every request.
+  A console page the browser gives back from its back-forward cache (Back or
+  Forward to a page that was left) shows nothing of the account on the
+  browser's word alone (Phase 8, the user's Gate 2 choice G1): it is covered
+  in its `pagehide` handler itself and again at `pageshow`, and uncovered only
+  by a session question asked after its return and answered for that tab's
+  account - never by an answer to a question sent before the page was left,
+  nor by a "Stay" answered late; an end or another account shows its own
+  screen, and while the server does not answer the cover stays and says so
+  (what remains: section 5).
   Scripts use
   **service tokens** (per organisation, scoped, SHA-256 stored, shown once,
   1-year default, revocable) - never a person's session. The portal's admin
@@ -1097,6 +1106,16 @@ endpoints actively reject credential-shaped fields.
   sessions last - and they count in the summary's number as any question
   that brings no answer does (FX127, N639). One account's daily cap is not
   among them: it refuses a question before the lookup takes it.
+- **Pages given back by the browser - what remains (Phase 8, G1).** (1) The
+  browser's own pictures of a page - the swipe-back preview (Chrome on
+  Android, Safari), the tab strip's, the tab switcher's and the system's app
+  switcher's - are taken from the last frame painted before the page was
+  left: outside the page's control, they can show what it showed. (2) The
+  cover hides, it does not erase: a page kept in the cache holds its data in
+  its memory and its document until it comes back and an answer ends it.
+  (3) A plain load or a reload of the console draws its menu from the stored
+  profile - the e-mail, role and department - before the server's first
+  answer (no page came back from the cache there; N2309).
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the

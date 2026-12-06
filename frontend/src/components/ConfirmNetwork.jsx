@@ -68,7 +68,10 @@ export default function ConfirmNetwork({ sentence, typed = "", onTyped = () => {
   }
 
   return (
-    <Dialog title="Type your code to go on" describedBy="confirm-network-text" onCancel={() => {}}>
+    // shown above the cover of a page given back from the browser's cache: it holds nothing of the account and is the
+    // only way to the server's answer that takes the cover away (Phase 8, G1 R5 - away.js, styles.css)
+    <Dialog title="Type your code to go on" describedBy="confirm-network-text" onCancel={() => {}}
+            className="over-cover">
       <p id="confirm-network-text">{sentence}</p>
       <form onSubmit={submit}>
         <div className="field">

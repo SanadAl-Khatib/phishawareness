@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { screenReplaced } from "../away.js";
 import { titleOf } from "../product.js";
 
 // One safety net around the whole console (the user's Gate 2 answer E2; N649): an error while a page is drawn
@@ -17,6 +18,7 @@ function Card() {
   const heading = useRef(null);
   useEffect(() => {
     document.title = titleOf(TITLE);          // the page says what it shows, as every card does (FR1, RA14 / RR8)
+    screenReplaced();                         // drawn: a covered page's cover goes - this card holds no account (G1)
     heading.current?.focus();
   }, []);
   return (

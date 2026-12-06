@@ -96,19 +96,28 @@ describe("the manifest (O2a)", () => {
     expect(doc).toContain("`node scripts/icons.js`");
   });
 
-  // DOC3 (chat 57) - what a stopped server leaves on screen (the sixth look's A.7, with S56b-4): a page the browser kept
-  // in its back-forward cache comes back as it was, with its data - the console has no `unload` listener that would
-  // keep it out of that cache, and it reads its history again when shown from there (`pageshow`); a reload shows the
-  // browser's own error page
-  test("the guide says what a stopped server leaves on screen: a kept page as it was, a reload the browser's error page", () => {
+  // DOC3 (chat 57) - what a stopped server leaves on screen (the sixth look's A.7, with S56b-4) - and, CHANGED ON
+  // PURPOSE (Phase 8, the user's Gate 2 choice G1a): a page the browser kept in its back-forward cache comes back
+  // COVERED until the server confirms the sign-in (away.js hears the page's leaving and return from main.jsx, before
+  // the first draw) - with the server stopped it stays covered and says so; the console still has no `unload` or
+  // `beforeunload` listener that would keep it out of that cache, and it reads its history again when shown from
+  // there (`pageshow`); a reload shows the browser's own error page
+  test("the guide says what a stopped server leaves on screen: a kept page covered, a reload the browser's error page", () => {
     const sources = readdirSync(join(root, "src"), { recursive: true }).map(String)
       .filter((f) => /\.(js|jsx)$/.test(f) && !/\.test\./.test(f)).map((f) => readFileSync(join(root, "src", f), "utf-8"));
-    for (const text of sources) expect(text).not.toMatch(/addEventListener\(\s*["']unload["']/);
+    for (const text of sources) expect(text).not.toMatch(/addEventListener\(\s*["'](before)?unload["']/);
     expect(readFileSync(join(root, "src", "App.jsx"), "utf-8")).toMatch(/window\.addEventListener\(\s*"pageshow",/);
+    const away = readFileSync(join(root, "src", "away.js"), "utf-8");
+    expect(away).toMatch(/window\.addEventListener\(\s*"pagehide",/);
+    expect(away).toMatch(/window\.addEventListener\(\s*"pageshow",/);
+    expect(readFileSync(join(root, "src", "main.jsx"), "utf-8")).toMatch(/\ninstallAway\(\);\n/);
     const words = readFileSync(join(root, "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
-    expect(words).toContain("With the server stopped, a console page the browser kept in its back-forward cache - left "
-      + "for another site, then come back to with Back - is shown as it was, with its data, and Back or Forward between "
-      + "the console's own pages still draws them, their reads failing; a reload shows the browser's own error page.");
+    expect(words).toContain("A console page the browser kept in its back-forward cache - left for another site, then "
+      + "come back to with Back - is covered until the server confirms that its account is still signed in (\"Checking "
+      + "your sign-in\"): nothing of the account shows on the browser's word alone. With the server stopped, the cover "
+      + "stays and says so, with \"Try again\"; Back or Forward between the console's own pages still draws them, their "
+      + "reads failing; a reload shows the browser's own error page.");
+    expect(words).not.toContain("is shown as it was, with its data");
   });
 
   // U2: nothing of the console registers a service worker - nothing keeps a copy of it to open without its server

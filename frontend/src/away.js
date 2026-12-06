@@ -1,0 +1,196 @@
+import { focusBack } from "./hooks.js";
+import { PRODUCT } from "./product.js";
+
+// Phase 8, the user's Gate 2 choice G1 (`plan_p8_g1.md` R1-R9 with its security review's changes and its section 7,
+// the manager's N2300-N2311): a page the browser gives back from its back-forward cache - Back or Forward to a console
+// that was left, the whole page as it was, scripts and data, without asking the server - shows nothing of the account
+// on the browser's word alone.
+// * Covered on the way out (R1): at EVERY `pagehide` while this tab shows an account's screens (App says so before
+//   paint: `showingAccount`), in the handler itself - one attribute on <html> and the cover shown, before the handler
+//   returns. No framework render, no timer, no request stands between the event and the cover: the page enters the
+//   browser's cache already covered. Where the focus was is read FIRST (a hidden control loses it); nothing is moved,
+//   nothing said (change 8). The sheet hides every element of the page but the cover and the code question
+//   (styles.css, change 1) - `visibility`, so the page keeps its layout, scroll places and state.
+// * Covered again on the way back (R2): `pageshow` with `persisted` - covered (a page whose `pagehide` did not run),
+//   the focus to the code question's field if it shows, else to the cover's heading, and the session question asked
+//   at once (the watch's own, `setAsker`).
+// * Each cover moves the page's NUMBER (change 2); a session question carries the number that holds when it is SENT,
+//   and only the 200 of a question of the number holding now takes the cover away (`uncover`, sessionWatch.js ask()) -
+//   never an answer to a question sent before the page was left, nor a "Stay" answered late. The focus goes back to
+//   where it was.
+// * A `pagehide` that led nowhere (N2308 - a phone's browser may fire one without the page leaving): half a second
+//   later the page asks by itself - a page frozen in the cache runs no timer; one still running is uncovered by the
+//   200, its number not moved. The timer only asks.
+// * No usable answer (R6): the cover says so and offers "Try again" (`noAnswer`); under Block the server's own
+//   sentence stands in its place. Another screen in the account's place - signed out, another account (R4) - takes
+//   the cover away once it is drawn (`screenReplaced`, change 10).
+// * While covered, keys reach only the cover and the code question (change 6): a hidden dialog's Tab trap, Escape,
+//   Ctrl+K, F8 hear nothing; a key's default stays (Tab moves between what is shown, Enter presses the button).
+// * The cover is no dialog (change 13: the history refuses moves under a dialog) and writes no address.
+export const AWAY = "data-away";
+export const COVER_TITLE = "Checking your sign-in";
+export const COVER_ASKING = "This page is hidden until the server confirms that you are still signed in.";
+export const COVER_NO_ANSWER = "The server did not answer, so your sign-in could not be checked. This page stays "
+  + "hidden until it is.";
+const TRY_AGAIN = "Try again";
+const LED_NOWHERE_MS = 500;              // N2308
+const SHOWN_OVER = ".over-cover";        // the code question (ConfirmNetwork's dialog): shown above the cover (R5)
+
+let installed = false;
+let showing = false;                     // this tab shows an account's screens (App, before paint)
+let number = 0;                          // moves each time the cover is set
+let focusBefore = null;                  // where the focus was when the page was left
+let asker = null;                        // the session watch's question, while it runs
+let timer = null;
+let cover = null;                        // {root, heading, text, button}
+
+const html = () => document.documentElement;
+export const awayNumber = () => number;
+export const isCovered = () => html().hasAttribute(AWAY);
+export function showingAccount(yes) {
+  showing = Boolean(yes);
+}
+// the watch's question; what it returns lets it go - only its own
+export function setAsker(ask) {
+  asker = ask;
+  return () => { if (asker === ask) asker = null; };
+}
+
+// The product's mark (icons.jsx Mark, N702) - drawn here without React: the cover is the page's own
+function mark() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const attrs = { class: "mark", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75",
+                  "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false" };
+  for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);
+  const draw = (tag, a) => {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(a)) el.setAttribute(k, v);
+    svg.append(el);
+  };
+  draw("path", { d: "M12 3 21.5 20h-19Z" });
+  draw("circle", { cx: "12.8", cy: "9.3", r: "0.9" });
+  draw("path", { d: "M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1" });
+  return svg;
+}
+const el = (tag, props = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "text") node.textContent = v;
+    else node.setAttribute(k, v);
+  }
+  node.append(...children);
+  return node;
+};
+
+// R7: a screen of its own - the mark and the product's name, one heading, one sentence, at most one button; the
+// sentence is a live region that describes the heading (the heading takes the focus at the return)
+function build() {
+  const heading = el("h1", { class: "login-title", id: "away-title", tabindex: "-1", "aria-describedby": "away-text",
+                            text: COVER_TITLE });
+  const text = el("p", { class: "login-sub", id: "away-text", role: "status", text: COVER_ASKING });
+  const button = el("button", { type: "button", class: "primary-btn", text: TRY_AGAIN });
+  button.hidden = true;
+  button.addEventListener("click", tryAgain);
+  const brand = el("div", { class: "brandmark" }, mark(), el("div", {}, el("div", { class: "title", text: PRODUCT })));
+  const box = el("section", { class: "login-card panel", "aria-labelledby": "away-title" },
+                 el("div", { class: "panel-body" }, brand, el("div", { class: "login-divider", "aria-hidden": "true" }),
+                    heading, text, button));
+  const root = el("div", { class: "away-cover" }, box);
+  root.hidden = true;
+  return { root, heading, text, button };
+}
+
+function say(sentence, offer) {
+  if (!cover) return;
+  if (cover.text.textContent !== sentence) cover.text.textContent = sentence;
+  cover.button.hidden = !offer;
+}
+
+function coverNow() {
+  html().setAttribute(AWAY, "");
+  number += 1;
+  if (cover) cover.root.hidden = false;
+}
+
+function leave() {
+  clearTimeout(timer);
+  html().removeAttribute(AWAY);
+  if (cover) {
+    cover.root.hidden = true;
+    say(COVER_ASKING, false);
+  }
+}
+
+function onPageHide() {
+  if (!showing) return;
+  if (!isCovered()) focusBefore = document.activeElement;     // first: a hidden control loses the focus (change 8)
+  coverNow();
+  clearTimeout(timer);
+  timer = setTimeout(() => asker?.(), LED_NOWHERE_MS);        // N2308: only a page still running asks
+}
+
+function onPageShow(e) {
+  if (!e.persisted || !showing) return;
+  if (!isCovered()) focusBefore = document.activeElement;     // a page whose pagehide did not run
+  clearTimeout(timer);
+  coverNow();
+  say(COVER_ASKING, false);
+  (document.querySelector(`${SHOWN_OVER} input`) || cover?.heading)?.focus();
+  asker?.();
+}
+
+// "Try again" (R6): asks at once - the cover checks again; with no question left to ask, the page is loaded fresh
+function tryAgain() {
+  if (!asker) {
+    window.location.reload();
+    return;
+  }
+  cover.heading.focus();                 // the button goes while it asks: the focus is not dropped
+  say(COVER_ASKING, false);
+  asker();
+}
+
+// The session question's 200 for this tab's account (R3): only for the number that holds now - the question was sent
+// after the page came back. The focus goes back where it was, unless the person has moved it meanwhile.
+export function uncover(at) {
+  if (at !== number || !isCovered()) return false;
+  const now = document.activeElement;
+  const lost = !now || now === document.body || Boolean(cover?.root.contains(now));
+  leave();
+  if (lost) focusBack(focusBefore, { byPointer: true });
+  focusBefore = null;
+  return true;
+}
+
+// No usable answer to a question of the number that holds now (R6): the cover stays and says so - `sentence`: the
+// server's own, under Block; else the plan's
+export function noAnswer(at, sentence = "") {
+  if (at !== number || !isCovered()) return;
+  say(sentence || COVER_NO_ANSWER, true);
+}
+
+// Another screen has taken the account's place - signed out, another account, no department, a link's page, the
+// card of a page that could not be drawn (R4, change 10): drawn by now, it holds nothing of the account
+export function screenReplaced() {
+  if (isCovered()) leave();
+  focusBefore = null;
+}
+
+// change 6: while covered, a key reaches only the cover and the code question - nothing hidden hears it
+function onKey(e) {
+  if (!isCovered()) return;
+  if (e.target instanceof Element && e.target.closest(SHOWN_OVER)) return;
+  e.stopImmediatePropagation();
+}
+
+// main.jsx, at module scope - before the first draw (change 9)
+export function installAway() {
+  if (installed) return;
+  installed = true;
+  cover = build();
+  document.body.append(cover.root);
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
+  window.addEventListener("keydown", onKey, true);
+}

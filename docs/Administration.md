@@ -571,9 +571,11 @@ this repository. Whatever serves it MUST send these headers (Phase 8, the securi
   that, from its manifest. **There is no offline mode:** the console has no service worker. How long a browser may
   keep the console's files is the host's (Caching, above), and the backend tells it never to keep its answers
   (`no-store`); a console already open says that a request failed ("The server cannot be reached - check the
-  connection and try again."). With the server stopped, a console page the browser kept in its back-forward cache -
-  left for another site, then come back to with Back - is shown as it was, with its data, and Back or Forward between
-  the console's own pages still draws them, their reads failing; a reload shows the browser's own error page. Its
+  connection and try again."). A console page the browser kept in its back-forward cache - left for another site,
+  then come back to with Back - is covered until the server confirms that its account is still signed in ("Checking
+  your sign-in"): nothing of the account shows on the browser's word alone. With the server stopped, the cover stays
+  and says so, with "Try again"; Back or Forward between the console's own pages still draws them, their reads
+  failing; a reload shows the browser's own error page. Its
   icons are drawn from the console's mark by `frontend/scripts/icons.js`
   (`node scripts/icons.js` from `frontend/` after the mark changes).
 - **The backend's own headers** (`backend/app/api/security_headers.py`), on the console's files too:

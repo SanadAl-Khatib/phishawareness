@@ -179,6 +179,16 @@ knowledge check; the dialogs at 1440 px and the portal's dialogs; the two syncs
 (nothing was connected); a mouse's press of a note when nothing had the focus;
 and the points its time did not reach (its record lists them).
 
+Since the seventh look (the user's Gate 2 choice G1), a console page the
+browser gives back from its back-forward cache is covered until the server
+confirms the sign-in: a screen of its own with the product's name, the heading
+"Checking your sign-in", which takes the focus, and one sentence, heard; the
+code question, when the server asks for it, shows above the cover and takes the
+focus instead. While the server does not answer, the cover says so and offers
+"Try again"; when the cover goes, the focus goes back where it was. Nothing
+hidden under it - a dialog left open, the phone's menu - can be reached
+meanwhile by keyboard, pointer or a screen reader.
+
 ### 2.3 By reading the code
 
 Accessibility reviews read the code of both apps against WCAG 2.2 after each

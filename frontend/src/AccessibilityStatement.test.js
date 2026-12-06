@@ -278,6 +278,22 @@ test("its seventh look and the confirming review: the pane, B7-1 as a known limi
     + "both apps.");
 });
 
+// Phase 8, the user's Gate 2 choice G1a: what holds since the seventh look - a console page given back from the
+// back-forward cache is covered, its heading takes the focus (the code question's field when it shows), it says when
+// the server does not answer, the focus goes back when it goes; nothing under it is reached
+test("since the seventh look: a page given back from the browser's cache is covered until the server confirms", () => {
+  const text = statement().replace(/\s+/g, " ");
+  expect(text).toContain("Since the seventh look (the user's Gate 2 choice G1), a console page the browser gives back "
+    + "from its back-forward cache is covered until the server confirms the sign-in: a screen of its own with the "
+    + "product's name, the heading \"Checking your sign-in\", which takes the focus, and one sentence, heard;");
+  expect(text).toContain("While the server does not answer, the cover says so and offers \"Try again\"; when the cover "
+    + "goes, the focus goes back where it was.");
+  const away = read("frontend", "src", "away.js");
+  expect(away).toContain('export const COVER_TITLE = "Checking your sign-in";');
+  expect(away).toContain('const TRY_AGAIN = "Try again";');
+  expect(text).toContain("from the browser's back-forward cache - the administrator's page with its data");   // history
+});
+
 test("both guides and the README's list of documents lead to it", () => {
   const link = "`docs/ACCESSIBILITY.md`";
   expect(read("docs", "Administration.md")).toContain(link);

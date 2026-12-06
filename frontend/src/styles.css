@@ -564,6 +564,17 @@ html { --toasts-room: 0px; }
 
 /* ---------------- drill-down drawer ---------------- */
 .drawer-scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
+/* Phase 8, G1 (the user's Gate 2 choice; away.js): a page the browser gives back from its back-forward cache shows
+   nothing of the account until the server confirms the sign-in. Every element is hidden, each one itself - an
+   inherited hide is beaten by a rule that shows (the phone drawer's .sidebar.open) - but the cover and the code
+   question, with what is inside them (the security review's change 1). `visibility`, never `display`: the page keeps
+   its layout, its scroll places and its state, and is back as it was; what is hidden is out of the tab order and of
+   what a screen reader reads. The cover sits above the phone drawer and below the code question's dialog. */
+html[data-away] body * { visibility: hidden !important; }
+html[data-away] .away-cover, html[data-away] .away-cover *,
+html[data-away] .over-cover, html[data-away] .over-cover * { visibility: visible !important; }
+.away-cover:not([hidden]) { position: fixed; inset: 0; z-index: 55; display: grid; place-items: center;
+  padding: 32px 20px; overflow-y: auto; background: var(--ink-900); }
 .drawer {
   position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 94vw);
   background: var(--ink-800); border-left: 1px solid var(--line);

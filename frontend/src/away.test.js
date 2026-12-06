@@ -1,0 +1,220 @@
+// Phase 8, the user's Gate 2 choice G1a (plan_p8_g1.md with its security review and section 7, N2300-N2311): a page
+// the browser gives back from its back-forward cache shows nothing of the account on the browser's word alone. The
+// console covers the page IN its `pagehide` handler - one attribute on <html> and its own cover, set before the
+// handler returns, nothing moved, nothing said - and again at `pageshow` with `persisted`, where it asks at once;
+// each cover moves the page's number, and only the answer to a question sent under the number that holds now takes
+// the cover away. No answer: the cover says so, with "Try again". While covered, keys reach only the cover and the
+// code question. The module as main.jsx installs it, before the first draw.
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, awayNumber, installAway, isCovered, noAnswer, screenReplaced,
+         setAsker, showingAccount, uncover } from "./away.js";
+
+installAway();
+const page = (type, persisted) => {
+  const e = new Event(type);
+  Object.defineProperty(e, "persisted", { value: persisted });
+  return e;
+};
+const cover = () => document.querySelector(".away-cover");
+const heading = () => cover().querySelector("h1");
+const said = () => cover().querySelector("[role=status]").textContent;
+const tryAgain = () => cover().querySelector("button");
+function aButton() {
+  const button = document.createElement("button");
+  button.textContent = "Export";
+  document.body.append(button);
+  button.focus();
+  return button;
+}
+afterEach(() => {
+  vi.useRealTimers();
+  setAsker(null);
+  document.body.querySelectorAll("button:not(.away-cover button), .over-cover").forEach((el) => el.remove());
+});
+
+describe("covered on the way out (R1)", () => {
+  test("pagehide while an account is shown: covered in the handler itself - nothing moved, nothing said", () => {
+    const button = aButton();
+    showingAccount(true);
+    const before = awayNumber();
+    let inLaterListener = null;
+    const later = () => { inLaterListener = isCovered() && !cover().hidden; };
+    window.addEventListener("pagehide", later, { once: true });
+    window.dispatchEvent(page("pagehide", true));
+    expect(inLaterListener).toBe(true);                               // set before any later listener runs
+    expect(document.documentElement.hasAttribute("data-away")).toBe(true);
+    expect(cover().hidden).toBe(false);
+    expect(awayNumber()).toBe(before + 1);
+    expect(document.activeElement).toBe(button);                      // nothing moved ...
+    expect(said()).toBe(COVER_ASKING);                                // ... and the words already there: nothing said
+    expect(heading()).toHaveTextContent(COVER_TITLE);
+    uncover(awayNumber());
+  });
+
+  test("every pagehide, whatever `persisted` says; never while no account is shown", () => {
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", false));
+    expect(isCovered()).toBe(true);
+    uncover(awayNumber());
+    showingAccount(false);
+    window.dispatchEvent(page("pagehide", true));
+    expect(isCovered()).toBe(false);
+    expect(cover().hidden).toBe(true);
+  });
+});
+
+describe("covered again on the way back, and asked at once (R2)", () => {
+  test("pageshow with persisted: covered, its own number, the question asked once, the focus on the heading", () => {
+    const ask = vi.fn();
+    setAsker(ask);
+    showingAccount(true);
+    const before = awayNumber();
+    window.dispatchEvent(page("pageshow", true));                    // a page whose pagehide did not run
+    expect(isCovered()).toBe(true);
+    expect(awayNumber()).toBe(before + 1);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(heading()).toHaveFocus();
+    uncover(awayNumber());
+  });
+
+  test("the code question shows: the focus goes to its field", () => {
+    setAsker(vi.fn());
+    showingAccount(true);
+    const box = document.createElement("div");
+    box.className = "over-cover";
+    const field = document.createElement("input");
+    box.append(field);
+    document.body.append(box);
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    expect(field).toHaveFocus();
+    uncover(awayNumber());
+  });
+
+  test("pageshow without persisted, and a tab shown again, cover nothing (R9)", () => {
+    const ask = vi.fn();
+    setAsker(ask);
+    showingAccount(true);
+    window.dispatchEvent(page("pageshow", false));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(isCovered()).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+  });
+});
+
+describe("uncovered only by the answer to a question of the number that holds now (R3)", () => {
+  test("a question sent before the page came back never uncovers; one sent after does - the focus back", () => {
+    const button = aButton();
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    const sentBefore = awayNumber();
+    window.dispatchEvent(page("pageshow", true));
+    expect(uncover(sentBefore)).toBe(false);
+    expect(isCovered()).toBe(true);
+    expect(uncover(awayNumber())).toBe(true);
+    expect(isCovered()).toBe(false);
+    expect(cover().hidden).toBe(true);
+    expect(button).toHaveFocus();                                     // back where it was when the page was left
+  });
+
+  test("N2308: a pagehide that led nowhere asks by itself half a second later - its answer uncovers", () => {
+    vi.useFakeTimers();
+    const ask = vi.fn();
+    setAsker(ask);
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    vi.advanceTimersByTime(499);
+    expect(ask).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(isCovered()).toBe(true);                                   // the timer only asks
+    expect(uncover(awayNumber())).toBe(true);
+  });
+
+  test("nothing else uncovers: another screen in the page's place does (R4)", () => {
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    screenReplaced();
+    expect(isCovered()).toBe(false);
+    expect(cover().hidden).toBe(true);
+  });
+});
+
+describe("no usable answer: the cover stays and says so (R6)", () => {
+  test("the second sentence and Try again, which asks at once; the next return starts as checking", async () => {
+    const ask = vi.fn();
+    setAsker(ask);
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    noAnswer(awayNumber() - 1);                                       // an older question's failure: nothing
+    expect(said()).toBe(COVER_ASKING);
+    expect(tryAgain().hidden).toBe(true);
+    noAnswer(awayNumber());
+    expect(said()).toBe(COVER_NO_ANSWER);
+    expect(tryAgain().hidden).toBe(false);
+    expect(tryAgain()).toHaveTextContent("Try again");
+    tryAgain().click();
+    expect(ask).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(page("pageshow", true));
+    expect(said()).toBe(COVER_ASKING);
+    expect(tryAgain().hidden).toBe(true);
+    uncover(awayNumber());
+  });
+
+  test("a refusal under Block: the server's own sentence in its place", () => {
+    setAsker(vi.fn());
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    noAnswer(awayNumber(), "This network is outside the countries your organisation trusts.");
+    expect(said()).toBe("This network is outside the countries your organisation trusts.");
+    expect(tryAgain().hidden).toBe(false);
+    uncover(awayNumber());
+  });
+
+  test("Try again with no question to ask loads the page fresh", () => {
+    setAsker(null);
+    showingAccount(true);
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    window.dispatchEvent(page("pagehide", true));
+    noAnswer(awayNumber());
+    tryAgain().click();
+    expect(reload).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+    uncover(awayNumber());
+  });
+});
+
+describe("keys while covered (the review's change 6)", () => {
+  test("reach only the cover and the code question - a hidden dialog's own keys never hear them", () => {
+    const heard = vi.fn();
+    document.addEventListener("keydown", heard, true);
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    const key = (target, k) => target.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+    key(document.body, "Escape");
+    key(heading(), "Tab");
+    expect(heard).not.toHaveBeenCalled();
+    const box = document.createElement("div");
+    box.className = "over-cover";
+    const field = document.createElement("input");
+    box.append(field);
+    document.body.append(box);
+    key(field, "Tab");
+    expect(heard).toHaveBeenCalledTimes(1);
+    uncover(awayNumber());
+    key(document.body, "Escape");
+    expect(heard).toHaveBeenCalledTimes(2);
+    document.removeEventListener("keydown", heard, true);
+  });
+});
+
+test("the cover is no dialog and names itself by its heading (change 13, R7)", () => {
+  expect(cover().closest("[role=dialog]")).toBeNull();
+  expect(cover().querySelector("[role=dialog]")).toBeNull();
+  const region = cover().querySelector("section");
+  expect(region).toHaveAttribute("aria-labelledby", heading().id);
+  expect(heading()).toHaveAttribute("tabindex", "-1");
+  expect(heading()).toHaveAttribute("aria-describedby", cover().querySelector("[role=status]").id);
+  expect(cover()).toHaveTextContent("Phishing Risk Console");
+});

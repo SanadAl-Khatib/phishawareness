@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getSessionState, keepAlive } from "./api.js";
+import { OUTSIDE_COUNTRY, getSessionState, keepAlive } from "./api.js";
+import { awayNumber, isCovered, noAnswer, setAsker, uncover } from "./away.js";
 
 // While the console is open, ask the server how long the session lasts
 // (GET /auth/session - asking is NOT activity, so it never keeps an
@@ -12,6 +13,10 @@ import { getSessionState, keepAlive } from "./api.js";
 // session details - it refuses (409), and the tab stops as for another
 // account. An answer for another account (a server without that rule) is
 // still heard below as `onOtherAccount`.
+// A page given back from the browser's back-forward cache is covered until a question asked AFTER its return is
+// answered for this account (Phase 8, G1 - away.js): each question carries the page's number as it is sent, and only
+// ask() takes the cover away - never settle(), which a "Stay" answered late reaches too (the security review's
+// change 2). The watch's ask() is the one the cover asks with (at the return, "Try again").
 export const POLL_MS = 60_000;          // the usual question
 export const WARN_MS = 2 * 60_000;      // "Still there?" this long before the idle end
 export const IDLE_MS = 30 * 60_000;     // what staying gives (the backend's sessions.IDLE)
@@ -73,16 +78,17 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
     let timer = null;
     let asked = 0;
     let known = null;                   // the last answer's times
+    // true: an answer for this tab's account, heard
     const settle = (answer) => {
       clearTimeout(timer);
       if (typeof answer?.email !== "string") {       // not an answer this console can read
         timer = setTimeout(ask, POLL_MS);
-        return;
+        return false;
       }
       if (!sameAccount(answer.email, email)) {
         live = false;
         other.current();
-        return;
+        return false;
       }
       const onScreen = shown.current;
       if (onScreen && DETAILS.some((k) => (answer[k] ?? null) !== (onScreen[k] ?? null))) {
@@ -93,9 +99,11 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
       known = times;
       setState({ times, warning: warns(times, now) });
       timer = setTimeout(ask, nextQuestion(times, now));
+      return true;
     };
     async function ask() {
       const mine = ++asked;
+      const at = awayNumber();          // G1: the page's number as this question is sent
       clearTimeout(timer);
       let answer;
       try {
@@ -106,6 +114,9 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
           details.current({ ...shown.current, department_scope: null });
           return;
         }
+        // G1 (R6): no usable answer - a covered page says so; under Block in the server's own words. A 401 is an
+        // end (another account's 409 too, api.js): its own screen takes the page's place (R4)
+        if (e?.status !== 401 || e?.code === OUTSIDE_COUNTRY) noAnswer(at, e?.code === OUTSIDE_COUNTRY ? e.message : "");
         // No answer (a 401 has signed the console out through api.js - this
         // watch then stops). Go by the last answer: the idle end can only have
         // moved LATER, so "Still there?" still comes on time, and the next
@@ -119,13 +130,17 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
         timer = setTimeout(ask, Math.max(RETRY_MIN_MS, Math.min(POLL_MS, nextQuestion(known, now))));
         return;
       }
-      if (live && mine === asked) settle(answer);
+      if (!live || mine !== asked) return;
+      if (settle(answer)) uncover(at);  // G1 (R3): this account, asked after the return - here alone, never in settle()
+      else if (live) noAnswer(at);      // an answer of no known shape is no answer
     }
     take.current = (answer) => {
       if (!live) return;
       asked += 1;                       // a question still on its way is older than this answer
       settle(answer);
+      if (live && isCovered()) ask();   // G1: a "Stay" answered late never uncovers - the page asks again at once
     };
+    const letGo = setAsker(ask);
     ask();
     const onVisible = () => { if (document.visibilityState === "visible") ask(); };
     document.addEventListener("visibilitychange", onVisible);
@@ -133,6 +148,7 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
       live = false;
       clearTimeout(timer);
       take.current = null;
+      letGo();
       document.removeEventListener("visibilitychange", onVisible);
       setState({ times: null, warning: false });
     };

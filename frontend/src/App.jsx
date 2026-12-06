@@ -5,6 +5,7 @@ import {
 } from "./api.js";
 import { focusIsStill, useLatest } from "./hooks.js";
 import { holdInert } from "./modality.js";
+import { screenReplaced, showingAccount } from "./away.js";
 import { takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { readRoute, routeHash } from "./route.js";
@@ -561,6 +562,15 @@ function Console({ initialLink }) {
   // link's page: the next sign-in in this tab starts with the page live, its first words heard (FR1, RR1). Menu is
   // gone then, so no focus moves.
   useEffect(() => { if (!consoleShown) setNavOpen(false); }, [consoleShown, setNavOpen]);   // (a state setter: stable)
+  // A page given back from the browser's back-forward cache (Phase 8, G1 - away.js): leaving covers it only while it
+  // shows an account's screens - said before paint (the security review's change 9); and once another screen has
+  // taken their place - signed out, another account, no department, a link's page - the cover goes: that screen is
+  // in the page by now and holds nothing of the account (R4, change 10)
+  useLayoutEffect(() => {
+    showingAccount(consoleShown);
+    if (!consoleShown) screenReplaced();
+    return () => showingAccount(false);
+  }, [consoleShown]);
   // the page behind the open drawer, held as every dialog holds what is behind it (modality.js): one letting go never
   // frees what another still keeps. So the code question, open over the drawer when a wider window closes it, keeps
   // the page out of reach until it is answered (FR1, RR4) - and a person's drawer under the code question stays modal
