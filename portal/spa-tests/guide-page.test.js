@@ -79,10 +79,16 @@ test("its notes: a change's words, the end screen's note, a Dismiss by pointer, 
   holds(core, /function signInAgain\([^)]*\)\s*\{\s*entered\s*\+=\s*1;\s*toastsGo\(\)/);
   expect(page).toContain("comes as a note on the \"You are signed out\" screen and goes when **Sign in again** or "
     + "**Forgot password?** is pressed; it is shown nowhere else");
-  // a Dismiss by a pointer moves no page (N1750)
-  holds(core, /toastOut\(\s*x\.closest\(\s*'\.toast'\s*\)\s*,\s*ev\.detail\s*>\s*0\s*\)/);
+  // a Dismiss by a pointer moves no page (N1750). Changed on purpose (DOC3, the baseline of 6 Dec 06:09): it read
+  // `toastOut(x.closest('.toast'), ev.detail>0)` - since D12's N1969 a press is a pointer's only when a pointer went
+  // down on that very button before its click (a key pressed meanwhile undoes it); a screen reader's press, a count
+  // and no pointer, goes the keyboard's way
+  holds(core, /downOn\s*=\s*ev\.target\.closest\(\s*'\.toast-x'\s*\)/);
+  holds(core, /addEventListener\(\s*'keydown'\s*,\s*\(\)\s*=>\s*\{\s*downOn\s*=\s*null;?\s*\}\s*\)/);
+  holds(core, /toastOut\(\s*x\.closest\(\s*'\.toast'\s*\)\s*,\s*x\s*===\s*downOn\s*\)/);
   holds(core, /back\.focus\(\s*\{\s*preventScroll\s*:\s*byPointer\s*\}\s*\)/);
-  expect(page).toContain("pressed with the mouse or a finger, it leaves the page where it is");
+  expect(page).toContain("A Dismiss pressed from the keyboard, or by a screen reader, puts the focus back where it "
+    + "was before, or on the screen's heading; pressed with the mouse or a finger, it leaves the page where it is.");
   // the short window: the stack in the page's flow, no room kept (A56-1) - the sheet's height, the script's own
   const short = one(read("css", "portal.css"), /@media\(max-height:(\d+)px\)\{\s*\.toasts\{position:static/);
   holds(core, new RegExp(`inFlow\\s*=\\s*window\\.matchMedia\\(\\s*'\\(max-height:\\s*${short}px\\)'\\s*\\)\\.matches`));
@@ -104,7 +110,11 @@ test("its F8 and its focus ring: F8 to the newest Dismiss, said once a sign-in; 
   const core = read("js", "core.js");
   // F8 alone, to the newest toast's Dismiss - not while the phone's drawer holds the page or a dialog is open
   holds(core, /ev\.key\s*!==\s*'F8'\s*\|\|\s*ev\.ctrlKey\s*\|\|\s*ev\.altKey\s*\|\|\s*ev\.shiftKey\s*\|\|\s*ev\.metaKey/);
-  holds(core, /s\.closest\(\s*'\[inert\]'\s*\)\s*\|\|\s*document\.querySelector\(\s*'dialog\[open\]'\s*\)/);
+  // changed on purpose (DOC3, the baseline of 6 Dec 06:09): it read `s.closest('[inert]') || document.querySelector(
+  // 'dialog[open]')` in the key's own test - since D12's N1970 that test is `f8Reaches`, asked by the key and by the
+  // words (below)
+  holds(core, /f8Reaches\s*=\s*\(\)\s*=>\s*!\$\(\s*'toasts'\s*\)\.closest\(\s*'\[inert\]'\s*\)\s*&&\s*!document\.querySelector\(\s*'dialog\[open\]'\s*\)/);
+  holds(core, /if\s*\(\s*!x\s*\|\|\s*!f8Reaches\(\)\s*\)\s*return;/);
   expect(page).toContain("F8 takes the focus to the newest note's Dismiss - not while the phone's menu or a dialog is "
     + "open");
   // the words said once: with the first note after the tab moved on - an account entering or leaving (toastsGo)
@@ -118,4 +128,46 @@ test("its F8 and its focus ring: F8 to the newest Dismiss, said once a sign-in; 
   expect(css).not.toMatch(/(input|select|textarea):focus[^{]*\{[^}]*(box-shadow|outline)/);
   expect(page).toContain("Every button, link, scroll box and text field the keyboard reaches shows the same ring in "
     + "the accent colour, and a text field's border turns that colour too.");
+});
+
+// DOC3 (chat 57, DOC2's part B) - D12's words: Run sync's line (N1964, N1965), F8's words as N1970 made them, the line
+// under a control brought into view only while its control is in the window (N1968); and what a stopped server leaves
+// on screen (the sixth look's A.7) - each held to the file that sets it
+test("its Run sync line, its F8 words, the line under a control, and a stopped server", () => {
+  const core = read("js", "core.js");
+  const admin = read("js", "admin.js");
+  // Run sync: what is left to do stays in the status line - those not synced counted last, then the server's own why
+  holds(admin, /r\.not_on_roster\s*\?\s*`\$\{r\.not_on_roster\} not on the staff list`/);
+  holds(admin, /r\.unreachable\s*\?\s*`PhishAwareness could not be asked about \$\{r\.unreachable\}`/);
+  holds(admin, /notSynced\s*\?\s*`\$\{notSynced\} could not be synced`\s*:\s*''\s*\]/);
+  holds(admin, /\(\s*notSynced\s*\?\s*whyNotSynced\(\s*r\s*\)\s*:\s*''\s*\)/);
+  holds(admin, /if\s*\(\s*also\s*\)\s*App\.say\(\s*words\s*\);\s*else\s*App\.toast\(\s*words\s*\)/);
+  const rem = readFileSync(join(process.cwd(), "..", "portal", "app", "remediation.py"), "utf-8");
+  holds(rem, /NOT_SYNCED\s*=\s*\(\s*"A text for them holds a NUL character \(0x00\), which cannot be stored or used - the server log "\s*"says where\."\s*\)/);
+  expect(guide).toContain("After **Run sync & escalation now** the portal says what the sync did - as a note when "
+    + "all was done; when something is left to do, in the line at the top of the page, which stays: how many are not "
+    + "on the staff list, how many PhishAwareness could not be asked about, and how many could not be synced.");
+  expect(guide).toContain("the line then says why, in the server's own words (\"A text for them holds a NUL character "
+    + "(0x00), which cannot be stored or used - the server log says where.\")");
+  // F8's words go only with a note said where F8 can reach its Dismiss - not under a dialog or the phone's open menu
+  holds(core, /f8Reaches\s*=\s*\(\)\s*=>\s*!\$\('toasts'\)\.closest\('\[inert\]'\)\s*&&\s*!document\.querySelector\('dialog\[open\]'\)/);
+  holds(core, /function sentenceOf\(msg\)\s*\{\s*if\s*\(\s*f8Said\s*\|\|\s*!f8Reaches\(\)\s*\)\s*return msg;/);
+  expect(page).toContain("after the first note of each sign-in said where F8 can reach it - not one said while a "
+    + "dialog or the phone's menu is open.");
+  // the line under a control: brought into view only when that control was in the window as the refusal came
+  holds(core, /inWindow\s*=\s*\(el\)\s*=>\s*\{\s*const r\s*=\s*el\.getBoundingClientRect\(\);\s*return r\.top\s*<\s*window\.innerHeight\s*&&\s*r\.bottom\s*>\s*0;/);
+  holds(core, /line\._near\s*=\s*inWindow\(\s*at\s*\)/);
+  holds(core, /if\s*\(\s*line\s*&&\s*line\._near\s*&&/);
+  expect(page).toContain("what a button started and was refused is said under that button too, with the focus left "
+    + "where it is - brought into sight when the button is in the window as the refusal comes; a person who has "
+    + "scrolled away is not pulled back.");
+  // a stopped server: a page kept in the back-forward cache comes back as it was (the page asks again when shown from
+  // there; no `unload` listener keeps it out); a reload shows the browser's own error page
+  holds(core, /addEventListener\(\s*'pageshow'\s*,\s*\(ev\)\s*=>\s*\{\s*if\s*\(\s*ev\.persisted\s*\)\s*askNow\(\)/);
+  for (const name of ["core.js", "employee.js", "admin.js", "start.js", "theme.js"]) {
+    expect(read("js", name), name).not.toMatch(/addEventListener\(\s*['"]unload['"]/);
+  }
+  expect(page).toContain("With the server stopped, a page the browser kept in its back-forward cache - left for "
+    + "another site, then come back to with Back - is shown as it was, with its data; a reload shows the browser's own "
+    + "error page.");
 });

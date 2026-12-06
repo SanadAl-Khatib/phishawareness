@@ -99,8 +99,10 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   page only.
 - **Messages.** What a person must act on - a refusal, a failure - is said in a
   line at the top of the page and stays there until the next message or page;
-  what a button started and was refused is said under that button too, in
-  sight, with the focus left where it is. Short news comes as a note at the
+  what a button started and was refused is said under that button too, with
+  the focus left where it is - brought into sight when the button is in the
+  window as the refusal comes; a person who has scrolled away is not pulled
+  back. Short news comes as a note at the
   foot of the window, the newest on top, three at most: "Syncing with
   PhishAwareness...", and what many changes did - on their page ("Settings
   saved.", "Policy acknowledged."; where the page cannot be read again after
@@ -116,9 +118,10 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   page. A screen reader hears each note's words once. F8 takes the focus to the
   newest note's Dismiss - not while the phone's menu or a dialog is open - and
   a screen reader hears "Press F8 to reach Dismiss." after the first note of
-  each sign-in. A Dismiss pressed from the keyboard puts the focus back where
-  it was before, or on the screen's heading; pressed with the mouse or a
-  finger, it leaves the page where it is. In a window 480 px tall or less (a
+  each sign-in said where F8 can reach it - not one said while a dialog or the
+  phone's menu is open. A Dismiss pressed from the keyboard, or by a screen
+  reader, puts the focus back where it was before, or on the screen's heading;
+  pressed with the mouse or a finger, it leaves the page where it is. In a window 480 px tall or less (a
   phone held sideways, a page zoomed to 400 %) the notes are in the page's
   flow, after its content, where they cover nothing; a new one can then be out
   of sight until the page is scrolled to its end or F8 is pressed.
@@ -131,7 +134,10 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   each use (`Cache-Control: no-cache`) - its fonts and icons carry no such
   header and are kept as the browser chooses - and never to keep its answers
   (`no-store`); a page already open says that a request failed ("The portal
-  did not answer - try again.").
+  did not answer - try again."). With the server stopped, a page the browser
+  kept in its back-forward cache - left for another site, then come back to
+  with Back - is shown as it was, with its data; a reload shows the browser's
+  own error page.
 - **Accessibility.** How both apps were tested, what was not, and the known
   limits: `docs/ACCESSIBILITY.md`.
 
@@ -172,6 +178,14 @@ A `PortalUser` moves through four states:
 
 The engine (`portal/app/remediation.py`) is idempotent and safe to run
 repeatedly; the background loop and the admin "Run sync" button both call it.
+After **Run sync & escalation now** the portal says what the sync did - as a
+note when all was done; when something is left to do, in the line at the top
+of the page, which stays: how many are not on the staff list, how many
+PhishAwareness could not be asked about, and how many could not be synced. A
+person for whom a text holds a NUL character (0x00), which the portal cannot
+store, is passed over and everyone else is synced; the line then says why, in
+the server's own words ("A text for them holds a NUL character (0x00), which
+cannot be stored or used - the server log says where.").
 
 | Trigger | Condition | Automatic action |
 |---|---|---|
