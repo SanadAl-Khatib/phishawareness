@@ -42,10 +42,14 @@ const App = (() => {
   // the attribute is read only once the focus is on the button): the first toast said since the tab last moved on (an
   // account leaving or entering - toastsGo; the portal's stack is kept across pages, N1750, where the console's is
   // drawn anew for each view) says "Press F8 to reach Dismiss." after its words - never each toast (N1959). A toast
-  // gone before it was said does not use the words up.
+  // gone before it was said does not use the words up, nor one said while F8 cannot reach its Dismiss: a modal dialog
+  // open - nobody hears it -, or the phone's open drawer (N1970).
   const TOASTS_MOST=3, F8_SAID='Press F8 to reach Dismiss.';
   let toastSeq=0, f8Said=false;
-  function sentenceOf(msg){ if(f8Said) return msg; f8Said=true; return msg+' '+F8_SAID; }
+  // F8 reaches the newest Dismiss: no modal dialog holds the page, and the phone's open drawer has not made the stack
+  // inert - the key asks the same (bindToasts)
+  const f8Reaches=()=>!$('toasts').closest('[inert]') && !document.querySelector('dialog[open]');
+  function sentenceOf(msg){ if(f8Said || !f8Reaches()) return msg; f8Said=true; return msg+' '+F8_SAID; }
   function toast(msg){
     if(!msg) return 0;
     const t=$('toast'), id=++toastSeq; clearTimeout(t._s);
@@ -147,7 +151,7 @@ const App = (() => {
     document.addEventListener('keydown', (ev)=>{
       if(ev.key!=='F8' || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey) return;
       const x=s.querySelector('.toast-x');
-      if(!x || s.closest('[inert]') || document.querySelector('dialog[open]')) return;
+      if(!x || !f8Reaches()) return;
       ev.preventDefault(); x.focus();
     });
   }
