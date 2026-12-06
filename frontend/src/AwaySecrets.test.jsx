@@ -32,11 +32,15 @@ const leave = () => act(async () => { window.dispatchEvent(page("pagehide")); })
 const comeBack = () => act(async () => { window.dispatchEvent(page("pageshow")); });
 const cover = () => document.querySelector(".away-cover");
 const coverSays = () => [cover().querySelector("h1").textContent, cover().querySelector("[role=status]").textContent];
+// "Start again": the page loaded fresh - covered until the page itself is replaced (F58-2)
 const startAgain = () => {
   const reload = vi.fn();
   vi.stubGlobal("location", { ...window.location, reload });
   within(cover()).getByRole("button", { name: "Start again" }).click();
   vi.unstubAllGlobals();
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(isCovered()).toBe(true);
+  expect(cover().hidden).toBe(false);
   return reload;
 };
 afterEach(() => screenReplaced());

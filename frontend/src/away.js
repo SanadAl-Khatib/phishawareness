@@ -182,10 +182,11 @@ function onPageShow(e) {
 }
 
 // "Try again" (R6): asks at once - the cover checks again; with no question left to ask - or "Start again" on a page
-// that is never shown again (G1b) - the page is loaded fresh
+// that is never shown again (G1b) - the page is loaded fresh, the cover kept until the page itself is replaced:
+// nothing but the server's 200 or a screen in the account's place uncovers (the manager's F58-2 - taken off here, the
+// page under it showed while the load took, for good if it failed)
 function tryAgain() {
   if (left || !asker) {
-    leave();
     window.location.reload();
     return;
   }
@@ -226,6 +227,17 @@ function onKey(e) {
   if (!isCovered()) return;
   if (e.target instanceof Element && e.target.closest(SHOWN_OVER)) return;
   e.stopImmediatePropagation();
+}
+
+// FOR THE TESTS' SETUP ONLY (test/setup.js, after each test): what loading the page afresh gives - no cover, nothing
+// held, nobody shown. A call from the console would undo a cover that only a reload may end (F58-2;
+// awayFresh.test.js pins that only the setup calls it).
+export function pageLoadedAfresh() {
+  left = false;
+  leave();
+  focusBefore = null;
+  showing = false;
+  secrets.clear();
 }
 
 // main.jsx, at module scope - before the first draw (change 9)

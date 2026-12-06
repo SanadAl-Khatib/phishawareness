@@ -7,7 +7,7 @@
 // code question. The module as main.jsx installs it, before the first draw.
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, LEFT_TEXT, LEFT_TITLE, awayNumber, holdSecret, installAway,
-         isCovered, noAnswer, screenReplaced, setAsker, showingAccount, uncover } from "./away.js";
+         isCovered, noAnswer, pageLoadedAfresh, screenReplaced, setAsker, showingAccount, uncover } from "./away.js";
 
 installAway();
 const page = (type, persisted) => {
@@ -171,18 +171,21 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     uncover(awayNumber());
   });
 
-  test("Try again with no question to ask loads the page fresh", () => {
-    setAsker(null);
-    showingAccount(true);
-    const reload = vi.fn();
-    vi.stubGlobal("location", { ...window.location, reload });
-    window.dispatchEvent(page("pagehide", true));
-    noAnswer(awayNumber());
-    tryAgain().click();
-    expect(reload).toHaveBeenCalledTimes(1);
-    vi.unstubAllGlobals();
-    uncover(awayNumber());
-  });
+  test("Try again with no question to ask loads the page fresh - covered until the page itself is replaced (F58-2)",
+    () => {
+      setAsker(null);
+      showingAccount(true);
+      const reload = vi.fn();
+      vi.stubGlobal("location", { ...window.location, reload });
+      window.dispatchEvent(page("pagehide", true));
+      noAnswer(awayNumber());
+      tryAgain().click();
+      expect(reload).toHaveBeenCalledTimes(1);
+      vi.unstubAllGlobals();
+      expect(document.documentElement.hasAttribute("data-away")).toBe(true);
+      expect(cover().hidden).toBe(false);
+      uncover(awayNumber());
+    });
 });
 
 describe("keys while covered (the review's change 6)", () => {
@@ -274,11 +277,15 @@ describe("one-time secrets (G1b)", () => {
     expect(said()).toBe(LEFT_TEXT);
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
-    tryAgain().click();                                               // Start again: the page loaded fresh
+    tryAgain().click();                                               // Start again: the page loaded fresh ...
     expect(reload).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
+    expect(document.documentElement.hasAttribute("data-away")).toBe(true);     // ... covered until it is (F58-2)
+    expect(cover().hidden).toBe(false);
+    expect(heading()).toHaveTextContent(LEFT_TITLE);
+    pageLoadedAfresh();                                               // what the reload gives: the page's own cover
     expect(isCovered()).toBe(false);
-    expect(heading()).toHaveTextContent(COVER_TITLE);                 // the page's own cover as before, next time
+    expect(heading()).toHaveTextContent(COVER_TITLE);
   });
 
   test("a pagehide that led nowhere on a sign-in not finished: the cover stays (no question can confirm it)", () => {
@@ -290,8 +297,6 @@ describe("one-time secrets (G1b)", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     expect(isCovered()).toBe(true);
     forget();
-    vi.stubGlobal("location", { ...window.location, reload: () => {} });
-    tryAgain().click();
-    vi.unstubAllGlobals();
+    pageLoadedAfresh();
   });
 });
