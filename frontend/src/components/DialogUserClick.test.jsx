@@ -28,7 +28,7 @@ function afterMicrotasks(n, then) {
 function Page() {
   const [open, setOpen] = useState(false);
   return (
-    <main>
+    <main tabIndex={-1}>{/* as the shell's (F57-1) */}
       <h1 tabIndex={-1}>People</h1>
       <button type="button" onClick={() => afterMicrotasks(8, () => flushSync(() => setOpen(true)))}>Open</button>
       {open && (
@@ -54,7 +54,7 @@ describe("the clicked control is kept past the microtasks a person's click runs 
   test("drawn after the microtasks of the document's listener (a browser: before React's listener): closed with "
     + "Escape, the focus is on the button - not the view's name", async () => {
     render(<Page />);
-    act(() => { document.activeElement?.blur(); });
+    act(() => { screen.getByRole("main").focus(); });   // the press focused `main`, not the button (F57-1's engines)
     globalThis.IS_REACT_ACT_ENVIRONMENT = false;          // no act(): the drawing comes when the page's work lets it
     click(opener());
     await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());

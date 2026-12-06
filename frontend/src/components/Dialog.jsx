@@ -44,8 +44,9 @@ function stopOf(el, all) {
 const shown = [];
 
 // The control a click was on, for that click's own turn of the page's work (A56b-6, N1939): Safari on a Mac and an
-// iPhone, and Firefox on macOS, give a clicked or tapped button no focus - a dialog it opened saw the page body as where
-// the focus was, and closed onto the view's name (A56-9), the person's place lost. A click is heard first (the
+// iPhone, and Firefox on macOS, give a clicked or tapped button no focus - its nearest focusable ancestor (`main`, a
+// ScrollBox, a dialog's box) or the page body takes it - and a dialog it opened closed there (A56-9: the body to the
+// view's name), the person's place lost (F57-1: the ancestor too). A click is heard first (the
 // document's capture phase) and its nearest control kept until the page's NEXT TASK (F56c-1, N1945): for a click a
 // person makes, the browser runs the microtasks queued by each listener as soon as it returns - before React's own
 // listener, on the root, is called - and React then draws what the click's handler opened in a microtask of its own;
@@ -63,12 +64,15 @@ document.addEventListener("click", (e) => {
 export default function Dialog({ title, labelledBy, describedBy, onCancel, side = false, hideTitle = false,
                                  closeOutside = false, className = "", children }) {
   // where the focus was - read while this first renders, before the commit
-  // moves it (StillThere, review FX6) - and the shell around it. The page body
-  // is nothing: then the control a click of this turn was on, which the browser
-  // gave no focus (A56b-6)
+  // moves it (StillThere, review FX6) - and the shell around it. Where the
+  // focus sits on what HOLDS the control a click of this turn was on, that
+  // control: the browser gave it no focus (A56b-6) and focused its nearest
+  // focusable ancestor instead - `main`, a table's box, a dialog's box - or,
+  // with none, the page body (F57-1, N2180); Chrome's focused button holds
+  // itself
   const [before] = useState(() => {
     const now = document.activeElement;
-    return (!now || now === document.body) && clicked?.isConnected ? clicked : now;
+    return clicked?.isConnected && (!now || now.contains(clicked)) ? clicked : now;
   });
   const [host] = useState(() => before?.closest?.(".shell") || document.querySelector(".shell") || document.body);
   const scrim = useRef(null);

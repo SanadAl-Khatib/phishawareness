@@ -15,8 +15,10 @@ import Dialog from "./Dialog.jsx";
 function Page({ later = false }) {
   const [open, setOpen] = useState(false);
   const opens = () => (later ? setTimeout(() => setOpen(true), 0) : setOpen(true));
+  // `tabIndex` as the shell's (F57-1); a press that focused `main` first is DialogClickInFocusable.test.jsx's - here the
+  // focus is cleared to the body (an opener with no focusable ancestor: the top bar, the rail)
   return (
-    <main onKeyDown={(e) => { if (e.key === "o") setOpen(true); }}>
+    <main tabIndex={-1} onKeyDown={(e) => { if (e.key === "o") setOpen(true); }}>
       <h1 tabIndex={-1}>People</h1>
       <button type="button" onClick={opens}><span>Open</span></button>
       <button type="button">Elsewhere</button>
