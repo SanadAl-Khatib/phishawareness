@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { OUTSIDE_COUNTRY, getSessionState, keepAlive } from "./api.js";
+import { OTHER_ACCOUNT_CODE, OUTSIDE_COUNTRY, getSessionState, keepAlive } from "./api.js";
 import { awayNumber, isCovered, noAnswer, setAsker, uncover } from "./away.js";
 
 // While the console is open, ask the server how long the session lasts
@@ -114,9 +114,13 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
           details.current({ ...shown.current, department_scope: null });
           return;
         }
-        // G1 (R6): no usable answer - a covered page says so; under Block in the server's own words. A 401 is an
-        // end (another account's 409 too, api.js): its own screen takes the page's place (R4)
-        if (e?.status !== 401 || e?.code === OUTSIDE_COUNTRY) noAnswer(at, e?.code === OUTSIDE_COUNTRY ? e.message : "");
+        // G1 (R6): no usable answer - a covered page says so; under Block in the server's own words. A refusal
+        // that ends this tab's account says nothing there - an end's 401, another account's 409 (api.js gives a
+        // 401 while the tab still asks for that account, the 409 itself once it has stopped for it - F58-1): its
+        // own screen takes the page's place (R4)
+        const ended = (e?.status === 401 && e?.code !== OUTSIDE_COUNTRY)
+          || (e?.status === 409 && e?.code === OTHER_ACCOUNT_CODE);
+        if (!ended) noAnswer(at, e?.code === OUTSIDE_COUNTRY ? e.message : "");
         // No answer (a 401 has signed the console out through api.js - this
         // watch then stops). Go by the last answer: the idle end can only have
         // moved LATER, so "Still there?" still comes on time, and the next

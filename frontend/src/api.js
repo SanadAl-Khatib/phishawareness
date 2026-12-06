@@ -127,7 +127,7 @@ export function pageOpenedSignedOut() {
 // profile still this tab's. The address percent-encoded as UTF-8: any address fits a header. A tab that shows no
 // account yet names none (a request without the header is not refused).
 const AS_HEADER = "X-Console-As";
-const OTHER_ACCOUNT_CODE = "other_account";
+export const OTHER_ACCOUNT_CODE = "other_account";
 const asThisTab = () => (typeof shown === "string" ? { [AS_HEADER]: encodeURIComponent(shown) } : {});
 // Last night's build marked a set-up's account here for the other tabs (FR1's client half of RS1); the server's
 // rule replaced it (N1017) - a key left in a browser is removed when a page opens, and never read.
