@@ -327,8 +327,9 @@ def a_roster_file_saved_as_utf16_is_told_so():
 
 def a_directory_record_with_a_nul_is_passed_over_and_the_rest_synced():
     """A directory sync (Entra here; LDAP calls the same upsert) meets a NUL in what it read from the
-    directory: that ONE record is passed over - counted as skipped, named in the log - and every other
-    record is synced (N1816); before, "Sync now" answered the request's sentence and stored nothing.
+    directory: that ONE record is passed over - counted as not synced (N1827), named in the log - and
+    every other record is synced (N1816); before, "Sync now" answered the request's sentence and
+    stored nothing.
     A known person whose record holds one keeps what they had."""
     from app.integrations import directory_sync, entra
     tid, headers, client = _org()
@@ -344,17 +345,17 @@ def a_directory_record_with_a_nul_is_passed_over_and_the_rest_synced():
     with patch.object(entra, "fetch_users", lambda tenant, limit=None: users), listening:
         r = client.post(f"/api/v1/tenants/{tid}/manage/integration/entra/sync", headers=headers)
     assert r.status_code == 200, r.text
-    assert (r.json()["created"], r.json()["updated"], r.json()["skipped"]) == (2, 0, 2)
+    assert tuple(r.json()[k] for k in ("created", "updated", "skipped", "not_synced")) == (2, 0, 0, 2)
     with base.SessionLocal() as s:
         emails = {e.email for e in s.query(m.Employee).filter_by(tenant_id=tid)}
         assert {"ada.dir@corp.example", "cy.dir@corp.example"} <= emails
         assert "bad.dir@corp.example" not in emails
         assert (lambda e: (e.full_name, e.job_title))(s.get(m.Employee, known.id)) == was
     assert lines == [
-        f"directory record b***@corp.example skipped in tenant {tid}: its full_name holds a NUL character "
+        f"directory record b***@corp.example not synced in tenant {tid}: its full_name holds a NUL character "
         "(0x00), which cannot be stored",
-        f"directory record {mask(known.email)} skipped in tenant {tid}: its job_title holds a NUL character "
-        "(0x00), which cannot be stored"]
+        f"directory record {mask(known.email)} not synced in tenant {tid}: its job_title holds a NUL "
+        "character (0x00), which cannot be stored"]
 
 
 def _gophish_campaign(gid, name, people, only_opened=()):

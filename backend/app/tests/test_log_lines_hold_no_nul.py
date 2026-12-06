@@ -56,7 +56,7 @@ def test_the_directory_syncs_line_holds_no_nul(fresh_db, dev_mail):
     with patch.object(entra, "fetch_users", lambda tenant, limit=None: users), listening:
         r = client.post(f"/api/v1/tenants/{tid}/manage/integration/entra/sync", headers=headers)
     assert r.status_code == 200, r.text
-    said = f" skipped in tenant {tid}: its email holds a NUL character (0x00), which cannot be stored"
+    said = f" not synced in tenant {tid}: its email holds a NUL character (0x00), which cannot be stored"
     assert lines == ["directory record f***@corp.example" + said, "directory record d***@corp.example" + said]
 
 

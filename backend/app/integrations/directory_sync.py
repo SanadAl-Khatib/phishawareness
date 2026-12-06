@@ -49,7 +49,10 @@ def upsert_roster_from_directory(
     # one sync (or recompute) per tenant at a time; locked first, before any
     # employee row, so the two can't deadlock on Postgres
     lock_roster(db, tenant_id)
-    counts = dict.fromkeys(("created", "updated", "skipped", "renamed", "reactivated",
+    # "skipped": a record left out by design (no address; a new one whose account is disabled);
+    # "not_synced": one passed over because a text of it holds a NUL - its own count, by the
+    # name the portal's sync gives its own (N1827)
+    counts = dict.fromkeys(("created", "updated", "skipped", "not_synced", "renamed", "reactivated",
                             "deactivated", "conflicts"), 0)
     now = datetime.now(timezone.utc)
     mine = f"{source}:"
@@ -73,13 +76,13 @@ def upsert_roster_from_directory(
             counts["skipped"] += 1
             continue
         # a text of this record - each is stored - holds a NUL: no database is given
-        # one, so this ONE record is passed over before anything of it is applied, and
-        # named; the rest is synced (N1816, review C56b-3)
+        # one, so this ONE record is passed over before anything of it is applied, named
+        # in the log and counted as not synced; the rest is synced (N1816, review C56b-3)
         held = next((field for field, value in d.items() if _holds_nul(value)), None)
         if held:
-            log.warning("directory record %s skipped in tenant %s: its %s holds a NUL character (0x00), "
+            log.warning("directory record %s not synced in tenant %s: its %s holds a NUL character (0x00), "
                         "which cannot be stored", mask(email), tenant_id, held)
-            counts["skipped"] += 1
+            counts["not_synced"] += 1
             continue
         emp = by_dir.get(did) if did else None
         if emp is not None and emp.email != email:

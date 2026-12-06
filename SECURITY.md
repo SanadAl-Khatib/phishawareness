@@ -610,7 +610,8 @@ endpoints actively reject credential-shaped fields.
   statement's table and the name of the value, never the value (N1816). A
   roster file's NUL refuses the whole
   import and names the file's row; a directory or GoPhish sync passes over
-  the one record that holds one and syncs the rest; the portal's sync passes
+  the one record that holds one, counts it in its answer as not synced
+  (N1827) and syncs the rest; the portal's sync passes
   over the one person, and a ticket's row keeps a note in place of a text
   that held one. Before, Postgres's driver refused such a text with an error
   of its own (a 500), and a json column kept it as an escape on which every
