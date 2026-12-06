@@ -280,3 +280,36 @@ describe("every move is heard - signed in or not, popstate too - so every entry 
       expect(window.location.hash).toBe("#/trends");
     });
   });
+
+// B6-1 (the sixth browser look, low; the manager's N2105; my N2183): a link's page takes over the whole console (N1905) -
+// what a view held is gone when it comes back, but the search lives above the views and came back in front, the words
+// typed in it lost. The rule: no dialog comes back with what was typed in it lost - back as it was, or closed.
+describe("an account link pasted while a dialog is open: no dialog comes back with what was typed in it lost (B6-1)",
+  () => {
+    const LINK = { "POST /api/v1/account/link/inspect": { body: { purpose: "invite", email: "new.person@example.test",
+      organisation: "Contoso", expires_at: "2026-10-01T09:30:00Z" } } };
+    const linkCancelled = async (user) => {
+      await typed("#link=violet-harbor-ceramic-47");
+      await screen.findByLabelText("New password");
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(h1()).toHaveTextContent("People"));
+    };
+
+    test("the search, words typed in it: the link's page takes over and the search closes - Cancel, the console is "
+      + "back with no dialog in front", async () => {
+      const user = await signedInOn("#/people");
+      fakeServer({ ...ROUTES, ...LINK });
+      await openSearch(user);
+      await user.type(within(screen.getByRole("dialog")).getByRole("combobox"), "link test");
+      await linkCancelled(user);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    test("a person's drawer (nothing is typed in it): Cancel - back as it was, the same person, as before", async () => {
+      const user = await signedInOn("#/people");
+      fakeServer({ ...ROUTES, ...LINK });
+      await openDrawer(user);
+      await linkCancelled(user);
+      expect(screen.getByRole("dialog")).toHaveTextContent("Ana Lima");
+    });
+  });

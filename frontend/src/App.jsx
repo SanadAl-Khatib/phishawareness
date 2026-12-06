@@ -712,6 +712,9 @@ function Console({ initialLink }) {
       if (token !== null) {
         settleHere();
         setArrival(null);          // the previous link's "password is set" note is over
+        // the search closes: what was typed in it is not kept, and it does not come back in front, empty, after the
+        // link's Cancel (B6-1, N2183) - a dialog comes back as it was, or not at all
+        setPalette(false);
         setLink(token);
       } else applyRoute.current(readRoute(window.location.hash));
       handled = window.history.state;
