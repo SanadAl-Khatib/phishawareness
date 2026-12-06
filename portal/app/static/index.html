@@ -74,6 +74,17 @@
       <div id="toast" class="sr-only" role="status"></div>
     </main>
   </div>
+  <!-- the cover (Phase 8, Gate 2's G1): at every pagehide of an account's pages <html data-away> hides the page but this
+       and the code to go on (css/portal.css); a page the browser gives back from its back-forward cache stays covered
+       until the server says the sign-in still holds (js/core.js, "the cover") -->
+  <dialog id="away" aria-labelledby="away-h">
+    <div class="card auth-card away-card">
+      <div class="card-brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 21.5 20h-19Z"/><circle cx="12.8" cy="9.3" r="0.9"/><path d="M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1"/></svg></span><span class="name">Awareness &amp; Remediation Portal</span></div>
+      <h2 id="away-h" tabindex="-1">Checking your sign-in</h2>
+      <p id="away-p" aria-live="polite">This page is hidden until the server confirms that you are still signed in.</p>
+      <button type="button" class="primary hidden" id="awayAgain">Try again</button>
+    </div>
+  </dialog>
   <!-- the page's code, in this order: each part uses the ones before it (one global scope) -->
   <script src="/js/core.js"></script>
   <script src="/js/employee.js"></script>

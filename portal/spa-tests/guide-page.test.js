@@ -169,13 +169,22 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   expect(page).toContain("what a button started and was refused is said under that button too, with the focus left "
     + "where it is - brought into sight when the button is in the window as the refusal comes; a person who has "
     + "scrolled away is not pulled back.");
-  // a stopped server: a page kept in the back-forward cache comes back as it was (the page asks again when shown from
-  // there; no `unload` listener keeps it out); a reload shows the browser's own error page
-  holds(core, /addEventListener\(\s*'pageshow'\s*,\s*\(ev\)\s*=>\s*\{\s*if\s*\(\s*ev\.persisted\s*\)\s*askNow\(\)/);
+  // a page of an account left (Gate 2's G1, D14): covered at every pagehide in the handler itself; back from the
+  // back-forward cache covered again and asked at once; shown again only by the server's 200 to a question asked since
+  // (no `unload` listener keeps the page out of that cache); a reload shows the browser's own error page
+  holds(core, /window\.addEventListener\(\s*'pagehide'\s*,\s*\(\)\s*=>\s*\{\s*if\s*\(\s*!coverNow\(\)\s*\)\s*return;/);
+  holds(core, /window\.addEventListener\(\s*'pageshow'\s*,\s*\(ev\)\s*=>\s*\{\s*if\s*\(\s*!ev\.persisted\s*\)\s*return;/);
+  holds(core, /if\s*\(\s*no\s*===\s*awayNo\s*\)\s*uncover\(\s*true\s*\)/);
+  holds(read("css", "portal.css"), /html\[data-away\] body \*\{visibility:hidden !important\}/);
+  holds(read("index.html"), /<h2 id="away-h" tabindex="-1">Checking your sign-in<\/h2>/);
   for (const name of ["core.js", "employee.js", "admin.js", "start.js", "theme.js"]) {
     expect(read("js", name), name).not.toMatch(/addEventListener\(\s*['"]unload['"]/);
   }
-  expect(page).toContain("With the server stopped, a page the browser kept in its back-forward cache - left for "
-    + "another site, then come back to with Back - is shown as it was, with its data; a reload shows the browser's own "
-    + "error page.");
+  expect(page).toContain("A page of an account that the browser keeps in its back-forward cache - left for another "
+    + "site, then come back to with Back - comes back covered: \"Checking your sign-in\" hides it, all but the code to "
+    + "go on when the server asks for it, until the server confirms that the person is still signed in; only then is "
+    + "it shown as it was, and a sign-in that ended meanwhile shows \"You are signed out\". With the server stopped it "
+    + "stays hidden, says that the sign-in could not be checked and offers \"Try again\"; a reload shows the "
+    + "browser's own error page.");
+  expect(page).not.toContain("is shown as it was, with its data");
 });

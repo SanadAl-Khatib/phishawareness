@@ -20,11 +20,12 @@ test("the code names the product once, as a constant, and the card's head escape
   expect(SOURCE).toMatch(/<span class="name">\$\{esc\(PRODUCT\)\}<\/span>/);
 });
 
-test("index.html's three copies say the code's name", () => {
+// (Gate 2's G1: a fourth - the cover's head, the sign-in cards' mark and name - D14)
+test("index.html's copies say the code's name - its title, the phone bar, the rail, the cover", () => {
   const page = loadPortal();
   expect(page.App.PRODUCT).toBe("Awareness & Remediation Portal");
   expect(document.title).toBe(page.App.PRODUCT);
-  for (const where of [".phone-bar .name", ".brand .name"]) {
+  for (const where of [".phone-bar .name", ".brand .name", "#away .card-brand .name"]) {
     expect(document.querySelector(where).textContent, where).toBe(page.App.PRODUCT);
   }
 });

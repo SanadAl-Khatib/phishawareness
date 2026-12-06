@@ -54,8 +54,9 @@ describe("the landmarks", () => {
 
   test("everything shown is inside the header or the main - but the skip link", async () => {
     await start();
+    // a closed dialog is not drawn - the cover (G1) is index.html's own, shown only while the page is away
     const outside = [...document.body.children].filter((el) => el.tagName !== "SCRIPT" && el.id !== "skipLink"
-      && !el.querySelector("header") && !el.querySelector("main"));
+      && !el.querySelector("header") && !el.querySelector("main") && !(el.tagName === "DIALOG" && !el.open));
     expect(outside.map((el) => el.outerHTML.slice(0, 60))).toEqual([]);
   });
 });

@@ -47,8 +47,8 @@ const App = (() => {
   const TOASTS_MOST=3, F8_SAID='Press F8 to reach Dismiss.';
   let toastSeq=0, f8Said=false;
   // F8 reaches the newest Dismiss: no modal dialog holds the page, and the phone's open drawer has not made the stack
-  // inert - the key asks the same (bindToasts)
-  const f8Reaches=()=>!$('toasts').closest('[inert]') && !document.querySelector('dialog[open]');
+  // inert - the key asks the same (bindToasts); nor while the page is covered (G1 - the cover)
+  const f8Reaches=()=>!$('toasts').closest('[inert]') && !document.querySelector('dialog[open]') && !away;
   function sentenceOf(msg){ if(f8Said || !f8Reaches()) return msg; f8Said=true; return msg+' '+F8_SAID; }
   function toast(msg){
     if(!msg) return 0;
@@ -399,7 +399,9 @@ const App = (() => {
     return pause.promise;
   }
   // The question is answered: the dialog goes, the focus goes back, every
-  // paused request goes again.
+  // paused request goes again. On a page covered (G1's R5 - the cover): the focus stays on the cover - where the cover
+  // gives it back is this question's opener - and the sign-in is asked at once: the code typed here, or the probe's
+  // yes (shownAgain), has let it through - not at the watch's next minute
   function pauseOver(p){
     confirms+=1;
     if(pause!==p) return;
@@ -407,8 +409,10 @@ const App = (() => {
     say('');
     const d=$('confirm-dlg');
     if(d&&d.open) d.close();
-    if(confirmFrom&&confirmFrom.isConnected) confirmFrom.focus();
+    if(away){ if(awayFrom && d && d.contains(awayFrom)) awayFrom=confirmFrom; $('away-h').focus(); }
+    else if(confirmFrom&&confirmFrom.isConnected) confirmFrom.focus();
     p.resolve();
+    if(away) askNow();
   }
   // A second tab of the same sign-in (FX16): the code typed there ends the
   // pause for the sign-in, not here. Shown again while its question waits, the
@@ -460,8 +464,9 @@ const App = (() => {
     d.addEventListener('keydown', escapeKey(()=>{}));
     // closed anyway - a close request the page could not hold (FX20): while the
     // code is still needed it comes back at once and says so; else every
-    // request would wait with no question to answer
-    d.addEventListener('close',()=>{ if(pause){ modal(d); $('cc').focus(); say(STILL_NEEDED); } });
+    // request would wait with no question to answer. Not when the cover moves it above itself (G1's R5 - raise; a
+    // browser says `close` later, when it is open again)
+    d.addEventListener('close',()=>{ if(pause && !d.open && !restacking){ modal(d); $('cc').focus(); say(STILL_NEEDED); } });
     document.body.appendChild(d);
     return d;
   }
@@ -622,9 +627,9 @@ const App = (() => {
   }
   // Modal dialogs other than "Still there?" (the reset of an employee's
   // two-step sign-in): closed when the screen behind them goes - a signed-
-  // out screen under a modal could not be reached.
+  // out screen under a modal could not be reached. The cover is its own code's (G1 - uncover)
   function closeDialogs(){
-    for(const d of document.querySelectorAll('dialog[open]')) if(d.id!=='still') d.close();
+    for(const d of document.querySelectorAll('dialog[open]')) if(d.id!=='still' && d.id!=='away') d.close();
   }
 
   // The server refused what a field holds (Phase 6c: a code): said in the
@@ -861,6 +866,7 @@ const App = (() => {
     $('skipLink').addEventListener('click', (ev)=>{ ev.preventDefault(); $('main').focus(); });
     document.addEventListener('click', noteClick, true);     // a dialog's opener (N2107 - opener)
     bindToasts();                         // the toasts' stack is index.html's too (N1512)
+    bindCover();                          // and the cover (G1)
     const sw=$('themeBtn'), prefs=window.PortalPrefs;
     if(!prefs) return;
     const shown=(theme)=>sw.setAttribute('aria-checked', String(theme!=='light'));
@@ -1086,6 +1092,7 @@ const App = (() => {
         <p>${esc(body.detail)}</p>${where}
         <button type="button" class="primary" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${kind}"]'>Sign in again</button>${forgot}
       </div>`;
+    uncover(false);                   // a page covered (G1's R4): only now, its own screen in the page (change 10)
     focusHeading(); say(said ? body.detail+' '+said : body.detail, 'alert');   // all the screen says (C7)
     // said: now this browser forgets that sign-in (its cookies) - or this
     // screen, with where the newer sign-in came from, returns at every visit
@@ -1121,6 +1128,7 @@ const App = (() => {
         <p>This browser is now signed in to another account - nothing was done here. You can continue as that account, and sign out from its screens.</p>
         <button type="button" class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
       </div>`;
+    uncover(false);                   // a page covered (G1's R4): only now, its own screen in the page (change 10)
     focusHeading(); say('This browser is now signed in to another account.','alert');
   }
 
@@ -1272,31 +1280,167 @@ const App = (() => {
   function stopWatch(){ if(watch&&watch.timer) clearTimeout(watch.timer); watch=null; closeStill(); }
   function later(w, ms){ clearTimeout(w.timer); w.timer=setTimeout(poll, ms); }
   const sessionPath=(mode)=>mode==='admin'?'/api/portal/admin/auth/session':'/api/portal/auth/session';
+  // A page covered (G1 - the cover, below): the cover's number as the question is SENT (the review's change 2) - only
+  // the server's own yes (change 3: of its shape - any other 200 is no answer) to a question carrying the number of
+  // now shows the page again; no usable answer is said on the cover (R6)
   async function poll(){
     const w=watch; if(!w) return;
-    const asked=++w.asked;
+    const asked=++w.asked, no=awayNo;
     let s;
-    try{ s=await api(sessionPath(w.mode),{quiet:true}); }
+    try{
+      s=await api(sessionPath(w.mode),{quiet:true});
+      if(!sessionShaped(s)) throw new Error(UNREADABLE);
+    }
     catch(e){
       if(watch!==w || asked!==w.asked) return;
       // Block refused this network (Phase 7b, N192): no end - the watch goes by
       // its last answer (its ends, "Still there?") and asks again
-      if(e.status===401 && e.code===OUTSIDE_COUNTRY){ if(w.offset===undefined) later(w, 30000); else timed(w); return; }
+      if(e.status===401 && e.code===OUTSIDE_COUNTRY){
+        awayFailed(e.message);
+        if(w.offset===undefined) later(w, 30000); else timed(w);
+        return;
+      }
       if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
       if(e.status===409){ otherAccount(w.mode); return; }
+      awayFailed(AWAY_NO_ANSWER);
       later(w, 30000); return;                         // no answer now: ask again soon
     }
     if(watch!==w || asked!==w.asked) return;
+    if(no===awayNo) uncover(true);
     heard(w, s);
   }
   // A tab restored from the back-forward cache, or shown again, asks about its sign-in at once (RS5 - the console's
   // session watch asks when it is shown): by its timer alone, a sign-in ended meanwhile left its pages on the screen
   // for up to a minute for whoever pressed Back. A restore may bring both events: the later answer is the one heard.
   // While the code question waits, shownAgain asks its paused read again instead - nothing more is sent. (No
-  // sign-in watched: poll asks nothing.)
+  // sign-in watched: poll asks nothing.) A restore is covered first: the cover, below.
   function askNow(){ if(!pause) poll(); }
-  window.addEventListener('pageshow', (ev)=>{ if(ev.persisted) askNow(); });
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') askNow(); });
+
+  // --- the cover (Phase 8, Gate 2's G1 - the user's choice of 6 Dec: the manager's N2300-N2305 and N2308, with the
+  // security review of that plan, its changes 1-3, 6-10 and 13) --------------------------------------------------
+  // A browser gives a page back from its back-forward cache - Back or Forward after another site - as it was, scripts
+  // and data, without asking the server: an account's pages were shown on the browser's word alone (the sixth look saw
+  // it with the server stopped). Now at EVERY pagehide while a sign-in is watched (an employee's or an administrator's
+  // pages - nothing else runs the watch), the handler itself puts data-away on <html> - no await, no timer, no request
+  // before it - and the page's own sheet hides everything but the cover and the code to go on: the page enters the
+  // cache covered. Back with `persisted`, it is covered again (a page whose pagehide did not run), the return numbered
+  // and the sign-in asked at once; only the server's own 200 to a question asked since the cover was last set shows the
+  // page again (poll), the focus where it was. An end, another account, a sign-out, a link: their own screen replaces
+  // the account's pages, then the cover goes. No answer, or Block's refusal: the cover stays and says so, with "Try
+  // again". The code to go on alone shows above it - it holds nothing of the account and is the only way to the 200.
+  // The cover hides; it does not erase (the cached page keeps its data). Nothing new on the server, and no unload
+  // listener (it would keep the page out of the cache).
+  const AWAY_ASKING='This page is hidden until the server confirms that you are still signed in.';
+  const AWAY_NO_ANSWER='The server did not answer, so your sign-in could not be checked. This page stays hidden until '
+    +'it is.';
+  const AWAY_ASK_MS=500;               // a pagehide that led nowhere (N2308): a page still running asks after this
+  // away: covered; awayNo: the cover's number, moved each time it is set (change 2); awayFrom: the focus when it was
+  // set, read before the page is hidden (a hidden element loses it); restacking: the code question moved above it
+  let away=false, awayNo=0, awayFrom=null, awayTimer=null, awayLater=null, restacking=false;
+  // The server's own answer to "am I signed in?" (change 3): its three times, each a date. Any other 200 - a proxy's
+  // sign-in page a redirect led to (api() reads a body that is no JSON as {detail}) - is no answer: nothing to show the
+  // page on, and heard() could compute nothing from it - it asked again at once, in a loop
+  const sessionShaped=(s)=>!!s && typeof s==='object'
+    && ['now','idle_until','signed_in_until'].every((k)=>typeof s[k]==='string' && !isNaN(Date.parse(s[k])));
+  // Set in the pagehide and pageshow handlers themselves (R1, R2): the focus read first, then the attribute - nothing
+  // moved, nothing said. No sign-in watched: nothing to hide (false)
+  function coverNow(){
+    if(!watch) return false;
+    if(!away) awayFrom=document.activeElement;
+    away=true; awayNo+=1;
+    document.documentElement.setAttribute('data-away','');
+    return true;
+  }
+  // Every pagehide, whatever `persisted` says. A page still running after it (the pagehide led nowhere - N2308) asks in
+  // a moment - only asks: a frozen page's timer does not fire, and pageshow clears it
+  window.addEventListener('pagehide', ()=>{
+    if(!coverNow()) return;
+    clearTimeout(awayTimer); awayTimer=setTimeout(()=>{ if(away) askNow(); }, AWAY_ASK_MS);
+  });
+  window.addEventListener('pageshow', (ev)=>{
+    if(!ev.persisted) return;
+    clearTimeout(awayTimer);
+    if(!coverNow()) return;
+    awayWords(AWAY_ASKING, false);
+    raise();
+    askNow();
+  });
+  // The cover in the top layer, above every modal dialog open (change 7: each makes all outside it inert - the cover's
+  // heading and "Try again" too); the code to go on above the cover (R5), opened again after it - its own close
+  // handler held off meanwhile. The focus there (change 8)
+  function raise(){
+    const d=$('away'), code=$('confirm-dlg');
+    if(!d.open){
+      d.showModal();
+      if(code && code.open){ restacking=true; try{ code.close(); }finally{ restacking=false; } modal(code); }
+    }
+    awayFocus();
+  }
+  // ... the code question's field when that question shows (unless the focus is in it already), else the heading
+  function awayFocus(){
+    const code=$('confirm-dlg');
+    if(code && code.open){ if(!code.contains(document.activeElement)) $('cc').focus(); }
+    else $('away-h').focus();
+  }
+  // The cover's sentence, heard: its own polite live region (no status line - say() never writes there), emptied and
+  // set a moment later, as say() does. `again`: "Try again" shown
+  function awayWords(text, again){
+    $('awayAgain').classList.toggle('hidden', !again);
+    clearTimeout(awayLater); $('away-p').textContent='';
+    awayLater=setTimeout(()=>{ $('away-p').textContent=text; }, 100);
+  }
+  // No usable answer (R6): the cover stays and says why, with "Try again" - said once, not again at each question
+  function awayFailed(text){
+    if(!away || ($('away-p').textContent===text && !$('awayAgain').classList.contains('hidden'))) return;
+    raise();
+    awayWords(text, true);
+  }
+  // "Try again": asked at once - the button goes meanwhile, the focus to the heading (never the page body). No sign-in
+  // left to ask about (a link pasted, its check not answered): the start page - what a fresh load shows here (the
+  // review's change 10; the page never reloads itself - review C6)
+  function awayAgain(){
+    if(!away) return;
+    if(!watch){ landing(); return; }
+    $('away-h').focus();
+    awayWords(AWAY_ASKING, false);
+    askNow();
+  }
+  // The cover goes: the server's yes (`back` - the focus where it was: an element still in the page and not in a
+  // closed dialog, else where a lost focus goes), or a screen drawn in the account's place, which takes the focus
+  // itself (R4, change 10). Its words back to index.html's, unheard - it is hidden by then
+  function uncover(back){
+    if(!away) return;
+    away=false; clearTimeout(awayTimer); clearTimeout(awayLater);
+    document.documentElement.removeAttribute('data-away');
+    const d=$('away'); if(d.open) d.close();
+    $('away-p').textContent=AWAY_ASKING; $('awayAgain').classList.add('hidden');
+    const to=awayFrom; awayFrom=null;
+    if(!back) return;
+    const box=to && to.closest ? to.closest('dialog') : null;
+    if(to && to!==document.body && to.isConnected && !(box && !box.open)) to.focus({preventScroll:true});
+    if(!to || to===document.body || document.activeElement!==to) regain();
+  }
+  // While covered, keys reach only the cover and the code to go on (change 6): a hidden dialog's Escape and Tab, F8,
+  // the drawer's Escape - no handler of the page hears them, and they do nothing. Tab alone does its own: the browser
+  // moves the focus into what is shown
+  function awayKey(ev){
+    if(!away) return;
+    const t=ev.target, code=$('confirm-dlg');
+    if(t instanceof Node && ($('away').contains(t) || (code && code.open && code.contains(t)))) return;
+    ev.stopImmediatePropagation();
+    if(ev.key!=='Tab') ev.preventDefault();
+  }
+  for(const type of ['keydown','keyup','keypress']) window.addEventListener(type, awayKey, true);
+  // The cover's own controls - index.html's, bound once at load (bindShell): Escape does nothing; closed from outside
+  // while covered (a close request the page could not hold - FX20), it is back at once
+  function bindCover(){
+    const d=$('away');
+    d.addEventListener('cancel', (ev)=>{ ev.preventDefault(); });
+    d.addEventListener('keydown', escapeKey(()=>{}));
+    d.addEventListener('close', ()=>{ if(away && !d.open) raise(); });
+    $('awayAgain').addEventListener('click', awayAgain);
+  }
   // The server's word on the session (a poll's or a keepalive's answer): its
   // ends by the server's clock, and whether "Still there?" is asked.
   function heard(w, s){
@@ -1340,7 +1484,9 @@ const App = (() => {
   // The idle end first: "Still there?" - staying extends it. The 8-hour end
   // first: it only tells (nothing extends it), and the first, focused choice
   // keeps the user working - never "Sign out" (review A2).
+  // Not while the page is covered (G1's change 7): it opens once the server's yes has shown the page again (poll)
   function openStill(w){
+    if(away) return;
     const d=stillDialog();
     const idleFirst=w.idleUntil<=w.until, was=d.dataset.end;
     d.dataset.end = idleFirst ? 'idle' : 'absolute';
@@ -1375,9 +1521,13 @@ const App = (() => {
     if(watch) watch.told=watch.until;
     closeStill();
   }
+  // ... on a page covered (G1), nothing of the page takes the focus: where the cover gives it back is where this would
   function closeStill(){
     const d=$('still');
-    if(d&&d.open){ d.close(); if(lastFocus&&lastFocus.focus) lastFocus.focus(); }
+    if(!(d&&d.open)) return;
+    d.close();
+    if(away){ if(awayFrom && d.contains(awayFrom)) awayFrom=lastFocus; }
+    else if(lastFocus&&lastFocus.focus) lastFocus.focus();
   }
   // One "Stay" at a time (Escape is no busy button), and its answer only for
   // the watch that asked: signed out meanwhile, it says nothing (review C8).
@@ -1388,6 +1538,7 @@ const App = (() => {
     try{
       s=await api(w.mode==='admin'?'/api/portal/admin/auth/session/keepalive':'/api/portal/auth/session/keepalive',
                   {method:'POST', quiet:true});
+      if(!sessionShaped(s)) throw new Error(UNREADABLE);      // not the server's own answer: none (G1's change 3)
     }catch(e){
       w.staying=false;
       if(watch!==w) return;
@@ -1413,6 +1564,9 @@ const App = (() => {
     ++w.asked;                            // a poll on its way asked before this
     closeStill(); say('You are still signed in.');
     heard(w, s);
+    // answered on a page covered meanwhile (G1): sent before the page was left, it shows nothing - and the question of
+    // the return is one it dropped (++asked): asked again at once (the review's change 2)
+    if(away) askNow();
   }
 
   function landing(){
@@ -1442,6 +1596,7 @@ const App = (() => {
         </button>
       </div>
       </div>`;
+    uncover(false);                   // a page covered (G1's R4): the code question's Sign out - only now
     // the focus never falls to the page body: after Sign out, "Back to the
     // start page" or at load it is on this heading (re-review A2)
     focusHeading();
@@ -1464,7 +1619,10 @@ const App = (() => {
     if(!latest()) return;
     state.mode=mode; setChrome();
     let s=null;
-    try{ s=await api(sessionPath(mode),{quiet:true}); }
+    try{
+      s=await api(sessionPath(mode),{quiet:true});
+      if(!sessionShaped(s)) throw new Error(UNREADABLE);      // not the server's own answer: none (G1's change 3)
+    }
     catch(e){
       if(!latest()) return;
       if(e.handled) return;           // asked for the code, then signed out meanwhile: that screen is up
@@ -1590,6 +1748,7 @@ const App = (() => {
   return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, sayUnder, controlPressed, esc, bandClass, statusClass, toast, untoast, toastLeft, say, pressing, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, opener, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
+           uncover,
            leftSignedIn, leftOver, sha256,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
            outsideOf, CREDIT_HTML, howOf };

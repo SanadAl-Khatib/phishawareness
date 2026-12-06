@@ -572,6 +572,7 @@ const Emp = (() => {
           ${dead?'':`<button type="button" class="primary" data-n="${NONCE}" data-act="Emp.linkPage">Try again</button> `}
           <button type="button" class="${dead?'primary':'ghost'}" data-n="${NONCE}" data-act="App.signInAgain" data-args='["employee"]'>Go to sign in</button>
         </div>`;
+      App.uncover();                     // pasted into a covered page (G1's R4): the cover goes once this is drawn
       App.focusHeading(); App.say(failed.message,'alert'); return;
     }
     App.view().innerHTML = `
@@ -592,6 +593,7 @@ const Emp = (() => {
         <button type="submit" class="primary" style="width:100%">Save my password</button>
         </form>
       </div>`;
+    App.uncover();                       // pasted into a covered page (G1's R4): the cover goes once this is drawn
     prefill=info.email;
     App.title(LINK_TITLES[info.purpose]||'Choose a password');
     App.say('');                         // the check is over (final review #1)

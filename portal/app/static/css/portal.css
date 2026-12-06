@@ -491,3 +491,16 @@ ul.allowances li{display:flex;flex-wrap:wrap;align-items:center;justify-content:
 /* its link is told from its muted sentence by more than its hue (1.2:1): underlined, as the console's (7b review
    A2, WCAG 1.4.1) */
 .credit a{text-decoration:underline}
+/* the cover (Phase 8, Gate 2's G1 - N2300, N2303; the security review's changes 1 and 7): while <html> carries
+   data-away - set by the page's own pagehide handler - every element of the page is hidden but the cover and the code
+   to go on, with what is in them; !important, so the open phone drawer's own visibility is beaten. Visibility, not
+   display: the page keeps its layout, its scroll places and its state, and comes back as it was; what is hidden is out
+   of the Tab order and of what a screen reader reads. The cover is drawn while the page is away - also before the
+   return opens it above every dialog - over the whole window, in the page's own colour */
+html[data-away] body *{visibility:hidden !important}
+html[data-away] #away,html[data-away] #away *,html[data-away] #confirm-dlg,html[data-away] #confirm-dlg *{visibility:visible !important}
+html[data-away] #away{display:flex}
+#away{position:fixed;inset:0;z-index:90;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:22px;
+  border:0;overflow:auto;align-items:center;justify-content:center;background:var(--bg);color:var(--text)}
+#away::backdrop{background:var(--bg)}
+.away-card{margin:auto}

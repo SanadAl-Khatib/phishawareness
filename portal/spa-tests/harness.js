@@ -236,6 +236,7 @@ export function unloadPortal({ sameTab = false } = {}) {
   }
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.removeAttribute("data-fold");
+  document.documentElement.removeAttribute("data-away");    // a page left covered (G1) is not the next test's
   delete window.PortalPrefs;
   delete window.matchMedia;
   system = null;

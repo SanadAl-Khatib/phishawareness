@@ -134,10 +134,14 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   each use (`Cache-Control: no-cache`) - its fonts and icons carry no such
   header and are kept as the browser chooses - and never to keep its answers
   (`no-store`); a page already open says that a request failed ("The portal
-  did not answer - try again."). With the server stopped, a page the browser
-  kept in its back-forward cache - left for another site, then come back to
-  with Back - is shown as it was, with its data; a reload shows the browser's
-  own error page.
+  did not answer - try again."). A page of an account that the browser keeps
+  in its back-forward cache - left for another site, then come back to with
+  Back - comes back covered: "Checking your sign-in" hides it, all but the
+  code to go on when the server asks for it, until the server confirms that
+  the person is still signed in; only then is it shown as it was, and a
+  sign-in that ended meanwhile shows "You are signed out". With the server
+  stopped it stays hidden, says that the sign-in could not be checked and
+  offers "Try again"; a reload shows the browser's own error page.
 - **Accessibility.** How both apps were tested, what was not, and the known
   limits: `docs/ACCESSIBILITY.md`.
 
