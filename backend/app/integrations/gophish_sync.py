@@ -10,7 +10,6 @@ is recorded (credentials are never stored), exactly like the webhook adapter.
 from __future__ import annotations
 
 import json
-import logging
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -22,11 +21,12 @@ from app.db.base import NUL, _holds_nul
 from app.db.maintenance import normalise_email
 from app.integrations import outbound
 from app.integrations.recipients import record_recipients
+from app.logging_config import get_logger
 from app.mail.mailer import mask
 from app.tenancy import is_only_tenant, lock_roster
 from app.timeutil import as_utc
 
-log = logging.getLogger(__name__)
+log = get_logger(__name__)      # the backend's log stream (review S56c-5) - not Python's last-resort handler
 
 # a campaign GoPhish listed that the sync could not store (N1816): said in its details
 CAMPAIGN_NOT_SYNCED = "Its id or its name in GoPhish holds a NUL character (0x00), which cannot be stored."

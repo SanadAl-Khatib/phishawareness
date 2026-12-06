@@ -10,17 +10,17 @@ call, so a change to that logic never needs to be made twice.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
 
 from app.db import models as m
 from app.db.base import _holds_nul
 from app.db.maintenance import normalise_email
+from app.logging_config import get_logger
 from app.mail.mailer import mask
 from app.tenancy import lock_roster
 
-log = logging.getLogger(__name__)
+log = get_logger(__name__)      # the backend's log stream (review S56c-5) - not Python's last-resort handler
 
 
 def upsert_roster_from_directory(
