@@ -1156,9 +1156,13 @@ export async function downloadEmployeesCsv(tid) {
 const integrationShaped = (c) => aRecord(c) && ["tenant_id", "webhook_url", "beacon_url"].every((k) => aText(c[k]))
   && aBool(c.webhook_secret_set) && aBool(c.ingest_token_set) && bools(c, ["portal_service_token_set"]);
 export const getIntegration = async (tid) => asShaped(await req(`${mg(tid)}/integration`), integrationShaped);
-export const rotateSecret = async (tid, field) => change(`${mg(tid)}/integration/rotate`,
+// `first`: no value was there before - its row said "not set", its button Generate - so its words speak of no old
+// value and of nothing rotated (I1, N1712); the row says "configured" by then, its button Rotate (Integration.jsx)
+export const rotateSecret = async (tid, field, { first = false } = {}) => change(`${mg(tid)}/integration/rotate`,
   { method: "POST", body: JSON.stringify({ field }) }, (r) => aRecord(r) && aText(r.value),
-  "A new value was made, but the server's answer could not be read, so it cannot be shown - the old value no longer "
+  first ? "A value was made, but the server's answer could not be read, so it cannot be shown. Rotate it to get one "
+    + "you can copy."
+    : "A new value was made, but the server's answer could not be read, so it cannot be shown - the old value no longer "
   + "works. Rotate again to get one you can copy.");
 // live inbound-event health (proves GoPhish/beacon are actually delivering) - O4b: IntegrationStatusOut, SourceHealth
 const sourceShaped = (s) => aRecord(s) && aText(s.source) && numbers(s, ["total_events", "events_24h"])

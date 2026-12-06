@@ -77,15 +77,22 @@ export default function Integration({ tenantId, role }) {
     setBusy(field);
     setErr("");                       // each action starts clean: the same error again is said again
     setRowErr((m) => ({ ...m, [field]: "" }));         // ... and its own row - another row's failure stays
+    // its button said Generate: no value was there before - its words, if its answer cannot be read, speak of none (I1)
+    const first = !cfg[`${field}_set`];
+    // a value was made: the row says so at once - "configured", its button Rotate - without waiting for the re-read,
+    // so the line's "Rotate" names the button beside it, and a value made here is never "Generate"d over unsaid (I1)
+    const made = () => setCfg((c) => ({ ...c, [`${field}_set`]: true }));
     try {
-      const r = await rotateSecret(tenantId, field);
+      const r = await rotateSecret(tenantId, field, { first });
       setRevealed((m) => ({ ...m, [field]: r.value }));
+      made();
       load();
     } catch (e) {
       // a new value was made but cannot be shown (C-4): the one shown before no longer works - it goes, from its row
       // and the snippet, and the row says what the server holds (R-4); a refusal made nothing: what is shown stays
       if (e.code === UNREAD_CHANGE) {
         setRevealed((m) => ({ ...m, [field]: null }));
+        made();
         load();
       }
       setErr(e.message);

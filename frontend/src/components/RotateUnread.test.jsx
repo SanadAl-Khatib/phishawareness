@@ -17,6 +17,9 @@ const ROTATE = `POST ${M}/integration/rotate`;
 const READ = `GET ${M}/integration`;
 const ROTATED = "A new value was made, but the server's answer could not be read, so it cannot be shown - the old "
   + "value no longer works. Rotate again to get one you can copy.";
+// a FIRST Generate's own words - no old value was there (I1; FirstGenerateUnread.test.jsx)
+const FIRST = "A value was made, but the server's answer could not be read, so it cannot be shown. Rotate it to get "
+  + "one you can copy.";
 const INTEGRATION = (ingest) => ({ tenant_id: "t1", webhook_url: "http://api.test/api/v1/webhooks/gophish/t1",
   beacon_url: "http://api.test/api/v1/beacon?tenant=t1", webhook_secret_set: true, ingest_token_set: ingest,
   portal_service_token_set: true, webhook_secret: null, ingest_token: null, portal_service_token: null });
@@ -73,7 +76,7 @@ describe("an unread rotation takes the value shown before away (R-4)", () => {
     const { user } = integration([{ body: INTEGRATION(false) }, { body: INTEGRATION(true) }], [PAGE]);
     await user.click(within(await screen.findByText("Beacon ingest token").then((t) => t.closest(".int-row")))
       .getByRole("button", { name: "Generate Beacon ingest token" }));
-    await waitFor(() => expect(said()).toContain(ROTATED));
+    await waitFor(() => expect(said()).toContain(FIRST));                     // changed on purpose (I1): no old value
     await waitFor(() => expect(row().querySelector(".int-status")).toHaveTextContent(/^. configured$/));
     expect(within(row()).getByRole("button", { name: "Rotate Beacon ingest token" })).toBeInTheDocument();
   });
