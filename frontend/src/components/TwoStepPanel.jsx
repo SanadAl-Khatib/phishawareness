@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { getTwoStep, renewRecoveryCodes, replaceCancel, replaceConfirm, replaceStart } from "../api.js";
+import { UNREAD_CHANGE, getTwoStep, renewRecoveryCodes, replaceCancel, replaceConfirm, replaceStart } from "../api.js";
 import { useLatest, useSaid } from "../hooks.js";
 import { SHOWN_ONCE, holdSecret } from "../away.js";
 import { KEY_GONE, KEY_TRIED_OUT, codesLeftText, keyWaitsUntil } from "../twoStep.js";
@@ -40,6 +40,9 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
   const [why, setWhy] = useState("");           // why "replace" asks for its first code again
   const [said, setSaid] = useState("");         // what was changed
   const [working, setWorking] = useState(false);     // a change is on its way
+  // new codes were made but their answer could not be read (N1565): the codes the person had no longer work and the new
+  // ones were never shown - said where the count is (never the old count) until codes are shown again
+  const [lost, setLost] = useState("");
   const [held, sayHeld] = useSaid();            // why nothing else opens right now
   const latest = useLatest();
   const message = useRef(null);
@@ -114,6 +117,7 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
   }
   // new recovery codes: shown once, then `then` is said
   function show(list, then) {
+    setLost("");
     setCodes({ list, then });
     setKey(null);
     setView("codes");
@@ -127,7 +131,16 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
     load();
   }
 
-  const renew = (code) => during(async () => show(await renewRecoveryCodes(code), RENEWED));
+  const renew = (code) => during(async () => {
+    let list;
+    try {
+      list = await renewRecoveryCodes(code);
+    } catch (ex) {
+      if (ex.code === UNREAD_CHANGE) setLost(ex.message);     // said in the form now, in the panel once it closes
+      throw ex;
+    }
+    show(list, RENEWED);
+  });
   const start = (code) => during(async () => {
     setKey(await replaceStart(code));
     setView("new-app");
@@ -173,7 +186,8 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
           </>
         ) : (
           <>
-            <p>{left !== null ? codesLeftText(left) : loadErr ? "" : "Checking your recovery codes..."}</p>
+            <p>{lost ? (view === "renew" ? "" : lost)
+              : left !== null ? codesLeftText(left) : loadErr ? "" : "Checking your recovery codes..."}</p>
             {/* it goes when pressed: the focus is handed to the heading first (review FX4) */}
             {loadErr && (
               <button type="button" className="btn btn-xs" onClick={() => { title.current?.focus(); load(); }}>

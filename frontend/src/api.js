@@ -665,9 +665,15 @@ export async function getTwoStep() {
 // A step-up's request: its body carries a code - never sent again after a
 // pause (N125; the new app's code too: by then it may be past its time).
 const withCode = (code) => ({ ...post({ code }), oneTimeCode: true });
-// Ten new recovery codes (the earlier ones stop working) - `code`: the authenticator's.
+// Ten new recovery codes (the earlier ones stop working) - `code`: the authenticator's. An answer that cannot be read -
+// no JSON, or no codes in it - is a change made all the same (C-4's way, N1565): the server replaced the codes before
+// it answered, so it is said as made - never "try again" as for a read (UNREAD_CHANGE).
+const RENEWED_UNREAD = "New recovery codes were made, but the server's answer could not be read, so they cannot be "
+  + "shown - the codes you had no longer work. Make new recovery codes again to get codes you can save.";
+const codesShaped = (b) => Array.isArray(b?.recovery_codes) && b.recovery_codes.length > 0
+  && b.recovery_codes.every(filled);
 export const renewRecoveryCodes = async (code) =>
-  newCodes(await req("/api/v1/auth/two-step/recovery-codes", withCode(code)));
+  newCodes(await change("/api/v1/auth/two-step/recovery-codes", withCode(code), codesShaped, RENEWED_UNREAD));
 // Another authenticator app: its key, once `code` (the current app's, or a
 // recovery code) shows who asks ...
 export const replaceStart = async (code) =>

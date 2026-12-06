@@ -363,15 +363,10 @@ describe("a signed-in person's own two-step sign-in, and an administrator's rese
     ["a count that is no number", () => getTwoStep(), STATE, { recovery_codes_left: "7" }],
     ["a count that is missing", () => getTwoStep(), STATE, { status: "ok" }],
     ["a count answered with nothing", () => getTwoStep(), STATE, null],
-    ["new codes that are no list", () => renewRecoveryCodes("123456"), RENEW, { recovery_codes: "AAAA" }],
-    ["new codes that are missing", () => renewRecoveryCodes("123456"), RENEW, {}],
     ["a new key without its rows", () => replaceStart("123456"), RSTART, { secret: "JBSW" }],
     ["a new key without its text", () => replaceStart("123456"), RSTART, { qr: ["1"] }],
     ["a confirmation without codes", () => replaceConfirm("123456"), RCONFIRM, {}],
     // review FX10: what the screens draw must be what they can draw
-    ["new codes that are not text", () => renewRecoveryCodes("123456"), RENEW, { recovery_codes: [{}] }],
-    ["new codes, one of them empty", () => renewRecoveryCodes("123456"), RENEW, { recovery_codes: ["AAAA", ""] }],
-    ["no new codes at all", () => renewRecoveryCodes("123456"), RENEW, { recovery_codes: [] }],
     ["a new key without rows to draw", () => replaceStart("123456"), RSTART, { secret: "JBSW", qr: [] }],
     ["a new key with empty text", () => replaceStart("123456"), RSTART, { secret: "", qr: ["1"] }],
   ])("%s reads as a sentence", async (_name, call, route, body) => {
@@ -380,6 +375,24 @@ describe("a signed-in person's own two-step sign-in, and an administrator's rese
     const err = await call().catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err.message).toBe(NOT_PROPER);
+  });
+
+  // CHANGED ON PURPOSE (N1565, chat 58): new recovery codes whose answer is of another shape were made all the same -
+  // the server replaced the codes before it answered: said as made (C-4's UNREAD_CHANGE), never "try again" as a read
+  test.each([
+    ["new codes that are no list", { recovery_codes: "AAAA" }],
+    ["new codes that are missing", {}],
+    ["new codes that are not text", { recovery_codes: [{}] }],
+    ["new codes, one of them empty", { recovery_codes: ["AAAA", ""] }],
+    ["no new codes at all", { recovery_codes: [] }],
+  ])("%s: said as made - the codes you had no longer work", async (_name, body) => {
+    signIn({});
+    fakeServer({ [RENEW]: { body } });
+    const err = await renewRecoveryCodes("123456").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.code).toBe("unread_change");
+    expect(err.message).toBe("New recovery codes were made, but the server's answer could not be read, so they cannot "
+      + "be shown - the codes you had no longer work. Make new recovery codes again to get codes you can save.");
   });
 
   test("giving the new app up tells the server as the session's own request - and never throws", async () => {

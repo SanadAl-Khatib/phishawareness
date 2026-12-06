@@ -242,11 +242,13 @@ describe("new recovery codes", () => {
     expect(within(form).getByLabelText(APP_CODE)).toHaveValue("000000");
   });
 
-  test("an answer that is not a list of codes reads as a sentence - nothing is shown as codes", async () => {
+  // CHANGED ON PURPOSE (N1565, chat 58): the codes were made all the same - said as made, not as a read to try again
+  test("an answer that is not a list of codes is said as made - nothing is shown as codes", async () => {
     const { user, form } = await opened(WHAT, { [RENEW]: { body: { recovery_codes: "AAAA" } } });
     await user.type(within(form).getByLabelText(APP_CODE), "123456");
     await user.click(within(form).getByRole("button", { name: "Make new codes" }));
-    await saysIn(form, "The server did not answer properly (200) - try again in a moment.");
+    await saysIn(form, "New recovery codes were made, but the server's answer could not be read, so they cannot be "
+      + "shown - the codes you had no longer work. Make new recovery codes again to get codes you can save.");
     expect(screen.queryByRole("list", { name: "Recovery codes" })).toBeNull();
   });
 
