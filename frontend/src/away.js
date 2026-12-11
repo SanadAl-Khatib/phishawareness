@@ -43,7 +43,7 @@ import { PRODUCT } from "./product.js";
 //   `pagehide` (one that led nowhere must not take a key from a person who only went to their app). A screen of a
 //   sign-in NOT FINISHED, or an account link's page (`unfinished`), is covered at `pagehide` though no account is
 //   shown, and once covered never uncovered - no session question can confirm it: "This page was left", "Start
-//   again" loads the page fresh.
+//   again" loads the page fresh; no code question shows above that cover (`data-away="left"`, F58r-2).
 export const AWAY = "data-away";
 export const COVER_TITLE = "Checking your sign-in";
 export const COVER_ASKING = "This page is hidden until the server confirms that you are still signed in.";
@@ -156,8 +156,10 @@ function sayLeft() {
   say(LEFT_TEXT, true);
 }
 
+// the attribute's value: "left" for a page left for good - the sheet then shows no code question above the cover
+// (F58r-2: only "Start again" leads on there)
 function coverNow() {
-  html().setAttribute(AWAY, "");
+  html().setAttribute(AWAY, left ? "left" : "");
   number += 1;
   unconfirmed = true;
   if (cover) cover.root.hidden = false;
@@ -266,7 +268,7 @@ export function screenReplaced() {
 function onKey(e) {
   if (!isCovered()) return;
   const target = e.target instanceof Element ? e.target : null;
-  if (target?.closest(SHOWN_OVER)) return;
+  if (!left && target?.closest(SHOWN_OVER)) return;          // (under "This page was left" it is hidden: F58r-2)
   e.stopImmediatePropagation();
   if (e.key === "Tab" || !target || target === document.body || target === html()
       || cover?.root.contains(target)) return;

@@ -15,13 +15,24 @@ const rule = (selector) => {
 };
 const zOf = (selector) => Number(/z-index:\s*(\d+)/.exec(rule(selector))[1]);
 
+// the selectors of every rule that shows `!important`
+const shownBy = () => [...sheet.matchAll(/([^{}]+)\{[^}]*visibility:\s*visible\s*!important[^}]*\}/g)]
+  .flatMap((m) => m[1].split(",").map((s) => s.trim()));
+
 test("covered: every element of the page hidden !important, the cover and the code question shown !important", () => {
   expect(rule("html[data-away] body *")).toMatch(/visibility:\s*hidden\s*!important/);
-  const shown = /([^{}]+)\{[^}]*visibility:\s*visible\s*!important[^}]*\}/g;
-  const selectors = [...sheet.matchAll(shown)].flatMap((m) => m[1].split(",").map((s) => s.trim()));
-  for (const s of ["html[data-away] .away-cover", "html[data-away] .away-cover *", "html[data-away] .over-cover",
-                   "html[data-away] .over-cover *"]) expect(selectors, s).toContain(s);
+  const selectors = shownBy();
+  for (const s of ["html[data-away] .away-cover", "html[data-away] .away-cover *",
+                   'html[data-away]:not([data-away="left"]) .over-cover',
+                   'html[data-away]:not([data-away="left"]) .over-cover *']) expect(selectors, s).toContain(s);
   expect(rule(".sidebar.open")).toMatch(/visibility:\s*visible/);   // the drawer's own rule, beaten by !important
+});
+
+// F58r-2: a page left for good (`data-away="left"`) shows "This page was left" and "Start again" alone - the code
+// question is shown above the CHECKING cover only (its right code could uncover nothing there)
+test("the code question is shown above the checking cover only - never above a page left for good", () => {
+  const selectors = shownBy();
+  expect(selectors.filter((s) => s.includes(".over-cover") && !s.includes(':not([data-away="left"])'))).toEqual([]);
 });
 
 test("the cover: above the phone drawer, below the code question's dialog; drawn only while not hidden", () => {

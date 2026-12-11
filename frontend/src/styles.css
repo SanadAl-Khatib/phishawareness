@@ -569,10 +569,13 @@ html { --toasts-room: 0px; }
    inherited hide is beaten by a rule that shows (the phone drawer's .sidebar.open) - but the cover and the code
    question, with what is inside them (the security review's change 1). `visibility`, never `display`: the page keeps
    its layout, its scroll places and its state, and is back as it was; what is hidden is out of the tab order and of
-   what a screen reader reads. The cover sits above the phone drawer and below the code question's dialog. */
+   what a screen reader reads. The cover sits above the phone drawer and below the code question's dialog. The code
+   question shows above the CHECKING cover only: a page left for good (data-away="left" - "This page was left") shows
+   "Start again" alone - a right code could uncover nothing there (F58r-2). */
 html[data-away] body * { visibility: hidden !important; }
 html[data-away] .away-cover, html[data-away] .away-cover *,
-html[data-away] .over-cover, html[data-away] .over-cover * { visibility: visible !important; }
+html[data-away]:not([data-away="left"]) .over-cover,
+html[data-away]:not([data-away="left"]) .over-cover * { visibility: visible !important; }
 .away-cover:not([hidden]) { position: fixed; inset: 0; z-index: 55; display: grid; place-items: center;
   padding: 32px 20px; overflow-y: auto; background: var(--ink-900); }
 .drawer {

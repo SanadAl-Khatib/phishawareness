@@ -333,6 +333,33 @@ describe("one-time secrets (G1b)", () => {
     expect(heading()).toHaveTextContent(COVER_TITLE);
   });
 
+  test("F58r-2: a page left for good is data-away=\"left\" - the code question is not shown above it (the sheet): the "
+    + "focus stays on the cover's heading, its keys reach nothing; a checking cover is data-away=\"\"", () => {
+    const heard = vi.fn();
+    document.addEventListener("keydown", heard, true);
+    const box = document.createElement("div");
+    box.className = "over-cover";
+    const field = document.createElement("input");
+    box.append(field);
+    document.body.append(box);
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    expect(document.documentElement.getAttribute("data-away")).toBe("");      // checking: the question shows
+    uncover(awayNumber());
+    showingAccount(false);
+    const forget = holdSecret(() => {}, { unfinished: true });
+    window.dispatchEvent(page("pagehide", true));
+    expect(document.documentElement.getAttribute("data-away")).toBe("left");
+    window.dispatchEvent(page("pageshow", true));
+    expect(document.documentElement.getAttribute("data-away")).toBe("left");
+    expect(heading()).toHaveFocus();
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true }));
+    expect(heard).not.toHaveBeenCalled();
+    document.removeEventListener("keydown", heard, true);
+    forget();
+    pageLoadedAfresh();
+  });
+
   test("a pagehide that led nowhere on a sign-in not finished: the cover stays (no question can confirm it)", () => {
     vi.useFakeTimers();
     showingAccount(false);
