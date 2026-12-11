@@ -234,6 +234,46 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     uncover(awayNumber());
   });
 
+  test("N2417 (B8-LN-3): at a return the heading and its sentence are said once (the heading described, the status "
+    + "unchanged); the change to \"no answer\" once - by the status alone, the heading's description taken away first",
+  async () => {
+    setAsker(vi.fn());
+    showingAccount(true);
+    const status = cover().querySelector("[role=status]");
+    const changes = [];
+    const observer = new MutationObserver(() => changes.push(status.textContent));
+    observer.observe(status, { childList: true, characterData: true, subtree: true });
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    expect(heading()).toHaveFocus();
+    expect(heading()).toHaveAccessibleDescription(COVER_ASKING);     // read with the heading as it takes the focus
+    await Promise.resolve();
+    expect(changes).toEqual([]);                                      // ... and not by the status
+    noAnswer(awayNumber());
+    expect(heading()).toHaveAccessibleDescription("");               // not a second time by the description
+    noAnswer(awayNumber());                                           // the same failure again: nothing new
+    await Promise.resolve();
+    expect(changes).toEqual([COVER_NO_ANSWER]);
+    window.dispatchEvent(page("pagehide", true));                    // left again while it says so, and back:
+    window.dispatchEvent(page("pageshow", true));
+    await Promise.resolve();
+    observer.disconnect();
+    expect(changes).toEqual([COVER_NO_ANSWER, COVER_ASKING]);         // the change said once, by the status ...
+    expect(heading()).toHaveAccessibleDescription("");               // ... not by the heading's description too
+    uncover(awayNumber());
+    window.dispatchEvent(page("pagehide", true));                    // a fresh cover: described again
+    expect(heading()).toHaveAccessibleDescription(COVER_ASKING);
+    uncover(awayNumber());
+    showingAccount(false);                                            // a page left for good: its words set first,
+    const forget = holdSecret(() => {}, { unfinished: true });       // then its cover - described by them
+    window.dispatchEvent(page("pagehide", true));
+    expect(heading()).toHaveAccessibleDescription(LEFT_TEXT);
+    window.dispatchEvent(page("pageshow", true));
+    expect(heading()).toHaveAccessibleDescription(LEFT_TEXT);
+    forget();
+    pageLoadedAfresh();
+  });
+
   test("N2403: a covered page's question with no answer for 10 seconds - the cover says so, with Try again; it only "
     + "says: the late 200 still uncovers", () => {
     vi.useFakeTimers();

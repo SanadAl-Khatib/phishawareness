@@ -26,7 +26,9 @@ import { PRODUCT } from "./product.js";
 //   only asks.
 // * No usable answer (R6): the cover says so and offers "Try again" (`noAnswer`); under Block the server's own
 //   sentence stands in its place. A question with no answer at all for 10 seconds is said the same way (`asking`,
-//   N2403) - said only: its late 200 still uncovers. Another screen in the account's place - signed out, another account (R4) - takes
+//   N2403) - said only: its late 200 still uncovers. Each sentence is heard once (N2417): at a return the focused heading
+//   reads it as its description; a change is said by the cover's status line alone (`sayChanged`). Another screen in the
+//   account's place - signed out, another account (R4) - takes
 //   the cover away once it is drawn (`screenReplaced`, change 10).
 // * NOT CONFIRMED (the security review's S58-1): from the moment the cover is set until that 200 takes it away, the
 //   page is not confirmed. A screen in the account's place lowers the cover but confirms nothing: when the account's
@@ -181,12 +183,18 @@ function sayChanged(sentence, offer) {
   if (cover.text.textContent !== sentence) cover.heading.removeAttribute("aria-describedby");
   say(sentence, offer);
 }
+// ... and the sentence a cover shows as it is set (a return): changed - said by the status alone, as above; unchanged -
+// the heading described by it again, so the heading's focus reads it (after "Try again" took that away - F58r-9)
+function coverSays(sentence, offer) {
+  if (cover && cover.text.textContent === sentence) cover.heading.setAttribute("aria-describedby", cover.text.id);
+  sayChanged(sentence, offer);
+}
 // the cover's words for a page that is never shown again (G1b) - set before the cover is (pagehide) or kept (pageshow)
 function sayLeft() {
   if (!cover) return;
   cover.heading.textContent = LEFT_TITLE;
   cover.button.textContent = START_AGAIN;
-  say(leftSaid, true);
+  coverSays(leftSaid, true);
 }
 // N2412 (the security review's S59-2): a page left for good whose set-up's late yes was signed out (N2408) - its cover
 // says what is true now, heard once; kept at a later return (its sign-in's screen has gone). Nothing on a page not left
@@ -198,14 +206,17 @@ export function leftSays(sentence) {
 
 // the attribute's value: "left" for a page left for good - the sheet then shows no code question above the cover
 // (F58r-2: only "Start again" leads on there)
+// N2417: a FRESH cover's heading is described by its sentence - read once with the heading as it takes the focus (F58r-9:
+// see tryAgain()); a cover set again over one that shows keeps what its words made of it (coverSays, at a return)
 function coverNow() {
+  const fresh = !isCovered();
   html().setAttribute(AWAY, left ? "left" : "");
   number += 1;
   unconfirmed = true;
   stopWaiting();
   if (cover) {
     cover.root.hidden = false;
-    cover.heading.setAttribute("aria-describedby", cover.text.id);    // F58r-9: see tryAgain()
+    if (fresh) cover.heading.setAttribute("aria-describedby", cover.text.id);
   }
 }
 
@@ -269,7 +280,7 @@ function onPageShow(e) {
     leftSaid = unfinished.said;
   }
   if (left) sayLeft();
-  else say(COVER_ASKING, false);
+  else coverSays(COVER_ASKING, false);
   coverNow();
   lines = [];
   for (const entry of [...secrets]) {                         // G1b (N2310): at the return, before any answer
@@ -362,7 +373,7 @@ function stopWaiting() {
 // and offers nothing - the server has answered there: it asks for the code (the ten seconds, a failure, Block's)
 export function noAnswer(at, sentence = "") {
   if (left || at !== number || !isCovered() || document.querySelector(SHOWN_OVER)) return;
-  say(sentence || COVER_NO_ANSWER, true);
+  sayChanged(sentence || COVER_NO_ANSWER, true);       // N2417: heard once - the status alone (B8-LN-3)
   regainCover();
 }
 
