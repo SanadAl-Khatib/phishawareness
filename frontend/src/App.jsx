@@ -5,8 +5,8 @@ import {
 } from "./api.js";
 import { focusIsStill, useLatest } from "./hooks.js";
 import { holdInert } from "./modality.js";
-import { confirmedBySignIn, questionClosed, screenReplaced, showingAccount } from "./away.js";
-import { takeLinkToken } from "./link.js";
+import { confirmedBySignIn, isLeft, questionClosed, screenReplaced, showingAccount } from "./away.js";
+import { linkInAddress, takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { accountMark, readRoute, routeHash } from "./route.js";
 import { useShell } from "./shell.js";
@@ -771,9 +771,19 @@ function Console({ initialLink }) {
   // else is a route, or the console's own again. Heard at popstate - every Back, Forward and address typed in, also
   // between two entries with the same address, which bring no hashchange (R56-1) - and at hashchange; each move once:
   // its second event finds the entry it handled (`handled`)
+  const loadingAfresh = useRef(false);
   useEffect(() => {
     const onMoved = () => {
+      if (loadingAfresh.current) return;
       if (window.history.state !== null && window.history.state === handled) return;
+      // a page left for good shows nothing again (Phase 8, G1b): a link pasted into it is not lost (N2409 - the fronts'
+      // F59r-5) - the page loads afresh with the link still in the address, and its own page shows there (main.jsx
+      // takes it), as the portal's does; it is never kept in the browser's storage
+      if (isLeft() && linkInAddress()) {
+        loadingAfresh.current = true;
+        window.location.reload();
+        return;
+      }
       const token = takeLinkToken();
       if (token !== null) {
         settleHere();

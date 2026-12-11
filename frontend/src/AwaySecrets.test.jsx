@@ -112,6 +112,39 @@ describe("a sign-in not finished: covered for good - Start again", () => {
     });
 });
 
+test("N2409 (F59r-5): a link pasted into a page left for good is not lost - the page loads afresh with the link still "
+  + "in the address (its own page shows there); nothing drawn under the cover, nothing kept in storage", async () => {
+  window.history.replaceState(null, "", "/");
+  fakeServer({ "GET /api/v1/setup/status": { body: { needed: false } },
+    [LOGIN]: { body: { next: "set_up", expires_at: inMinutes(5), email: "op@example.test" } },
+    "POST /api/v1/auth/totp/start": { body: KEY },
+    "POST /api/v1/account/link/inspect": { body: { purpose: "invite", email: "new.person@example.test",
+      organisation: "Contoso", expires_at: "2026-10-01T09:30:00Z" } } });
+  const user = userEvent.setup();
+  render(<App />);
+  await user.type(await screen.findByLabelText("Email"), "op@example.test");
+  await user.type(screen.getByLabelText("Password"), "a long passphrase here");
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByText(KEY.secret);
+  await leave();
+  await comeBack();                                                   // "This page was left"
+  window.history.pushState(null, "", "/#link=violet-harbor-ceramic-47");
+  const reload = vi.fn();
+  vi.stubGlobal("location", { ...window.location, reload });
+  await act(async () => {
+    window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  vi.unstubAllGlobals();
+  expect(reload).toHaveBeenCalledTimes(1);                            // loaded afresh, once ...
+  expect(window.location.hash).toBe("#link=violet-harbor-ceramic-47");   // ... the link kept in the address
+  expect(screen.queryByRole("heading", { name: "Accept your invitation" })).toBeNull();
+  expect(JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).not.toContain("violet");
+  expect(isCovered()).toBe(true);
+  expect(coverSays()).toEqual([LEFT_TITLE, LEFT_TEXT]);
+  window.history.replaceState(null, "", "/");
+});
+
 describe("a signed-in screen: the value dropped at the return, a line says so - the rest uncovered by the 200", () => {
   test("Account > new recovery codes: gone, the line, the hold over - a tab opens again", async () => {
     signIn({ role: "operator", tenant_id: "t1", email: "op@example.test", department_scope: null });
