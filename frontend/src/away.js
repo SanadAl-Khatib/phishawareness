@@ -24,6 +24,14 @@ import { PRODUCT } from "./product.js";
 // * No usable answer (R6): the cover says so and offers "Try again" (`noAnswer`); under Block the server's own
 //   sentence stands in its place. Another screen in the account's place - signed out, another account (R4) - takes
 //   the cover away once it is drawn (`screenReplaced`, change 10).
+// * NOT CONFIRMED (the security review's S58-1): from the moment the cover is set until that 200 takes it away, the
+//   page is not confirmed. A screen in the account's place lowers the cover but confirms nothing: when the account's
+//   screens are drawn again from memory while the page is not confirmed - an account link's page and its Cancel, a
+//   sign-out the server answered busy - the cover is set again FIRST (`showingAccount(true)`, App's layout effect,
+//   before paint), a new number, so only the 200 of the watch's question at its restart takes it away. It ends with
+//   that 200 (`uncover`) or a sign-in - the server's own answer for the account it opens (`confirmedBySignIn`): the
+//   account's screens are never drawn again otherwise once the account has gone (an end, a sign-out, another
+//   account).
 // * While covered, keys reach only the cover and the code question (change 6): a hidden dialog's Tab trap, Escape,
 //   Ctrl+K, F8 hear nothing; a key's default stays (Tab moves between what is shown, Enter presses the button).
 // * The cover is no dialog (change 13: the history refuses moves under a dialog) and writes no address.
@@ -57,12 +65,21 @@ let timer = null;
 let cover = null;                        // {root, heading, text, button}
 const secrets = new Set();               // the screens that show a value shown only once now: {drop, unfinished}
 let left = false;                        // a sign-in not finished, or a link's page, was covered: for good
+let unconfirmed = false;                 // covered since the server last confirmed the sign-in (S58-1)
 
 const html = () => document.documentElement;
 export const awayNumber = () => number;
 export const isCovered = () => html().hasAttribute(AWAY);
+// App, in a layout effect - before paint: the tab shows an account's screens now, or not. Shown again while the page
+// is not confirmed (S58-1): covered first
 export function showingAccount(yes) {
   showing = Boolean(yes);
+  if (showing && unconfirmed && !isCovered()) coverAgain();
+}
+// A sign-in finished in this tab (App's handleSession): the server has just answered for the account it opens - nothing
+// is left to confirm (S58-1)
+export function confirmedBySignIn() {
+  unconfirmed = false;
 }
 // the watch's question; what it returns lets it go - only its own
 export function setAsker(ask) {
@@ -140,7 +157,18 @@ function sayLeft() {
 function coverNow() {
   html().setAttribute(AWAY, "");
   number += 1;
+  unconfirmed = true;
   if (cover) cover.root.hidden = false;
+}
+
+// S58-1: the account's screens drawn again from memory while the page is not confirmed - after a screen took their
+// place and gave it back (its leave() put the words back to checking): covered again, a new number, the focus as at
+// a return (the code question's field when it shows, else the heading); nothing asked here - the watch's first
+// question at its restart carries the new number
+function coverAgain() {
+  focusBefore = document.activeElement;
+  coverNow();
+  (document.querySelector(`${SHOWN_OVER} input`) || cover?.heading)?.focus();
 }
 
 function leave() {
@@ -202,6 +230,7 @@ export function uncover(at) {
   const now = document.activeElement;
   const lost = !now || now === document.body || Boolean(cover?.root.contains(now));
   leave();
+  unconfirmed = false;
   if (lost) focusBack(focusBefore, { byPointer: true });
   focusBefore = null;
   return true;
@@ -215,7 +244,8 @@ export function noAnswer(at, sentence = "") {
 }
 
 // Another screen has taken the account's place - signed out, another account, no department, a link's page, the
-// card of a page that could not be drawn (R4, change 10): drawn by now, it holds nothing of the account
+// card of a page that could not be drawn, the "Signing out" card (R4, change 10): drawn by now, it holds nothing of the
+// account - the cover goes, but nothing is confirmed (S58-1): the account's screens drawn again cover again
 export function screenReplaced() {
   if (left) return;                      // never shown again: "Start again" alone (G1b)
   if (isCovered()) leave();
@@ -234,6 +264,7 @@ function onKey(e) {
 // awayFresh.test.js pins that only the setup calls it).
 export function pageLoadedAfresh() {
   left = false;
+  unconfirmed = false;
   leave();
   focusBefore = null;
   showing = false;

@@ -5,7 +5,7 @@ import {
 } from "./api.js";
 import { focusIsStill, useLatest } from "./hooks.js";
 import { holdInert } from "./modality.js";
-import { screenReplaced, showingAccount } from "./away.js";
+import { confirmedBySignIn, screenReplaced, showingAccount } from "./away.js";
 import { takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { accountMark, readRoute, routeHash } from "./route.js";
@@ -416,6 +416,7 @@ function Console({ initialLink }) {
   // A sign-in was finished (Entrance): `s` is the profile; what its second
   // step said besides comes apart from it and is not kept.
   function handleSession(s, { recoveryCodesLeft = null } = {}) {
+    confirmedBySignIn();    // the server has just answered for this account: its console is not covered (S58-1)
     moveOn();
     setSession(s);
     setSess(s);
@@ -598,7 +599,9 @@ function Console({ initialLink }) {
   // A page given back from the browser's back-forward cache (Phase 8, G1 - away.js): leaving covers it only while it
   // shows an account's screens - said before paint (the security review's change 9); and once another screen has
   // taken their place - signed out, another account, no department, a link's page - the cover goes: that screen is
-  // in the page by now and holds nothing of the account (R4, change 10)
+  // in the page by now and holds nothing of the account (R4, change 10). It confirms nothing (S58-1): the account's
+  // screens drawn again from memory before the server's 200 - a link's Cancel, a sign-out answered busy - are
+  // covered again by `showingAccount(true)`, here, before paint
   // the account the history's entries are written for from now (N1562) - before any is written (layout, before paint)
   useLayoutEffect(() => {
     whoNow = session ? accountMark(session.email) : null;
