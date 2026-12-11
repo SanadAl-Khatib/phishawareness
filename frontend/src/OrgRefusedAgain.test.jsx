@@ -29,7 +29,8 @@ test("a second refused organisation address in a row is said again - the line on
   signIn({ role: "super_admin", tenant_id: null, email: "owner@example.test" });
   fakeServer({ ...OF("t1"), ...OF("t2"), "GET /api/v1/review": NOT_HERE, "GET /api/v1/organisations": { body: LIST } });
   render(<App />);
-  await waitFor(() => expect(line()).toBeInTheDocument());
+  // N2415 (the fronts' F59r-8): 5 s, not the default 1 s - a whole App render under a loaded full job took longer
+  await waitFor(() => expect(line()).toBeInTheDocument(), { timeout: 5000 });
   const region = regions().find((el) => el.textContent === REFUSED);
   expect(region).toBeTruthy();
   const shown = line();
@@ -41,7 +42,7 @@ test("a second refused organisation address in a row is said again - the line on
   looking.observe(shown, { childList: true, characterData: true, subtree: true });
   await typed("#/trends?org=t8");
   await settle();
-  await waitFor(() => expect(said.slice(-1)).toEqual([REFUSED]));
+  await waitFor(() => expect(said.slice(-1)).toEqual([REFUSED]), { timeout: 5000 });
   observer.disconnect();
   looking.disconnect();
   expect(seen).toEqual([]);
