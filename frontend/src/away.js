@@ -172,7 +172,10 @@ function coverNow() {
   html().setAttribute(AWAY, left ? "left" : "");
   number += 1;
   unconfirmed = true;
-  if (cover) cover.root.hidden = false;
+  if (cover) {
+    cover.root.hidden = false;
+    cover.heading.setAttribute("aria-describedby", cover.text.id);    // F58r-9: see tryAgain()
+  }
 }
 
 // S58-1: the account's screens drawn again from memory while the page is not confirmed - after a screen took their
@@ -193,6 +196,7 @@ function leave() {
   if (cover) {
     cover.root.hidden = true;
     cover.heading.textContent = COVER_TITLE;
+    cover.heading.setAttribute("aria-describedby", cover.text.id);
     cover.button.textContent = TRY_AGAIN;
     say(COVER_ASKING, false);
   }
@@ -236,11 +240,15 @@ function onPageShow(e) {
 // that is never shown again (G1b) - the page is loaded fresh, the cover kept until the page itself is replaced:
 // nothing but the server's 200 or a screen in the account's place uncovers (the manager's F58-2 - taken off here, the
 // page under it showed while the load took, for good if it failed)
+// F58r-9: the sentence is heard ONCE - at a return the heading takes the focus and its description (the sentence, which
+// does not change there) is read with it; here the sentence changes and its status region says it, so the heading
+// takes the focus described by nothing (until the cover is set again)
 function tryAgain() {
   if (left || !asker) {
     window.location.reload();
     return;
   }
+  cover.heading.removeAttribute("aria-describedby");
   cover.heading.focus();                 // the button goes while it asks: the focus is not dropped
   say(COVER_ASKING, false);
   asker();

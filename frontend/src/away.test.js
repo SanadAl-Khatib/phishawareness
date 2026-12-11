@@ -177,6 +177,31 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     uncover(awayNumber());
   });
 
+  test("F58r-9: \"Try again\" - the sentence heard once: the heading takes the focus described by nothing and the status "
+    + "says it; at a return the heading's description says it and the status does not change", async () => {
+    setAsker(vi.fn());
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    noAnswer(awayNumber());
+    const status = cover().querySelector("[role=status]");
+    const changes = [];
+    const observer = new MutationObserver(() => changes.push(status.textContent));
+    observer.observe(status, { childList: true, characterData: true, subtree: true });
+    tryAgain().click();
+    expect(heading()).toHaveFocus();
+    expect(heading()).toHaveAccessibleDescription("");
+    expect(said()).toBe(COVER_ASKING);
+    await Promise.resolve();
+    expect(changes).toEqual([COVER_ASKING]);                          // said once, by the status
+    window.dispatchEvent(page("pageshow", true));                    // away again, and back
+    expect(heading()).toHaveFocus();
+    expect(heading()).toHaveAccessibleDescription(COVER_ASKING);     // said once, by the heading's description
+    await Promise.resolve();
+    observer.disconnect();
+    expect(changes).toEqual([COVER_ASKING]);
+    uncover(awayNumber());
+  });
+
   test("a refusal under Block: the server's own sentence in its place", () => {
     setAsker(vi.fn());
     showingAccount(true);
