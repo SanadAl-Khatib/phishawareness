@@ -8,17 +8,30 @@ import React, { useRef } from "react";
 // A control in it that takes the focus BY THE KEYBOARD is brought wholly into the box's sight, its focus ring with it
 // (the seventh browser look's B7-1: a browser does not scroll a control that is partly in view - at 360 px a status
 // select was left with 11 of its 92 px in the box): the box alone scrolls, just enough, never the page. A pointer's
-// press moves nothing - what was pressed is where the person put it. Told by HOW the focus came, as the browser shows
-// it (`:focus-visible`: the keyboard's, or a script's after a key - and a text field's, which awaits the keyboard
-// anyway), never by a timer: a finger's tap gives the focus when the finger lifts, long after its pointerdown (F58r-3).
+// press moves nothing - what was pressed is where the person put it. Told by the PRESS (F58r-3, then the eighth look's
+// B8-LA1-1): a focus that comes while a pointer's press is on its way - from its `pointerdown` until its `click`, its
+// `pointercancel`, or a short moment after its `pointerup` when no click comes - is the pointer's; a key ends a press
+// at once; any other focus is the keyboard's or a script's and is brought into sight. Not by a 0 ms timer after
+// pointerdown (a finger's tap gives the focus when the finger lifts - between its pointerup and its click - long after
+// it), nor by `:focus-visible` (Chrome counts a <select> focused by the mouse as focus-visible).
 const RING = 4;            // the focus ring outside a control: 2 px of outline, 2 px of offset (styles.css :focus-visible)
-// the focus shown as the keyboard's - a browser without `:focus-visible` (it throws): as the keyboard's
-function shownAsKeyboard(el) {
-  try {
-    return el.matches(":focus-visible");
-  } catch {
-    return true;
-  }
+const PRESS_ENDS_MS = 300; // a press that ends in no click (moved off the control) is over this long after its pointerup
+let pressing = false;
+let pressEnds = null;
+function pressOver() {
+  pressing = false;
+  clearTimeout(pressEnds);
+}
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", () => {
+    clearTimeout(pressEnds);
+    pressing = true;
+  }, true);
+  document.addEventListener("pointerup", () => {
+    clearTimeout(pressEnds);
+    pressEnds = setTimeout(pressOver, PRESS_ENDS_MS);
+  }, true);
+  for (const type of ["click", "pointercancel", "keydown"]) document.addEventListener(type, pressOver, true);
 }
 
 // how far the box must scroll for `el` to be wholly in its sight - 0 when it is; one wider than the box: its start
@@ -35,7 +48,7 @@ export function intoSight(box, el) {
 export default function ScrollBox({ labelledBy, label, className = "", style, children }) {
   const box = useRef(null);
   function onFocus(e) {
-    if (e.target === box.current || !shownAsKeyboard(e.target)) return;
+    if (e.target === box.current || pressing) return;
     const move = intoSight(box.current, e.target);
     if (move) box.current.scrollLeft += move;
   }

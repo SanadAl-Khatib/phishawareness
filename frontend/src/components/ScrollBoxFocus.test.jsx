@@ -4,10 +4,13 @@
 // inside a scroll box is brought wholly into the box's sight, its focus ring (4 px) with it - the box alone scrolls,
 // never the page; a pointer's press moves nothing. jsdom has no layout: the rectangles are given here, as a browser
 // would measure them (the box at x 17-343, its client area 326 px; the content 670 px wide).
-// F58r-3 (low): decided by HOW the focus came - a browser's `:focus-visible` - not by a 0 ms timer after `pointerdown`:
-// on a touch screen a tap's focus comes when the finger lifts, long after its pointerdown, and was taken for the
-// keyboard's. jsdom has no such heuristic - it matches `:focus-visible` as `:focus` - so it is given here as a browser
-// gives it: the keyboard's focus, or a script's after a key, is visible; a pointer's is not (a text field's always is).
+// F58r-3 (low), then the eighth look's B8-LA1-1: decided by the PRESS - not by a 0 ms timer after `pointerdown` (a
+// tap's focus comes when the finger lifts, long after it) and not by `:focus-visible` (Chrome 158 counts a <select>
+// focused by the mouse as focus-visible, so a click on a half-seen select scrolled the box under the pointer). A focus
+// that comes while a pointer's press is on its way - from its pointerdown until its click, its pointercancel, or a
+// short moment after its pointerup with no click - moves nothing; a key ends the press at once; any other focus is the
+// keyboard's or a script's and is brought into sight. Chrome's own signal is modelled below (jsdom matches
+// `:focus-visible` as `:focus`) - the rule no longer asks it; it shows why the old one failed.
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -25,7 +28,7 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "matches").mockImplementation(function focusVisible(selector) {
     if (selector !== ":focus-visible") return matches.call(this, selector);
     return this === document.activeElement
-      && (lastInput === "key" || matches.call(this, "input:not([type=checkbox]):not([type=radio]), textarea"));
+      && (lastInput === "key" || matches.call(this, "input:not([type=checkbox]):not([type=radio]), textarea, select"));
   });
 });
 afterEach(() => {
@@ -113,14 +116,67 @@ describe("a control focused by the keyboard in a scroll box is brought wholly in
     expect(scrolled).toBe(263 + 92 + 4 - BOX.width);
   });
 
-  test("F58r-3: a finger's tap - its focus comes when the finger lifts, long after the press: nothing moves", async () => {
+  test("F58r-3: a finger's tap - its focus comes after the finger lifts (between its pointerup and its click), long "
+    + "after the press began: nothing moves", async () => {
     const { sets } = laidOut({ "Status of Credential Harvest": [263, 92] });
     const control = screen.getByRole("button", { name: "Status of Credential Harvest" });
     fireEvent.pointerDown(control, { pointerType: "touch" });
-    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 30); }); });   // the finger lifts
-    act(() => control.focus());                                          // the focus of the tap's mousedown
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 30); }); });
+    fireEvent.pointerUp(control, { pointerType: "touch" });              // the finger lifts ...
+    act(() => control.focus());                                          // ... the focus of the tap's mousedown ...
+    fireEvent.click(control);                                            // ... then its click
     expect(control).toHaveFocus();
     expect(sets).not.toHaveBeenCalled();
+  });
+
+  test("B8-LA1-1: a MOUSE click on a select half in the box - Chrome counts its focus as focus-visible: nothing moves",
+    async () => {
+      render(<main><ScrollBox label="Campaigns"><select aria-label="Status of Credential Harvest">
+        <option>completed</option></select></ScrollBox></main>);
+      const box = screen.getByRole("region", { name: "Campaigns" });
+      const sets = vi.fn();
+      Object.defineProperty(box, "scrollLeft", { configurable: true, get: () => 7, set: sets });
+      Object.defineProperty(box, "clientWidth", { configurable: true, get: () => BOX.width });
+      Object.defineProperty(box, "clientLeft", { configurable: true, get: () => 0 });
+      box.getBoundingClientRect = () => new DOMRect(BOX.left, 100, BOX.width, 400);
+      const select = screen.getByRole("combobox", { name: "Status of Credential Harvest" });
+      select.getBoundingClientRect = () => new DOMRect(BOX.left + 270 - 7, 120, 92, 30);   // 60 % in sight
+      await userEvent.setup().click(select);
+      expect(select).toHaveFocus();
+      expect(select.matches(":focus-visible")).toBe(true);              // Chrome's signal says "keyboard" ...
+      expect(sets).not.toHaveBeenCalled();                               // ... the press says otherwise
+    });
+
+  test("a press that ends in no click is over a short moment after its pointerup; a key ends one at once; so does "
+    + "its pointercancel - a script's focus then is brought into sight", async () => {
+    const { sets } = laidOut({ "Status of Credential Harvest": [263, 92], "Status of Phish": [40, 92] });
+    const far = screen.getByRole("button", { name: "Status of Credential Harvest" });
+    const near = screen.getByRole("button", { name: "Status of Phish" });
+    fireEvent.pointerDown(near, { pointerType: "mouse" });
+    fireEvent.pointerUp(near, { pointerType: "mouse" });
+    fireEvent.click(near);                                               // the press is over at its click ...
+    act(() => far.focus());                                              // ... a script's focus after it: into sight
+    expect(sets).toHaveBeenCalledTimes(1);
+    act(() => near.focus());
+    scrolled = 0;
+    sets.mockClear();
+    fireEvent.pointerDown(near, { pointerType: "mouse" });
+    fireEvent.pointerUp(near, { pointerType: "mouse" });               // no click: moved off before it ended
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 400); }); });
+    act(() => far.focus());
+    expect(sets).toHaveBeenCalledTimes(1);
+    act(() => near.focus());
+    scrolled = 0;
+    fireEvent.pointerDown(near, { pointerType: "mouse" });
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => far.focus());
+    expect(sets).toHaveBeenCalledTimes(2);
+    act(() => near.focus());
+    scrolled = 0;
+    fireEvent.pointerDown(near, { pointerType: "touch" });
+    fireEvent.pointerCancel(near, { pointerType: "touch" });           // a scroll of the page took the finger
+    act(() => far.focus());
+    expect(sets).toHaveBeenCalledTimes(3);
   });
 
   test("a script's focus after a key (a key that moves the focus): brought into sight - B7-1's cure kept", () => {
