@@ -1457,6 +1457,10 @@ const App = (() => {
   function uncover(back){
     if(!away) return;
     if(awayLeft && (back || !fresh)) return;
+    // ... and the server's yes only while the page is shown (N2405 - the review's S58-3): a page hidden - on its way into
+    // the cache, still running (N2308's question) - stays covered; shown again it asks (visibilitychange), and that 200
+    // shows it
+    if(back && document.visibilityState!=='visible') return;
     away=false; awayLeft=false; fresh=false; clearTimeout(awayTimer); clearTimeout(awayLater);
     document.documentElement.removeAttribute('data-away');
     const d=$('away'); if(d.open) d.close();
