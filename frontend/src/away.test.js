@@ -225,6 +225,36 @@ describe("keys while covered (the review's change 6)", () => {
     expect(heard).toHaveBeenCalledTimes(2);
     document.removeEventListener("keydown", heard, true);
   });
+
+  test("N2404 (F58r-6): stopped at keydown, keyup and keypress; a hidden control's default cancelled, Tab's kept; the "
+    + "body's kept (F5 and Ctrl+R reload); the cover's own button pressed by Enter and Space", () => {
+    const types = ["keydown", "keyup", "keypress"];
+    const heard = vi.fn();
+    for (const type of types) document.addEventListener(type, heard, true);
+    const button = aButton();                                        // a control that kept the focus, hidden now
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    // true: its default was cancelled
+    const press = (target, type, init) => {
+      const e = new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(press(button, "keydown", { key: "Enter" })).toBe(true);    // never pressed ...
+    expect(press(button, "keyup", { key: " " })).toBe(true);
+    expect(press(button, "keypress", { key: "a" })).toBe(true);       // ... typed into or changed
+    expect(press(button, "keydown", { key: "Tab" })).toBe(false);     // the browser moves the focus into what is shown
+    expect(press(document.body, "keydown", { key: "F5" })).toBe(false);
+    expect(press(document.body, "keydown", { key: "r", ctrlKey: true })).toBe(false);
+    expect(press(document.documentElement, "keyup", { key: "F5" })).toBe(false);
+    expect(press(tryAgain(), "keydown", { key: "Enter" })).toBe(false);
+    expect(press(tryAgain(), "keyup", { key: " " })).toBe(false);
+    expect(heard).not.toHaveBeenCalled();                            // no listener of the page heard one
+    uncover(awayNumber());
+    press(button, "keyup", { key: " " });
+    expect(heard).toHaveBeenCalledTimes(1);
+    for (const type of types) document.removeEventListener(type, heard, true);
+  });
 });
 
 test("the cover is no dialog and names itself by its heading (change 13, R7)", () => {

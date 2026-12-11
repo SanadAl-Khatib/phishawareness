@@ -12,7 +12,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { COVER_ASKING, COVER_NO_ANSWER, installAway, isCovered, screenReplaced, showingAccount } from "./away.js";
 import DrawFailed from "./components/DrawFailed.jsx";
-import { deferred, fakeServer, signIn } from "./test/server.js";
+import { accountBlock, deferred, fakeServer, signIn } from "./test/server.js";
 
 installAway();
 const D = "/api/v1/tenants/t1/dashboard";
@@ -204,6 +204,19 @@ test("keys under the cover reach nothing hidden: the search left open stays open
     expect(screen.getByRole("dialog", { name: "Search the console" })).toBeInTheDocument();
     expect(isCovered()).toBe(true);
   });
+
+test("N2404 (F58r-6): a hidden control that kept the focus under the cover is never pressed - Enter and Space on "
+  + "\"Sign out\" sign nobody out", async () => {
+  const { server, user } = await signedIn({ "POST /api/v1/auth/logout": { status: 204 } });
+  heldQuestion(server);
+  within(accountBlock()).getByRole("button", { name: "Sign out" }).focus();
+  await leave();                                                    // a pagehide that led nowhere: nothing moved
+  await user.keyboard("{Enter}");
+  await user.keyboard(" ");
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  expect(server.sent("POST /api/v1/auth/logout")).toHaveLength(0);
+  expect(isCovered()).toBe(true);
+});
 
 test("a page that could not be drawn under the cover: its card takes the page's place - uncovered (change 10)", () => {
   vi.spyOn(console, "error").mockImplementation(() => {});

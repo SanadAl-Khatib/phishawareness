@@ -33,8 +33,9 @@ import { PRODUCT } from "./product.js";
 //   that 200 (`uncover`) or a sign-in - the server's own answer for the account it opens (`confirmedBySignIn`): the
 //   account's screens are never drawn again otherwise once the account has gone (an end, a sign-out, another
 //   account).
-// * While covered, keys reach only the cover and the code question (change 6): a hidden dialog's Tab trap, Escape,
-//   Ctrl+K, F8 hear nothing; a key's default stays (Tab moves between what is shown, Enter presses the button).
+// * While covered, keys reach only the code question (change 6, N2404): a hidden dialog's Tab trap, Escape, Ctrl+K, F8
+//   hear nothing, at keydown, keyup and keypress; a hidden control that kept the focus is never pressed, typed into
+//   or changed (its key's default cancelled); Tab, the body's keys (F5 reloads) and the cover's own keep theirs.
 // * The cover is no dialog (change 13: the history refuses moves under a dialog) and writes no address.
 // * G1b - a value shown only once (the review's changes 4 and 5, N2306, N2310): a screen that shows one says so while
 //   it does (`holdSecret`). At the RETURN - in the `pageshow` handler, covered, before anything can uncover - each one
@@ -256,11 +257,20 @@ export function screenReplaced() {
   focusBefore = null;
 }
 
-// change 6: while covered, a key reaches only the cover and the code question - nothing hidden hears it
+// change 6 with N2404 (F58r-6 - both apps' one rule): while covered, a key reaches only the code question - at keydown,
+// keyup and keypress no listener of the page hears one (a hidden dialog's Tab trap or Escape - the dialogs listen on
+// the document -, Ctrl+K, F8, the bell). Its DEFAULT is cancelled where it could press, type into or change a hidden
+// control that kept the focus (a target outside the cover that is an element of the page other than body / html), Tab
+// excepted - the browser moves the focus into what is shown. The body's keys and the cover's own keep their defaults:
+// F5 and Ctrl+R reload, Enter and Space press "Try again".
 function onKey(e) {
   if (!isCovered()) return;
-  if (e.target instanceof Element && e.target.closest(SHOWN_OVER)) return;
+  const target = e.target instanceof Element ? e.target : null;
+  if (target?.closest(SHOWN_OVER)) return;
   e.stopImmediatePropagation();
+  if (e.key === "Tab" || !target || target === document.body || target === html()
+      || cover?.root.contains(target)) return;
+  e.preventDefault();
 }
 
 // FOR THE TESTS' SETUP ONLY (test/setup.js, after each test): what loading the page afresh gives - no cover, nothing
@@ -283,5 +293,5 @@ export function installAway() {
   document.body.append(cover.root);
   window.addEventListener("pagehide", onPageHide);
   window.addEventListener("pageshow", onPageShow);
-  window.addEventListener("keydown", onKey, true);
+  for (const type of ["keydown", "keyup", "keypress"]) window.addEventListener(type, onKey, true);
 }
