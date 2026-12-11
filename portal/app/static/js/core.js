@@ -1288,6 +1288,10 @@ const App = (() => {
   async function poll(){
     const w=watch; if(!w) return;
     const asked=++w.asked, no=awayNo;
+    // a covered page's question with no answer for 10 seconds: the cover says so, with "Try again" (N2403) - it only
+    // says: the question stays on its way, its 200 still shows the page; "Try again" asks a new one
+    clearTimeout(awayWait);
+    if(away) awayWait=setTimeout(()=>{ if(away && no===awayNo) awayFailed(AWAY_NO_ANSWER); }, AWAY_WAIT_MS);
     let s;
     try{
       s=await api(sessionPath(w.mode),{quiet:true});
@@ -1295,6 +1299,7 @@ const App = (() => {
     }
     catch(e){
       if(watch!==w || asked!==w.asked) return;
+      clearTimeout(awayWait);
       // Block refused this network (Phase 7b, N192): no end - the watch goes by
       // its last answer (its ends, "Still there?") and asks again
       if(e.status===401 && e.code===OUTSIDE_COUNTRY){
@@ -1308,6 +1313,7 @@ const App = (() => {
       later(w, 30000); return;                         // no answer now: ask again soon
     }
     if(watch!==w || asked!==w.asked) return;
+    clearTimeout(awayWait);
     if(no===awayNo) uncover(true);
     heard(w, s);
   }
@@ -1355,8 +1361,9 @@ const App = (() => {
   // the one left): only ITS screens show a page left for good again (the security review's S58-2); a new cover ends it.
   // startTimer: Start again's question on its way - until its screen shows the page, or for 10 s at most (F58r-5).
   // awayLine: the first line put where a value shown once was, at a return (Emp.dropOnce - F58r-1). leftKind: the kind
-  // of the page covered for good ('link', 'set-up' - Emp.onceUnfinished), for its sentence
-  let fresh=false, startTimer=null, awayLine=null, leftKind='';
+  // of the page covered for good ('link', 'set-up' - Emp.onceUnfinished), for its sentence. awayWait: the 10 seconds of
+  // a covered page's session question (poll - N2403), cleared when it is answered, when the cover goes or is set again
+  let fresh=false, startTimer=null, awayLine=null, leftKind='', awayWait=null;
   const leftSaid=()=>leftKind==='link' ? LEFT_LINK : LEFT_SAID;
   // The server's own answer to "am I signed in?" (change 3): its three times, each a date. Any other 200 - a proxy's
   // sign-in page a redirect led to (api() reads a body that is no JSON as {detail}) - is no answer: nothing to show the
@@ -1376,7 +1383,7 @@ const App = (() => {
       awayFrom=document.activeElement;
       if(left){ awayText(true, true); $('away-p').textContent=leftSaid(); }
     }
-    away=true; awayNo+=1; fresh=false; clearTimeout(startTimer); startTimer=null;
+    away=true; awayNo+=1; fresh=false; clearTimeout(startTimer); startTimer=null; clearTimeout(awayWait);
     if(left) awayLeft=true;
     document.documentElement.setAttribute('data-away','');
     if(awayLeft) Emp.leftAway();
@@ -1482,7 +1489,7 @@ const App = (() => {
     // shows it
     if(back && document.visibilityState!=='visible') return;
     away=false; awayLeft=false; fresh=false; clearTimeout(awayTimer); clearTimeout(awayLater);
-    clearTimeout(startTimer); startTimer=null;
+    clearTimeout(startTimer); startTimer=null; clearTimeout(awayWait);
     document.documentElement.removeAttribute('data-away');
     const d=$('away'); if(d.open) d.close();
     $('away-h').textContent=AWAY_H; $('away-p').textContent=AWAY_ASKING;
