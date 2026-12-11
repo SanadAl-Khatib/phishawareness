@@ -218,3 +218,21 @@ test("the Two-step page's new codes, the phone's drawer open and the focus lost:
   expect(lineOf(GONE_CODES)).toBeDefined();
   expect($("rail").contains(document.activeElement)).toBe(true);
 });
+
+// The eighth look's B8-LA2-2: what points at the dropped value goes with it - the new app's sentence that asks to scan
+// its QR code goes with the key; the rest of the form stays (a key scanned before leaving can still be finished)
+test("the new app's key dropped: 'In the new app, add an account and scan this QR code.' goes with it - the rest of "
+  + "the form's words stay", async () => {
+  await twoStep({ [REPLACE]: { body: KEY } });
+  button("Change authenticator app").click();
+  await wait(200);
+  await sendCode("123456");
+  expect($("ts-confirm-intro").textContent).toBe("In the new app, add an account and scan this QR code. Your current "
+    + "app keeps working until you finish.");
+  await away();
+  expect($("ts-confirm-intro").textContent).toBe("Your current app keeps working until you finish.");
+  expect(document.querySelector("#view").textContent).not.toContain("QR code");
+  expect(lineOf(GONE_KEY)).toBeDefined();
+  expect($("ts-confirm")).not.toBeNull();                       // the field, "Use this app", "Cancel" stay
+  expect(button("Use this app")).toBeDefined();
+});

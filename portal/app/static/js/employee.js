@@ -680,13 +680,16 @@ const Emp = (() => {
   // set-up of a sign-in (its key - also while it loads) - which one ('link', 'set-up'; '' none): App's cover says how
   // to go on by the kind (N2402)
   const onceUnfinished=()=>linkToken!==null ? 'link' : $id('su-body') ? 'set-up' : '';
-  // Returns the first line put in a value's place, in the page's order (F58r-1 - App's cover gives it the focus), or null
+  // Returns the first line put in a value's place, in the page's order (F58r-1 - App's cover gives it the focus), or null.
+  // What points at a dropped value goes with it (`data-for-once` its kind - the look's B8-LA2-2: the new app's "scan this
+  // QR code" with no QR code left)
   function dropOnce(){
     if(onceUnfinished()){ linkToken=null; key=null; App.view().innerHTML=''; return null; }
     let first=null;
     for(const box of App.view().querySelectorAll('.once')){
       box.insertAdjacentHTML('afterend', goneHtml(box.dataset.once==='key' ? GONE_KEY : GONE_CODES));
       if(!first) first=box.nextElementSibling;
+      for(const at of App.view().querySelectorAll(`[data-for-once="${box.dataset.once}"]`)) at.remove();
       box.remove();
     }
     shown=null;
@@ -949,7 +952,9 @@ const Emp = (() => {
         hint:'Without the old phone, type one of your recovery codes - it is used up.', submit:'Continue'});
     } else if(ts.view==='new-app'){
       box.innerHTML = codeForm({id:'ts-confirm', title:'Add the new app', act:'Emp.tsConfirm',
-        intro:'In the new app, add an account and scan this QR code. Your current app keeps working until you finish.',
+        // the sentence that points at the key goes with it when the key is dropped (dropOnce - the look's B8-LA2-2)
+        intro:'<span data-for-once="key">In the new app, add an account and scan this QR code. </span>'
+          +'Your current app keeps working until you finish.',
         keyArea:App.keyHtml(key,'ts-key','Emp.copyKey'),
         label:'Code the new app shows', missing:'Enter the code the new app shows.',
         hint:'Finish by '+App.clock(key.until)+' - after that, the key no longer works and you start again.',
