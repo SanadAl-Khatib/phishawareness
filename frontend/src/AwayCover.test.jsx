@@ -54,7 +54,12 @@ function heldQuestion(server) {
   server.on(SESSION, () => held.promise);
   return held;
 }
-afterEach(() => screenReplaced());
+// the page's visibility as the browser says it (jsdom's own: "visible")
+const seenAs = (state) => Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+afterEach(() => {
+  delete document.visibilityState;
+  screenReplaced();
+});
 
 describe("Back from the cache: covered until the server says this account is still signed in (R1-R3)", () => {
   test("covered as the page is left and again as it comes back; asked once at once; its 200 uncovers - the focus "
@@ -107,6 +112,21 @@ describe("Back from the cache: covered until the server says this account is sti
     await act(async () => { held.resolve(lasting()); });
     await waitFor(() => expect(isCovered()).toBe(false));
   });
+});
+
+test("N2405 (S58-3): the half-second question of a page already hidden - its 200 leaves the cover; shown again, the "
+  + "page asks and that 200 uncovers", async () => {
+  const { server } = await signedIn();
+  seenAs("hidden");
+  await leave();
+  const asked = server.sent(SESSION).length;
+  await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 700); }); });
+  expect(server.sent(SESSION)).toHaveLength(asked + 1);            // N2308's question went, and was answered 200
+  expect(isCovered()).toBe(true);                                   // ... while the page was hidden
+  seenAs("visible");
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  await waitFor(() => expect(isCovered()).toBe(false));
+  expect(server.sent(SESSION)).toHaveLength(asked + 2);
 });
 
 describe("the tab stops being an account's page: its own screen, uncovered (R4)", () => {

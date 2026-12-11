@@ -19,8 +19,9 @@ import { PRODUCT } from "./product.js";
 //   never an answer to a question sent before the page was left, nor a "Stay" answered late. The focus goes back to
 //   where it was.
 // * A `pagehide` that led nowhere (N2308 - a phone's browser may fire one without the page leaving): half a second
-//   later the page asks by itself - a page frozen in the cache runs no timer; one still running is uncovered by the
-//   200, its number not moved. The timer only asks.
+//   later the page asks by itself - a page frozen in the cache runs no timer; one still running and shown is
+//   uncovered by the 200, its number not moved; one hidden stays covered until it is shown again (N2405). The timer
+//   only asks.
 // * No usable answer (R6): the cover says so and offers "Try again" (`noAnswer`); under Block the server's own
 //   sentence stands in its place. Another screen in the account's place - signed out, another account (R4) - takes
 //   the cover away once it is drawn (`screenReplaced`, change 10).
@@ -224,9 +225,12 @@ function tryAgain() {
 }
 
 // The session question's 200 for this tab's account (R3): only for the number that holds now - the question was sent
-// after the page came back. The focus goes back where it was, unless the person has moved it meanwhile.
+// after the page came back - and only while the page is VISIBLE (N2405, the security review's S58-3): a page hidden -
+// on its way into the cache, N2308's half-second question answered after the browser had hidden it - stays covered;
+// shown again, the watch asks at `visibilitychange` and that answer uncovers. The focus goes back where it was,
+// unless the person has moved it meanwhile.
 export function uncover(at) {
-  if (left || at !== number || !isCovered()) return false;
+  if (left || at !== number || !isCovered() || document.visibilityState !== "visible") return false;
   const now = document.activeElement;
   const lost = !now || now === document.body || Boolean(cover?.root.contains(now));
   leave();

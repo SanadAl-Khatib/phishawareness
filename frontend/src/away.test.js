@@ -26,9 +26,12 @@ function aButton() {
   button.focus();
   return button;
 }
+// the page's visibility as the browser says it (jsdom's own: "visible")
+const seenAs = (state) => Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
 afterEach(() => {
   vi.useRealTimers();
   setAsker(null);
+  delete document.visibilityState;
   document.body.querySelectorAll("button:not(.away-cover button), .over-cover").forEach((el) => el.remove());
 });
 
@@ -130,6 +133,18 @@ describe("uncovered only by the answer to a question of the number that holds no
     expect(isCovered()).toBe(true);                                   // the timer only asks
     expect(uncover(awayNumber())).toBe(true);
   });
+
+  test("N2405 (S58-3): the 200 takes the cover away only while the page is visible - a hidden page stays covered",
+    () => {
+      showingAccount(true);
+      window.dispatchEvent(page("pagehide", true));
+      seenAs("hidden");
+      expect(uncover(awayNumber())).toBe(false);
+      expect(isCovered()).toBe(true);
+      expect(cover().hidden).toBe(false);
+      seenAs("visible");
+      expect(uncover(awayNumber())).toBe(true);                        // shown again: the next 200 does
+    });
 
   test("nothing else uncovers: another screen in the page's place does (R4)", () => {
     showingAccount(true);
