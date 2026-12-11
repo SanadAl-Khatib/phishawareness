@@ -290,11 +290,16 @@ test("since the seventh look: a page given back from the browser's cache is cove
   expect(text).toContain("Since the seventh look (the user's Gate 2 choice G1), a page of either app that the browser "
     + "gives back from its back-forward cache is covered until the server confirms the sign-in: a screen of its own "
     + "with the app's name, the heading \"Checking your sign-in\" and one sentence, heard;");
-  expect(text).toContain("While the server does not answer, the cover says so and offers \"Try again\".");
+  // chat 59's fix round (changed on purpose): the ten seconds (N2403), the left page's way on (N2402) and no code
+  // question above it (F58r-2), the line that takes the focus (F58r-1)
+  expect(text).toContain("While the server does not answer - or has not answered within ten seconds - the cover says "
+    + "so and offers \"Try again\".");
   expect(text).toContain("a sign-in not finished or a link's page is not shown at all: \"This page was left\", "
-    + "\"Start again\".");
+    + "\"Start again\" - its sentence says the way on (for a link's page: the link in the e-mail again), and no code "
+    + "question shows above it.");
   expect(text).toContain("In the console the cover's heading takes the focus - the code question's field instead, "
-    + "when it shows - and the focus goes back where it was when the cover goes;");
+    + "when it shows - and the focus goes back where it was when the cover goes, or, where it was in a value shown "
+    + "once, to the line that now says the value is gone;");
   const away = read("frontend", "src", "away.js");
   expect(away).toContain('export const COVER_TITLE = "Checking your sign-in";');
   expect(away).toContain('const TRY_AGAIN = "Try again";');

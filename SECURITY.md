@@ -102,10 +102,14 @@ endpoints actively reject credential-shaped fields.
   browser's word alone (Phase 8, the user's Gate 2 choice G1): it is covered
   in its `pagehide` handler itself and again at `pageshow`, and uncovered only
   by a session question asked after its return and answered for that tab's
-  account - never by an answer to a question sent before the page was left,
-  nor by a "Stay" answered late; an end or another account shows its own
-  screen, and while the server does not answer the cover stays and says so
-  (what remains: section 5).
+  account while the page is shown - never by an answer to a question sent
+  before the page was left, nor by a "Stay" answered late; an end or another
+  account shows its own screen, a screen that took the account's place only
+  for a while (in the console: an account link's page, a sign-out the server
+  answered busy) confirms nothing - the account's pages drawn again are
+  covered again until that answer - and while the server does not answer, or
+  has not answered within ten seconds, the cover stays and says so (what
+  remains: section 5).
   Scripts use
   **service tokens** (per organisation, scoped, SHA-256 stored, shown once,
   1-year default, revocable) - never a person's session. The portal's admin
@@ -675,6 +679,12 @@ endpoints actively reject credential-shaped fields.
   versions kept - Campaign alerts' `phish_campaign_alerts_<organisation id>`
   (per browser: each campaign's id and how many people had submitted in it)
   and `phish_signing_in` - is removed when the console loads.
+
+  The tab's history holds one thing more (Phase 8, N1562): each entry the
+  console writes in a tab's history carries a short mark made from the
+  signed-in account's address (no address in it); it stays in the tab's
+  history after the sign-out, so someone with access to that browser can test
+  an address they guess against it.
 
 
 ## 4. Hardening applied in this pass

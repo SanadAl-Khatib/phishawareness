@@ -185,13 +185,16 @@ Since the seventh look (the user's Gate 2 choice G1), a page of either app that
 the browser gives back from its back-forward cache is covered until the server
 confirms the sign-in: a screen of its own with the app's name, the heading
 "Checking your sign-in" and one sentence, heard; the code question, when the
-server asks for it, shows above the cover. While the server does not answer,
-the cover says so and offers "Try again". A value shown only once - an
-authenticator key, recovery codes, a token - is not shown again after such a
-return, and a sign-in not finished or a link's page is not shown at all: "This
-page was left", "Start again". In the console the cover's heading takes the
+server asks for it, shows above the cover. While the server does not answer -
+or has not answered within ten seconds - the cover says so and offers "Try
+again". A value shown only once - an authenticator key, recovery codes, a token
+- is not shown again after such a return, and a sign-in not finished or a
+link's page is not shown at all: "This page was left", "Start again" - its
+sentence says the way on (for a link's page: the link in the e-mail again), and
+no code question shows above it. In the console the cover's heading takes the
 focus - the code question's field instead, when it shows - and the focus goes
-back where it was when the cover goes; nothing hidden under the cover - a
+back where it was when the cover goes, or, where it was in a value shown once,
+to the line that now says the value is gone; nothing hidden under the cover - a
 dialog left open, the phone's menu - can be reached meanwhile by keyboard,
 pointer or a screen reader.
 

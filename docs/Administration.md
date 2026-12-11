@@ -89,8 +89,9 @@ operator has the other four), **Integration** and **Settings**:
   update and remove people. Sample: `backend/data/sample_roster.csv`.
 - **Users** (organisation administrators and the super administrator) -
   provision console accounts, change roles, reset passwords, and remove
-  users. New accounts and resets return a **one-time password**, shown once
-  for you to share.
+  users. Nobody is given a password: a new account gets an invitation by
+  e-mail, and a reset a link by e-mail, with which the person chooses their
+  own - until that link is used, the current password keeps working.
 - **Integration** - directory sync, GoPhish (its sync, campaign control and
   webhook), the landing-page beacon, the portal's service token and - for
   administrators - service tokens for scripts (`docs/INTEGRATIONS_GUIDE.md`).
@@ -575,9 +576,9 @@ this repository. Whatever serves it MUST send these headers (Phase 8, the securi
   (`no-store`); a console already open says that a request failed ("The server cannot be reached - check the
   connection and try again."). A console page the browser kept in its back-forward cache - left for another site,
   then come back to with Back - is covered until the server confirms that its account is still signed in ("Checking
-  your sign-in"): nothing of the account shows on the browser's word alone. With the server stopped, the cover stays
-  and says so, with "Try again"; Back or Forward between the console's own pages still draws them, their reads
-  failing; a reload shows the browser's own error page. Its
+  your sign-in"): nothing of the account shows on the browser's word alone. With the server stopped - or with no
+  answer from it within ten seconds - the cover stays and says so, with "Try again"; Back or Forward between the
+  console's own pages still draws them, their reads failing; a reload shows the browser's own error page. Its
   icons are drawn from the console's mark by `frontend/scripts/icons.js`
   (`node scripts/icons.js` from `frontend/` after the mark changes).
 - **The backend's own headers** (`backend/app/api/security_headers.py`), on the console's files too:
