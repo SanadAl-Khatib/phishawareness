@@ -180,17 +180,31 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   for (const name of ["core.js", "employee.js", "admin.js", "start.js", "theme.js"]) {
     expect(read("js", name), name).not.toMatch(/addEventListener\(\s*['"]unload['"]/);
   }
+  // ... and the server's yes shows it only while the page is in sight (chat 59, N2405)
+  holds(core, /if\s*\(\s*back\s*&&\s*document\.visibilityState\s*!==\s*'visible'\s*\)\s*return;/);
   expect(page).toContain("A page of an account that the browser keeps in its back-forward cache - left for another "
     + "site, then come back to with Back - comes back covered: \"Checking your sign-in\" hides it, all but the code to "
-    + "go on when the server asks for it, until the server confirms that the person is still signed in; only then is "
-    + "it shown as it was, and a sign-in that ended meanwhile shows \"You are signed out\".");
+    + "go on when the server asks for it, until the server confirms that the person is still signed in; only then - "
+    + "and only while the page is in sight - is it shown as it was, and a sign-in that ended meanwhile shows \"You are "
+    + "signed out\".");
   // G1b: the values shown once go at the return; a sign-in's set-up and a link's page are never shown again
   holds(core, /Emp\.dropOnce\(\)[^;]*;\s*if\s*\(\s*awayLeft\s*\)\s*\{\s*leftShown\(\);/);
   holds(read("js", "employee.js"), /const GONE='This was shown once and is not shown again after the page was left\.';/);
   holds(core, /LEFT_H='This page was left', LEFT_AGAIN='Start again';/);
+  // chat 59: the line takes the focus (F58r-1); a link's page's own sentence (N2402); a late answer of a page left
+  // for good draws nothing - a set-up's yes is signed out at once (S58-2); 10 seconds without an answer (N2403)
+  holds(read("js", "employee.js"), /const goneHtml=\(text\)=>`<p tabindex="-1">/);
+  holds(core, /if\s*\(\s*line\s*&&\s*line\.isConnected\s*&&\s*!drawerOpen\(\)\s*\)\s*line\.focus\(\);/);
+  holds(core, /const LEFT_LINK='It is not shown again after you have left it\. To go on, open the link in your e-mail again\.';/);
+  holds(core, /if\s*\(\s*awayLeft\s*&&\s*\(\s*back\s*\|\|\s*!fresh\s*\)\s*\)\s*return;/);
+  holds(read("js", "employee.js"), /if\s*\(\s*r\.link\s*\|\|\s*r\.away\s*\)\s*\{\s*App\.leftSignedIn\(/);
   expect(page).toContain("A value shown only once - an authenticator app's key, recovery codes - is not shown again: "
-    + "a line in its place says how to get a new one; the set-up of a sign-in and a link's page are not shown again "
-    + "at all (\"This page was left\", with \"Start again\"). With the server stopped it stays hidden, says that the "
-    + "sign-in could not be checked and offers \"Try again\"; a reload shows the browser's own error page.");
+    + "a line in its place says how to get a new one, and takes the focus when the page is shown again if the focus "
+    + "was lost or in what went; the set-up of a sign-in and a link's page are not shown again at all (\"This page was "
+    + "left\", with \"Start again\"; a link's page says to open the link in the e-mail again), and an answer that was "
+    + "on its way when they were left shows nothing - a set-up it finished is signed out again at once.");
+  expect(page).toContain(`With the server stopped, or no answer within ${one(core, /const AWAY_WAIT_MS=(\d+)000;/)} `
+    + "seconds, it stays hidden, says that the sign-in could not be checked and offers \"Try again\"; a reload shows "
+    + "the browser's own error page.");
   expect(page).not.toContain("is shown as it was, with its data");
 });
