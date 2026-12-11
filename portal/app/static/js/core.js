@@ -1496,12 +1496,17 @@ const App = (() => {
     $('awayAgain').textContent=AWAY_AGAIN; $('awayAgain').classList.add('hidden');
     const to=awayFrom, line=awayLine; awayFrom=null; awayLine=null;
     if(!back) return;
+    // a value shown once dropped at this return: the line in its place takes the focus, WHATEVER had it - scrolled into
+    // view, heard (F58r-1, N2407: each screen puts its own focus outside what it drops - its heading, "I have saved
+    // them", the new app's form - so "back where it was" left the line unheard); the open phone drawer keeps the focus
+    // (the page behind is inert). No line: back where it was, else where a lost focus goes
+    if(line && line.isConnected && !drawerOpen()) line.focus(); else backTo(to);
+  }
+  function backTo(to){
     const box=to && to.closest ? to.closest('dialog') : null;
     if(to && to!==document.body && to.isConnected && !(box && !box.open)) to.focus({preventScroll:true});
     if(to && to!==document.body && document.activeElement===to) return;
-    // lost, or in what was dropped at the return: the line in its place, scrolled into view - heard (F58r-1); else where
-    // a lost focus goes (the open phone drawer keeps it: the page behind is inert)
-    if(line && line.isConnected && !drawerOpen()) line.focus(); else regain();
+    regain();
   }
   // While covered, keys reach only the cover and the code to go on (change 6): a hidden dialog's Escape and Tab, F8,
   // the drawer's Escape - no handler of the page hears them. Their default is cancelled only where it could press, type

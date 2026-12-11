@@ -126,11 +126,73 @@ test("... the focus lost (on the body) at the leave: the line too", async () => 
   expect(document.activeElement).toBe(lineOf(GONE_CODES));
 });
 
-test("... the focus on 'I have saved them', still in the page: back there, as before", async () => {
+// N2407 (the review's F59r-1, MEDIUM; the eighth look's B8-LN-4): the line takes the focus whenever a value was
+// dropped at this return - WHATEVER had the focus: each screen puts it outside what it drops (its heading, "I have saved
+// them", the new app's form), so a focus "back where it was" left the line unheard
+test("... the focus on 'I have saved them', still in the page: the line takes it (N2407)", async () => {
   await signInCodes();
   button("I have saved them").focus();
   await away();
-  expect(document.activeElement).toBe(button("I have saved them"));
+  expect(document.activeElement).toBe(lineOf(GONE_CODES));
+  expect(button("I have saved them")).toBeDefined();          // the way on stays, just after the line
+});
+
+test("... the focus where the screen put it (its heading): the line takes it (N2407)", async () => {
+  await signInCodes();
+  expect(document.activeElement).toBe(document.querySelector("#view h1"));
+  await away();
+  expect(document.activeElement).toBe(lineOf(GONE_CODES));
+});
+
+test("the Two-step page's new codes, the focus where the screen put it (its heading): the line (N2407)", async () => {
+  await twoStep({ [RENEW]: { body: { recovery_codes: CODES } } });
+  button("Make new recovery codes").click();
+  await wait(200);
+  await sendCode("123456");
+  expect(document.activeElement).toBe($("ts-codes"));
+  await away();
+  expect(document.activeElement).toBe(lineOf(GONE_CODES));
+});
+
+test("... the focus on its 'I have saved them': the line (N2407)", async () => {
+  await twoStep({ [RENEW]: { body: { recovery_codes: CODES } } });
+  button("Make new recovery codes").click();
+  await wait(200);
+  await sendCode("123456");
+  button("I have saved them").focus();
+  await away();
+  expect(document.activeElement).toBe(lineOf(GONE_CODES));
+});
+
+test("the new app's key, the focus where the screen put it (the form's title): the key's line (N2407)", async () => {
+  await twoStep({ [REPLACE]: { body: KEY } });
+  button("Change authenticator app").click();
+  await wait(200);
+  await sendCode("123456");
+  expect(document.activeElement).toBe($("ts-confirm-title"));
+  await away();
+  expect(document.activeElement).toBe(lineOf(GONE_KEY));
+});
+
+test("... the focus in the new app's code field, a code typed: the key's line; the typed code stays (N2407)",
+  async () => {
+  await twoStep({ [REPLACE]: { body: KEY } });
+  button("Change authenticator app").click();
+  await wait(200);
+  await sendCode("123456");
+  $("ts-confirm").value = "65";
+  $("ts-confirm").focus();
+  await away();
+  expect(document.activeElement).toBe(lineOf(GONE_KEY));
+  expect($("ts-confirm").value).toBe("65");
+});
+
+test("no value dropped at the return: the focus back where it was, as before", async () => {
+  await twoStep();
+  const to = button("Change authenticator app");
+  to.focus();
+  await away();
+  expect(document.activeElement).toBe(to);
 });
 
 test("the Two-step page's new app key, the focus on 'Copy key': the key's line takes it", async () => {
