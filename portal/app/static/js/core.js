@@ -1473,14 +1473,16 @@ const App = (() => {
     if(!to || to===document.body || document.activeElement!==to) regain();
   }
   // While covered, keys reach only the cover and the code to go on (change 6): a hidden dialog's Escape and Tab, F8,
-  // the drawer's Escape - no handler of the page hears them, and they do nothing. Tab alone does its own: the browser
-  // moves the focus into what is shown
+  // the drawer's Escape - no handler of the page hears them. Their default is cancelled only where it could press, type
+  // into or change something hidden - an element of the page that kept the focus, never the body or <html>: with the
+  // focus there F5 and Ctrl+R reload (N2404 - the review's F58r-4). Tab alone does its own everywhere: the browser moves
+  // the focus into what is shown
   function awayKey(ev){
     if(!away) return;
     const t=ev.target, code=$('confirm-dlg');
     if(t instanceof Node && ($('away').contains(t) || (code && code.open && code.contains(t)))) return;
     ev.stopImmediatePropagation();
-    if(ev.key!=='Tab') ev.preventDefault();
+    if(ev.key!=='Tab' && t instanceof Element && t!==document.body && t!==document.documentElement) ev.preventDefault();
   }
   for(const type of ['keydown','keyup','keypress']) window.addEventListener(type, awayKey, true);
   // The cover's own controls - index.html's, bound once at load (bindShell): Escape does nothing; closed from outside
