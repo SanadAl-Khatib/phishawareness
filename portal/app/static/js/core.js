@@ -1265,6 +1265,7 @@ const App = (() => {
   // link's form is no page of that account (its "Save my password" signs out the employee session here).
   function linkTakesOver(){
     entered+=1;                            // a choice's check still on its way: its answer is not the link's (16 b)
+    fresh=true;                            // its own page may show a page left for good (the cover, S58-2)
     stopWatch(); endPause(); closeDialogs(); toastsGo();
     state.empUser=null; state.admin=null;
     Adm.forget();
@@ -1345,6 +1346,9 @@ const App = (() => {
   // away: covered; awayNo: the cover's number, moved each time it is set (change 2); awayFrom: the focus when it was
   // set, read before the page is hidden (a hidden element loses it); restacking: the code question moved above it
   let away=false, awayNo=0, awayFrom=null, awayTimer=null, awayLater=null, restacking=false, awayLeft=false;
+  // fresh: a fresh start since the cover was last set - "Start again", or a link pasted (its own page in the place of
+  // the one left): only ITS screens show a page left for good again (the security review's S58-2); a new cover ends it
+  let fresh=false;
   // The server's own answer to "am I signed in?" (change 3): its three times, each a date. Any other 200 - a proxy's
   // sign-in page a redirect led to (api() reads a body that is no JSON as {detail}) - is no answer: nothing to show the
   // page on, and heard() could compute nothing from it - it asked again at once, in a loop
@@ -1353,7 +1357,8 @@ const App = (() => {
   // Set in the pagehide and pageshow handlers themselves (R1, R2): the focus read first, then the attribute - nothing
   // moved, nothing said. No sign-in watched: nothing to hide (false)
   // ... and a screen of a sign-in not finished, or a link's page (G1b): covered for good (awayLeft) - its cover's words
-  // set while it is not drawn yet, so the page is cached with them and nothing is said
+  // set while it is not drawn yet, so the page is cached with them and nothing is said. Covered for good, it is LEFT
+  // for its answers too (S58-2): Emp.leftAway - an answer on its way for its sign-in or its link draws nothing
   function coverNow(){
     const left=!watch && Emp.onceUnfinished();
     if(!watch && !left && !away) return false;
@@ -1361,9 +1366,10 @@ const App = (() => {
       awayFrom=document.activeElement;
       if(left){ awayText(true, true); $('away-p').textContent=LEFT_SAID; }
     }
-    away=true; awayNo+=1;
+    away=true; awayNo+=1; fresh=false;
     if(left) awayLeft=true;
     document.documentElement.setAttribute('data-away','');
+    if(awayLeft) Emp.leftAway();
     return true;
   }
   // Every pagehide, whatever `persisted` says. A page still running after it (the pagehide led nowhere - N2308) asks in
@@ -1439,15 +1445,19 @@ const App = (() => {
   // key the server keeps for it -, else the start page. The cover goes only once one of THOSE screens is drawn in its
   // place (landing; the sign-in's screens - Emp), never before (the manager's rule for G1b, F58-2)
   function startAgain(){
+    fresh=true;
     Emp.dropOnce();
     if(Emp.unfinished()) Emp.resume(); else landing();
   }
   // The cover goes: the server's yes (`back` - the focus where it was: an element still in the page and not in a
   // closed dialog, else where a lost focus goes), or a screen drawn in the account's place, which takes the focus
-  // itself (R4, change 10). Its words back to index.html's, unheard - it is hidden by then
+  // itself (R4, change 10). Its words back to index.html's, unheard - it is hidden by then.
+  // A page left for good (G1b) goes only for a screen of a fresh start - Start again's own, or a link pasted in its
+  // place: never for the server's yes, nor for a screen that an answer on its way draws (S58-2)
   function uncover(back){
     if(!away) return;
-    away=false; awayLeft=false; clearTimeout(awayTimer); clearTimeout(awayLater);
+    if(awayLeft && (back || !fresh)) return;
+    away=false; awayLeft=false; fresh=false; clearTimeout(awayTimer); clearTimeout(awayLater);
     document.documentElement.removeAttribute('data-away');
     const d=$('away'); if(d.open) d.close();
     $('away-h').textContent=AWAY_H; $('away-p').textContent=AWAY_ASKING;

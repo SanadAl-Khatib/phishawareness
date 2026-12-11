@@ -233,6 +233,12 @@ const Emp = (() => {
   // The sign-in on screen is over (given up, or begun again): nothing of it
   // stays, and an answer for it that comes later is not taken.
   function drop(){ step=null; proof=null; recovery=false; key=null; run={out:0}; }
+  // A page covered for good (App's cover, G1b): the sign-in on it and its link are LEFT for their answers too (the
+  // security review's S58-2) - a late yes of its set-up is signed out at once, quietly, and never drawn (unwanted, FX131's
+  // rule), a late refusal is not said, a link's answers draw nothing (pageRun). The sign-in in the middle stays at the
+  // server, its proof here: "Start again" takes it up where it is (resume - the set-up with the key the server keeps),
+  // a link pasted gives it up (linkPage)
+  function leftAway(){ run.away=true; run={out:0}; pageRun+=1; }
   // A sign-in this page had left that the server finished after all (its
   // answer came late): the browser is now signed in to it under whatever the
   // page shows. It is signed out at once, quietly - the safer of the two: the
@@ -248,12 +254,13 @@ const Emp = (() => {
   // is never drawn: not over the link's form, nor under it while the link is
   // still checked, its watch running there (FX100) - the browser stays signed
   // in to it, as to an account a link page took the tab from (N629); the
-  // link's "Save my password" signs out whoever is signed in here.
+  // link's "Save my password" signs out whoever is signed in here. One a page covered for good left (r.away - S58-2):
+  // the same - never drawn, under that cover nor after it.
   async function unwanted(d, r){
     const value=App.cookie('portal_csrf');                // its session's, as that answer set it (N654 - R2-F2)
     try{ await App.api('/api/portal/auth/logout',{method:'POST', quiet:true, as:d.user.id}); return; }
     catch(e){ if(e.status===409) return; }
-    if(r.link){ App.leftSignedIn('employee', d.user.id, value); return; }    // never drawn - said, tried again (N654)
+    if(r.link || r.away){ App.leftSignedIn('employee', d.user.id, value); return; }   // never drawn - said, tried again (N654)
     await finishAuth(d, null, NOT_LEFT);
   }
 
@@ -561,10 +568,12 @@ const Emp = (() => {
     App.linkTakesOver();
     App.state.mode='employee'; App.setChrome();
     App.say('Checking your link...');    // "Try again" too (re-review A5)
+    const page=pageRun;
     let info=null, failed=null;
     try{ info=await App.api('/api/portal/account/link/inspect',{method:'POST',body:{token:linkToken}}); }
     catch(e){ failed=e; }
     if(linkToken===null) return;         // the page left and its token dropped meanwhile (G1b - dropOnce): nothing drawn
+    if(page!==pageRun) return;           // ... or covered for good meanwhile, also by a pagehide that led nowhere (S58-2)
     if(!info){
       // only a 400 means the link itself is no good; anything else (no
       // network, too many tries, a server error) may pass - the same link
@@ -618,8 +627,13 @@ const Emp = (() => {
       App.say(mismatch.textContent,'alert'); p2.focus(); return;
     }
     App.say('Saving...');
+    // its page left meanwhile - covered for good (S58-2), another link, a sign-out: its answer draws, says and changes
+    // nothing here (the server has set the password and ended that account's sessions; this browser's session stays
+    // as it was, as when a link page is left unused)
+    const page=pageRun, here=()=>page===pageRun;
     try{
       const d=await App.api('/api/portal/account/link/complete',{method:'POST',body:{token:linkToken,password:pw}});
+      if(!here()) return;
       linkToken=null; prefill=d.email;
       // a link wins over an open session: whoever was signed in here is signed
       // out (the server already ended this account's sessions) - and when
@@ -627,12 +641,14 @@ const Emp = (() => {
       let out=true;
       try{ await App.api('/api/portal/auth/logout',{method:'POST',quiet:true,asTab:false}); }catch(e){ out=false; }
       if(out) App.leftOver('employee');  // whoever was signed in here is out - a sign-in this tab left too (N654)
+      if(!here()) return;
       App.stopWatch(); App.state.empUser=null;
       App.setChrome();                 // the header no longer names them (RF19)
       App.signInAgain('employee');     // a sign-in begun: what was said over the link page goes (N1805)
       if(out){ App.say('Your password is set - sign in with it.'); }
       else{ App.say('Your password is set. This browser may still be signed in to the account that was open here - sign in now, or close the browser before you leave.','alert'); }
     }catch(e){
+      if(!here()) return;
       if(e.status===422 && e.detail && Array.isArray(e.detail.password)){
         for(const text of e.detail.password){ const li=document.createElement('li'); li.textContent=text; list.appendChild(li); }
         p1.setAttribute('aria-invalid','true');
@@ -1675,7 +1691,7 @@ const Emp = (() => {
   const back=()=>retry('training');
 
   return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget, drop, unfill,
-           onceUnfinished, dropOnce,
+           onceUnfinished, dropOnce, leftAway,
            signIn, unfinished, givenUpAtLoad, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
            downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
            secReload, secEnd, secForget, askForget, closeForget, doForget, askWasntMe, closeWasntMe, doWasntMe,
