@@ -276,6 +276,37 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     uncover(awayNumber());
   });
 
+  test("N2410 (F59r-6, S59-3): \"no answer\" on a page still running - the focus neither in the cover nor in the code "
+    + "question goes to the cover's heading; the place it had is given back at the uncover", () => {
+    const button = aButton();
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));                    // led nowhere: the page still runs
+    document.activeElement.blur();                                    // fell off the cover (a click on its blank part)
+    noAnswer(awayNumber());
+    expect(heading()).toHaveFocus();
+    const other = aButton();
+    other.focus();                                                    // a control of the page took it (jsdom lets it)
+    asking(awayNumber());
+    noAnswer(awayNumber());
+    expect(heading()).toHaveFocus();
+    tryAgain().focus();                                               // in the cover: stays
+    noAnswer(awayNumber());
+    expect(tryAgain()).toHaveFocus();
+    const box = document.createElement("div");
+    box.className = "over-cover";
+    const field = document.createElement("input");
+    box.append(field);
+    document.body.append(box);
+    field.focus();                                                    // in the code question: stays
+    noAnswer(awayNumber());
+    expect(field).toHaveFocus();
+    box.remove();
+    tryAgain().focus();
+    expect(uncover(awayNumber())).toBe(true);
+    expect(other).toHaveFocus();                                      // the place it had
+    expect(button).not.toHaveFocus();
+  });
+
   test("a refusal under Block: the server's own sentence in its place", () => {
     setAsker(vi.fn());
     showingAccount(true);

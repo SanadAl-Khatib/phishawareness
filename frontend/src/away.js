@@ -348,6 +348,26 @@ export function asking(at) {
 export function noAnswer(at, sentence = "") {
   if (left || at !== number || !isCovered()) return;
   say(sentence || COVER_NO_ANSWER, true);
+  regainCover();
+}
+
+// N2410 (the fronts' F59r-6 with the security review's S59-3): a covered page that still runs puts the focus on the
+// cover whenever it is neither in the cover nor in the code question - when the cover says "no answer" (the ten
+// seconds too), and when the code question closes while the page is still covered (its dialog gives the focus back to
+// its opener, hidden under the cover: a browser drops it to the body). A hidden control then holds no focus - nothing
+// is typed into it by a soft keyboard, an input method or a paste - and a screen reader is on the cover. The place it
+// had (a control of the page - jsdom's way; the body is none) is kept and given back at the uncover, as after a return
+function regainCover() {
+  if (!cover || !isCovered()) return;
+  const now = document.activeElement;
+  if (now && (cover.root.contains(now) || (!left && now.closest(SHOWN_OVER)))) return;
+  if (now && now !== document.body && now !== html()) focusBefore = now;
+  cover.heading.focus();
+}
+// App: the code question is over (answered, here or in another tab) - while the page is still covered, the focus to the
+// cover (N2410)
+export function questionClosed() {
+  regainCover();
 }
 
 // Another screen has taken the account's place - signed out, another account, no department, a link's page, the

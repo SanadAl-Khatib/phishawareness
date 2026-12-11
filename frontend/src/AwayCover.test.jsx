@@ -251,6 +251,39 @@ test("the code question shows above the cover; its right code uncovers at once -
   expect(server.sent(CONFIRM)).toHaveLength(1);
 });
 
+test("N2410 (F59r-6): the code question closes while the page is still covered - the focus goes to the cover's "
+  + "heading, not to a control under it; the 200 then gives the page back", async () => {
+  let paused = false;
+  let confirmed = false;
+  const held = deferred();
+  const { server, user } = await signedIn({
+    [SESSION]: () => (confirmed ? held.promise : paused ? { status: 401, body: { detail: "This sign-in is being used "
+      + "from a network it has not used before. Type the code from your authenticator app to go on.",
+    code: "confirm_again" } } : lasting()),
+    [CONFIRM]: () => { confirmed = true; return { body: { status: "ok" } }; } });
+  const search = screen.getByRole("button", { name: /^Search/ });
+  search.focus();
+  paused = true;                                                    // the next question is paused for the code
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  const box = await screen.findByRole("dialog", { name: "Type your code to go on" });   // asked before the page left
+  const field = within(box).getByLabelText("Code from your authenticator app");
+  await waitFor(() => expect(field).toHaveFocus());
+  await leave();
+  await comeBack();
+  expect(isCovered()).toBe(true);
+  expect(field).toHaveFocus();
+  await user.type(field, "123456");
+  await user.click(within(box).getByRole("button", { name: "Go on" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Type your code to go on" })).toBeNull());
+  expect(isCovered()).toBe(true);                                   // the question that goes now is held
+  // the dialog gave the focus back to its opener - hidden under the cover (a browser drops it to the body)
+  expect(within(cover()).getByRole("heading", { level: 1 })).toHaveFocus();
+  await act(async () => { held.resolve(lasting()); });
+  await waitFor(() => expect(isCovered()).toBe(false));
+  expect(search).toHaveFocus();                                     // the place it had, given back
+  expect(server.sent(CONFIRM)).toHaveLength(1);
+});
+
 test("keys under the cover reach nothing hidden: the search left open stays open - Escape and Ctrl+K do nothing",
   async () => {
     const { server, user } = await signedIn({ [`GET ${D}/employees`]: { body: [] },

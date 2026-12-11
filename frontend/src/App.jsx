@@ -5,7 +5,7 @@ import {
 } from "./api.js";
 import { focusIsStill, useLatest } from "./hooks.js";
 import { holdInert } from "./modality.js";
-import { confirmedBySignIn, screenReplaced, showingAccount } from "./away.js";
+import { confirmedBySignIn, questionClosed, screenReplaced, showingAccount } from "./away.js";
 import { takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { accountMark, readRoute, routeHash } from "./route.js";
@@ -560,6 +560,16 @@ function Console({ initialLink }) {
       window.removeEventListener("phish-confirm-over", onOver);
     };
   }, []);
+  // ... and once it is over while the page is still covered (Phase 8, G1 - N2410): the focus to the cover, never to the
+  // control under it its dialog gave it back to (away.js) - after that dialog's own give-back (its clean-up runs first)
+  const questionShown = useRef(false);
+  useEffect(() => {
+    if (confirming !== null) questionShown.current = true;
+    else if (questionShown.current) {
+      questionShown.current = false;
+      questionClosed();
+    }
+  }, [confirming]);
 
   // This browser now answers for another account (signed in in another tab -
   // one session cookie per browser): this page stops showing the old one. The
