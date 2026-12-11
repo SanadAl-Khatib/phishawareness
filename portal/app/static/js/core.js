@@ -1343,12 +1343,15 @@ const App = (() => {
   // also after a pagehide that led nowhere. Its cover says so, and Start again starts afresh
   const LEFT_H='This page was left', LEFT_AGAIN='Start again';
   const LEFT_SAID='It is not shown again after you have left it. Start again to go on.';
+  const LEFT_CHECKING='Checking your sign-in...';     // Start again's question on its way (F58r-5 - resume's own words)
+  const AWAY_WAIT_MS=10000;            // a question of the cover not answered in this time: the cover says so
   // away: covered; awayNo: the cover's number, moved each time it is set (change 2); awayFrom: the focus when it was
   // set, read before the page is hidden (a hidden element loses it); restacking: the code question moved above it
   let away=false, awayNo=0, awayFrom=null, awayTimer=null, awayLater=null, restacking=false, awayLeft=false;
   // fresh: a fresh start since the cover was last set - "Start again", or a link pasted (its own page in the place of
-  // the one left): only ITS screens show a page left for good again (the security review's S58-2); a new cover ends it
-  let fresh=false;
+  // the one left): only ITS screens show a page left for good again (the security review's S58-2); a new cover ends it.
+  // startTimer: Start again's question on its way - until its screen shows the page, or for 10 s at most (F58r-5)
+  let fresh=false, startTimer=null;
   // The server's own answer to "am I signed in?" (change 3): its three times, each a date. Any other 200 - a proxy's
   // sign-in page a redirect led to (api() reads a body that is no JSON as {detail}) - is no answer: nothing to show the
   // page on, and heard() could compute nothing from it - it asked again at once, in a loop
@@ -1366,7 +1369,7 @@ const App = (() => {
       awayFrom=document.activeElement;
       if(left){ awayText(true, true); $('away-p').textContent=LEFT_SAID; }
     }
-    away=true; awayNo+=1; fresh=false;
+    away=true; awayNo+=1; fresh=false; clearTimeout(startTimer); startTimer=null;
     if(left) awayLeft=true;
     document.documentElement.setAttribute('data-away','');
     if(awayLeft) Emp.leftAway();
@@ -1443,11 +1446,21 @@ const App = (() => {
   // Start again (G1b): what is left of that page goes first, under the cover (after a pagehide that led nowhere it is
   // still there), then what a fresh load does: a sign-in in the middle is taken up where it is - the set-up with the
   // key the server keeps for it -, else the start page. The cover goes only once one of THOSE screens is drawn in its
-  // place (landing; the sign-in's screens - Emp), never before (the manager's rule for G1b, F58-2)
+  // place (landing; the sign-in's screens - Emp), never before (the manager's rule for G1b, F58-2).
+  // While the server is asked, the cover says so as "Try again" does (F58r-5): the heading takes the focus, the button
+  // goes, its own line says "Checking your sign-in..." - a press meanwhile does nothing. No answer within 10 seconds:
+  // the page's words and Start again are back (never no button); pressed then, the first question is left - its answer
+  // draws nothing (Emp.leftAway)
   function startAgain(){
+    if(startTimer!==null) return;
     fresh=true;
     Emp.dropOnce();
-    if(Emp.unfinished()) Emp.resume(); else landing();
+    if(!Emp.unfinished()){ landing(); return; }
+    Emp.leftAway();
+    $('away-h').focus();
+    awayWords(LEFT_CHECKING, false, true);
+    startTimer=setTimeout(()=>{ startTimer=null; if(away && awayLeft) leftShown(); }, AWAY_WAIT_MS);
+    Emp.resume();
   }
   // The cover goes: the server's yes (`back` - the focus where it was: an element still in the page and not in a
   // closed dialog, else where a lost focus goes), or a screen drawn in the account's place, which takes the focus
@@ -1462,6 +1475,7 @@ const App = (() => {
     // shows it
     if(back && document.visibilityState!=='visible') return;
     away=false; awayLeft=false; fresh=false; clearTimeout(awayTimer); clearTimeout(awayLater);
+    clearTimeout(startTimer); startTimer=null;
     document.documentElement.removeAttribute('data-away');
     const d=$('away'); if(d.open) d.close();
     $('away-h').textContent=AWAY_H; $('away-p').textContent=AWAY_ASKING;
