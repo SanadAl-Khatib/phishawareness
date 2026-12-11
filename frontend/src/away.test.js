@@ -466,8 +466,8 @@ describe("one-time secrets (G1b)", () => {
     forgetB();
   });
 
-  test("F58r-1: no focus before the page was left either - the line takes it; the focus still somewhere else in the "
-    + "page - back there", () => {
+  test("F58r-1: no focus before the page was left either - the line takes it; N2407: a control still in the page had "
+    + "it - the line all the same, whenever a value was dropped at this return; none dropped - back there", () => {
     const where = line("the line");
     document.activeElement?.blur?.();
     showingAccount(true);
@@ -476,11 +476,36 @@ describe("one-time secrets (G1b)", () => {
     window.dispatchEvent(page("pageshow", true));
     expect(uncover(awayNumber())).toBe(true);
     expect(where).toHaveFocus();
-    const button = aButton();                                        // not dropped: still in the page
+    const button = aButton();                                        // not dropped: still in the page (the rail's link)
     window.dispatchEvent(page("pagehide", true));
     window.dispatchEvent(page("pageshow", true));
     expect(uncover(awayNumber())).toBe(true);
+    expect(where).toHaveFocus();                                      // the news of the return (B8-LA1-2)
+    forget();
+    button.focus();
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));                    // nothing held: nothing dropped
+    expect(uncover(awayNumber())).toBe(true);
     expect(button).toHaveFocus();
+  });
+
+  test("N2407: unless the focus cannot go there - the open phone drawer holds the page behind it (inert): back where "
+    + "it was, in the drawer", () => {
+    const behind = document.createElement("div");
+    behind.className = "test-line";
+    document.body.append(behind);
+    const where = document.createElement("p");
+    where.tabIndex = -1;
+    where.textContent = "the line";
+    behind.append(where);
+    const inDrawer = aButton();
+    showingAccount(true);
+    const forget = holdSecret(() => where);
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    behind.setAttribute("inert", "");                                 // App's drawer, open: the page behind held
+    expect(uncover(awayNumber())).toBe(true);
+    expect(inDrawer).toHaveFocus();
     forget();
   });
 

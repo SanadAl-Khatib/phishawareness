@@ -142,6 +142,37 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
   });
 
+  test("N2407 (B8-LA1-2): Account > new recovery codes with the focus left OUTSIDE them - the rail's Account link, or "
+    + "\"I have saved them\": the line takes it at the 200 all the same", async () => {
+    signIn({ role: "operator", tenant_id: "t1", email: "op@example.test", department_scope: null });
+    const server = fakeServer({ ...Object.fromEntries(["summary", "departments", "campaigns", "trend", "employees"]
+      .map((p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not here" } }])),
+      "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 10 } },
+      "POST /api/v1/auth/two-step/recovery-codes": { body: { recovery_codes: CODES } } });
+    render(<App />);
+    const user = userEvent.setup();
+    const line = `${ONCE} If you did not save them, make new recovery codes.`;
+    const answered = () => ({ body: { role: "operator", tenant_id: "t1", email: "op@example.test",
+      department_scope: null, signed_in_until: inMinutes(480), idle_until: inMinutes(30), now: inMinutes(0) } });
+    await user.click(within(accountBlock()).getByRole("link", { name: "Account" }));
+    for (const focused of [() => within(accountBlock()).getByRole("link", { name: "Account" }),
+                           () => screen.getByRole("button", { name: "I have saved them" })]) {
+      await user.click(await screen.findByRole("button", { name: "Make new recovery codes" }));
+      await user.type(screen.getByLabelText("Code from your authenticator app"), "123456");
+      await user.click(screen.getByRole("button", { name: "Make new codes" }));
+      await screen.findByText(CODES[0]);
+      focused().focus();
+      await leave();
+      const held = deferred();
+      server.on(SESSION, () => held.promise);
+      await comeBack();
+      await waitFor(() => expect(screen.queryByText(CODES[0])).toBeNull());
+      await act(async () => { held.resolve(answered()); });
+      await waitFor(() => expect(isCovered()).toBe(false));
+      expect(screen.getByText(line)).toHaveFocus();
+    }
+  });
+
   test("Account > another authenticator app: the new app's key gone, the line", async () => {
     signIn({ role: "operator", tenant_id: "t1", email: "op@example.test", department_scope: null });
     fakeServer({ ...Object.fromEntries(["summary", "departments", "campaigns", "trend", "employees"]
@@ -195,6 +226,34 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     showingAccount(false);
   });
 
+  test("N2407: Integration - a value made, the focus on ANOTHER row's button: the dropped row's button takes it",
+    async () => {
+      const M = "/api/v1/tenants/t1/manage";
+      const NEVER = () => new Promise(() => {});
+      vi.stubGlobal("confirm", () => true);
+      fakeServer({ [`GET ${M}/integration`]: { body: { tenant_id: "t1", webhook_url: "http://api.test/w",
+        beacon_url: "http://api.test/b?tenant=t1", webhook_secret_set: true, ingest_token_set: true,
+        portal_service_token_set: true } }, [`GET ${M}/integration/status`]: NEVER,
+        [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
+        [`GET ${M}/service-tokens`]: NEVER, [`GET ${M}/integration/gophish/campaigns`]: NEVER,
+        [`POST ${M}/integration/rotate`]: { body: { tenant_id: "t1", field: "ingest_token", value: "tok-made-2" } } });
+      const user = userEvent.setup();
+      render(<main><Integration tenantId="t1" role="org_admin" /></main>);
+      const row = (await screen.findByText("Beacon ingest token")).closest(".int-row");
+      await user.click(within(row).getByRole("button", { name: "Rotate Beacon ingest token" }));
+      await within(row).findByText("tok-made-2");
+      vi.unstubAllGlobals();
+      const { showingAccount } = await import("./away.js");
+      showingAccount(true);
+      screen.getByRole("button", { name: "Rotate Webhook signing secret" }).focus();     // not dropped
+      await leave();
+      await comeBack();
+      await waitFor(() => expect(screen.queryByText("tok-made-2")).toBeNull());
+      await act(async () => { uncover(awayNumber()); });
+      expect(within(row).getByRole("button", { name: "Rotate Beacon ingest token" })).toHaveFocus();
+      showingAccount(false);
+    });
+
   test("a service token just made: gone, the panel's line", async () => {
     const TOKENS = "/api/v1/tenants/t1/manage/service-tokens";
     const SECRET = "pa_svc_" + "B".repeat(43);
@@ -221,6 +280,31 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     expect(screen.getByText(`${ONCE} If you did not copy it, revoke it below and make a new token.`)).toHaveFocus();
     showingAccount(false);
   });
+
+  test("N2407: a service token made, the focus OUTSIDE the panel (the page's header): the panel's line takes it",
+    async () => {
+      const TOKENS = "/api/v1/tenants/t1/manage/service-tokens";
+      const SECRET = "pa_svc_" + "D".repeat(43);
+      fakeServer({ [`GET ${TOKENS}`]: { body: [] }, [`POST ${TOKENS}`]: { status: 201, body: { id: "st8",
+        name: "Recompute job", scopes: ["scores:recompute"], expires_at: "2027-10-09T09:00:00Z", token: SECRET } } });
+      const user = userEvent.setup();
+      render(<><button type="button">Menu</button><ServiceTokensPanel tenantId="t1" /></>);
+      await screen.findByText("No service tokens yet.");
+      await user.click(screen.getByRole("button", { name: "+ New token" }));
+      await user.type(screen.getByLabelText("Name"), "Recompute job");
+      await user.click(screen.getByRole("checkbox", { name: /Recompute scores/ }));
+      await user.click(screen.getByRole("button", { name: "Make token" }));
+      await waitFor(() => expect(screen.getByLabelText("New service token")).toHaveValue(SECRET));
+      const { showingAccount } = await import("./away.js");
+      showingAccount(true);
+      screen.getByRole("button", { name: "Menu" }).focus();
+      await leave();
+      await comeBack();
+      await waitFor(() => expect(screen.queryByLabelText("New service token")).toBeNull());
+      await act(async () => { uncover(awayNumber()); });
+      expect(screen.getByText(`${ONCE} If you did not copy it, revoke it below and make a new token.`)).toHaveFocus();
+      showingAccount(false);
+    });
 
   test("F58r-1: two values dropped at once - a value of a row and a service token: the first in the page's order "
     + "takes the focus (the row's button)", async () => {

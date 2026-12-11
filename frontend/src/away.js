@@ -302,9 +302,11 @@ function tryAgain() {
 // on its way into the cache, N2308's half-second question answered after the browser had hidden it - stays covered;
 // shown again, the watch asks at `visibilitychange` and that answer uncovers. The focus goes back where it was,
 // unless the person has moved it meanwhile.
-// F58r-1: where the focus was lost, or sat in what was dropped at the return, the line said in a value's place takes it
-// - the first in the page's order still in it, scrolled into view - so a screen reader reads it (a live region shown
-// again already filled is not read); else back where it was, without scrolling.
+// F58r-1 with N2407 (the eighth look's B8-LA1-2): whenever a value was dropped at this return, the line said in its
+// place takes the focus - the first in the page's order still in it, scrolled into view - WHATEVER had it before (the
+// rail's link, a control still in the page): the lost value is the news of the return, and a screen reader reads a
+// focused line (a live region shown again already filled is not read). Unless it cannot go there - the open phone
+// drawer holds the page behind it (inert): back where it was. None dropped: back where it was, without scrolling.
 export function uncover(at) {
   if (left || at !== number || !isCovered() || document.visibilityState !== "visible") return false;
   const now = document.activeElement;
@@ -313,8 +315,7 @@ export function uncover(at) {
   leave();
   unconfirmed = false;
   if (lost) {
-    const gone = !focusBefore || focusBefore === document.body || !focusBefore.isConnected;
-    if (line && gone) line.focus();
+    if (line && !line.closest("[inert]")) line.focus();
     if (document.activeElement !== line) focusBack(focusBefore, { byPointer: true });
   }
   focusBefore = null;
