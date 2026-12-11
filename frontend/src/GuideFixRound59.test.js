@@ -6,10 +6,16 @@
 // tab said "New accounts and resets return a one-time password, shown once for you to share" - untrue since Phase 5b:
 // people are invited, and reset, by an e-mailed link and choose their own password. The documents and the code are
 // read as files.
+// The second fix round (brief_p8_c59b.md, C19's item 11 - changed on purpose): (a) gains where else the mark is read
+// (S59-5, the manager's N2414) - and its pin holds App's use of the mark and that the mark holds no address (F59r-9);
+// (c) the reset sentence gains its exception (S59-5); (d) the limit of "Start again" (S59-6, the manager's N2411 - not
+// built); (e) a set-up's late yes signed out, and the limit when the page did not survive (N2408, N2412, N2414).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { expect, test } from "vitest";
+import { LEFT_SET_UP_OUT } from "./away.js";
+import { accountMark } from "./route.js";
 
 const repo = join(process.cwd(), "..");                                    // run from frontend/
 const read = (...path) => readFileSync(join(repo, ...path), "utf-8");
@@ -19,8 +25,11 @@ test("(a) SECURITY.md says what the history's mark leaves in the browser", () =>
   expect(words("SECURITY.md")).toContain("The tab's history holds one thing more (Phase 8, N1562): each entry the "
     + "console writes in a tab's history carries a short mark made from the signed-in account's address (no address "
     + "in it); it stays in the tab's history after the sign-out, so someone with access to that browser can test an "
-    + "address they guess against it.");
+    + "address they guess against it - and in a tab the browser restores later; a script on the console's own "
+    + "address can read it too.");
   expect(read("frontend", "src", "route.js")).toMatch(/export function accountMark\(email\)/);
+  expect(read("frontend", "src", "App.jsx")).toMatch(/whoNow = session \? accountMark\(session\.email\) : null;/);
+  expect(accountMark("sam.rivers@example.test")).not.toMatch(/sam|rivers|example|@/);     // no address in it
 });
 
 test("(b) SECURITY.md's sessions sentence: shown, nothing confirmed by a screen in the account's place, ten seconds",
@@ -42,9 +51,37 @@ test("(c) the Users tab: invited and reset by an e-mailed link - nobody is given
   expect(guide).not.toContain("one-time password");
   expect(guide).toContain("Nobody is given a password: a new account gets an invitation by e-mail, and a reset a "
     + "link by e-mail, with which the person chooses their own - until that link is used, the current password keeps "
-    + "working.");
+    + "working (an account set aside by \"This wasn't me\" has none).");
+  expect(read("backend", "app", "api", "manage", "users.py")).toContain("set_aside=u.password_hash == RESET_BY_OWNER");
   const users = read("frontend", "src", "components", "ManageUsers.jsx");
   expect(users).toMatch(/inviteUser/);
   expect(users).toMatch(/sendResetLink/);
   expect(users).toContain("Their current password keeps ");
+});
+
+test("(d) SECURITY.md: a sign-in not finished is not given up at a page left for good - Start again or a load takes it "
+  + "up, its set-up showing the same key (N2411)", () => {
+  expect(words("SECURITY.md")).toContain("A sign-in not finished is not given up there, though: until its time ends "
+    + "(30 minutes while two-step sign-in is being set up) it can be taken up again at that browser, by \"Start again\" "
+    + "or by loading the app, and its set-up shows the same key (N2411).");
+  expect(read("frontend", "src", "away.js")).toMatch(/if \(left \|\| !asker\) \{\n {4}window\.location\.reload\(\);/);
+  const entrance = read("frontend", "src", "components", "Entrance.jsx");
+  expect(entrance).toMatch(/if \(!hasUnfinishedSignIn\(\)\) return \{ mode: "signin" \};/);
+  expect(entrance).toMatch(/return signInState\(\)\.then\(/);
+});
+
+test("(e) SECURITY.md: a set-up's late yes is signed out as its own account - and the limit when the page did not "
+  + "survive (N2408, N2412, N2414)", () => {
+  expect(words("SECURITY.md")).toContain("(4) A set-up's yes that comes after its page was left for good is never "
+    + "taken: the console signs that new session out at once, as its own account, and the cover says that two-step "
+    + "sign-in was set up but its recovery codes were never shown (N2408, N2412 - refused or unanswered, it says the "
+    + "browser is still signed in to it, and tries again while the page lives). When the page did not survive in the "
+    + "browser's cache, though, that answer still sets the browser's session and no script is left to sign it out: it "
+    + "ends by itself at its idle end.");
+  const setUp = read("frontend", "src", "components", "SetUpTwoStep.jsx");
+  expect(setUp).toMatch(/if \(!current\(\) \|\| isLeft\(\)\) \{/);
+  expect(setUp).toMatch(/signOutLeftYes\(profile\.email\);/);
+  expect(read("frontend", "src", "api.js")).toMatch(/\[AS_HEADER\]: encodeURIComponent\(email\)/);
+  expect(LEFT_SET_UP_OUT).toBe("It is not shown again after you have left it. Two-step sign-in was set up, but its "
+    + "recovery codes were never shown: sign in again and make new ones under Account.");
 });

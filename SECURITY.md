@@ -684,7 +684,8 @@ endpoints actively reject credential-shaped fields.
   console writes in a tab's history carries a short mark made from the
   signed-in account's address (no address in it); it stays in the tab's
   history after the sign-out, so someone with access to that browser can test
-  an address they guess against it.
+  an address they guess against it - and in a tab the browser restores later;
+  a script on the console's own address can read it too.
 
 
 ## 4. Hardening applied in this pass
@@ -1129,9 +1130,20 @@ endpoints actively reject credential-shaped fields.
   (G1b; not at the leaving, which may lead nowhere - a person who only went
   to the authenticator app keeps the key), and a sign-in not finished or a
   link's page is not shown again at all ("This page was left" - "Start
-  again" loads the console fresh). (3) A plain load or a reload of the console draws its menu from the stored
+  again" loads the console fresh). A sign-in not finished is not given up
+  there, though: until its time ends (30 minutes while two-step sign-in is
+  being set up) it can be taken up again at that browser, by "Start again" or
+  by loading the app, and its set-up shows the same key (N2411). (3) A plain load or a reload of the console draws its menu from the stored
   profile - the e-mail, role and department - before the server's first
-  answer (no page came back from the cache there; N2309).
+  answer (no page came back from the cache there; N2309). (4) A set-up's yes
+  that comes after its page was left for good is never taken: the console
+  signs that new session out at once, as its own account, and the cover says
+  that two-step sign-in was set up but its recovery codes were never shown
+  (N2408, N2412 - refused or unanswered, it says the browser is still signed
+  in to it, and tries again while the page lives). When the page did not
+  survive in the browser's cache, though, that answer still sets the
+  browser's session and no script is left to sign it out: it ends by itself
+  at its idle end.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the

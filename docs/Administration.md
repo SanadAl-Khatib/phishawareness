@@ -91,7 +91,8 @@ operator has the other four), **Integration** and **Settings**:
   provision console accounts, change roles, reset passwords, and remove
   users. Nobody is given a password: a new account gets an invitation by
   e-mail, and a reset a link by e-mail, with which the person chooses their
-  own - until that link is used, the current password keeps working.
+  own - until that link is used, the current password keeps working (an
+  account set aside by "This wasn't me" has none).
 - **Integration** - directory sync, GoPhish (its sync, campaign control and
   webhook), the landing-page beacon, the portal's service token and - for
   administrators - service tokens for scripts (`docs/INTEGRATIONS_GUIDE.md`).

@@ -190,11 +190,15 @@ or has not answered within ten seconds - the cover says so and offers "Try
 again". A value shown only once - an authenticator key, recovery codes, a token
 - is not shown again after such a return, and a sign-in not finished or a
 link's page is not shown at all: "This page was left", "Start again" - its
-sentence says the way on (for a link's page: the link in the e-mail again), and
-no code question shows above it. In the console the cover's heading takes the
-focus - the code question's field instead, when it shows - and the focus goes
-back where it was when the cover goes, or, where it was in a value shown once,
-to the line that now says the value is gone; nothing hidden under the cover - a
+sentence says the way on (for a link's page: the link in the e-mail again; for
+a set-up the server finished after the page was left: that its recovery codes
+were never shown, and where to make new ones), and no code question shows above
+it. In the console the cover's heading takes the focus as the page is left -
+the code question's field instead, when it shows and holds it - and keeps it
+while the page is covered, each of the cover's sentences heard once; when the
+cover goes, the focus goes to the line that now says a value shown once is
+gone, whenever one was (in Integration: the row's button, which that line
+describes), and else back where it was; nothing hidden under the cover - a
 dialog left open, the phone's menu - can be reached meanwhile by keyboard,
 pointer or a screen reader.
 

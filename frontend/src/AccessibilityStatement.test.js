@@ -287,6 +287,7 @@ test("its seventh look and the confirming review: the pane, B7-1 fixed since, th
 // when it shows) and the focus goes back when it goes; nothing under it is reached
 test("since the seventh look: a page given back from the browser's cache is covered until the server confirms", () => {
   const text = statement().replace(/\s+/g, " ");
+  const away = read("frontend", "src", "away.js");
   expect(text).toContain("Since the seventh look (the user's Gate 2 choice G1), a page of either app that the browser "
     + "gives back from its back-forward cache is covered until the server confirms the sign-in: a screen of its own "
     + "with the app's name, the heading \"Checking your sign-in\" and one sentence, heard;");
@@ -294,13 +295,20 @@ test("since the seventh look: a page given back from the browser's cache is cove
   // question above it (F58r-2), the line that takes the focus (F58r-1)
   expect(text).toContain("While the server does not answer - or has not answered within ten seconds - the cover says "
     + "so and offers \"Try again\".");
+  // the second fix round (changed on purpose): a set-up finished after the page was left (N2412); the heading's focus
+  // from the leave on (N2416) and kept while covered (N2410), each sentence heard once (N2417), the line whenever a
+  // value was dropped - in Integration the row's button (N2407, F59r-9)
   expect(text).toContain("a sign-in not finished or a link's page is not shown at all: \"This page was left\", "
-    + "\"Start again\" - its sentence says the way on (for a link's page: the link in the e-mail again), and no code "
-    + "question shows above it.");
-  expect(text).toContain("In the console the cover's heading takes the focus - the code question's field instead, "
-    + "when it shows - and the focus goes back where it was when the cover goes, or, where it was in a value shown "
-    + "once, to the line that now says the value is gone;");
-  const away = read("frontend", "src", "away.js");
+    + "\"Start again\" - its sentence says the way on (for a link's page: the link in the e-mail again; for a set-up "
+    + "the server finished after the page was left: that its recovery codes were never shown, and where to make new "
+    + "ones), and no code question shows above it.");
+  expect(text).toContain("In the console the cover's heading takes the focus as the page is left - the code "
+    + "question's field instead, when it shows and holds it - and keeps it while the page is covered, each of the "
+    + "cover's sentences heard once; when the cover goes, the focus goes to the line that now says a value shown once "
+    + "is gone, whenever one was (in Integration: the row's button, which that line describes), and else back where "
+    + "it was;");
+  expect(away).toMatch(/takeFocus\(\); +\/\/ \.\.\. then the cover has it \(N2416\)/);
+  expect(away).toMatch(/if \(line && !line\.closest\("\[inert\]"\)\) line\.focus\(\);/);
   expect(away).toContain('export const COVER_TITLE = "Checking your sign-in";');
   expect(away).toContain('const TRY_AGAIN = "Try again";');
   expect(text).toContain("from the browser's back-forward cache - the administrator's page with its data");   // history
