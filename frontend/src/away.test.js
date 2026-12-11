@@ -333,6 +333,106 @@ describe("one-time secrets (G1b)", () => {
     expect(heading()).toHaveTextContent(COVER_TITLE);
   });
 
+  // F58r-1: the line that stands where a value was dropped must reach a person who cannot see it - at the uncover, the
+  // focus that was lost or sat in what was dropped goes to that line (the first in the page's order), not to the view's
+  // heading; a drop names its line by returning it (an element, or several)
+  function line(text) {
+    const p = document.createElement("p");
+    p.tabIndex = -1;
+    p.textContent = text;
+    p.className = "test-line";
+    document.body.append(p);
+    return p;
+  }
+  afterEach(() => document.querySelectorAll(".test-line").forEach((p) => p.remove()));
+
+  test("F58r-1: the focus sat in what was dropped - the line where the value was takes it at the uncover, the first "
+    + "in the page's order", () => {
+    const first = line("first");
+    const second = line("second");
+    const gone = aButton();                                          // in the part dropped at the return
+    showingAccount(true);
+    const forgetA = holdSecret(() => {
+      gone.remove();
+      return [second];
+    });
+    const forgetB = holdSecret(() => first);
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    expect(heading()).toHaveFocus();
+    expect(uncover(awayNumber())).toBe(true);
+    expect(first).toHaveFocus();
+    forgetA();
+    forgetB();
+  });
+
+  test("F58r-1: no focus before the page was left either - the line takes it; the focus still somewhere else in the "
+    + "page - back there", () => {
+    const where = line("the line");
+    document.activeElement?.blur?.();
+    showingAccount(true);
+    const forget = holdSecret(() => where);
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    expect(uncover(awayNumber())).toBe(true);
+    expect(where).toHaveFocus();
+    const button = aButton();                                        // not dropped: still in the page
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    expect(uncover(awayNumber())).toBe(true);
+    expect(button).toHaveFocus();
+    forget();
+  });
+
+  test("F58r-1: the person put the focus into the page meanwhile - it stays there; a line no longer in the page - the "
+    + "view's heading", () => {
+    const where = line("the line");
+    const gone = aButton();
+    showingAccount(true);
+    const forget = holdSecret(() => {
+      gone.remove();
+      return where;
+    });
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    const field = document.createElement("input");
+    field.className = "test-line";
+    document.body.append(field);
+    field.focus();                                                   // moved into the page meanwhile
+    expect(uncover(awayNumber())).toBe(true);
+    expect(field).toHaveFocus();
+    forget();
+    const view = document.createElement("main");
+    view.className = "test-line";
+    view.innerHTML = "<h1>Account</h1>";
+    document.body.append(view);
+    const gone2 = aButton();
+    const forget2 = holdSecret(() => {
+      gone2.remove();
+      where.remove();
+      return where;
+    });
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    expect(uncover(awayNumber())).toBe(true);
+    expect(view.querySelector("h1")).toHaveFocus();
+    forget2();
+    // ... and beside it a line still in the page: that one, whatever came first
+    const still = line("still here");
+    const gone3 = aButton();
+    const forget3 = holdSecret(() => {
+      gone3.remove();
+      const old = line("taken away");
+      old.remove();
+      return [old, still];
+    });
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    expect(uncover(awayNumber())).toBe(true);
+    expect(still).toHaveFocus();
+    forget3();
+  });
+
   test("F58r-2: a page left for good is data-away=\"left\" - the code question is not shown above it (the sheet): the "
     + "focus stays on the cover's heading, its keys reach nothing; a checking cover is data-away=\"\"", () => {
     const heard = vi.fn();

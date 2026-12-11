@@ -68,6 +68,7 @@ let cover = null;                        // {root, heading, text, button}
 const secrets = new Set();               // the screens that show a value shown only once now: {drop, unfinished}
 let left = false;                        // a sign-in not finished, or a link's page, was covered: for good
 let unconfirmed = false;                 // covered since the server last confirmed the sign-in (S58-1)
+let lines = [];                          // where the values dropped at the return stand now (F58r-1)
 
 const html = () => document.documentElement;
 export const awayNumber = () => number;
@@ -91,6 +92,8 @@ export function setAsker(ask) {
 
 // A screen shows a value shown only once (G1b): `drop` takes it from the page and from memory at a return from the
 // cache; `unfinished` - a sign-in not finished or a link's page - is covered for good. What it returns lets it go.
+// `drop` returns the element that will carry the line said in the value's place - or the control that line describes
+// (several: an array): at the uncover the focus goes there (F58r-1)
 export function holdSecret(drop, { unfinished = false } = {}) {
   const entry = { drop, unfinished };
   secrets.add(entry);
@@ -179,6 +182,7 @@ function leave() {
   clearTimeout(timer);
   html().removeAttribute(AWAY);
   left = false;
+  lines = [];
   if (cover) {
     cover.root.hidden = true;
     cover.heading.textContent = COVER_TITLE;
@@ -208,7 +212,10 @@ function onPageShow(e) {
   if (left) sayLeft();
   else say(COVER_ASKING, false);
   coverNow();
-  for (const entry of [...secrets]) entry.drop();             // G1b (N2310): at the return, before any answer
+  lines = [];
+  for (const entry of [...secrets]) {                         // G1b (N2310): at the return, before any answer
+    lines.push(...[entry.drop()].flat().filter((line) => line instanceof Element));
+  }
   (left ? cover?.heading : document.querySelector(`${SHOWN_OVER} input`) || cover?.heading)?.focus();
   if (!left) asker?.();
 }
@@ -232,15 +239,29 @@ function tryAgain() {
 // on its way into the cache, N2308's half-second question answered after the browser had hidden it - stays covered;
 // shown again, the watch asks at `visibilitychange` and that answer uncovers. The focus goes back where it was,
 // unless the person has moved it meanwhile.
+// F58r-1: where the focus was lost, or sat in what was dropped at the return, the line said in a value's place takes it
+// - the first in the page's order still in it, scrolled into view - so a screen reader reads it (a live region shown
+// again already filled is not read); else back where it was, without scrolling.
 export function uncover(at) {
   if (left || at !== number || !isCovered() || document.visibilityState !== "visible") return false;
   const now = document.activeElement;
   const lost = !now || now === document.body || Boolean(cover?.root.contains(now));
+  const line = droppedLine();
   leave();
   unconfirmed = false;
-  if (lost) focusBack(focusBefore, { byPointer: true });
+  if (lost) {
+    const gone = !focusBefore || focusBefore === document.body || !focusBefore.isConnected;
+    if (line && gone) line.focus();
+    if (document.activeElement !== line) focusBack(focusBefore, { byPointer: true });
+  }
   focusBefore = null;
   return true;
+}
+// the line said in the place of a value dropped at the return - the first in the page's order still in it - or null
+function droppedLine() {
+  const shown = lines.filter((line) => line.isConnected);
+  shown.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  return shown[0] || null;
 }
 
 // No usable answer to a question of the number that holds now (R6): the cover stays and says so - `sentence`: the

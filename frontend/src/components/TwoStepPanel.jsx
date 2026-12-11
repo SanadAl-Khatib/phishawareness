@@ -78,7 +78,8 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
   useEffect(() => () => onHold?.(false), [onHold]);
   // new recovery codes and the new app's key are shown once: a page the browser gives back from its cache never shows
   // them again - at the return they leave the page and memory (the hold ends with them) and the panel says how to get
-  // new ones (Phase 8, G1b - away.js); the rest is shown again once the server confirms the sign-in
+  // new ones (Phase 8, G1b - away.js); the rest is shown again once the server confirms the sign-in - its line then
+  // takes the focus that was in what went (F58r-1: `message`, returned)
   useEffect(() => {
     if (view !== "codes" && view !== "new-app") return undefined;
     const how = view === "codes" ? "If you did not save them, make new recovery codes."
@@ -89,6 +90,7 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
       setView("idle");
       setSaid(`${SHOWN_ONCE} ${how}`);
       load();
+      return message.current;
     });
   }, [view, load]);
   const holdingNow = useRef(holding);

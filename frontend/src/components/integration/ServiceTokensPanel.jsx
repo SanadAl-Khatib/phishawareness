@@ -38,12 +38,13 @@ export default function ServiceTokensPanel({ tenantId }) {
   const [rowBusy, setRowBusy] = useState("");       // id of the token being revoked
   const [made, setMade] = useState(null);           // {name, token} - shown once
   // ... and never again after a return from the browser's cache: it leaves the page and memory then, and the panel
-  // says so (Phase 8, G1b - away.js)
+  // says so (Phase 8, G1b - away.js) - its line then takes the focus that was in what went (F58r-1: returned)
   useEffect(() => {
     if (!made) return undefined;
     return holdSecret(() => {
       setMade(null);
       setSaid(`${SHOWN_ONCE} If you did not copy it, revoke it below and make a new token.`);
+      return message.current;
     });
   }, [made]);
   const [copied, setCopied] = useState("");         // "" | "yes" | "blocked"

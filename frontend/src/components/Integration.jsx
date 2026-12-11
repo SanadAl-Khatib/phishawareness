@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { UNREAD_CHANGE, getIntegration, rotateSecret } from "../api.js";
 import DirectoryPanel from "./integration/DirectoryPanel.jsx";
 import GoPhishControlPanel from "./integration/GoPhishControlPanel.jsx";
@@ -16,7 +16,7 @@ const GOPHISH_LINE = "Your GoPhish server: its campaigns read and started from h
 // Defined at module level, not inside Integration: a component created during
 // render is a new type every render, so React would remount the row (and
 // reset its Copy button) each time the page re-renders (audit M9).
-function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, onRotate }) {
+function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, onRotate, buttonRef }) {
   // the button is tied to its row (A56b-3): NAMED for its secret, its own word first as it is seen (N1823, WCAG 2.5.3 -
   // "Rotate Webhook signing secret": a screen reader's list of buttons tells the three apart), and described, while it
   // is shown, by the row's failure - three buttons were "Rotate" alone, and the failure, once the alert above was
@@ -41,7 +41,7 @@ function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, on
       </div>
       {/* busy: aria-disabled, never disabled - it keeps the keyboard focus (RA15); its words say what it does */}
       {canRotate && (
-        <button className="btn-primary btn-sm" aria-disabled={disabled || undefined} onClick={onRotate}
+        <button className="btn-primary btn-sm" aria-disabled={disabled || undefined} onClick={onRotate} ref={buttonRef}
                 aria-label={`${word} ${label}`} aria-describedby={failed ? `${id}-failed` : undefined}>
           {word}
         </button>
@@ -59,6 +59,7 @@ export default function Integration({ tenantId, role }) {
   const [busy, setBusy] = useState("");
   // field -> a rotation's failure, said in its own row too (A-1) - each row's until that row is tried again (R56-5)
   const [rowErr, setRowErr] = useState({});
+  const buttons = useRef({});           // field -> its row's Rotate / Generate button (F58r-1)
   const latest = useLatest();
 
   const load = useCallback(() => {
@@ -70,7 +71,8 @@ export default function Integration({ tenantId, role }) {
   }, [tenantId, latest]);
   useEffect(() => { load(); }, [load]);
   // a value just made is shown once: a page the browser gives back from its cache never shows it again - at the
-  // return it leaves its row and the snippet, and its row says so (Phase 8, G1b - away.js)
+  // return it leaves its row and the snippet, and its row says so (Phase 8, G1b - away.js); the row's line describes
+  // its button, which then takes the focus that was in what went (F58r-1: returned)
   useEffect(() => {
     const shown = Object.keys(revealed).filter((field) => revealed[field]);
     if (!shown.length) return undefined;
@@ -78,6 +80,7 @@ export default function Integration({ tenantId, role }) {
       setRevealed((m) => ({ ...m, ...Object.fromEntries(shown.map((field) => [field, null])) }));
       setRowErr((m) => ({ ...m, ...Object.fromEntries(shown.map((field) =>
         [field, `${SHOWN_ONCE} If you did not copy it, rotate it to get a new one.`])) }));
+      return shown.map((field) => buttons.current[field]);
     });
   }, [revealed]);
 
@@ -130,7 +133,7 @@ export default function Integration({ tenantId, role }) {
 
   const secret = (label, field, set) => (
     <SecretRow label={label} set={set} revealed={revealed[field]} canRotate={isAdmin}
-               failed={rowErr[field] || ""}
+               failed={rowErr[field] || ""} buttonRef={(el) => { buttons.current[field] = el; }}
                busy={busy === field} disabled={!!busy} onRotate={() => rotate(field)} />
   );
 

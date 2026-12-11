@@ -10,7 +10,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
-import { LEFT_TEXT, LEFT_TITLE, installAway, isCovered, screenReplaced } from "./away.js";
+import { LEFT_TEXT, LEFT_TITLE, awayNumber, installAway, isCovered, screenReplaced, uncover } from "./away.js";
 import Entrance from "./components/Entrance.jsx";
 import Integration from "./components/Integration.jsx";
 import ServiceTokensPanel from "./components/integration/ServiceTokensPanel.jsx";
@@ -130,6 +130,8 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     await act(async () => { held.resolve({ body: { role: "operator", tenant_id: "t1", email: "op@example.test",
       department_scope: null, signed_in_until: inMinutes(480), idle_until: inMinutes(30), now: inMinutes(0) } }); });
     await waitFor(() => expect(isCovered()).toBe(false));
+    // F58r-1: the focus sat in what was dropped (the codes' heading): the line where they were takes it - heard
+    expect(screen.getByText(`${ONCE} If you did not save them, make new recovery codes.`)).toHaveFocus();
     await user.click(within(sections()).getByRole("link", { name: "Overview" }));     // the hold is over
     expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
   });
@@ -151,6 +153,8 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     await comeBack();
     await waitFor(() => expect(screen.queryByText(KEY.secret)).toBeNull());
     expect(screen.getByText(`${ONCE} Change authenticator app again to get a new key.`)).toBeInTheDocument();
+    await waitFor(() => expect(isCovered()).toBe(false));                // the 200 (the stored account's)
+    expect(screen.getByText(`${ONCE} Change authenticator app again to get a new key.`)).toHaveFocus();   // F58r-1
   });
 
   test("Manage > Integration, a value just made: gone from its row and the snippet, the row's line", async () => {
@@ -171,11 +175,17 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     vi.unstubAllGlobals();
     const { showingAccount } = await import("./away.js");
     showingAccount(true);                                           // App says so for a signed-in tab
+    within(row).getByRole("button", { name: "Copy Beacon ingest token" }).focus();      // in what is dropped
     await leave();
     await comeBack();
     await waitFor(() => expect(screen.queryByText("tok-made-1")).toBeNull());
     expect(document.body.innerHTML).not.toContain("tok-made-1");
     expect(within(row).getByText(`${ONCE} If you did not copy it, rotate it to get a new one.`)).toBeInTheDocument();
+    await act(async () => { uncover(awayNumber()); });              // the server's 200 (App's watch asks it)
+    // F58r-1: the row's line describes its button - the button takes the focus, the line heard with it
+    const rotate = within(row).getByRole("button", { name: "Rotate Beacon ingest token" });
+    expect(rotate).toHaveFocus();
+    expect(rotate).toHaveAccessibleDescription(`${ONCE} If you did not copy it, rotate it to get a new one.`);
     showingAccount(false);
   });
 
@@ -200,6 +210,45 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     expect(document.body.innerHTML).not.toContain(SECRET);
     expect(screen.getByText(`${ONCE} If you did not copy it, revoke it below and make a new token.`))
       .toBeInTheDocument();
+    await act(async () => { uncover(awayNumber()); });              // the server's 200 (App's watch asks it)
+    // F58r-1: the focus sat in the token's field, dropped: the panel's line takes it
+    expect(screen.getByText(`${ONCE} If you did not copy it, revoke it below and make a new token.`)).toHaveFocus();
+    showingAccount(false);
+  });
+
+  test("F58r-1: two values dropped at once - a value of a row and a service token: the first in the page's order "
+    + "takes the focus (the row's button)", async () => {
+    const M = "/api/v1/tenants/t1/manage";
+    const NEVER = () => new Promise(() => {});
+    const SECRET = "pa_svc_" + "C".repeat(43);
+    vi.stubGlobal("confirm", () => true);
+    fakeServer({ [`GET ${M}/integration`]: { body: { tenant_id: "t1", webhook_url: "http://api.test/w",
+      beacon_url: "http://api.test/b?tenant=t1", webhook_secret_set: true, ingest_token_set: true,
+      portal_service_token_set: true } }, [`GET ${M}/integration/status`]: NEVER,
+      [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
+      [`GET ${M}/service-tokens`]: { body: [] }, [`GET ${M}/integration/gophish/campaigns`]: NEVER,
+      [`POST ${M}/service-tokens`]: { status: 201, body: { id: "st9", name: "Recompute job",
+        scopes: ["scores:recompute"], expires_at: "2027-10-09T09:00:00Z", token: SECRET } },
+      [`POST ${M}/integration/rotate`]: { body: { tenant_id: "t1", field: "portal_service_token", value: "pst-1" } } });
+    const user = userEvent.setup();
+    render(<main><Integration tenantId="t1" role="org_admin" /></main>);
+    await user.click(await screen.findByRole("button", { name: "+ New token" }));      // made first ...
+    await user.type(screen.getByLabelText("Name"), "Recompute job");
+    await user.click(screen.getByRole("checkbox", { name: /Recompute scores/ }));
+    await user.click(screen.getByRole("button", { name: "Make token" }));
+    await waitFor(() => expect(screen.getByLabelText("New service token")).toHaveValue(SECRET));
+    const row = screen.getByText("Portal service token").closest(".int-row");     // ... rotated second, above it
+    await user.click(within(row).getByRole("button", { name: "Rotate Portal service token" }));
+    await within(row).findByText("pst-1");
+    vi.unstubAllGlobals();
+    const { showingAccount } = await import("./away.js");
+    showingAccount(true);
+    screen.getByLabelText("New service token").focus();
+    await leave();
+    await comeBack();
+    await waitFor(() => expect(screen.queryByLabelText("New service token")).toBeNull());
+    await act(async () => { uncover(awayNumber()); });
+    expect(within(row).getByRole("button", { name: "Rotate Portal service token" })).toHaveFocus();
     showingAccount(false);
   });
 });
