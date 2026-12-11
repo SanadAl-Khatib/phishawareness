@@ -7,8 +7,8 @@
 // code question. The module as main.jsx installs it, before the first draw.
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, LEFT_CODES, LEFT_LINK, LEFT_TEXT, LEFT_TITLE, asking,
-         awayNumber, holdSecret, installAway, isCovered, noAnswer, pageLoadedAfresh, screenReplaced, setAsker,
-         showingAccount, uncover } from "./away.js";
+         awayNumber, holdSecret, installAway, isCovered, noAnswer, pageLoadedAfresh, questionClosed, screenReplaced,
+         setAsker, showingAccount, uncover } from "./away.js";
 
 installAway();
 const page = (type, persisted) => {
@@ -305,6 +305,82 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     expect(uncover(awayNumber())).toBe(true);
     expect(other).toHaveFocus();                                      // the place it had
     expect(button).not.toHaveFocus();
+  });
+
+  test("N2413: while the code question shows, the cover says nothing new and offers nothing - a failure, Block's "
+    + "sentence, the ten seconds", () => {
+    vi.useFakeTimers();
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    const box = document.createElement("div");
+    box.className = "over-cover";
+    document.body.append(box);
+    asking(awayNumber());
+    noAnswer(awayNumber());
+    noAnswer(awayNumber(), "This network is outside the countries your organisation trusts.");
+    vi.advanceTimersByTime(10_000);
+    expect(said()).toBe(COVER_ASKING);
+    expect(tryAgain().hidden).toBe(true);
+    box.remove();
+    uncover(awayNumber());
+  });
+
+  test("N2413 (F59r-3): the code question over while still covered - the checking sentence again, heard once; the "
+    + "question still on its way (sent again) has its own 10 seconds from then; its answer ends them", async () => {
+    vi.useFakeTimers();
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    noAnswer(awayNumber());                                            // said before the code question came
+    const box = document.createElement("div");
+    box.className = "over-cover";
+    document.body.append(box);
+    const answered = asking(awayNumber());                            // the question, paused for the code
+    vi.advanceTimersByTime(15_000);
+    expect(said()).toBe(COVER_NO_ANSWER);                             // nothing new under the code question
+    box.remove();
+    const status = cover().querySelector("[role=status]");
+    const changes = [];
+    const observer = new MutationObserver(() => changes.push(status.textContent));
+    observer.observe(status, { childList: true, characterData: true, subtree: true });
+    questionClosed();                                                 // right code: the question goes again
+    expect(said()).toBe(COVER_ASKING);
+    expect(tryAgain().hidden).toBe(true);
+    expect(heading()).toHaveFocus();
+    expect(heading()).toHaveAccessibleDescription("");                // said once - by the status
+    await Promise.resolve();
+    expect(changes).toEqual([COVER_ASKING]);
+    vi.advanceTimersByTime(9_999);
+    expect(said()).toBe(COVER_ASKING);
+    vi.advanceTimersByTime(1);
+    expect(said()).toBe(COVER_NO_ANSWER);                             // its own 10 seconds
+    await Promise.resolve();
+    observer.disconnect();
+    expect(changes).toEqual([COVER_ASKING, COVER_NO_ANSWER]);
+    const again = asking(awayNumber());                               // a newer question on its way ...
+    questionClosed();                                                 // ... its 10 seconds from now ...
+    again();                                                          // ... answered: they end
+    vi.advanceTimersByTime(10_000);
+    expect(said()).toBe(COVER_ASKING);
+    answered();
+    uncover(awayNumber());
+  });
+
+  test("N2413: the code question over with no question on its way (the last one failed) - one is asked, as \"Try "
+    + "again\" would; nothing asked and nothing said where no watch runs", () => {
+    const ask = vi.fn();
+    setAsker(ask);
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    noAnswer(awayNumber());
+    questionClosed();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(said()).toBe(COVER_ASKING);
+    setAsker(null);
+    noAnswer(awayNumber());
+    questionClosed();
+    expect(said()).toBe(COVER_NO_ANSWER);                             // no one to ask: "Try again" stays
+    expect(tryAgain().hidden).toBe(false);
+    uncover(awayNumber());
   });
 
   test("a refusal under Block: the server's own sentence in its place", () => {

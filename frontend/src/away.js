@@ -86,7 +86,7 @@ let left = false;                        // a sign-in not finished, or a link's 
 let leftSaid = LEFT_TEXT;                // ... and its cover's sentence, taken from its screen as it is left (N2402)
 let unconfirmed = false;                 // covered since the server last confirmed the sign-in (S58-1)
 let lines = [];                          // where the values dropped at the return stand now (F58r-1)
-let unanswered = null;                   // the 10 seconds of the covered page's last question (N2403)
+let unanswered = null;                   // the covered page's last question not answered yet: {at, timer} (N2403)
 
 const html = () => document.documentElement;
 export const awayNumber = () => number;
@@ -202,7 +202,7 @@ function coverNow() {
   html().setAttribute(AWAY, left ? "left" : "");
   number += 1;
   unconfirmed = true;
-  clearTimeout(unanswered);
+  stopWaiting();
   if (cover) {
     cover.root.hidden = false;
     cover.heading.setAttribute("aria-describedby", cover.text.id);    // F58r-9: see tryAgain()
@@ -221,7 +221,7 @@ function coverAgain() {
 
 function leave() {
   clearTimeout(timer);
-  clearTimeout(unanswered);
+  stopWaiting();
   html().removeAttribute(AWAY);
   left = false;
   lines = [];
@@ -332,21 +332,36 @@ function droppedLine() {
 // answer for 10 seconds - neither answer nor error: no request has a time limit of its own - makes the cover say what it
 // says for no answer, with "Try again". It only SAYS: the question stays on its way and its 200 still uncovers while
 // its number holds; "Try again" asks a new one. Not while the code question shows (the server has answered: it asks for
-// the code). Cleared when the cover goes or is set again. What it returns: the answer came
+// the code). Cleared when the cover goes or is set again. What it returns: the answer came.
+// N2413 (the fronts' F59r-3): a question paused for the code is sent again inside api.js once the code is right - no
+// new ask(): when the code question is over, the question still on its way gets its own 10 seconds from then
+// (`questionClosed`)
 export function asking(at) {
   if (left || at !== number || !isCovered()) return () => {};
-  clearTimeout(unanswered);
-  const wait = setTimeout(() => {
-    if (!document.querySelector(SHOWN_OVER)) noAnswer(at);
-  }, NO_ANSWER_MS);
-  unanswered = wait;
-  return () => clearTimeout(wait);
+  stopWaiting();
+  const question = { at, timer: null };
+  wait(question);
+  unanswered = question;
+  return () => {
+    clearTimeout(question.timer);
+    if (unanswered === question) unanswered = null;
+  };
+}
+// its 10 seconds, from now
+function wait(question) {
+  clearTimeout(question.timer);
+  question.timer = setTimeout(() => noAnswer(question.at), NO_ANSWER_MS);
+}
+function stopWaiting() {
+  if (unanswered) clearTimeout(unanswered.timer);
+  unanswered = null;
 }
 
 // No usable answer to a question of the number that holds now (R6): the cover stays and says so - `sentence`: the
-// server's own, under Block; else the plan's
+// server's own, under Block; else the plan's. N2413: while the code question shows above the cover it says nothing new
+// and offers nothing - the server has answered there: it asks for the code (the ten seconds, a failure, Block's)
 export function noAnswer(at, sentence = "") {
-  if (left || at !== number || !isCovered()) return;
+  if (left || at !== number || !isCovered() || document.querySelector(SHOWN_OVER)) return;
   say(sentence || COVER_NO_ANSWER, true);
   regainCover();
 }
@@ -364,10 +379,20 @@ function regainCover() {
   if (now && now !== document.body && now !== html()) focusBefore = now;
   cover.heading.focus();
 }
-// App: the code question is over (answered, here or in another tab) - while the page is still covered, the focus to the
-// cover (N2410)
+// App: the code question is over (answered, here or in another tab) - while the page is still covered (N2413, N2410):
+// the cover says its checking sentence again (heard once), the focus goes to it, and the question that now goes to the
+// server - the one paused for the code, sent again - has its own 10 seconds; none on its way: one is asked, as "Try
+// again" would
 export function questionClosed() {
+  if (!cover || left || !isCovered()) return;
+  if (!unanswered && !asker) {
+    regainCover();
+    return;
+  }
+  sayChanged(COVER_ASKING, false);
   regainCover();
+  if (unanswered) wait(unanswered);
+  else asker();
 }
 
 // Another screen has taken the account's place - signed out, another account, no department, a link's page, the
