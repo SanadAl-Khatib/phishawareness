@@ -142,12 +142,17 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   sight - is it shown as it was, and a sign-in that ended meanwhile shows
   "You are signed out". A value shown only once - an authenticator app's key,
   recovery codes - is not shown again: a line in its place says how to get a
-  new one, and takes the focus when the page is shown again if the focus was
-  lost or in what went; the set-up of a sign-in and a link's page are not
-  shown again at all ("This page was left", with "Start again"; a link's page
-  says to open the link in the e-mail again), and an answer that was on its
-  way when they were left shows nothing - a set-up it finished is signed out
-  again at once. With the server stopped, or no answer within 10 seconds, it
+  new one, and takes the focus when the page is shown again (the words that
+  pointed at the value go with it); the set-up of a sign-in and a link's page
+  are not shown again at all ("This page was left", with "Start again"; a
+  link's page says to open the link in the e-mail again), and an answer that
+  was on its way when they were left shows nothing - a set-up it finished is
+  signed out again at once, and the cover then says that its recovery codes
+  were never shown and how to make new ones. A sign-in not finished can still
+  be taken up again in that browser until its time ends (30 minutes while
+  two-step sign-in is being set up) - by "Start again" or by loading the
+  portal, by anyone at that browser - and its set-up shows the same key.
+  With the server stopped, or no answer within 10 seconds, it
   stays hidden, says that the sign-in could not be checked and offers "Try
   again"; a reload shows the browser's own error page.
 - **Accessibility.** How both apps were tested, what was not, and the known
@@ -381,6 +386,9 @@ at hand. **My training** opens only after "I have saved them". Setting
 up must be finished within 30 minutes (the page says by when); otherwise sign
 in again with the password. If the app still has an "Awareness Portal" entry
 from an earlier try that was not finished, delete it - its codes do not work.
+Until the 30 minutes end, a sign-in not finished can be taken up again in that
+browser, by anyone at it - by "Start again" on a page left, or by loading the
+portal - and its set-up shows the same key.
 
 **Every sign-in after that.** The password, then the app's current code (5
 minutes; the page says by when). "Use a recovery code" takes one of the saved

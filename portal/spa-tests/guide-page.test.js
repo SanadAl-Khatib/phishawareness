@@ -198,11 +198,28 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   holds(core, /const LEFT_LINK='It is not shown again after you have left it\. To go on, open the link in your e-mail again\.';/);
   holds(core, /if\s*\(\s*awayLeft\s*&&\s*\(\s*back\s*\|\|\s*!fresh\s*\)\s*\)\s*return;/);
   holds(read("js", "employee.js"), /if\s*\(\s*r\.link\s*\|\|\s*r\.away\s*\)\s*\{\s*App\.leftSignedIn\(/);
+  // chat 59's second round: the line takes the focus whatever had it (N2407); what pointed at the value goes with it
+  // (B8-LA2-2); a set-up's late yes, signed out, makes the cover say its codes were never shown (N2412)
+  holds(core, /if\s*\(\s*line\s*&&\s*line\.isConnected\s*&&\s*!drawerOpen\(\)\s*\)\s*line\.focus\(\);\s*else\s*awayBack\(\s*to\s*\);/);
+  holds(read("js", "employee.js"), /querySelectorAll\(`\[data-for-once="\$\{box\.dataset\.once\}"\]`\)\)\s*at\.remove\(\);/);
+  holds(read("js", "employee.js"), /<span data-for-once="key">In the new app, add an account and scan this QR code\. <\/span>/);
+  holds(core, /const LEFT_CODES='It is not shown again after you have left it\. Two-step sign-in was set up, but its recovery codes '\s*\+'were never shown: sign in again and make new ones on the Two-step sign-in page\.';/);
+  holds(read("js", "employee.js"), /const codes=\(\)=>\{\s*if\s*\(\s*r\.away\s*&&\s*Array\.isArray\(d\.recovery_codes\)\s*\)\s*App\.codesNeverShown\(\);/);
   expect(page).toContain("A value shown only once - an authenticator app's key, recovery codes - is not shown again: "
-    + "a line in its place says how to get a new one, and takes the focus when the page is shown again if the focus "
-    + "was lost or in what went; the set-up of a sign-in and a link's page are not shown again at all (\"This page was "
-    + "left\", with \"Start again\"; a link's page says to open the link in the e-mail again), and an answer that was "
-    + "on its way when they were left shows nothing - a set-up it finished is signed out again at once.");
+    + "a line in its place says how to get a new one, and takes the focus when the page is shown again (the words that "
+    + "pointed at the value go with it); the set-up of a sign-in and a link's page are not shown again at all (\"This "
+    + "page was left\", with \"Start again\"; a link's page says to open the link in the e-mail again), and an answer "
+    + "that was on its way when they were left shows nothing - a set-up it finished is signed out again at once, and the "
+    + "cover then says that its recovery codes were never shown and how to make new ones.");
+  // N2411 (the security review's S59-6 - not built; a limit, put to the user): Start again, or a load of the portal,
+  // takes an unfinished sign-in up again with the same key until its time ends
+  holds(core, /function startAgain\(\)\{[\s\S]*?Emp\.resume\(\);/);
+  expect(page).toContain("A sign-in not finished can still be taken up again in that browser until its time ends (30 "
+    + "minutes while two-step sign-in is being set up) - by \"Start again\" or by loading the portal, by anyone at that "
+    + "browser - and its set-up shows the same key.");
+  expect(guide).toContain("from an earlier try that was not finished, delete it - its codes do not work. Until the 30 "
+    + "minutes end, a sign-in not finished can be taken up again in that browser, by anyone at it - by \"Start again\" "
+    + "on a page left, or by loading the portal - and its set-up shows the same key.");
   expect(page).toContain(`With the server stopped, or no answer within ${one(core, /const AWAY_WAIT_MS=(\d+)000;/)} `
     + "seconds, it stays hidden, says that the sign-in could not be checked and offers \"Try again\"; a reload shows "
     + "the browser's own error page.");
