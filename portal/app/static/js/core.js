@@ -1343,6 +1343,9 @@ const App = (() => {
   // also after a pagehide that led nowhere. Its cover says so, and Start again starts afresh
   const LEFT_H='This page was left', LEFT_AGAIN='Start again';
   const LEFT_SAID='It is not shown again after you have left it. Start again to go on.';
+  // ... by the kind of page left (N2402 - the review's F58r-8): a link's page goes on from the e-mail's link, not from
+  // Start again (it leads to the start page)
+  const LEFT_LINK='It is not shown again after you have left it. To go on, open the link in your e-mail again.';
   const LEFT_CHECKING='Checking your sign-in...';     // Start again's question on its way (F58r-5 - resume's own words)
   const AWAY_WAIT_MS=10000;            // a question of the cover not answered in this time: the cover says so
   // away: covered; awayNo: the cover's number, moved each time it is set (change 2); awayFrom: the focus when it was
@@ -1351,8 +1354,10 @@ const App = (() => {
   // fresh: a fresh start since the cover was last set - "Start again", or a link pasted (its own page in the place of
   // the one left): only ITS screens show a page left for good again (the security review's S58-2); a new cover ends it.
   // startTimer: Start again's question on its way - until its screen shows the page, or for 10 s at most (F58r-5).
-  // awayLine: the first line put where a value shown once was, at a return (Emp.dropOnce - F58r-1)
-  let fresh=false, startTimer=null, awayLine=null;
+  // awayLine: the first line put where a value shown once was, at a return (Emp.dropOnce - F58r-1). leftKind: the kind
+  // of the page covered for good ('link', 'set-up' - Emp.onceUnfinished), for its sentence
+  let fresh=false, startTimer=null, awayLine=null, leftKind='';
+  const leftSaid=()=>leftKind==='link' ? LEFT_LINK : LEFT_SAID;
   // The server's own answer to "am I signed in?" (change 3): its three times, each a date. Any other 200 - a proxy's
   // sign-in page a redirect led to (api() reads a body that is no JSON as {detail}) - is no answer: nothing to show the
   // page on, and heard() could compute nothing from it - it asked again at once, in a loop
@@ -1366,9 +1371,10 @@ const App = (() => {
   function coverNow(){
     const left=!watch && Emp.onceUnfinished();
     if(!watch && !left && !away) return false;
+    if(left) leftKind=left;
     if(!away){
       awayFrom=document.activeElement;
-      if(left){ awayText(true, true); $('away-p').textContent=LEFT_SAID; }
+      if(left){ awayText(true, true); $('away-p').textContent=leftSaid(); }
     }
     away=true; awayNo+=1; fresh=false; clearTimeout(startTimer); startTimer=null;
     if(left) awayLeft=true;
@@ -1396,7 +1402,7 @@ const App = (() => {
     raise();
     askNow();
   });
-  function leftShown(){ awayWords(LEFT_SAID, true, true); raise(); }
+  function leftShown(){ awayWords(leftSaid(), true, true); raise(); }
   // The cover in the top layer, above every modal dialog open (change 7: each makes all outside it inert - the cover's
   // heading and "Try again" too); the code to go on above the cover (R5), opened again after it - its own close
   // handler held off meanwhile. The focus there (change 8)

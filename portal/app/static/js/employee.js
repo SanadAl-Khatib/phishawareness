@@ -674,8 +674,9 @@ const Emp = (() => {
   // a screen reader then reads it (F58r-1)
   const goneHtml=(text)=>`<p tabindex="-1">${App.esc(text)}</p>`;
   // a screen no session can confirm, with such a value: a link's page (its token - also while it is checked), the
-  // set-up of a sign-in (its key - also while it loads)
-  const onceUnfinished=()=>linkToken!==null || !!$id('su-body');
+  // set-up of a sign-in (its key - also while it loads) - which one ('link', 'set-up'; '' none): App's cover says how
+  // to go on by the kind (N2402)
+  const onceUnfinished=()=>linkToken!==null ? 'link' : $id('su-body') ? 'set-up' : '';
   // Returns the first line put in a value's place, in the page's order (F58r-1 - App's cover gives it the focus), or null
   function dropOnce(){
     if(onceUnfinished()){ linkToken=null; key=null; App.view().innerHTML=''; return null; }
