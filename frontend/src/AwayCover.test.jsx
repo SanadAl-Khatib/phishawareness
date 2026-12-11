@@ -162,6 +162,51 @@ describe("no usable answer: covered, and it says so (R6)", () => {
     await waitFor(() => expect(isCovered()).toBe(false));
   });
 
+  test("N2403: the question asked at the return has no answer for 10 seconds - the cover says so, with Try again; the "
+    + "question stays on its way and its late 200 uncovers", async () => {
+    const { server } = await signedIn();
+    await leave();
+    const held = heldQuestion(server);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await comeBack();
+      await act(async () => { vi.advanceTimersByTime(9_999); });
+      expect(said()).toBe(COVER_ASKING);
+      await act(async () => { vi.advanceTimersByTime(1); });
+      expect(said()).toBe(COVER_NO_ANSWER);
+      expect(within(cover()).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(isCovered()).toBe(true);
+    await act(async () => { held.resolve(lasting()); });
+    await waitFor(() => expect(isCovered()).toBe(false));
+  });
+
+  test("N2403: an answer within the 10 seconds is no silence - Block's sentence stays; a 200 on a hidden page is an "
+    + "answer: nothing said", async () => {
+    const { server } = await signedIn();
+    await leave();
+    server.on(SESSION, { status: 401, body: { detail: OUTSIDE, code: "outside_country" } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await comeBack();
+      await act(async () => { vi.advanceTimersByTime(1); });
+      expect(said()).toBe(OUTSIDE);
+      await act(async () => { vi.advanceTimersByTime(10_000); });
+      expect(said()).toBe(OUTSIDE);
+      server.on(SESSION, lasting());
+      seenAs("hidden");
+      await leave();
+      await comeBack();                                             // asked, answered 200 - while hidden: covered
+      await act(async () => { vi.advanceTimersByTime(10_000); });
+      expect(isCovered()).toBe(true);
+      expect(said()).toBe(COVER_ASKING);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("Block refuses this network: the server's own sentence on the cover", async () => {
     const { server } = await signedIn();
     await leave();

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { OTHER_ACCOUNT_CODE, OUTSIDE_COUNTRY, getSessionState, keepAlive } from "./api.js";
-import { awayNumber, isCovered, noAnswer, setAsker, uncover } from "./away.js";
+import { asking, awayNumber, isCovered, noAnswer, setAsker, uncover } from "./away.js";
 
 // While the console is open, ask the server how long the session lasts
 // (GET /auth/session - asking is NOT activity, so it never keeps an
@@ -105,10 +105,12 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
       const mine = ++asked;
       const at = awayNumber();          // G1: the page's number as this question is sent
       clearTimeout(timer);
+      const answered = asking(at);      // G1 (N2403): covered - no answer within 10 s is said on the cover
       let answer;
       try {
         answer = await getSessionState();
       } catch (e) {
+        answered();
         if (!live || mine !== asked) return;
         if (e?.status === 403 && shown.current) {      // no department any more: refused
           details.current({ ...shown.current, department_scope: null });
@@ -134,6 +136,7 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
         timer = setTimeout(ask, Math.max(RETRY_MIN_MS, Math.min(POLL_MS, nextQuestion(known, now))));
         return;
       }
+      answered();
       if (!live || mine !== asked) return;
       if (settle(answer)) uncover(at);  // G1 (R3): this account, asked after the return - here alone, never in settle()
       else if (live) noAnswer(at);      // an answer of no known shape is no answer

@@ -23,7 +23,8 @@ import { PRODUCT } from "./product.js";
 //   uncovered by the 200, its number not moved; one hidden stays covered until it is shown again (N2405). The timer
 //   only asks.
 // * No usable answer (R6): the cover says so and offers "Try again" (`noAnswer`); under Block the server's own
-//   sentence stands in its place. Another screen in the account's place - signed out, another account (R4) - takes
+//   sentence stands in its place. A question with no answer at all for 10 seconds is said the same way (`asking`,
+//   N2403) - said only: its late 200 still uncovers. Another screen in the account's place - signed out, another account (R4) - takes
 //   the cover away once it is drawn (`screenReplaced`, change 10).
 // * NOT CONFIRMED (the security review's S58-1): from the moment the cover is set until that 200 takes it away, the
 //   page is not confirmed. A screen in the account's place lowers the cover but confirms nothing: when the account's
@@ -61,6 +62,7 @@ const START_AGAIN = "Start again";
 // where a signed-in screen's value was, after the return (G1b) - each screen adds how to get a new one
 export const SHOWN_ONCE = "This was shown once and is not shown again after the page was left.";
 const LED_NOWHERE_MS = 500;              // N2308
+const NO_ANSWER_MS = 10_000;             // N2403: a covered page's question this long unanswered is said to be
 const SHOWN_OVER = ".over-cover";        // the code question (ConfirmNetwork's dialog): shown above the cover (R5)
 
 let installed = false;
@@ -75,6 +77,7 @@ let left = false;                        // a sign-in not finished, or a link's 
 let leftSaid = LEFT_TEXT;                // ... and its cover's sentence, taken from its screen as it is left (N2402)
 let unconfirmed = false;                 // covered since the server last confirmed the sign-in (S58-1)
 let lines = [];                          // where the values dropped at the return stand now (F58r-1)
+let unanswered = null;                   // the 10 seconds of the covered page's last question (N2403)
 
 const html = () => document.documentElement;
 export const awayNumber = () => number;
@@ -172,6 +175,7 @@ function coverNow() {
   html().setAttribute(AWAY, left ? "left" : "");
   number += 1;
   unconfirmed = true;
+  clearTimeout(unanswered);
   if (cover) {
     cover.root.hidden = false;
     cover.heading.setAttribute("aria-describedby", cover.text.id);    // F58r-9: see tryAgain()
@@ -190,6 +194,7 @@ function coverAgain() {
 
 function leave() {
   clearTimeout(timer);
+  clearTimeout(unanswered);
   html().removeAttribute(AWAY);
   left = false;
   lines = [];
@@ -282,6 +287,21 @@ function droppedLine() {
   const shown = lines.filter((line) => line.isConnected);
   shown.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   return shown[0] || null;
+}
+
+// N2403 (both apps): the session watch asks (sessionWatch.js ask(), as it sends): on a covered page a question with no
+// answer for 10 seconds - neither answer nor error: no request has a time limit of its own - makes the cover say what it
+// says for no answer, with "Try again". It only SAYS: the question stays on its way and its 200 still uncovers while
+// its number holds; "Try again" asks a new one. Not while the code question shows (the server has answered: it asks for
+// the code). Cleared when the cover goes or is set again. What it returns: the answer came
+export function asking(at) {
+  if (left || at !== number || !isCovered()) return () => {};
+  clearTimeout(unanswered);
+  const wait = setTimeout(() => {
+    if (!document.querySelector(SHOWN_OVER)) noAnswer(at);
+  }, NO_ANSWER_MS);
+  unanswered = wait;
+  return () => clearTimeout(wait);
 }
 
 // No usable answer to a question of the number that holds now (R6): the cover stays and says so - `sentence`: the

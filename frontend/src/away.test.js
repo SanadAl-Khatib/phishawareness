@@ -6,9 +6,9 @@
 // the cover away. No answer: the cover says so, with "Try again". While covered, keys reach only the cover and the
 // code question. The module as main.jsx installs it, before the first draw.
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, LEFT_CODES, LEFT_LINK, LEFT_TEXT, LEFT_TITLE, awayNumber,
-         holdSecret, installAway, isCovered, noAnswer, pageLoadedAfresh, screenReplaced, setAsker, showingAccount,
-         uncover } from "./away.js";
+import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, LEFT_CODES, LEFT_LINK, LEFT_TEXT, LEFT_TITLE, asking,
+         awayNumber, holdSecret, installAway, isCovered, noAnswer, pageLoadedAfresh, screenReplaced, setAsker,
+         showingAccount, uncover } from "./away.js";
 
 installAway();
 const page = (type, persisted) => {
@@ -199,6 +199,48 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     await Promise.resolve();
     observer.disconnect();
     expect(changes).toEqual([COVER_ASKING]);
+    uncover(awayNumber());
+  });
+
+  test("N2403: a covered page's question with no answer for 10 seconds - the cover says so, with Try again; it only "
+    + "says: the late 200 still uncovers", () => {
+    vi.useFakeTimers();
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    const answered = asking(awayNumber());
+    vi.advanceTimersByTime(9_999);
+    expect(said()).toBe(COVER_ASKING);
+    expect(tryAgain().hidden).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(said()).toBe(COVER_NO_ANSWER);
+    expect(tryAgain().hidden).toBe(false);
+    expect(isCovered()).toBe(true);                                   // nothing but the 200 uncovers
+    answered();
+    expect(uncover(awayNumber())).toBe(true);
+  });
+
+  test("N2403: answered within the 10 seconds, the code question shown (the server asks for the code), or a page not "
+    + "covered - nothing said", () => {
+    vi.useFakeTimers();
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    const answered = asking(awayNumber());
+    vi.advanceTimersByTime(5_000);
+    answered();
+    vi.advanceTimersByTime(10_000);
+    expect(said()).toBe(COVER_ASKING);
+    const box = document.createElement("div");
+    box.className = "over-cover";
+    document.body.append(box);
+    asking(awayNumber());
+    vi.advanceTimersByTime(10_000);
+    expect(said()).toBe(COVER_ASKING);
+    box.remove();
+    uncover(awayNumber());
+    asking(awayNumber());                                             // not covered: no timer
+    window.dispatchEvent(page("pagehide", true));
+    vi.advanceTimersByTime(10_000);
+    expect(said()).toBe(COVER_ASKING);
     uncover(awayNumber());
   });
 
