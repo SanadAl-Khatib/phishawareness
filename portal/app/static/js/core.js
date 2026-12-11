@@ -1360,6 +1360,10 @@ const App = (() => {
   // Start again (it leads to the start page)
   const LEFT_LINK='It is not shown again after you have left it. To go on, open the link in your e-mail again.';
   const LEFT_CHECKING='Checking your sign-in...';     // Start again's question on its way (F58r-5 - resume's own words)
+  // ... a set-up whose yes came after its page was covered for good and was signed out (S58-2): the account HAS two-step
+  // sign-in now, with recovery codes nobody saw - the cover says so (N2412 - the security review's S59-2)
+  const LEFT_CODES='It is not shown again after you have left it. Two-step sign-in was set up, but its recovery codes '
+    +'were never shown: sign in again and make new ones on the Two-step sign-in page.';
   const AWAY_WAIT_MS=10000;            // a question of the cover not answered in this time: the cover says so
   // away: covered; awayNo: the cover's number, moved each time it is set (change 2); awayFrom: the focus when it was
   // set, read before the page is hidden (a hidden element loses it); restacking: the code question moved above it
@@ -1370,8 +1374,9 @@ const App = (() => {
   // awayLine: the first line put where a value shown once was, at a return (Emp.dropOnce - F58r-1). leftKind: the kind
   // of the page covered for good ('link', 'set-up' - Emp.onceUnfinished), for its sentence. awayWait: the 10 seconds of
   // a covered page's session question (poll - N2403), cleared when it is answered, when the cover goes or is set again
-  let fresh=false, startTimer=null, awayLine=null, leftKind='', awayWait=null;
-  const leftSaid=()=>leftKind==='link' ? LEFT_LINK : LEFT_SAID;
+  // leftCodes: the cover for good now speaks of a set-up's codes never shown (N2412) - until the cover goes
+  let fresh=false, startTimer=null, awayLine=null, leftKind='', awayWait=null, leftCodes=false;
+  const leftSaid=()=>leftCodes ? LEFT_CODES : leftKind==='link' ? LEFT_LINK : LEFT_SAID;
   // The server's own answer to "am I signed in?" (change 3): its three times, each a date. Any other 200 - a proxy's
   // sign-in page a redirect led to (api() reads a body that is no JSON as {detail}) - is no answer: nothing to show the
   // page on, and heard() could compute nothing from it - it asked again at once, in a loop
@@ -1422,6 +1427,14 @@ const App = (() => {
     askNow();
   });
   function leftShown(){ awayWords(leftSaid(), true, true); raise(); }
+  // Emp.unwanted: the yes of the set-up this cover left was heard, and this browser is not signed in to it (signed out
+  // quietly, or a newer sign-in took its place): its sentence now, said once on the cover's own line - heading, button
+  // and focus unchanged; while Start again's question is on its way, said when its words come back (N2412)
+  function codesNeverShown(){
+    if(!away || !awayLeft) return;
+    leftCodes=true;
+    if(startTimer===null) awayWords(leftSaid(), true, true);
+  }
   // The cover in the top layer, above every modal dialog open (change 7: each makes all outside it inert - the cover's
   // heading and "Try again" too); the code to go on above the cover (R5), opened again after it - its own close
   // handler held off meanwhile. The focus there (change 8)
@@ -1500,7 +1513,7 @@ const App = (() => {
     // the cache, still running (N2308's question) - stays covered; shown again it asks (visibilitychange), and that 200
     // shows it
     if(back && document.visibilityState!=='visible') return;
-    away=false; awayLeft=false; fresh=false; clearTimeout(awayTimer); clearTimeout(awayLater);
+    away=false; awayLeft=false; leftCodes=false; fresh=false; clearTimeout(awayTimer); clearTimeout(awayLater);
     clearTimeout(startTimer); startTimer=null; clearTimeout(awayWait);
     document.documentElement.removeAttribute('data-away');
     const d=$('away'); if(d.open) d.close();
@@ -1849,7 +1862,7 @@ const App = (() => {
   return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, sayUnder, controlPressed, esc, bandClass, statusClass, toast, untoast, toastLeft, say, pressing, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, opener, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
-           uncover,
+           uncover, codesNeverShown,
            leftSignedIn, leftOver, sha256,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
            outsideOf, CREDIT_HTML, howOf };

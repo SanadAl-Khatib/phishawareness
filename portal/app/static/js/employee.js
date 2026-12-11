@@ -256,10 +256,13 @@ const Emp = (() => {
   // in to it, as to an account a link page took the tab from (N629); the
   // link's "Save my password" signs out whoever is signed in here. One a page covered for good left (r.away - S58-2):
   // the same - never drawn, under that cover nor after it.
+  // A set-up's yes (its recovery codes in the answer) for a page covered for good: the cover then says the codes were
+  // never shown - when this browser is not signed in to it, signed out or taken over by a newer sign-in (N2412)
   async function unwanted(d, r){
     const value=App.cookie('portal_csrf');                // its session's, as that answer set it (N654 - R2-F2)
-    try{ await App.api('/api/portal/auth/logout',{method:'POST', quiet:true, as:d.user.id}); return; }
-    catch(e){ if(e.status===409) return; }
+    const codes=()=>{ if(r.away && Array.isArray(d.recovery_codes)) App.codesNeverShown(); };
+    try{ await App.api('/api/portal/auth/logout',{method:'POST', quiet:true, as:d.user.id}); codes(); return; }
+    catch(e){ if(e.status===409){ codes(); return; } }
     if(r.link || r.away){ App.leftSignedIn('employee', d.user.id, value); return; }   // never drawn - said, tried again (N654)
     await finishAuth(d, null, NOT_LEFT);
   }
