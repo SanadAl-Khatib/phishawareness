@@ -4,11 +4,34 @@
 // inside a scroll box is brought wholly into the box's sight, its focus ring (4 px) with it - the box alone scrolls,
 // never the page; a pointer's press moves nothing. jsdom has no layout: the rectangles are given here, as a browser
 // would measure them (the box at x 17-343, its client area 326 px; the content 670 px wide).
+// F58r-3 (low): decided by HOW the focus came - a browser's `:focus-visible` - not by a 0 ms timer after `pointerdown`:
+// on a touch screen a tap's focus comes when the finger lifts, long after its pointerdown, and was taken for the
+// keyboard's. jsdom has no such heuristic - it matches `:focus-visible` as `:focus` - so it is given here as a browser
+// gives it: the keyboard's focus, or a script's after a key, is visible; a pointer's is not (a text field's always is).
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import ScrollBox from "./ScrollBox.jsx";
+
+let lastInput = "key";
+const byKey = () => { lastInput = "key"; };
+const byPointer = () => { lastInput = "pointer"; };
+beforeEach(() => {
+  lastInput = "key";
+  document.addEventListener("keydown", byKey, true);
+  document.addEventListener("pointerdown", byPointer, true);
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, "matches").mockImplementation(function focusVisible(selector) {
+    if (selector !== ":focus-visible") return matches.call(this, selector);
+    return this === document.activeElement
+      && (lastInput === "key" || matches.call(this, "input:not([type=checkbox]):not([type=radio]), textarea"));
+  });
+});
+afterEach(() => {
+  document.removeEventListener("keydown", byKey, true);
+  document.removeEventListener("pointerdown", byPointer, true);
+});
 
 const BOX = { left: 17, width: 326 };
 let scrolled = 0;                                      // the box's scrollLeft
@@ -88,6 +111,24 @@ describe("a control focused by the keyboard in a scroll box is brought wholly in
     await user.tab();
     expect(screen.getByRole("button", { name: "Status of Credential Harvest" })).toHaveFocus();
     expect(scrolled).toBe(263 + 92 + 4 - BOX.width);
+  });
+
+  test("F58r-3: a finger's tap - its focus comes when the finger lifts, long after the press: nothing moves", async () => {
+    const { sets } = laidOut({ "Status of Credential Harvest": [263, 92] });
+    const control = screen.getByRole("button", { name: "Status of Credential Harvest" });
+    fireEvent.pointerDown(control, { pointerType: "touch" });
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 30); }); });   // the finger lifts
+    act(() => control.focus());                                          // the focus of the tap's mousedown
+    expect(control).toHaveFocus();
+    expect(sets).not.toHaveBeenCalled();
+  });
+
+  test("a script's focus after a key (a key that moves the focus): brought into sight - B7-1's cure kept", () => {
+    const { sets } = laidOut({ "Status of Credential Harvest": [263, 92] });
+    fireEvent.keyDown(document.body, { key: "ArrowDown" });
+    act(() => screen.getByRole("button", { name: "Status of Credential Harvest" }).focus());
+    expect(scrolled).toBe(263 + 92 + 4 - BOX.width);
+    expect(sets).toHaveBeenCalledTimes(1);
   });
 
   test("the box itself focused: nothing moves", async () => {
