@@ -1035,6 +1035,45 @@ const App = (() => {
     window.addEventListener('resize', ()=>wideStops(view()));
     if(window.PortalPrefs) window.PortalPrefs.onFold(()=>wideStops(view()));
     if(document.fonts && document.fonts.ready) document.fonts.ready.then(()=>wideStops(view()));
+    bindTableSight();
+  }
+  // A control in a table's box (.table-scroll), or in a lesson's wide box, that takes the focus is brought WHOLLY into
+  // the box's sight, its focus ring with it: the box alone scrolls, just enough, never the page (the eighth look's
+  // B8-LB-2 - the console's B7-1 cure: a browser does not scroll a control that is partly in view; at 736 px a "View"
+  // was left with 26 of its 60 px in the box). A pointer's press moves nothing - what was pressed is where the person
+  // put it. Told by the PRESS (the manager's rule for both apps), never by a timer after pointerdown nor by how the
+  // browser draws the focus: a focus that comes while a press is on its way - from its pointerdown until its click, its
+  // pointercancel, or a moment after its pointerup when no click comes - is the press's; a key press ends that at once;
+  // any other focus is the keyboard's or a script's. A finger's tap gives the focus between its pointerup and its
+  // click: still the press's.
+  const RING=4;                        // the focus ring outside a control: 2 px of outline, 2 px of offset (portal.css)
+  const PRESS_ENDS_MS=1000;            // a press whose pointerup brings no click is over this long after it
+  let tablePress=false, tablePressEnds=null;
+  function tablePressOver(){ tablePress=false; clearTimeout(tablePressEnds); tablePressEnds=null; }
+  // how far the box must scroll for `el` to be wholly in its sight - 0 when it is; one wider than the box: its start
+  function tableSight(box, el){
+    const v=box.getBoundingClientRect(), left=v.left+box.clientLeft, right=left+box.clientWidth;
+    const r=el.getBoundingClientRect();
+    if(r.width+2*RING>box.clientWidth || r.left-RING<left) return r.left-RING-left;
+    if(r.right+RING>right) return r.right+RING-right;
+    return 0;
+  }
+  function tableFocus(ev){
+    const el=ev.target;
+    if(tablePress || !(el instanceof Element)) return;
+    const box=el.closest('.table-scroll, .lesson[data-label]');
+    if(!box || box===el) return;
+    const move=tableSight(box, el);
+    if(move) box.scrollLeft+=move;
+  }
+  function bindTableSight(){
+    document.addEventListener('pointerdown', ()=>{ clearTimeout(tablePressEnds); tablePressEnds=null; tablePress=true; },
+      true);
+    document.addEventListener('pointerup', ()=>{
+      clearTimeout(tablePressEnds); tablePressEnds=setTimeout(tablePressOver, PRESS_ENDS_MS);
+    }, true);
+    for(const type of ['click','pointercancel','keydown']) document.addEventListener(type, tablePressOver, true);
+    document.addEventListener('focusin', tableFocus);
   }
 
   // The tab now shows this account (a sign-in, or the server's answer at load). No toast said before it stays: what a
