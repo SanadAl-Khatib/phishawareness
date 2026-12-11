@@ -37,22 +37,50 @@ afterEach(() => {
 });
 
 describe("covered on the way out (R1)", () => {
-  test("pagehide while an account is shown: covered in the handler itself - nothing moved, nothing said", () => {
+  test("pagehide while an account is shown: covered in the handler itself - the cover's heading takes the focus there "
+    + "(N2416), nothing said; the focus goes back at the uncover", () => {
     const button = aButton();
     showingAccount(true);
     const before = awayNumber();
     let inLaterListener = null;
-    const later = () => { inLaterListener = isCovered() && !cover().hidden; };
+    const later = () => { inLaterListener = isCovered() && !cover().hidden && document.activeElement === heading(); };
     window.addEventListener("pagehide", later, { once: true });
     window.dispatchEvent(page("pagehide", true));
     expect(inLaterListener).toBe(true);                               // set before any later listener runs
     expect(document.documentElement.hasAttribute("data-away")).toBe(true);
     expect(cover().hidden).toBe(false);
     expect(awayNumber()).toBe(before + 1);
-    expect(document.activeElement).toBe(button);                      // nothing moved ...
+    expect(heading()).toHaveFocus();                                  // the page's control holds nothing (B8-LN-1) ...
     expect(said()).toBe(COVER_ASKING);                                // ... and the words already there: nothing said
     expect(heading()).toHaveTextContent(COVER_TITLE);
     uncover(awayNumber());
+    expect(button).toHaveFocus();                                     // where it was, read before it moved
+  });
+
+  test("N2416: the code question shows above a checking cover and holds the focus - it keeps it; shown but not holding "
+    + "it - the heading; a page left for good - the heading (no question shows above that cover)", () => {
+    showingAccount(true);
+    const box = document.createElement("div");
+    box.className = "over-cover";
+    const field = document.createElement("input");
+    box.append(field);
+    document.body.append(box);
+    field.focus();
+    window.dispatchEvent(page("pagehide", true));
+    expect(field).toHaveFocus();
+    uncover(awayNumber());
+    const button = aButton();
+    window.dispatchEvent(page("pagehide", true));
+    expect(heading()).toHaveFocus();
+    uncover(awayNumber());
+    expect(button).toHaveFocus();
+    showingAccount(false);
+    field.focus();
+    const forget = holdSecret(() => {}, { unfinished: true });
+    window.dispatchEvent(page("pagehide", true));
+    expect(heading()).toHaveFocus();
+    forget();
+    pageLoadedAfresh();
   });
 
   test("every pagehide, whatever `persisted` says; never while no account is shown", () => {
@@ -126,13 +154,17 @@ describe("uncovered only by the answer to a question of the number that holds no
     const ask = vi.fn();
     setAsker(ask);
     showingAccount(true);
+    const button = aButton();
     window.dispatchEvent(page("pagehide", true));
+    expect(heading()).toHaveFocus();                                  // taken in the handler: no later move (N2416)
     vi.advanceTimersByTime(499);
     expect(ask).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(ask).toHaveBeenCalledTimes(1);
     expect(isCovered()).toBe(true);                                   // the timer only asks
+    expect(heading()).toHaveFocus();
     expect(uncover(awayNumber())).toBe(true);
+    expect(button).toHaveFocus();
   });
 
   test("N2405 (S58-3): the 200 takes the cover away only while the page is visible - a hidden page stays covered",

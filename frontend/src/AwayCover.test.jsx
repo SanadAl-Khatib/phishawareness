@@ -81,6 +81,22 @@ describe("Back from the cache: covered until the server says this account is sti
     expect(search).toHaveFocus();
   });
 
+  test("N2416 (B8-LN-1): the cover's heading takes the focus as the page is left - in the handler, before the browser "
+    + "keeps the page: nothing of the page holds it at the return; the 200 gives it back", async () => {
+    const { server } = await signedIn();
+    const search = screen.getByRole("button", { name: /^Search/ });
+    search.focus();
+    await leave();
+    const title = within(cover()).getByRole("heading", { level: 1 });
+    expect(title).toHaveFocus();
+    const held = heldQuestion(server);
+    await comeBack();
+    expect(title).toHaveFocus();
+    await act(async () => { held.resolve(lasting()); });
+    await waitFor(() => expect(isCovered()).toBe(false));
+    expect(search).toHaveFocus();
+  });
+
   test("an answer to a question sent before the page was left never uncovers", async () => {
     const { server } = await signedIn();
     const before = deferred();
@@ -254,8 +270,12 @@ test("N2404 (F58r-6): a hidden control that kept the focus under the cover is ne
   + "\"Sign out\" sign nobody out", async () => {
   const { server, user } = await signedIn({ "POST /api/v1/auth/logout": { status: 204 } });
   heldQuestion(server);
-  within(accountBlock()).getByRole("button", { name: "Sign out" }).focus();
-  await leave();                                                    // a pagehide that led nowhere: nothing moved
+  const signOut = within(accountBlock()).getByRole("button", { name: "Sign out" });
+  signOut.focus();
+  await leave();                                                    // a pagehide that led nowhere
+  // the cover takes the focus as it is set (N2416); should a control under it still hold it (jsdom lets a hidden one
+  // take it - a browser's focus fix-up would not), its keys press nothing
+  signOut.focus();
   await user.keyboard("{Enter}");
   await user.keyboard(" ");
   await new Promise((resolve) => { setTimeout(resolve, 50); });

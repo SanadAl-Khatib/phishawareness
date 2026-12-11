@@ -8,9 +8,11 @@ import { PRODUCT } from "./product.js";
 // * Covered on the way out (R1): at EVERY `pagehide` while this tab shows an account's screens (App says so before
 //   paint: `showingAccount`), in the handler itself - one attribute on <html> and the cover shown, before the handler
 //   returns. No framework render, no timer, no request stands between the event and the cover: the page enters the
-//   browser's cache already covered. Where the focus was is read FIRST (a hidden control loses it); nothing is moved,
-//   nothing said (change 8). The sheet hides every element of the page but the cover and the code question
-//   (styles.css, change 1) - `visibility`, so the page keeps its layout, scroll places and state.
+//   browser's cache already covered. Where the focus was is read FIRST (a hidden control loses it), nothing said
+//   (change 8) - and the cover's heading takes the focus there and then (N2416: the code question's field keeps it
+//   when it shows and holds it), so a screen reader at the return meets the cover, never the control under it. The
+//   sheet hides every element of the page but the cover and the code question (styles.css, change 1) - `visibility`,
+//   so the page keeps its layout, scroll places and state.
 // * Covered again on the way back (R2): `pageshow` with `persisted` - covered (a page whose `pagehide` did not run),
 //   the focus to the code question's field if it shows, else to the cover's heading, and the session question asked
 //   at once (the watch's own, `setAsker`).
@@ -207,16 +209,27 @@ function leave() {
   }
 }
 
+// N2416 (the eighth look's B8-LN-1 - change 8's "nothing moved" withdrawn for it): the cover takes the focus as it is
+// set, in the handler that sets it - `pagehide` too: the page goes into the browser's cache with the focus on the
+// cover's heading, so at the return a screen reader is handed the cover, never the control hidden under it (NVDA read
+// a person's name before the cover's heading). Not when the code question shows above a checking cover and holds the
+// focus: it stays in its field. Where it was is read before (`focusBefore`) and given back at the uncover
+function takeFocus() {
+  if (!left && document.activeElement?.closest(SHOWN_OVER)) return;
+  cover?.heading.focus();
+}
+
 function onPageHide() {
   const unfinished = unfinishedShown();
   if (!showing && !unfinished) return;
-  if (!isCovered()) focusBefore = document.activeElement;     // first: a hidden control loses the focus (change 8)
+  if (!isCovered()) focusBefore = document.activeElement;     // first: where the focus was (change 8) ...
   if (unfinished) {                                           // G1b: covered for good - its words before it shows
     left = true;
     leftSaid = unfinished.said;
     sayLeft();
   }
   coverNow();
+  takeFocus();                                                // ... then the cover has it (N2416)
   clearTimeout(timer);
   if (!left) timer = setTimeout(() => asker?.(), LED_NOWHERE_MS);    // N2308: only a page still running asks
 }
