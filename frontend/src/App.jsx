@@ -5,7 +5,7 @@ import {
 } from "./api.js";
 import { focusIsStill, useLatest } from "./hooks.js";
 import { holdInert } from "./modality.js";
-import { confirmedBySignIn, isLeft, questionClosed, screenReplaced, showingAccount } from "./away.js";
+import { confirmedBySignIn, isCovered, isLeft, questionClosed, screenReplaced, showingAccount } from "./away.js";
 import { linkInAddress, takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { accountMark, readRoute, routeHash } from "./route.js";
@@ -460,6 +460,18 @@ function Console({ initialLink }) {
     setLink(null);
   }
 
+  // An account link's page cancelled - its Cancel, a damaged link's "Go to sign in": the console drawn again; the focus
+  // goes to the view's name, as the console's other screens give it (the eighth look's B8-LB-1 - it was left on the
+  // page body) - not where a dialog came back with the console (it takes its own, B6-1), nor under a cover set again
+  // (S58-1: the cover's heading has it); with nobody signed in, the sign-in's own card takes it
+  function linkCancelled() {
+    setLink(null);
+    focusNext.current = () => {
+      focusNext.current = null;
+      return document.querySelector('[role="dialog"]') || isCovered() ? null : pageTitle.current;
+    };
+  }
+
   // An organisation opened - by the picker's Open (on its Overview) or by the address (on the view it names, R1b2):
   // remembered, and whatever ran for the last one lands nowhere (FX5)
   function openOrg(id) {
@@ -854,7 +866,7 @@ function Console({ initialLink }) {
   if (link !== null) {
     // keyed by the token: another link pasted meanwhile gets a fresh page -
     // nothing checked, typed or on its way for the previous one carries over
-    return <AccountLink key={link} token={link} onDone={linkDone} onCancel={() => setLink(null)} />;
+    return <AccountLink key={link} token={link} onDone={linkDone} onCancel={linkCancelled} />;
   }
   if (!session) return <Entrance onSession={handleSession} arrival={arrival} ended={ended} />;
   // The server refuses every request of a department viewer without a

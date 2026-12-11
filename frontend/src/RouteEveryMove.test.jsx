@@ -311,5 +311,19 @@ describe("an account link pasted while a dialog is open: no dialog comes back wi
       await openDrawer(user);
       await linkCancelled(user);
       expect(screen.getByRole("dialog")).toHaveTextContent("Ana Lima");
+      expect(screen.getByRole("dialog")).toContainElement(document.activeElement);   // the drawer keeps its own focus
+    });
+
+    // the eighth look's B8-LB-1: with nothing open, the focus was left on the page body
+    test("B8-LB-1: nothing open - Cancel, or a damaged link's \"Go to sign in\": the focus on the view's name, as the "
+      + "console's other screens give it", async () => {
+      const user = await signedInOn("#/people");
+      fakeServer({ ...ROUTES, ...LINK });
+      await linkCancelled(user);
+      await waitFor(() => expect(h1()).toHaveFocus());
+      await typed("#link=not!a!token");
+      await user.click(await screen.findByRole("button", { name: "Go to sign in" }));
+      await waitFor(() => expect(h1()).toHaveTextContent("People"));
+      await waitFor(() => expect(h1()).toHaveFocus());
     });
   });
