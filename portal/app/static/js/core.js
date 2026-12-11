@@ -1500,9 +1500,9 @@ const App = (() => {
     // view, heard (F58r-1, N2407: each screen puts its own focus outside what it drops - its heading, "I have saved
     // them", the new app's form - so "back where it was" left the line unheard); the open phone drawer keeps the focus
     // (the page behind is inert). No line: back where it was, else where a lost focus goes
-    if(line && line.isConnected && !drawerOpen()) line.focus(); else backTo(to);
+    if(line && line.isConnected && !drawerOpen()) line.focus(); else awayBack(to);
   }
-  function backTo(to){
+  function awayBack(to){
     const box=to && to.closest ? to.closest('dialog') : null;
     if(to && to!==document.body && to.isConnected && !(box && !box.open)) to.focus({preventScroll:true});
     if(to && to!==document.body && document.activeElement===to) return;
