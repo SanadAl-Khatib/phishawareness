@@ -143,3 +143,71 @@ test("... the right code after 15 seconds: the question closes, the cover says i
   await wait(10);
   expect(covered()).toBe(false);
 });
+
+// N2410 (the reviews' F59r-6 with S59-3): a covered page still running puts the focus on the cover when it is neither
+// in the cover nor in the code question - at "no answer" (its 10 seconds too); the place it had is given back at the
+// uncover. A focus already on what the cover shows stays there.
+test("a pagehide that led nowhere, the focus put on the body meanwhile, no answer for 10 seconds: the cover's heading "
+  + "takes it; the place it had is given back at the 200 (N2410)", async () => {
+  server = portalServer({ [SESSION]: session(), ...employeePages() });
+  const page = loadPortal();
+  page.App.boot();
+  page.App.enter("employee");
+  await wait(200);
+  const at = document.querySelector("#sideNav button:not([aria-current])");
+  at.focus();
+  const waiting = [], ok = session();
+  server.on(SESSION, () => { const d = deferred(); waiting.push(d); return d.promise; });
+  window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+  expect(document.activeElement).toBe($("away-h"));            // on the cover since the pagehide (N2416)
+  document.activeElement.blur();                               // a click on the cover's background
+  await wait(600);
+  expect(waiting).toHaveLength(1);                             // the half-second question
+  await wait(10_000);
+  expect($("away-p").textContent).toBe(NO_ANSWER);
+  expect(document.activeElement).toBe($("away-h"));
+  waiting[0].resolve(ok());
+  await wait(10);
+  expect(covered()).toBe(false);
+  expect(document.activeElement).toBe(at);
+});
+
+test("... the focus on a shown 'Try again' when the cover's sentence changes (Block's refusal on the watch's next "
+  + "question): it stays on that button (N2410)", async () => {
+  server = portalServer({ [SESSION]: session(), ...employeePages() });
+  const page = loadPortal();
+  page.App.boot();
+  page.App.enter("employee");
+  await wait(200);
+  server.on(SESSION, { status: 503, body: { detail: "Busy." } });
+  window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  await wait(200);
+  expect($("away-p").textContent).toBe(NO_ANSWER);
+  $("awayAgain").focus();
+  server.on(SESSION, { status: 401, body: { detail: "Sign-ins from this country are blocked.", code: "outside_country" } });
+  await wait(30_500);                                          // the watch asks again
+  expect($("away-p").textContent).toBe("Sign-ins from this country are blocked.");
+  expect(document.activeElement).toBe($("awayAgain"));
+});
+
+test("... left again with the focus on that shown 'Try again': back, the button goes with the checking words and the "
+  + "heading takes the focus - a hidden button holds none (N2410)", async () => {
+  server = portalServer({ [SESSION]: session(), ...employeePages() });
+  const page = loadPortal();
+  page.App.boot();
+  page.App.enter("employee");
+  await wait(200);
+  server.on(SESSION, { status: 503, body: { detail: "Busy." } });
+  window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  await wait(200);
+  $("awayAgain").focus();
+  const waiting = [];
+  server.on(SESSION, () => { const d = deferred(); waiting.push(d); return d.promise; });
+  window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+  expect(document.activeElement).toBe($("awayAgain"));         // still shown: it keeps the focus
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(shown($("awayAgain"))).toBe(false);
+  expect(document.activeElement).toBe($("away-h"));
+});

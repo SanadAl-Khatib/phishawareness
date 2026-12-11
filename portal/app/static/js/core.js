@@ -1446,11 +1446,14 @@ const App = (() => {
     }
     awayFocus();
   }
-  // ... the code question's field when that question shows (unless the focus is in it already), else the heading
+  // ... the code question's field when that question shows (unless the focus is in it already), else the heading -
+  // unless the focus is on the cover already, on what it shows (N2410: only a focus neither in the cover nor in the code
+  // question is moved - a hidden "Try again" counts as neither: the browser takes the focus off it)
   function awayFocus(){
-    const code=$('confirm-dlg');
-    if(code && code.open){ if(!code.contains(document.activeElement)) $('cc').focus(); }
-    else $('away-h').focus();
+    const code=$('confirm-dlg'), at=document.activeElement, again=$('awayAgain');
+    if(code && code.open){ if(!code.contains(at)) $('cc').focus(); return; }
+    if(at===$('away-h') || (at===again && !again.classList.contains('hidden'))) return;
+    $('away-h').focus();
   }
   // The cover's sentence, heard: its own polite live region (no status line - say() never writes there), emptied and
   // set a moment later, as say() does. `again`: "Try again" shown
