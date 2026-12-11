@@ -270,7 +270,7 @@ describe("R7 - the cover is a screen of its own", () => {
     const page = loadPortal();
     const c = $("away");
     expect(c.tagName).toBe("DIALOG");
-    expect(c.getAttribute("aria-labelledby")).toBe("away-h");
+    expect(c.getAttribute("aria-labelledby")).toBe("away-name");   // the product's line: the heading is heard once (N2417)
     expect(c.querySelector(".card-brand .name").textContent).toBe(page.App.PRODUCT);
     expect(c.querySelector(".card-brand .mark svg").getAttribute("aria-hidden")).toBe("true");
     expect([...c.querySelectorAll("h1,h2,h3,h4")].map((h) => [h.tagName, h.textContent])).toEqual([["H2",

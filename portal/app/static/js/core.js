@@ -1462,12 +1462,16 @@ const App = (() => {
     clearTimeout(awayLater); $('away-p').textContent='';
     awayLater=setTimeout(()=>{ $('away-p').textContent=text; }, 100);
   }
-  // ... its heading and its button: the cover's own (checking), or a page's left for good (G1b)
+  // ... its heading and its button: the cover's own (checking), or a page's left for good (G1b). Written only when they
+  // change (N2417 - each heard once): the same words written again are a name change of the focused heading, which a
+  // screen reader says again. (The dialog is named by the product's line above the heading - index.html - so the
+  // dialog and its focused heading do not both say the heading's words.)
   function awayText(left, again){
-    $('away-h').textContent=left ? LEFT_H : AWAY_H;
-    $('awayAgain').textContent=left ? LEFT_AGAIN : AWAY_AGAIN;
+    put($('away-h'), left ? LEFT_H : AWAY_H);
+    put($('awayAgain'), left ? LEFT_AGAIN : AWAY_AGAIN);
     $('awayAgain').classList.toggle('hidden', !again);
   }
+  function put(el, text){ if(el.textContent!==text) el.textContent=text; }
   // No usable answer (R6): the cover stays and says why, with "Try again" - said once, not again at each question
   function awayFailed(text){
     if(!away || ($('away-p').textContent===text && !$('awayAgain').classList.contains('hidden'))) return;
