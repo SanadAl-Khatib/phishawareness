@@ -51,7 +51,12 @@ export const COVER_NO_ANSWER = "The server did not answer, so your sign-in could
   + "hidden until it is.";
 const TRY_AGAIN = "Try again";
 export const LEFT_TITLE = "This page was left";
+// ... its sentence, by kind (N2402 - F58r-8): the set-up of a sign-in; an account link's page (Start again does not go
+// on to the password - the link does); the sign-in's "Save your recovery codes" (never saved - made again under Account)
 export const LEFT_TEXT = "It is not shown again after you have left it. Start again to go on.";
+export const LEFT_LINK = "It is not shown again after you have left it. To go on, open the link in your e-mail again.";
+export const LEFT_CODES = "It is not shown again after you have left it. If you did not save your recovery codes, "
+  + "start again and make new ones under Account.";
 const START_AGAIN = "Start again";
 // where a signed-in screen's value was, after the return (G1b) - each screen adds how to get a new one
 export const SHOWN_ONCE = "This was shown once and is not shown again after the page was left.";
@@ -67,6 +72,7 @@ let timer = null;
 let cover = null;                        // {root, heading, text, button}
 const secrets = new Set();               // the screens that show a value shown only once now: {drop, unfinished}
 let left = false;                        // a sign-in not finished, or a link's page, was covered: for good
+let leftSaid = LEFT_TEXT;                // ... and its cover's sentence, taken from its screen as it is left (N2402)
 let unconfirmed = false;                 // covered since the server last confirmed the sign-in (S58-1)
 let lines = [];                          // where the values dropped at the return stand now (F58r-1)
 
@@ -93,13 +99,14 @@ export function setAsker(ask) {
 // A screen shows a value shown only once (G1b): `drop` takes it from the page and from memory at a return from the
 // cache; `unfinished` - a sign-in not finished or a link's page - is covered for good. What it returns lets it go.
 // `drop` returns the element that will carry the line said in the value's place - or the control that line describes
-// (several: an array): at the uncover the focus goes there (F58r-1)
-export function holdSecret(drop, { unfinished = false } = {}) {
-  const entry = { drop, unfinished };
+// (several: an array): at the uncover the focus goes there (F58r-1). `left`: an unfinished screen's sentence on its
+// cover - its kind's (N2402); the set-up's by default
+export function holdSecret(drop, { unfinished = false, left: said = LEFT_TEXT } = {}) {
+  const entry = { drop, unfinished, said };
   secrets.add(entry);
   return () => { secrets.delete(entry); };
 }
-const unfinishedShown = () => [...secrets].some((entry) => entry.unfinished);
+const unfinishedShown = () => [...secrets].find((entry) => entry.unfinished) || null;
 
 // The product's mark (icons.jsx Mark, N702) - drawn here without React: the cover is the page's own
 function mark() {
@@ -156,7 +163,7 @@ function sayLeft() {
   if (!cover) return;
   cover.heading.textContent = LEFT_TITLE;
   cover.button.textContent = START_AGAIN;
-  say(LEFT_TEXT, true);
+  say(leftSaid, true);
 }
 
 // the attribute's value: "left" for a page left for good - the sheet then shows no code question above the cover
@@ -197,6 +204,7 @@ function onPageHide() {
   if (!isCovered()) focusBefore = document.activeElement;     // first: a hidden control loses the focus (change 8)
   if (unfinished) {                                           // G1b: covered for good - its words before it shows
     left = true;
+    leftSaid = unfinished.said;
     sayLeft();
   }
   coverNow();
@@ -208,7 +216,11 @@ function onPageShow(e) {
   if (!e.persisted || (!showing && !left && !unfinishedShown())) return;
   if (!isCovered()) focusBefore = document.activeElement;     // a page whose pagehide did not run
   clearTimeout(timer);
-  if (unfinishedShown()) left = true;
+  const unfinished = unfinishedShown();
+  if (unfinished) {
+    left = true;
+    leftSaid = unfinished.said;
+  }
   if (left) sayLeft();
   else say(COVER_ASKING, false);
   coverNow();

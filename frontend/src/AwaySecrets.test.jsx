@@ -11,6 +11,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { LEFT_TEXT, LEFT_TITLE, awayNumber, installAway, isCovered, screenReplaced, uncover } from "./away.js";
+
+// N2402 (F58r-8): the sentence of a page left for good, by kind - the set-up's is LEFT_TEXT
+const LEFT_LINK = "It is not shown again after you have left it. To go on, open the link in your e-mail again.";
+const LEFT_CODES = "It is not shown again after you have left it. If you did not save your recovery codes, start "
+  + "again and make new ones under Account.";
 import Entrance from "./components/Entrance.jsx";
 import Integration from "./components/Integration.jsx";
 import ServiceTokensPanel from "./components/integration/ServiceTokensPanel.jsx";
@@ -63,7 +68,7 @@ describe("a sign-in not finished: covered for good - Start again", () => {
     await atSetUp();
     await leave();
     expect(isCovered()).toBe(true);
-    expect(coverSays()).toEqual([LEFT_TITLE, LEFT_TEXT]);
+    expect(coverSays()).toEqual([LEFT_TITLE, LEFT_TEXT]);              // the set-up's: unchanged (N2402)
     expect(screen.getByText(KEY.secret)).toBeInTheDocument();        // a pagehide drops nothing (N2310)
     await comeBack();
     await waitFor(() => expect(screen.queryByText(KEY.secret)).toBeNull());
@@ -83,7 +88,7 @@ describe("a sign-in not finished: covered for good - Start again", () => {
     await comeBack();
     await waitFor(() => expect(screen.queryByText(CODES[0])).toBeNull());
     expect(isCovered()).toBe(true);
-    expect(coverSays()).toEqual([LEFT_TITLE, LEFT_TEXT]);
+    expect(coverSays()).toEqual([LEFT_TITLE, LEFT_CODES]);
     startAgain();
   });
 
@@ -97,8 +102,9 @@ describe("a sign-in not finished: covered for good - Start again", () => {
       render(<App initialLink="violet-harbor-ceramic-47" />);
       await user.type(await screen.findByLabelText("New password"), "a long passphrase here");
       await leave();
-      expect(coverSays()).toEqual([LEFT_TITLE, LEFT_TEXT]);
+      expect(coverSays()).toEqual([LEFT_TITLE, LEFT_LINK]);
       await comeBack();
+      expect(coverSays()).toEqual([LEFT_TITLE, LEFT_LINK]);            // kept once its page has gone
       await waitFor(() => expect(screen.queryByLabelText("New password")).toBeNull());
       expect(document.body.innerHTML).not.toContain("a long passphrase here");
       expect(isCovered()).toBe(true);

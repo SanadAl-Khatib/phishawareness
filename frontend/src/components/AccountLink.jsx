@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { completeLink, inspectLink } from "../api.js";
-import { holdSecret } from "../away.js";
+import { LEFT_LINK, holdSecret } from "../away.js";
 import { useLatest } from "../hooks.js";
 import { ended } from "../sentence.js";
 import { localDateTime } from "../time.js";
@@ -46,14 +46,14 @@ export default function AccountLink({ token, onDone, onCancel }) {
   const latestSave = useLatest();       // a save answered after this page was replaced is ignored
   // the link's token and the passwords typed here: a page the browser gives back from its cache never shows them
   // again - covered for good, "Start again" (Phase 8, G1b - away.js); at the return the page leaves (App lets the
-  // token go) and what was typed with it
+  // token go) and what was typed with it. The cover says the way on: the e-mail's link again (N2402)
   const cancel = React.useRef(onCancel);
   cancel.current = onCancel;
   useEffect(() => holdSecret(() => {
     setPassword("");
     setRepeat("");
     cancel.current();
-  }, { unfinished: true }), []);
+  }, { unfinished: true, left: LEFT_LINK }), []);
 
   const load = useCallback(() => {
     if (!token) return;

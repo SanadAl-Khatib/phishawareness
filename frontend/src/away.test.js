@@ -6,8 +6,9 @@
 // the cover away. No answer: the cover says so, with "Try again". While covered, keys reach only the cover and the
 // code question. The module as main.jsx installs it, before the first draw.
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, LEFT_TEXT, LEFT_TITLE, awayNumber, holdSecret, installAway,
-         isCovered, noAnswer, pageLoadedAfresh, screenReplaced, setAsker, showingAccount, uncover } from "./away.js";
+import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, LEFT_CODES, LEFT_LINK, LEFT_TEXT, LEFT_TITLE, awayNumber,
+         holdSecret, installAway, isCovered, noAnswer, pageLoadedAfresh, screenReplaced, setAsker, showingAccount,
+         uncover } from "./away.js";
 
 installAway();
 const page = (type, persisted) => {
@@ -457,6 +458,29 @@ describe("one-time secrets (G1b)", () => {
     expect(heard).not.toHaveBeenCalled();
     document.removeEventListener("keydown", heard, true);
     forget();
+    pageLoadedAfresh();
+  });
+
+  test("N2402 (F58r-8): the sentence of a page left for good is its kind's - given with the hold; the set-up's by "
+    + "default; kept when that screen has gone by the return", () => {
+    showingAccount(false);
+    const forget = holdSecret(() => {}, { unfinished: true, left: LEFT_LINK });
+    window.dispatchEvent(page("pagehide", true));
+    expect(said()).toBe(LEFT_LINK);
+    forget();                                                         // its screen gone meanwhile
+    window.dispatchEvent(page("pageshow", true));
+    expect(said()).toBe(LEFT_LINK);
+    expect(heading()).toHaveTextContent(LEFT_TITLE);
+    pageLoadedAfresh();
+    const forget2 = holdSecret(() => {}, { unfinished: true });
+    window.dispatchEvent(page("pagehide", true));
+    expect(said()).toBe(LEFT_TEXT);
+    forget2();
+    pageLoadedAfresh();
+    const forget3 = holdSecret(() => {}, { unfinished: true, left: LEFT_CODES });
+    window.dispatchEvent(page("pageshow", true));                    // a page whose pagehide did not run
+    expect(said()).toBe(LEFT_CODES);
+    forget3();
     pageLoadedAfresh();
   });
 
