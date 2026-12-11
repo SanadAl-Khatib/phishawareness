@@ -84,16 +84,18 @@ export default function Integration({ tenantId, role }) {
     });
   }, [revealed]);
 
-  const rotate = async (field) => {
+  const rotate = async (field, label) => {
     if (busy) return;                 // one secret at a time: the others refuse while it is on its way
-    if (!window.confirm(
-      `Rotate ${field.replace("_", " ")}? The old value stops working immediately, ` +
-      `and the new value is shown only once.`)) return;
+    // its button said Generate: no value was there before - its words, if its answer cannot be read, speak of none (I1)
+    const first = !cfg[`${field}_set`];
+    // ... and so does its question: the value named as its row names it, no old value that stops working (I1b, N2406);
+    // a rotation of a value that is there asks as it always did
+    if (!window.confirm(first ? `Generate ${label}? Its value is shown only once.`
+      : `Rotate ${field.replace("_", " ")}? The old value stops working immediately, ` +
+        `and the new value is shown only once.`)) return;
     setBusy(field);
     setErr("");                       // each action starts clean: the same error again is said again
     setRowErr((m) => ({ ...m, [field]: "" }));         // ... and its own row - another row's failure stays
-    // its button said Generate: no value was there before - its words, if its answer cannot be read, speak of none (I1)
-    const first = !cfg[`${field}_set`];
     // a value was made: the row says so at once - "configured", its button Rotate - without waiting for the re-read,
     // so the line's "Rotate" names the button beside it, and a value made here is never "Generate"d over unsaid (I1)
     const made = () => setCfg((c) => ({ ...c, [`${field}_set`]: true }));
@@ -134,7 +136,7 @@ export default function Integration({ tenantId, role }) {
   const secret = (label, field, set) => (
     <SecretRow label={label} set={set} revealed={revealed[field]} canRotate={isAdmin}
                failed={rowErr[field] || ""} buttonRef={(el) => { buttons.current[field] = el; }}
-               busy={busy === field} disabled={!!busy} onRotate={() => rotate(field)} />
+               busy={busy === field} disabled={!!busy} onRotate={() => rotate(field, label)} />
   );
 
   return (
