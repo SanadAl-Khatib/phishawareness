@@ -882,6 +882,35 @@ export async function logout() {
   return outcome;
 }
 
+// A set-up's yes for a sign-in this page has left (Phase 8, the manager's N2408 - the security review's S59-1): the
+// browser now holds that account's session, which nobody chose. It is signed out at once, quietly, AS THAT ACCOUNT - the
+// request names the set-up's own address (N1005) and carries `proof`, the CSRF value that answer set - never through
+// logout(): this tab shows no account, so logout() would take the stored profile (another tab's) as its own - and send
+// nothing, or be refused - and its setSession(null) would drop that tab's profile. Nothing stored is touched. Never
+// throws; gives up after LOGOUT_WAIT_MS. true: no session of it stands in this browser any more - signed out, ended
+// already (401), or the browser is another account's now (409); false: refused, or no answer in time.
+export async function signOutLeft(email, proof) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), LOGOUT_WAIT_MS);
+  try {
+    const res = await fetch(BASE + "/api/v1/auth/logout", {
+      method: "POST",
+      credentials: "include",
+      headers: { ...proofHeader(proof), [AS_HEADER]: encodeURIComponent(email) },
+      signal: stop.signal,
+    });
+    if (res.ok || res.status === 401) return true;
+    return res.status === 409 && (await bodyOf(res))?.code === OTHER_ACCOUNT_CODE;
+  } catch {
+    return false;                       // no connection, or no answer in time
+  } finally {
+    clearTimeout(timer);
+  }
+}
+// The CSRF value of the browser's session now - one per session (the server's HMAC of its id): what tells a session
+// apart without asking (a late yes's sign-out is tried again only while the browser's session is still that one)
+export const sessionProof = () => csrfCookie(SESSION_CSRF);
+
 // Gives this browser's unfinished sign-in up ("Use another account"). Never
 // throws, asks once and gives up after LOGOUT_WAIT_MS: a sign-in the server
 // did not hear about ends by itself within minutes. Callers wait for it

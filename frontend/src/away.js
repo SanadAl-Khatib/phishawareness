@@ -60,6 +60,13 @@ export const LEFT_TEXT = "It is not shown again after you have left it. Start ag
 export const LEFT_LINK = "It is not shown again after you have left it. To go on, open the link in your e-mail again.";
 export const LEFT_CODES = "It is not shown again after you have left it. If you did not save your recovery codes, "
   + "start again and make new ones under Account.";
+// ... and a set-up's yes that came after its page was left, signed out at once (N2408): what is true then (N2412 - the
+// manager's words); its sign-out refused or unanswered - the browser still signed in to it (N2500)
+export const LEFT_SET_UP_OUT = "It is not shown again after you have left it. Two-step sign-in was set up, but its "
+  + "recovery codes were never shown: sign in again and make new ones under Account.";
+export const LEFT_SET_UP_IN = "It is not shown again after you have left it. Two-step sign-in was set up, but its "
+  + "recovery codes were never shown, and signing it out again did not work: this browser is still signed in to that "
+  + "account. Sign in again, make new ones under Account, then sign out.";
 const START_AGAIN = "Start again";
 // where a signed-in screen's value was, after the return (G1b) - each screen adds how to get a new one
 export const SHOWN_ONCE = "This was shown once and is not shown again after the page was left.";
@@ -84,6 +91,9 @@ let unanswered = null;                   // the 10 seconds of the covered page's
 const html = () => document.documentElement;
 export const awayNumber = () => number;
 export const isCovered = () => html().hasAttribute(AWAY);
+// a sign-in not finished, or a link's page, was covered for good (G1b): never shown again - an answer that comes for it
+// now is one for a sign-in the page has left (N2408)
+export const isLeft = () => left;
 // App, in a layout effect - before paint: the tab shows an account's screens now, or not. Shown again while the page
 // is not confirmed (S58-1): covered first
 export function showingAccount(yes) {
@@ -163,12 +173,27 @@ function say(sentence, offer) {
   if (cover.text.textContent !== sentence) cover.text.textContent = sentence;
   cover.button.hidden = !offer;
 }
+// A sentence that CHANGES on a cover that shows is said once (N2417 - the eighth look's B8-LN-3): by the cover's own
+// status line alone - the heading's description (that same line) is taken away first, so a focused heading's changed
+// description does not say it a second time; the next cover gives it back (coverNow, leave)
+function sayChanged(sentence, offer) {
+  if (!cover) return;
+  if (cover.text.textContent !== sentence) cover.heading.removeAttribute("aria-describedby");
+  say(sentence, offer);
+}
 // the cover's words for a page that is never shown again (G1b) - set before the cover is (pagehide) or kept (pageshow)
 function sayLeft() {
   if (!cover) return;
   cover.heading.textContent = LEFT_TITLE;
   cover.button.textContent = START_AGAIN;
   say(leftSaid, true);
+}
+// N2412 (the security review's S59-2): a page left for good whose set-up's late yes was signed out (N2408) - its cover
+// says what is true now, heard once; kept at a later return (its sign-in's screen has gone). Nothing on a page not left
+export function leftSays(sentence) {
+  if (!left || leftSaid === sentence) return;
+  leftSaid = sentence;
+  sayChanged(sentence, true);
 }
 
 // the attribute's value: "left" for a page left for good - the sheet then shows no code question above the cover
