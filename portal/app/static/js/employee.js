@@ -670,18 +670,24 @@ const Emp = (() => {
   const GONE='This was shown once and is not shown again after the page was left.';
   const GONE_CODES=GONE+' If you did not save them, make new recovery codes.';
   const GONE_KEY=GONE+' Change authenticator app again to get a new key.';
-  const goneHtml=(text)=>`<p>${App.esc(text)}</p>`;
+  // ... a line that can take the focus: at the server's yes it does, when the focus was lost or sat in what was dropped -
+  // a screen reader then reads it (F58r-1)
+  const goneHtml=(text)=>`<p tabindex="-1">${App.esc(text)}</p>`;
   // a screen no session can confirm, with such a value: a link's page (its token - also while it is checked), the
   // set-up of a sign-in (its key - also while it loads)
   const onceUnfinished=()=>linkToken!==null || !!$id('su-body');
+  // Returns the first line put in a value's place, in the page's order (F58r-1 - App's cover gives it the focus), or null
   function dropOnce(){
-    if(onceUnfinished()){ linkToken=null; key=null; App.view().innerHTML=''; return; }
+    if(onceUnfinished()){ linkToken=null; key=null; App.view().innerHTML=''; return null; }
+    let first=null;
     for(const box of App.view().querySelectorAll('.once')){
       box.insertAdjacentHTML('afterend', goneHtml(box.dataset.once==='key' ? GONE_KEY : GONE_CODES));
+      if(!first) first=box.nextElementSibling;
       box.remove();
     }
     shown=null;
     if(key && key.secret) key={until:key.until};      // the deadline stays - it is no secret (the form's hint)
+    return first;
   }
   // a sign-out leaves nothing typed here for the next person at this
   // computer: the address and any link not used yet (review RF19) - nor

@@ -1350,8 +1350,9 @@ const App = (() => {
   let away=false, awayNo=0, awayFrom=null, awayTimer=null, awayLater=null, restacking=false, awayLeft=false;
   // fresh: a fresh start since the cover was last set - "Start again", or a link pasted (its own page in the place of
   // the one left): only ITS screens show a page left for good again (the security review's S58-2); a new cover ends it.
-  // startTimer: Start again's question on its way - until its screen shows the page, or for 10 s at most (F58r-5)
-  let fresh=false, startTimer=null;
+  // startTimer: Start again's question on its way - until its screen shows the page, or for 10 s at most (F58r-5).
+  // awayLine: the first line put where a value shown once was, at a return (Emp.dropOnce - F58r-1)
+  let fresh=false, startTimer=null, awayLine=null;
   // The server's own answer to "am I signed in?" (change 3): its three times, each a date. Any other 200 - a proxy's
   // sign-in page a redirect led to (api() reads a body that is no JSON as {detail}) - is no answer: nothing to show the
   // page on, and heard() could compute nothing from it - it asked again at once, in a loop
@@ -1389,7 +1390,7 @@ const App = (() => {
     if(!ev.persisted) return;
     clearTimeout(awayTimer);
     if(!coverNow()) return;
-    Emp.dropOnce();
+    awayLine=Emp.dropOnce() || awayLine;
     if(awayLeft){ leftShown(); return; }
     awayWords(AWAY_ASKING, false);
     raise();
@@ -1480,11 +1481,14 @@ const App = (() => {
     const d=$('away'); if(d.open) d.close();
     $('away-h').textContent=AWAY_H; $('away-p').textContent=AWAY_ASKING;
     $('awayAgain').textContent=AWAY_AGAIN; $('awayAgain').classList.add('hidden');
-    const to=awayFrom; awayFrom=null;
+    const to=awayFrom, line=awayLine; awayFrom=null; awayLine=null;
     if(!back) return;
     const box=to && to.closest ? to.closest('dialog') : null;
     if(to && to!==document.body && to.isConnected && !(box && !box.open)) to.focus({preventScroll:true});
-    if(!to || to===document.body || document.activeElement!==to) regain();
+    if(to && to!==document.body && document.activeElement===to) return;
+    // lost, or in what was dropped at the return: the line in its place, scrolled into view - heard (F58r-1); else where
+    // a lost focus goes (the open phone drawer keeps it: the page behind is inert)
+    if(line && line.isConnected && !drawerOpen()) line.focus(); else regain();
   }
   // While covered, keys reach only the cover and the code to go on (change 6): a hidden dialog's Escape and Tab, F8,
   // the drawer's Escape - no handler of the page hears them. Their default is cancelled only where it could press, type

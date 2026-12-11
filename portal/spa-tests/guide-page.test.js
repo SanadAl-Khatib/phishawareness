@@ -185,7 +185,7 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
     + "go on when the server asks for it, until the server confirms that the person is still signed in; only then is "
     + "it shown as it was, and a sign-in that ended meanwhile shows \"You are signed out\".");
   // G1b: the values shown once go at the return; a sign-in's set-up and a link's page are never shown again
-  holds(core, /Emp\.dropOnce\(\);\s*if\s*\(\s*awayLeft\s*\)\s*\{\s*leftShown\(\);/);
+  holds(core, /Emp\.dropOnce\(\)[^;]*;\s*if\s*\(\s*awayLeft\s*\)\s*\{\s*leftShown\(\);/);
   holds(read("js", "employee.js"), /const GONE='This was shown once and is not shown again after the page was left\.';/);
   holds(core, /LEFT_H='This page was left', LEFT_AGAIN='Start again';/);
   expect(page).toContain("A value shown only once - an authenticator app's key, recovery codes - is not shown again: "
