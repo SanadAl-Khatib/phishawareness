@@ -80,3 +80,66 @@ test("answered within 10 seconds: nothing said, the page shown", async () => {
   await wait(10);
   expect(covered()).toBe(false);
 });
+
+// N2413 (the reviews' F59r-2 = S59-4; the eighth look's B8-LA2-1): while the code question shows above the cover the
+// server HAS answered - it asks for the code: the cover says nothing new and offers nothing (its 10 seconds say nothing
+// while the question waits). When the question is over and the page is still covered, the cover says its checking
+// sentence again - the heading's focus - and the question that now goes to the server has 10 seconds of its own.
+const PAUSED = { status: 401, body: { detail: "This sign-in is being used from a network it has not used before. "
+  + "Type the code from your authenticator app to go on.", code: "confirm_again" } };
+const CONFIRM = "POST /api/portal/auth/session/confirm";
+function changes(el) {
+  const seen = [];
+  new MutationObserver(() => seen.push(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true });
+  return seen;
+}
+async function backToTheCode() {
+  server = portalServer({ [SESSION]: session(), ...employeePages(), [CONFIRM]: { body: { status: "confirmed" } } });
+  const page = loadPortal();
+  page.App.boot();
+  page.App.enter("employee");
+  await wait(200);
+  server.on(SESSION, PAUSED);
+  window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  await wait(150);
+  expect($("confirm-dlg").open).toBe(true);                    // above the cover
+  expect(covered()).toBe(true);
+}
+
+test("the code question above the cover: 10 and 20 seconds pass - the cover says nothing new and offers no "
+  + "Try again (N2413)", async () => {
+  await backToTheCode();
+  const said = changes($("away-p"));
+  await wait(20_500);
+  expect($("confirm-dlg").open).toBe(true);
+  expect($("away-p").textContent).toBe(ASKING);
+  expect(shown($("awayAgain"))).toBe(false);
+  expect(said).toEqual([]);
+  expect(document.activeElement).toBe($("cc"));
+});
+
+test("... the right code after 15 seconds: the question closes, the cover says its checking sentence again - once - "
+  + "with the heading's focus; the new question has its own 10 seconds (N2413)", async () => {
+  await backToTheCode();
+  await wait(15_000);
+  const waiting = [], ok = session();
+  server.on(SESSION, () => { const d = deferred(); waiting.push(d); return d.promise; });
+  const said = changes($("away-p"));
+  $("cc").value = "123456";
+  $("cc").form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+  await wait(150);
+  expect($("confirm-dlg").open).toBe(false);
+  expect(covered()).toBe(true);
+  expect(document.activeElement).toBe($("away-h"));
+  expect(said.filter((t) => t)).toEqual([ASKING]);              // emptied, then said once
+  expect(waiting.length).toBeGreaterThanOrEqual(1);
+  await wait(9_700);
+  expect($("away-p").textContent).toBe(ASKING);
+  await wait(400);
+  expect($("away-p").textContent).toBe(NO_ANSWER);             // its own 10 seconds
+  expect(shown($("awayAgain"))).toBe(true);
+  for (const d of waiting) d.resolve(ok());
+  await wait(10);
+  expect(covered()).toBe(false);
+});

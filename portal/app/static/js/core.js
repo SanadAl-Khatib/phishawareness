@@ -401,7 +401,8 @@ const App = (() => {
   // The question is answered: the dialog goes, the focus goes back, every
   // paused request goes again. On a page covered (G1's R5 - the cover): the focus stays on the cover - where the cover
   // gives it back is this question's opener - and the sign-in is asked at once: the code typed here, or the probe's
-  // yes (shownAgain), has let it through - not at the watch's next minute
+  // yes (shownAgain), has let it through - not at the watch's next minute. The cover says its checking sentence again,
+  // with its heading's focus, as "Try again" does (N2413): the question now on its way is the one it speaks of
   function pauseOver(p){
     confirms+=1;
     if(pause!==p) return;
@@ -409,7 +410,11 @@ const App = (() => {
     say('');
     const d=$('confirm-dlg');
     if(d&&d.open) d.close();
-    if(away){ if(awayFrom && d && d.contains(awayFrom)) awayFrom=confirmFrom; $('away-h').focus(); }
+    if(away){
+      if(awayFrom && d && d.contains(awayFrom)) awayFrom=confirmFrom;
+      $('away-h').focus();
+      if(!awayLeft) awayWords(AWAY_ASKING, false);
+    }
     else if(confirmFrom&&confirmFrom.isConnected) confirmFrom.focus();
     p.resolve();
     if(away) askNow();
@@ -1289,9 +1294,11 @@ const App = (() => {
     const w=watch; if(!w) return;
     const asked=++w.asked, no=awayNo;
     // a covered page's question with no answer for 10 seconds: the cover says so, with "Try again" (N2403) - it only
-    // says: the question stays on its way, its 200 still shows the page; "Try again" asks a new one
+    // says: the question stays on its way, its 200 still shows the page; "Try again" asks a new one. Nothing while the
+    // code question waits (N2413 - the reviews' F59r-2): the server has answered - it asks for the code; the question
+    // that goes when it is over has 10 seconds of its own (pauseOver asks a new one)
     clearTimeout(awayWait);
-    if(away) awayWait=setTimeout(()=>{ if(away && no===awayNo) awayFailed(AWAY_NO_ANSWER); }, AWAY_WAIT_MS);
+    if(away) awayWait=setTimeout(()=>{ if(away && no===awayNo && !pause) awayFailed(AWAY_NO_ANSWER); }, AWAY_WAIT_MS);
     let s;
     try{
       s=await api(sessionPath(w.mode),{quiet:true});
