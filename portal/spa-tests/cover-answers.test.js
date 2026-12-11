@@ -350,8 +350,10 @@ describe("change 6 - while covered, keys reach only the cover and the code to go
     const at = document.querySelector("#view h1");
     at.focus();
     left();
-    key(at, "F8");
-    expect(document.activeElement).toBe(at);
+    key(at, "F8");                                 // a key the hidden page's control would have had
+    expect(document.activeElement).toBe($("away-h"));   // on the cover since the pagehide (N2416) - no note took it
+    key($("away-h"), "F8");
+    expect(document.activeElement).toBe($("away-h"));
   });
 
   test("a note said while covered keeps the F8 words for one F8 can reach", async () => {

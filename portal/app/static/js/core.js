@@ -1371,7 +1371,7 @@ const App = (() => {
   const sessionShaped=(s)=>!!s && typeof s==='object'
     && ['now','idle_until','signed_in_until'].every((k)=>typeof s[k]==='string' && !isNaN(Date.parse(s[k])));
   // Set in the pagehide and pageshow handlers themselves (R1, R2): the focus read first, then the attribute - nothing
-  // moved, nothing said. No sign-in watched: nothing to hide (false)
+  // said. No sign-in watched: nothing to hide (false)
   // ... and a screen of a sign-in not finished, or a link's page (G1b): covered for good (awayLeft) - its cover's words
   // set while it is not drawn yet, so the page is cached with them and nothing is said. Covered for good, it is LEFT
   // for its answers too (S58-2): Emp.leftAway - an answer on its way for its sign-in or its link draws nothing
@@ -1390,9 +1390,14 @@ const App = (() => {
     return true;
   }
   // Every pagehide, whatever `persisted` says. A page still running after it (the pagehide led nowhere - N2308) asks in
-  // a moment - only asks: a frozen page's timer does not fire, and pageshow clears it
+  // a moment - only asks: a frozen page's timer does not fire, and pageshow clears it.
+  // The cover takes the focus as it is set (N2416 - the eighth look's B8-LN-1: at a return a screen reader met the
+  // hidden page's focused control before the cover; the plan review's change 8, "nothing moved at pagehide", withdrawn
+  // for this): raised here, its heading focused - the code question keeps it when it shows above and holds it. The place
+  // the focus had is read first (coverNow) and given back at the uncover; a pagehide that led nowhere needs no later move
   window.addEventListener('pagehide', ()=>{
     if(!coverNow()) return;
+    raise();
     clearTimeout(awayTimer); awayTimer=setTimeout(()=>{ if(away) awayStill(); }, AWAY_ASK_MS);
   });
   // ... and when the tab is shown again: a covered page asks - only asks; one left for good says so (G1b)

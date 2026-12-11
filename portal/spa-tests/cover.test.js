@@ -72,7 +72,10 @@ function changes(el) {
 const pageButton = () => document.querySelector("#sideNav button:not([aria-current])");
 
 describe("R1 - covered at every pagehide, in the handler itself", () => {
-  test("an employee's pages: set before the handler returns - the focus where it was, nothing opened or said", async () => {
+  // N2416 (the eighth look's B8-LN-1): the cover takes the focus as it is set - in the pagehide handler too, after the
+  // place of the focus is read: at a return a screen reader met the hidden page's focused control before the cover
+  test("an employee's pages: set before the handler returns - the cover raised, its heading focused, nothing said "
+    + "(N2416)", async () => {
     await employee();
     const at = pageButton();
     at.focus();
@@ -80,8 +83,8 @@ describe("R1 - covered at every pagehide, in the handler itself", () => {
     const before = asked();
     left();
     expect(covered()).toBe(true);                  // no await, no timer, no request between the event and the cover
-    expect(document.activeElement).toBe(at);
-    expect($("away").open).toBe(false);            // a dialog opened would move the focus
+    expect($("away").open).toBe(true);             // raised in the handler itself
+    expect(document.activeElement).toBe($("away-h"));
     await wait(400);                               // less than the half second of a pagehide that led nowhere
     expect(said).toEqual([]);
     expect($("away-p").textContent).toBe(ASKING);  // as index.html has it
@@ -221,15 +224,34 @@ describe("R2, R3 - back from the cache: covered again, asked at once, shown agai
 describe("N2308 - a pagehide that led nowhere does not lock the page", () => {
   test("half a second later the page that did not leave asks - only asks - and the 200 uncovers it", async () => {
     await employee();
+    const at = pageButton();
+    at.focus();
     const before = asked();
     left();
+    expect(document.activeElement).toBe($("away-h"));   // on the cover all along - nothing hidden holds it (N2416)
     await wait(400);
     expect(asked()).toBe(before);
+    expect(document.activeElement).toBe($("away-h"));
     await wait(200);
     expect(asked()).toBe(before + 1);
     expect(covered()).toBe(false);
     expect($("away").open).toBe(false);
+    expect(document.activeElement).toBe(at);       // the place it had, given back (N2410)
   });
+
+  test("... the code question open above the page, the focus in it: it keeps the focus at the pagehide (N2416)",
+    async () => {
+      const pages = employeePages();
+      await employee({ "GET /api/portal/me": [PAUSED, pages["GET /api/portal/me"]] });
+      expect($("confirm-dlg").open).toBe(true);
+      $("cc").focus();
+      $("cc").value = "12";
+      left();
+      expect($("away").open).toBe(true);
+      expect($("confirm-dlg").open).toBe(true);    // above the cover
+      expect(document.activeElement).toBe($("cc"));
+      expect($("cc").value).toBe("12");
+    });
 
   test("... and asks when the tab is shown again meanwhile: the 200 uncovers it", async () => {
     await employee();

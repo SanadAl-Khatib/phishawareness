@@ -150,7 +150,8 @@ describe("a sign-in not finished, and a link's page: covered at pagehide, never 
     expect($("away-h").textContent).toBe(LEFT_H);              // its words at once - the page is cached with them
     expect($("away-p").textContent).toBe(LEFT_P);
     expect($("awayAgain").classList.contains("hidden")).toBe(false);
-    expect($("away").open).toBe(false);                        // nothing moved at pagehide
+    expect($("away").open).toBe(true);                         // raised at the pagehide (N2416)
+    expect(document.activeElement).toBe($("away-h"));
     await wait(600);
     expect(covered()).toBe(true);
     expect($("away").open).toBe(true);
