@@ -1255,12 +1255,15 @@ const App = (() => {
     const text=['admin','employee'].filter((k)=>leftIn[k] && leftIn[k].said).map((k)=>LEFT_IN[k]).join(' ');
     if(p.textContent!==text) p.textContent=text;
   }
-  // `value`: that session's CSRF value, read when the late yes came (before its quiet sign-out was sent)
-  function leftSignedIn(kind, as, value){
-    if(!value) return;                     // no such cookie: this browser holds no session of it
+  // `value`: that session's CSRF value, read when the late yes came (before its quiet sign-out was sent). `codes`: the
+  // yes of a set-up a page covered for good had left, its recovery codes never shown (Emp.unwanted): while it stands,
+  // the cover says this browser is still signed in to it (N2419); with no session of it here, the codes' sentence alone
+  function leftSignedIn(kind, as, value, codes=false){
+    if(!value){ if(codes) codesNeverShown(); return; }   // no such cookie: this browser holds no session of it
     if(leftIn[kind]) clearTimeout(leftIn[kind].timer);
-    leftIn[kind]={as, session:sha256(value), tries:0, timer:null, said:true};
+    leftIn[kind]={as, session:sha256(value), tries:0, timer:null, said:true, codes};
     leftKept(); leftLine(); leftLater(kind);
+    if(codes) codesNeverShown(true);
   }
   function leftLater(kind){
     const l=leftIn[kind], ms=l ? LEFT_AGAIN_MS[l.tries] : undefined;
@@ -1283,6 +1286,10 @@ const App = (() => {
     const l=leftIn[kind]; if(!l) return;
     clearTimeout(l.timer); delete leftIn[kind];
     leftKept(); leftLine();
+    // a set-up's (N2419): this browser is not signed in to it any more - a later try signed it out, a newer sign-in
+    // took its place, or it was signed out elsewhere. The cover that says it still is (only that one: a cover gone and
+    // a later cover never hear of it) now says the codes' sentence alone, once
+    if(l.codes && leftCodes==='in') codesNeverShown();
   }
   function leftAtLoad(){
     let kept=null;
@@ -1403,6 +1410,12 @@ const App = (() => {
   // sign-in now, with recovery codes nobody saw - the cover says so (N2412 - the security review's S59-2)
   const LEFT_CODES='It is not shown again after you have left it. Two-step sign-in was set up, but its recovery codes '
     +'were never shown: sign in again and make new ones on the Two-step sign-in page.';
+  // ... and while that quiet sign-out has not worked - refused or not answered, tried again (leftSignedIn): this browser
+  // is still signed in to the account. The page's own line (#left-in) says so, hidden under the cover - the cover says
+  // it too (N2419 - the security review's S59b-3, the fronts' F59b-4), until a later try works: then LEFT_CODES
+  const LEFT_CODES_IN='It is not shown again after you have left it. Two-step sign-in was set up, but its recovery '
+    +'codes were never shown, and signing it out again did not work: this browser is still signed in to that account. '
+    +'Sign in again, make new ones on the Two-step sign-in page, then sign out.';
   const AWAY_WAIT_MS=10000;            // a question of the cover not answered in this time: the cover says so
   // away: covered; awayNo: the cover's number, moved each time it is set (change 2); awayFrom: the focus when it was
   // set, read before the page is hidden (a hidden element loses it); restacking: the code question moved above it
@@ -1413,9 +1426,11 @@ const App = (() => {
   // awayLine: the first line put where a value shown once was, at a return (Emp.dropOnce - F58r-1). leftKind: the kind
   // of the page covered for good ('link', 'set-up' - Emp.onceUnfinished), for its sentence. awayWait: the 10 seconds of
   // a covered page's session question (poll - N2403), cleared when it is answered, when the cover goes or is set again
-  // leftCodes: the cover for good now speaks of a set-up's codes never shown (N2412) - until the cover goes
-  let fresh=false, startTimer=null, awayLine=null, leftKind='', awayWait=null, leftCodes=false;
-  const leftSaid=()=>leftCodes ? LEFT_CODES : leftKind==='link' ? LEFT_LINK : LEFT_SAID;
+  // leftCodes: the cover for good now speaks of a set-up's codes never shown (N2412) - 'in' while this browser is still
+  // signed in to it (its sign-out has not worked - N2419), 'out' when it is not - until the cover goes ('')
+  let fresh=false, startTimer=null, awayLine=null, leftKind='', awayWait=null, leftCodes='';
+  const leftSaid=()=>leftCodes==='in' ? LEFT_CODES_IN : leftCodes ? LEFT_CODES
+    : leftKind==='link' ? LEFT_LINK : LEFT_SAID;
   // The server's own answer to "am I signed in?" (change 3): its three times, each a date. Any other 200 - a proxy's
   // sign-in page a redirect led to (api() reads a body that is no JSON as {detail}) - is no answer: nothing to show the
   // page on, and heard() could compute nothing from it - it asked again at once, in a loop
@@ -1468,10 +1483,12 @@ const App = (() => {
   function leftShown(){ awayWords(leftSaid(), true, true); raise(); }
   // Emp.unwanted: the yes of the set-up this cover left was heard, and this browser is not signed in to it (signed out
   // quietly, or a newer sign-in took its place): its sentence now, said once on the cover's own line - heading, button
-  // and focus unchanged; while Start again's question is on its way, said when its words come back (N2412)
-  function codesNeverShown(){
+  // and focus unchanged; while Start again's question is on its way, said when its words come back (N2412).
+  // `stillIn`: its sign-out did not work - this browser is still signed in to it (leftSignedIn - N2419); when a later
+  // try works, leftOver says the sentence without it, once
+  function codesNeverShown(stillIn=false){
     if(!away || !awayLeft) return;
-    leftCodes=true;
+    leftCodes=stillIn ? 'in' : 'out';
     if(startTimer===null) awayWords(leftSaid(), true, true);
   }
   // The cover in the top layer, above every modal dialog open (change 7: each makes all outside it inert - the cover's
@@ -1562,7 +1579,7 @@ const App = (() => {
     // the cache, still running (N2308's question) - stays covered; shown again it asks (visibilitychange), and that 200
     // shows it
     if(back && document.visibilityState!=='visible') return;
-    away=false; awayLeft=false; leftCodes=false; fresh=false; clearTimeout(awayTimer); clearTimeout(awayLater);
+    away=false; awayLeft=false; leftCodes=''; fresh=false; clearTimeout(awayTimer); clearTimeout(awayLater);
     clearTimeout(startTimer); startTimer=null; clearTimeout(awayWait);
     document.documentElement.removeAttribute('data-away');
     const d=$('away'); if(d.open) d.close();

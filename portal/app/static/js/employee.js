@@ -257,13 +257,15 @@ const Emp = (() => {
   // link's "Save my password" signs out whoever is signed in here. One a page covered for good left (r.away - S58-2):
   // the same - never drawn, under that cover nor after it.
   // A set-up's yes (its recovery codes in the answer) for a page covered for good: the cover then says the codes were
-  // never shown - when this browser is not signed in to it, signed out or taken over by a newer sign-in (N2412)
+  // never shown - when this browser is not signed in to it, signed out or taken over by a newer sign-in (N2412); while
+  // its sign-out has not worked, also that this browser is still signed in to it - until a later try works (N2419)
   async function unwanted(d, r){
     const value=App.cookie('portal_csrf');                // its session's, as that answer set it (N654 - R2-F2)
-    const codes=()=>{ if(r.away && Array.isArray(d.recovery_codes)) App.codesNeverShown(); };
+    const setUp=r.away && Array.isArray(d.recovery_codes);
+    const codes=()=>{ if(setUp) App.codesNeverShown(); };
     try{ await App.api('/api/portal/auth/logout',{method:'POST', quiet:true, as:d.user.id}); codes(); return; }
     catch(e){ if(e.status===409){ codes(); return; } }
-    if(r.link || r.away){ App.leftSignedIn('employee', d.user.id, value); return; }   // never drawn - said, tried again (N654)
+    if(r.link || r.away){ App.leftSignedIn('employee', d.user.id, value, setUp); return; }  // never drawn - said, tried again (N654)
     await finishAuth(d, null, NOT_LEFT);
   }
 

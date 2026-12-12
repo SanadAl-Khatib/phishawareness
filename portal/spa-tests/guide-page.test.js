@@ -204,7 +204,7 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   holds(read("js", "employee.js"), /querySelectorAll\(`\[data-for-once="\$\{box\.dataset\.once\}"\]`\)\)\s*at\.remove\(\);/);
   holds(read("js", "employee.js"), /<span data-for-once="key">In the new app, add an account and scan this QR code\. <\/span>/);
   holds(core, /const LEFT_CODES='It is not shown again after you have left it\. Two-step sign-in was set up, but its recovery codes '\s*\+'were never shown: sign in again and make new ones on the Two-step sign-in page\.';/);
-  holds(read("js", "employee.js"), /const codes=\(\)=>\{\s*if\s*\(\s*r\.away\s*&&\s*Array\.isArray\(d\.recovery_codes\)\s*\)\s*App\.codesNeverShown\(\);/);
+  holds(read("js", "employee.js"), /const setUp=r\.away\s*&&\s*Array\.isArray\(d\.recovery_codes\);\s*const codes=\(\)=>\{\s*if\s*\(\s*setUp\s*\)\s*App\.codesNeverShown\(\);/);
   expect(page).toContain("A value shown only once - an authenticator app's key, recovery codes - is not shown again: "
     + "a line in its place says how to get a new one, and takes the focus when the page is shown again (the words that "
     + "pointed at the value go with it); the set-up of a sign-in and a link's page are not shown again at all (\"This "
