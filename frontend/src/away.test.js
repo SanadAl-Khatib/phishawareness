@@ -274,6 +274,42 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     pageLoadedAfresh();
   });
 
+  test("F59b-1: at a return nothing is written again on the focused heading - its words, its button's, its "
+    + "description - on a page left for good and on a checking cover alike (the portal's put())", () => {
+    // what is written on the heading (its words, its attributes) and on the button's words while the page comes back
+    const watching = () => {
+      const watch = new MutationObserver(() => {});
+      watch.observe(heading(), { childList: true, characterData: true, subtree: true, attributes: true });
+      watch.observe(tryAgain(), { childList: true, characterData: true, subtree: true });
+      return () => {
+        const records = watch.takeRecords();
+        watch.disconnect();
+        return records.map((r) => (r.type === "attributes" ? r.attributeName : r.type));
+      };
+    };
+    showingAccount(false);
+    const forget = holdSecret(() => {}, { unfinished: true });
+    window.dispatchEvent(page("pagehide", true));                    // the heading has the focus from here (N2416)
+    expect(heading()).toHaveFocus();
+    let written = watching();
+    window.dispatchEvent(page("pageshow", true));
+    expect(written()).toEqual([]);                                    // the same words are not written again
+    expect(heading()).toHaveTextContent(LEFT_TITLE);
+    expect(tryAgain()).toHaveTextContent("Start again");
+    expect(heading()).toHaveAccessibleDescription(LEFT_TEXT);
+    expect(heading()).toHaveFocus();
+    forget();
+    pageLoadedAfresh();
+    setAsker(vi.fn());
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    written = watching();
+    window.dispatchEvent(page("pageshow", true));
+    expect(written()).toEqual([]);                                    // nor its description, unchanged
+    expect(heading()).toHaveAccessibleDescription(COVER_ASKING);
+    uncover(awayNumber());
+  });
+
   test("N2403: a covered page's question with no answer for 10 seconds - the cover says so, with Try again; it only "
     + "says: the late 200 still uncovers", () => {
     vi.useFakeTimers();

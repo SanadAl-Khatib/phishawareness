@@ -190,16 +190,26 @@ function sayChanged(sentence, offer) {
   say(sentence, offer);
 }
 // ... and the sentence a cover shows as it is set (a return): changed - said by the status alone, as above; unchanged -
-// the heading described by it again, so the heading's focus reads it (after "Try again" took that away - F58r-9)
+// the heading described by it again, so the heading's focus reads it (after "Try again" took that away - F58r-9) -
+// unless it is already (F59b-1: nothing written again on the focused heading)
 function coverSays(sentence, offer) {
-  if (cover && cover.text.textContent === sentence) cover.heading.setAttribute("aria-describedby", cover.text.id);
+  if (cover && cover.text.textContent === sentence
+      && cover.heading.getAttribute("aria-describedby") !== cover.text.id) {
+    cover.heading.setAttribute("aria-describedby", cover.text.id);
+  }
   sayChanged(sentence, offer);
+}
+// words written only when they change (F59b-1 - the portal's put(), N2417): the heading holds the focus from the
+// pagehide on (N2416), and the same words written again at the return are a name change of the focused heading, which a
+// screen reader says again
+function put(node, text) {
+  if (node.textContent !== text) node.textContent = text;
 }
 // the cover's words for a page that is never shown again (G1b) - set before the cover is (pagehide) or kept (pageshow)
 function sayLeft() {
   if (!cover) return;
-  cover.heading.textContent = LEFT_TITLE;
-  cover.button.textContent = START_AGAIN;
+  put(cover.heading, LEFT_TITLE);
+  put(cover.button, START_AGAIN);
   coverSays(leftSaid, true);
 }
 // N2412 (the security review's S59-2): a page left for good whose set-up's late yes was signed out (N2408) - its cover
