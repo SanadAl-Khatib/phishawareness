@@ -75,14 +75,14 @@ async function detail(admin, routes) {
 describe("the administrator's pages", () => {
   test("are buttons - the one shown is marked; an organisation administrator also has Activity", async () => {
     await signedIn();
-    const tabs = [...document.querySelectorAll("#view .tabs button")];
+    const tabs = [...document.querySelectorAll("#sideNav button")];
     expect(tabs.map((b) => b.textContent.trim())).toEqual(
       ["Overview", "Employees", "Policies", "Modules", "Ticketing", "Settings", "Activity"]);
     expect(tabs.map((b) => b.getAttribute("aria-current"))).toEqual(["page", null, null, null, null, null, null]);
     expect(tabs.every((b) => b.type === "button")).toBe(true);
     await tap("Employees");
-    expect(document.activeElement).toBe(button("Employees", document.querySelector("#view .tabs")));
-    expect(button("Employees", document.querySelector("#view .tabs")).getAttribute("aria-current")).toBe("page");
+    expect(document.activeElement).toBe(document.querySelector("#view h1"));   // the new page's h1 (N706)
+    expect(button("Employees", document.getElementById("sideNav")).getAttribute("aria-current")).toBe("page");
   });
 
   test("an old message does not follow the administrator to the next page (as the employee's - re-review A7)", async () => {
@@ -98,7 +98,7 @@ describe("the administrator's pages", () => {
 
   test("an operator has no Activity page", async () => {
     await signedIn(OPERATOR);
-    const tabs = [...document.querySelectorAll("#view .tabs button")].map((b) => b.textContent.trim());
+    const tabs = [...document.querySelectorAll("#sideNav button")].map((b) => b.textContent.trim());
     expect(tabs).toEqual(["Overview", "Employees", "Policies", "Modules"]);
   });
 });
@@ -167,7 +167,7 @@ describe("resetting an employee's two-step sign-in", () => {
     expect(dlg().open).toBe(false);
     expect(document.getElementById("emp-two-step").textContent).toBe("Not set up");
     expect(button("Reset two-step sign-in", document.getElementById("admbody"))).toBeUndefined();
-    expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
+    expect(document.activeElement).toBe(document.querySelector("#admbody h1"));
     expect(region("say")).toBe("Two-step sign-in was reset for ann@example.test - their sign-ins have ended, "
       + "and they set it up again at their next sign-in.");
   });
@@ -175,7 +175,9 @@ describe("resetting an employee's two-step sign-in", () => {
   // The reset was made - and the page read again after it did not come (6c
   // review C5): it said success whatever that read did - over the signed-out
   // screen too, and with "Set up" and the reset button left for a second one.
-  test("made, but the page not read again: it says Not set up, the button goes - and the success is said", async () => {
+  // Since item 6 (N1011) the success and the failed read are ONE alert, the success first - say() keeps one line.
+  test("made, but the page not read again: it says Not set up, the button goes - and the success is said, then the "
+    + "failed read", async () => {
     await detail(BOSS, { [RESET]: { body: { id: "e1", email: ANN.email, two_step: false } },
                          [DETAIL]: [{ body: ANN }, { status: 503, body: { detail: "The server is busy - try again in a moment." } }] });
     await tap("Reset two-step sign-in");
@@ -183,9 +185,11 @@ describe("resetting an employee's two-step sign-in", () => {
     expect(dlg().open).toBe(false);
     expect(document.getElementById("emp-two-step").textContent).toBe("Not set up");
     expect(button("Reset two-step sign-in", document.getElementById("admbody"))).toBeUndefined();
-    expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
-    expect(region("say")).toBe("Two-step sign-in was reset for ann@example.test - their sign-ins have ended, "
-      + "and they set it up again at their next sign-in.");
+    expect(document.activeElement).toBe(document.querySelector("#admbody h1"));
+    expect(region("oops")).toBe("Two-step sign-in was reset for ann@example.test - their sign-ins have ended, "
+      + "and they set it up again at their next sign-in. The employee's page could not be loaded again: "
+      + "The server is busy - try again in a moment.");
+    expect(region("say")).toBe("");
     page.Adm.askReset("e1");                                    // no second reset of the same
     expect(dlg().open).toBe(false);
   });
@@ -206,7 +210,7 @@ describe("resetting an employee's two-step sign-in", () => {
                          "POST /api/portal/admin/auth/logout": { status: 204 } });
     await tap("Reset two-step sign-in");
     await submitReset("123456");
-    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
+    expect(document.querySelector("#view h1").textContent).toBe("You are signed out");
     expect(region("oops")).toBe("You were signed out.");
     expect(region("say")).toBe("");
   });
@@ -385,8 +389,8 @@ describe("resetting an employee's two-step sign-in", () => {
     await tap("Reset two-step sign-in");
     await submitReset("123456");
     expect(dlg().open).toBe(false);
-    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
-    expect(document.activeElement).toBe(document.querySelector("#view h2"));
+    expect(document.querySelector("#view h1").textContent).toBe("You are signed out");
+    expect(document.activeElement).toBe(document.querySelector("#view h1"));
     expect(region("oops")).toContain("That sign-in was at");
   });
 
@@ -395,7 +399,7 @@ describe("resetting an employee's two-step sign-in", () => {
     await tap("Reset two-step sign-in");
     await submitReset("123456");
     expect(dlg().open).toBe(false);
-    expect(document.querySelector("#view h2").textContent).toBe("Signed in to another account");
+    expect(document.querySelector("#view h1").textContent).toBe("Signed in to another account");
   });
 });
 
@@ -418,7 +422,7 @@ describe("the Activity list", () => {
   test("shows what happened to employees' accounts, newest first, in words", async () => {
     await signedIn(BOSS, { [ACTIVITY]: { body: ROWS } });
     await tap("Activity");
-    expect(document.querySelector("#admbody h2").textContent).toBe("Activity");
+    expect(document.querySelector("#admbody h1").textContent).toBe("Activity");
     const heads = [...document.querySelectorAll("#admbody thead th")].map((th) => th.textContent);
     expect(heads).toEqual(["When", "Account", "What happened", "By"]);
     const cells = [...document.querySelectorAll("#admbody tbody tr")].map((r) => [...r.children].map((c) => c.textContent));
@@ -470,7 +474,7 @@ describe("the Activity list", () => {
     expect(box.getAttribute("role")).toBe("region");
     expect(box.getAttribute("tabindex")).toBe("0");
     const name = document.getElementById(box.getAttribute("aria-labelledby"));
-    expect(name && name.tagName).toBe("H3");
+    expect(name && name.tagName).toBe("H2");
     expect(name.textContent).toBe("What happened");
   });
 
@@ -484,12 +488,12 @@ describe("the Activity list", () => {
     await signedIn(BOSS, { [ACTIVITY]: [{ status: 503, body: { detail: "The server is busy - try again in a moment." } },
                                         { body: ROWS }] });
     await tap("Activity");
-    expect(document.querySelector("#admbody h2").textContent).toBe("The activity could not be loaded");
-    expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
+    expect(document.querySelector("#admbody h1").textContent).toBe("The activity could not be loaded");
+    expect(document.activeElement).toBe(document.querySelector("#admbody h1"));
     expect(region("oops")).toBe("The server is busy - try again in a moment.");
     await tap("Try again");
-    expect(document.querySelector("#admbody h2").textContent).toBe("Activity");
-    expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
+    expect(document.querySelector("#admbody h1").textContent).toBe("Activity");
+    expect(document.activeElement).toBe(document.querySelector("#admbody h1"));
   });
 });
 

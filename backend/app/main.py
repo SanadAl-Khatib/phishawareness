@@ -11,6 +11,7 @@ security email to its own users (app/mail).
 
 from __future__ import annotations
 
+import json
 import threading
 from contextlib import asynccontextmanager
 
@@ -36,10 +37,11 @@ from app.api.routes_portal import router as portal_router
 from app.api.routes_review import router as review_router
 from app.api.routes_security import router as security_router
 from app.api.routes_setup import router as setup_router
-from app.api.security import SessionEnded, StepRefused, clear_pending_cookies
-from app.api.security_headers import SecurityHeadersMiddleware
+from app.api.security import OtherAccount, SessionEnded, StepRefused, clear_pending_cookies
+from app.api.security_headers import SecurityHeadersMiddleware, crashed
 from app.config import settings
 from app.countries import refresh as country_data
+from app.db.base import NUL, NUL_ELSEWHERE, NUL_REFUSED, NulInText, _holds_nul
 from app.integrations.beacon import router as beacon_router
 from app.integrations.gophish_webhook import router as gophish_router
 from app.logging_config import configure_logging, get_logger
@@ -145,6 +147,10 @@ app.add_middleware(
 # Security response headers (nosniff, frame-deny, strict CSP on the API, HSTS
 # in production) - outermost, on every answer.
 app.add_middleware(SecurityHeadersMiddleware)
+# ... and on a crash's 500, which Starlette makes outside every middleware: the
+# same list, with no-store; the exception still goes on to the server's log
+# (Phase 8, N1006).
+app.add_exception_handler(Exception, crashed)
 
 # CSRF protection (a value bound to the session) is NOT a blanket middleware here -
 # see app/api/csrf.py's module docstring for why it's checked instead from
@@ -160,6 +166,45 @@ async def _validation_error(request: Request, exc: RequestValidationError):
     from fastapi.responses import JSONResponse
     errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+def brought_nul(request: Request) -> bool:
+    """Did the request itself bring the NUL its text met at the database
+    (Phase 8, N1816, review C56b-3)? Yes when its path or its query holds one,
+    or a JSON body the application read - its values and keys, parsed again;
+    yes too when it brought a body the application read another way - a form,
+    a file, a stream (the GoPhish webhook) -, which cannot be looked at here
+    and so counts as the request's. Only a request seen whole, with no NUL in
+    it, met a text it did not bring. Its cookies are not read: every cookie a
+    query uses is checked against its pattern first (sessions.find,
+    devices.well_formed), so none reaches the database."""
+    if NUL in request.scope["path"] or _holds_nul(request.query_params.multi_items()):
+        return True
+    body = getattr(request, "_body", None)      # what request.body() read: FastAPI's way for JSON
+    if body is not None:
+        try:
+            return _holds_nul(json.loads(body))
+        except ValueError:
+            return NUL.encode() in body
+    return (request.headers.get("content-length", "0") != "0"
+            or "chunked" in request.headers.get("transfer-encoding", "").lower())
+
+
+@app.exception_handler(NulInText)
+async def _nul_in_text(request: Request, exc: NulInText):
+    """A text bound for the database held a NUL character (app/db/base.py).
+    The request brought it: it is refused as a malformed value is - 422, one
+    sentence, never the value - on every engine; Postgres's driver made it a
+    500 (Phase 8, review S56-2, N1806). It did not - a text kept from before
+    this guard, or one another system sent while the request ran: 500 with a
+    sentence of its own, never "remove it", and the log names the request and
+    where the NUL was met - never a value (N1816, review C56b-3)."""
+    from fastapi.responses import JSONResponse
+    if brought_nul(request):
+        return JSONResponse(status_code=422, content={"detail": NUL_REFUSED})
+    log.error("%s %s met a NUL character (0x00) in a text the request did not bring: %s",
+              request.method, request.url.path, exc.where)
+    return JSONResponse(status_code=500, content={"detail": NUL_ELSEWHERE})
 
 
 @app.exception_handler(SessionEnded)
@@ -185,6 +230,15 @@ async def _step_refused(request: Request, exc: StepRefused):
     if exc.forget:
         clear_pending_cookies(request, response)
     return response
+
+
+@app.exception_handler(OtherAccount)
+async def _other_account(request: Request, exc: OtherAccount):
+    """409: the tab names another account than the one whose session the
+    browser holds now (X-Console-As, Phase 8 N1005) - nothing was done."""
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=exc.status_code,
+                        content={"detail": exc.detail, "code": "other_account"})
 
 
 @app.get("/health")

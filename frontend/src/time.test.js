@@ -1,6 +1,6 @@
 import process from "node:process";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { localDate, localDateTime, localTime } from "./time.js";
+import { localDate, localDateTime, localTime, shortDay } from "./time.js";
 
 // The server sends instants in UTC; the console shows them in the viewer's
 // own time zone (Node honours a TZ change at run time).
@@ -11,9 +11,9 @@ import { localDate, localDateTime, localTime } from "./time.js";
 // dates are written so: not under fi-FI, ar-JO).
 const inZone = (iso, timeZone, options) => new Intl.DateTimeFormat(undefined, { ...options, timeZone })
   .format(new Date(iso));
-const TIME = { hour: "numeric", minute: "2-digit" };
+const TIME = { timeStyle: "short", hourCycle: "h23" };                    // 24 hours (N1138; time24.test.js)
 const DATE = { dateStyle: "medium" };
-const DATE_TIME = { dateStyle: "medium", timeStyle: "short" };
+const DATE_TIME = { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" };
 
 describe("instants shown in the viewer's time zone", () => {
   const before = process.env.TZ;
@@ -46,5 +46,24 @@ describe("instants shown in the viewer's time zone", () => {
     expect(localTime(value)).toBe("");
     expect(localDateTime(value)).toBe("");
     expect(localDate(value)).toBe("");
+  });
+});
+
+// A trend's period (Phase 8, S13b): a calendar day, so no time zone may move it - the same in the viewer's own
+// language, computed here, never assumed ("Jan 5" holds only where dates are written so).
+describe("a calendar day, short", () => {
+  const before = process.env.TZ;
+  afterEach(() => { process.env.TZ = before; });
+  const inUtc = (y, m, d) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" })
+    .format(Date.UTC(y, m - 1, d));
+
+  test.each(["Pacific/Kiritimati", "Pacific/Pago_Pago", "Asia/Tokyo"])("the day as written in %s too", (zone) => {
+    process.env.TZ = zone;                                  // UTC+14, UTC-11, UTC+9
+    expect(shortDay("2026-01-05")).toBe(inUtc(2026, 1, 5));
+    expect(shortDay("2026-03-29")).toBe(inUtc(2026, 3, 29));
+  });
+
+  test("what cannot be read is shown as it came", () => {
+    expect(shortDay("soon")).toBe("soon");
   });
 });

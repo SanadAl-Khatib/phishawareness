@@ -6,9 +6,10 @@
 // assigned: ", "Not published: " (Publish, Upload & publish), "Not retired: ", "Not created: ", "Not saved: "
 // (Ticketing, Settings), "Test ticket not sent: ", "Connection not tested: "; the employee's "Not ended: ",
 // "Not forgotten: ", "Not reported: " (the Security page), "Not acknowledged: " (a policy), "Not submitted: " (a
-// lesson's answers). In the channel it had (a toast, or the alert line); on its own page as before; once; never
+// lesson's answers). In the alert line (since item 5 every refusal stays there - it was a toast for most); on its own
+// page in its own words, as before; once; never
 // dropped. A success that lands on a page left says what it said before.
-import { NETWORK, deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
+import { NETWORK, deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
@@ -65,8 +66,8 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const current = () => document.querySelector("#view .tabs [aria-current=page]").textContent.trim();
-const button = (label, root = $("view")) => [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+const current = () => document.querySelector("#sideNav [aria-current=page]").textContent.trim();
+const button = (label, root = $("view")) => buttonsIn(root).find((x) => x.textContent.trim() === label);
 async function tap(label, root) {
   const b = button(label, root);
   if (!b) throw new Error(`no button "${label}"`);
@@ -150,7 +151,7 @@ describe("an administrator's change refused after another page was chosen: the r
     const focus = document.activeElement, said = heard();
     held.resolve(BUSY);
     await wait(400);
-    expect(said()).toEqual([`toast: ${named}${BUSY_WORDS}`]);       // once, in the channel it had
+    expect(said()).toEqual([`oops: ${named}${BUSY_WORDS}`]);        // once, in the alert line (item 5)
     expect(current()).toBe(other);
     expect(document.activeElement).toBe(focus);
   });
@@ -162,11 +163,13 @@ describe("an administrator's change refused after another page was chosen: the r
       const said = heard();
       await act();
       await wait(400);
-      expect(said()).toEqual([`toast: ${BUSY_WORDS}`]);
+      expect(said()).toEqual([`oops: ${BUSY_WORDS}`]);
     });
 
+  // since RP4 the two tests' results stay in the message line, where they were a toast (messages-stay.test.js)
+  const STAYS = ["Send test ticket", "Test connection"];
   test.each(ADMIN_CHANGES)("%s on %s - its success on a page left says what it said before (never named)",
-    async (_, label, act, key, named, yes) => {
+    async (change, label, act, key, named, yes) => {
       const held = deferred();
       await admin({ [key]: () => held.promise });
       await tap(label);
@@ -175,9 +178,10 @@ describe("an administrator's change refused after another page was chosen: the r
       const said = heard();
       held.resolve(yes);
       await wait(400);
+      const channel = STAYS.includes(change) ? "say: " : "toast: ";
       expect(said()).toHaveLength(1);
-      expect(said()[0].startsWith("toast: ")).toBe(true);
-      expect(said()[0].startsWith(`toast: ${named}`)).toBe(false);
+      expect(said()[0].startsWith(channel)).toBe(true);
+      expect(said()[0].startsWith(`${channel}${named}`)).toBe(false);
     });
 });
 
@@ -258,11 +262,11 @@ async function employee(routes = {}) {
 }
 async function toLesson() {
   await tap("Start");
-  expect(text($("view").querySelector("h2"))).toContain("USB safety");
+  expect(text($("view").querySelector("h1"))).toContain("USB safety");
   document.querySelector('input[name="q0"][value="1"]').checked = true;
 }
 const back = async () => {
-  [...$("view").querySelectorAll("a")].find((a) => a.textContent.includes("Back to my training")).click();
+  [...$("view").querySelectorAll("button")].find((b) => b.textContent.includes("Back to my training")).click();
   await wait(200);
 };
 // [the change, how its page is reached and the change pressed (its request held), how the page is left, its
@@ -283,9 +287,9 @@ const EMPLOYEE_CHANGES = [
     closedAnyway("wasnt-dlg");
   }, () => tap("My training"), WASNT, "Not reported: ", "oops"],
   ["I have read and agree", async () => { await tap("Policies"); await tap("I have read and agree"); },
-   () => tap("My training"), ACK, "Not acknowledged: ", "toast"],
+   () => tap("My training"), ACK, "Not acknowledged: ", "oops"],
   ["Submit answers", async () => { await toLesson(); await tap("Submit answers"); }, back, EXAM, "Not submitted: ",
-   "toast"],
+   "oops"],
 ];
 
 describe("an employee's change refused after another page was chosen: the refusal names the change", () => {

@@ -9,7 +9,8 @@
 // pressed (its reads on their way), History pressed and drawn, the reads landed - Policies was drawn over History. Now
 // the choice is taken where it is made, and the dashboard's page is drawn only while it still holds: the later choice
 // wins.
-import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -51,10 +52,10 @@ afterEach(() => {
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 const current = () => {
-  const on = document.querySelector("#view .tabs [aria-current=page]");
+  const on = document.querySelector("#sideNav [aria-current=page]");
   return on ? on.textContent.trim() : null;
 };
-const buttons = (label) => [...$("view").querySelectorAll("button")].filter((x) => x.textContent.trim() === label);
+const buttons = (label) => buttonsIn($("view")).filter((x) => x.textContent.trim() === label);
 async function tap(label) {
   const b = buttons(label)[0];
   if (!b) throw new Error(`no button "${label}"`);
@@ -62,13 +63,14 @@ async function tap(label) {
   b.click();
   await wait(200);
 }
-// every text the toast takes from now on
-function toasts() {
-  const took = [], box = $("toast");
+// every text the toast - or the alert line - takes from now on (since item 5 a refusal stays in the alert line)
+function taken(id) {
+  const took = [], box = $(id);
   new MutationObserver(() => took.push(box.textContent)).observe(box, { childList: true, characterData: true,
                                                                        subtree: true });
   return () => took.filter(Boolean);
 }
+const toasts = () => taken("toast"), alerts = () => taken("oops");
 const reads = () => [ME, ASSIGNMENTS, POLICIES].map((k) => server.sent(k).length);
 async function employee(routes = {}, policies = [POLICY("p1", "Acceptable use", false)]) {
   server = portalServer({ [EMP_SESSION]: session(), ...employeePages(), [ASSIGNMENTS]: { body: [] },
@@ -92,7 +94,7 @@ describe("(a) the same page pressed again, or drawn again by a change's own re-r
     server.on(POLICIES, { body: [POLICY("p1", "Acceptable use", true)] });
     held.resolve({ body: { acknowledged: true, policy_id: "p1" } });
     await wait(400);
-    expect(said()).toEqual(["Policy acknowledged."]);
+    expect(said()).toEqual([withF8("Policy acknowledged.")]);        // the tab's first toast (A56-2, N1959)
     expect(reads()).toEqual(before.map((n) => n + 1));                // read again ...
     expect(current()).toBe("Policies");
     expect(buttons("I have read and agree")).toHaveLength(0);         // ... and drawn: acknowledged
@@ -105,7 +107,7 @@ describe("(a) the same page pressed again, or drawn again by a change's own re-r
     await tap("Policies");
     await tap("I have read and agree");
     await tap("Policies");
-    const said = toasts();
+    const said = alerts();
     held.resolve(BUSY);
     await wait(400);
     expect(said()).toEqual([BUSY_WORDS]);
@@ -125,7 +127,7 @@ describe("(a) the same page pressed again, or drawn again by a change's own re-r
     first.resolve({ body: { acknowledged: true, policy_id: "p1" } }); // its yes: Policies read and drawn again
     await wait(400);
     expect(current()).toBe("Policies");
-    let said = toasts();
+    let said = alerts();
     second.resolve(BUSY);
     await wait(400);
     expect(said()).toEqual([BUSY_WORDS]);                             // its own page's refusal
@@ -161,7 +163,7 @@ describe("(a) the same page pressed again, or drawn again by a change's own re-r
     await tap("Policies");
     await tap("I have read and agree");
     await tap("My training");
-    const said = toasts();
+    const said = alerts();
     held.resolve(BUSY);
     await wait(400);
     expect(said()).toEqual([`Not acknowledged: ${BUSY_WORDS}`]);
@@ -211,7 +213,9 @@ describe("(b) a choice whose dashboard read is on its way draws only while no la
   test("Policies (its read on its way), then History: History stays - nothing drawn over it", async () => {
     await dataOld();
     const held = deferred();
-    server.on(POLICIES, async () => { await held.promise; return { body: [POLICY("p1", "Acceptable use", true)] }; });
+    // History reads the dashboard first too while the data is old (item 16 (h)): its own read answers at once
+    server.on(POLICIES, [async () => { await held.promise; return { body: [POLICY("p1", "Acceptable use", true)] }; },
+                         { body: [POLICY("p1", "Acceptable use", true)] }]);
     await tap("Policies");
     expect(current()).toBe("My training");                            // read first
     await tap("History");
@@ -245,13 +249,14 @@ describe("(b) a choice whose dashboard read is on its way draws only while no la
   test("its read refused once History was chosen: no error card over History", async () => {
     await dataOld();
     const held = deferred();
-    server.on(POLICIES, async () => { await held.promise; return BUSY; });
+    // History reads the dashboard first too while the data is old (item 16 (h)): its own read answers at once
+    server.on(POLICIES, [async () => { await held.promise; return BUSY; }, { body: [POLICY("p1", "Acceptable use", true)] }]);
     await tap("Policies");
     await tap("History");
     held.resolve();
     await wait(400);
     expect(current()).toBe("History");
-    expect($("view").querySelector("h2").textContent).toBe("My training dashboard");
+    expect($("view").querySelector("h1").textContent).toBe("History");
   });
 
   test("the earlier choice's late answer moves no focus", async () => {

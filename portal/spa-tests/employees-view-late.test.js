@@ -5,7 +5,8 @@
 // choice of view moves the page counter, as a choice of page does: the later choice wins - an earlier view's answer,
 // and the re-read of a change pressed on a view left, draw, say and focus nothing. (A change's own toast stays: it
 // says what was done - FX132.)
-import { deferred, loadPortal, portalServer, pressEscape, session, unloadPortal, wait } from "./harness.js";
+import { deferred, loadPortal, portalServer, pressEscape, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
 
 const T0 = Date.parse("2026-11-27T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -45,9 +46,9 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const heading = () => text($("admbody").querySelector("h2"));
+const heading = () => text($("admbody").querySelector("h1"));
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();
@@ -61,10 +62,10 @@ async function view(name) {
   b.click();
   await wait(200);
 }
-// the employee page's "<- All employees"
+// the employee page's "<- All employees" (a button since item 13)
 async function allEmployees() {
-  const a = [...$("admbody").querySelectorAll("a")].find((x) => x.textContent.includes("All employees"));
-  a.click();
+  const back = [...$("admbody").querySelectorAll("button")].find((x) => x.textContent.includes("All employees"));
+  back.click();
   await wait(200);
 }
 // every text the status line, the alert line and the toast take from now on
@@ -137,11 +138,13 @@ describe("a change on an employee's page, then \"All employees\": the list stays
     await tap("Assign");
     await allEmployees();
     const asked = server.sent(ANN_READ).length;
-    await stays(held, { body: { status: "assigned" } }, "Employees", ["toast: Module assigned."]);
+    // the tab's first toast: heard with how to reach its Dismiss (A56-2, N1959)
+    await stays(held, { body: { status: "assigned" } }, "Employees", [`toast: ${withF8("Module assigned.")}`]);
     expect(server.sent(ANN_READ)).toHaveLength(asked);
   });
 
-  test("Reset two-step sign-in, its dialog closed anyway: not read again, nothing said", async () => {
+  test("Reset two-step sign-in, its dialog closed anyway: not read again - what was done said in the toast (16 g)",
+    async () => {
     const held = deferred();
     await employeesPage({ [RESET]: () => held.promise });
     await view("Ann Lee");
@@ -154,7 +157,8 @@ describe("a change on an employee's page, then \"All employees\": the list stays
     expect($("reset-dlg").open).toBe(false);
     await allEmployees();
     const asked = server.sent(ANN_READ).length;
-    await stays(held, { body: { status: "reset" } }, "Employees");
+    await stays(held, { body: { status: "reset" } }, "Employees", [`toast: ${withF8("Two-step sign-in was reset for "
+      + "ann@example.test - their sign-ins have ended, and they set it up again at their next sign-in.")}`]);
     expect(server.sent(ANN_READ)).toHaveLength(asked);
   });
 });

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { hasUnfinishedSignIn, setupStatus, signInState, whoseSessionNow } from "../api.js";
+import { hasUnfinishedSignIn, sessionProof, setupStatus, signInState, signOutLeftYes, whoseSessionNow }
+  from "../api.js";
+import { LEFT_CODES, LEFT_CODES_IN, LEFT_TEXT, holdSecret, leftSays } from "../away.js";
 import { useLatest } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
 import CodeStep from "./CodeStep.jsx";
@@ -42,8 +44,29 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
   const [notice, setNotice] = useState({ text: arrival?.notice || "", kind: "ok" });
   const [checkErr, setCheckErr] = useState("");
   const [step, setStep] = useState(null);       // the unfinished sign-in: {next, email, expires_at}
-  const [setUp, setSetUp] = useState(null);     // {profile, codes}: set up - the codes still to be saved
+  // {profile, codes, proof}: set up - the codes still to be saved; `proof`: the CSRF value of the session the set-up's
+  // yes set, read as its answer came (api.js sessionProof)
+  const [setUp, setSetUp] = useState(null);
   const latest = useLatest();
+  // a sign-in not finished shows a value shown only once - the two-step key, the recovery codes: a page the browser
+  // gives back from its cache never shows it again - covered for good, "Start again" (Phase 8, G1b - away.js); at
+  // the return it leaves the page and memory (SetUpTwoStep's key goes with it). The cover says each one's way on
+  // (N2402): the set-up - Start again; the codes - never saved, made again under Account.
+  // N2418 (the security review's S59b-1): the codes go with the session their yes set - nobody would see it or sign it
+  // out (no profile is stored before "I have saved them"): signed out at once, quietly, as that account, with that
+  // answer's proof and the late yes's tries (api.js signOutLeftYes); refused or unanswered, the cover says the browser
+  // is still signed in to it
+  useEffect(() => {
+    if (mode !== "set_up" && mode !== "codes") return undefined;
+    const shown = mode === "codes" ? setUp : null;          // the codes on show, and whose session
+    return holdSecret(() => {
+      setMode("signin");
+      setSetUp(null);
+      if (shown) {
+        signOutLeftYes(shown.profile.email, shown.proof, (gone) => leftSays(gone ? LEFT_CODES : LEFT_CODES_IN));
+      }
+    }, { unfinished: true, left: mode === "codes" ? LEFT_CODES : LEFT_TEXT });
+  }, [mode, setUp]);
 
   const check = useCallback(() => {
     const current = latest();
@@ -121,9 +144,14 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
     return <CodeStep step={step} onSignedIn={onSession} onStartAgain={startAgain} onCancel={anotherAccount} />;
   }
   if (mode === "set_up") {
+    // the cookie is this account's from here on: a request of another tab's account is refused by the server
+    // (N1005) - this tab sends none with a session until its codes are saved, and keeps no address meanwhile (N1017)
     return (
       <SetUpTwoStep step={step} onStartAgain={startAgain} onCancel={anotherAccount}
-                    onSetUp={(profile, codes) => { setSetUp({ profile, codes }); setMode("codes"); }} />
+                    onSetUp={(profile, codes) => {
+                      setSetUp({ profile, codes, proof: sessionProof() });
+                      setMode("codes");
+                    }} />
     );
   }
   if (mode === "codes") {

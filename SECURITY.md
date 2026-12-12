@@ -35,7 +35,30 @@ in with regression tests (`backend/app/tests/test_security.py`,
 
 Everything an authenticated user reaches is scoped to their tenant by
 `enforce_tenant`, and a departmental viewer is further scoped to their own
-department. The measurement core **never stores credentials** - by construction
+department. A departmental viewer is served only the campaigns that reached
+their department's people - one of its active people was targeted or has an
+event in it - and any other campaign is left out of every list and count, as
+if it did not exist. What an account has been shown in Campaign alerts is
+kept on the server, per account and campaign (Phase 8, N1404): the
+campaign's figure of submissions as that account is served it - a number,
+never a name or an address. Each campaign of the campaigns read says the
+department whose people its figures count (none for the whole
+organisation); a mark says it back and is stored only when that is still
+what the account is served (N1511), only for campaigns the account is served
+(any other campaign id is passed over, with the same answer; a mark naming
+an id that is not of a campaign id's shape is refused whole - 422, nothing
+stored), and as the smaller of what the
+server counts for that account then and the larger of what was stored and
+what the alerts showed (N1513): an older page lowers nothing a newer one
+marked, and a submission that came after the alerts' read stays new. It is
+a count, not a list of people: as many people leaving as new ones
+submitting reads as nothing new (N1503). A mark is not written to the audit
+log - the account's own reading state, as its last-seen time is. The rows
+go with their account, their campaign and their organisation, and when what
+the account is served changes - a departmental viewer's department, or a
+role to or from departmental viewer.
+
+The measurement core **never stores credentials** - by construction
 there is no password/secret column on the event path, and the ingestion
 endpoints actively reject credential-shaped fields.
 
@@ -52,7 +75,16 @@ endpoints actively reject credential-shaped fields.
   when the same person signs in again (newest wins, one session per person per
   app - enforced by a partial unique index; the old browser is told when, from
   which browser family and network), or when the account's password, role or
-  existence changes; a 401 says which (`{"detail", "code"}`). Cookie-
+  existence changes; a 401 says which (`{"detail", "code"}`). Each console
+  tab names the account it shows (`X-Console-As`: the address, percent-encoded
+  as UTF-8); a request whose session is another account's - live or ended, a
+  sign-out included - is refused (409 `other_account`) before anything
+  happens: no idle time moves, nothing is written, counted, paused, changed
+  or signed out, no cookie is removed, and an ended one's end and newer
+  sign-in are not told (Phase 8, N1005, N1127; checked after the
+  same-browser check, before CSRF). A
+  request without the header is not refused; the portal's admin sessions and
+  an unfinished sign-in are not part of it. Cookie-
   authenticated state changes need the `X-CSRF-Token` value bound to that
   session (`HMAC(SECRET_KEY, "csrf:" + session id)`, `backend/app/api/csrf.py`).
   An audit row written by a person's request records its session id, IP
@@ -65,6 +97,20 @@ endpoints actively reject credential-shaped fields.
   token's last use and the super admin's visit note are written on the
   request's own connection and committed at once; when the database is busy
   the last-seen write backs off for 10 s instead of slowing every request.
+  A page of either app the browser gives back from its back-forward cache (Back or
+  Forward to a page that was left) shows nothing of the account on the
+  browser's word alone (Phase 8, the user's Gate 2 choice G1): it is covered
+  in its `pagehide` handler itself and again at `pageshow`, and uncovered only
+  by a session question asked after its return and answered for that tab's
+  account while the page is shown - never by an answer to a question sent
+  before the page was left, nor by a "Stay" answered late; an end or another
+  account shows its own screen, a screen that took the account's place only
+  for a while (in the console: an account link's page, a sign-out the server
+  answered busy) confirms nothing - the account's pages drawn again are
+  covered again until that answer - and while the server does not answer, or
+  has not answered within ten seconds, the cover stays and says so (but
+  nothing new while the code to go on is asked for: that question is the
+  server's answer; what remains: section 5).
   Scripts use
   **service tokens** (per organisation, scoped, SHA-256 stored, shown once,
   1-year default, revocable) - never a person's session. The portal's admin
@@ -477,7 +523,12 @@ endpoints actively reject credential-shaped fields.
   loses nothing by staying on the page to save their work. A completed reset or confirmation
   link, and the sync seeing someone leave, end that employee's sessions. Each
   tab names the account it shows; a request for another account - a sign-out
-  included - is refused (409) before anything happens. The page signs out only
+  included - is refused (409) before anything happens. An employee's page drawn
+  from what the tab has read already - no request - is drawn only while the
+  browser's sign-in is still the one that was read under (its CSRF value, one per
+  sign-in): after a sign-out, or another person's sign-in, in another tab, a page
+  chosen in a tab left open is read again, and the server's answer (401, 409)
+  takes the tab off the account (Phase 8, N1955). The page signs out only
   on the server's yes (otherwise it stays signed in and says so); a sign-out
   posted by another site (no cookie, no CSRF header) changes nothing; after
   saying why a sign-in ended, the page forgets it (`?ended=1` - a newer
@@ -559,7 +610,40 @@ endpoints actively reject credential-shaped fields.
   left in an unused part of a page - and what else stays are in section 5,
   "Deleted data in the SQLite files". Postgres is not changed.
 - **Validation:** Pydantic models enforce types, enums, and length caps
-  throughout; a forbidden-key guard blocks credential-like fields.
+  throughout; a forbidden-key guard blocks credential-like fields. A text
+  with a NUL character (0x00) never reaches either app's database: each
+  app's database layer refuses it before anything is sent - on SQLite and on
+  Postgres alike (Phase 8, N1806). A request that brought the NUL - in its
+  path, its query or its body - is answered 422 with one sentence, and so is
+  every request whose body the application read as a form, a file or a
+  stream, or did not read at all: the server does not look at such a body
+  again, so it counts as the request's (N2019). A 422 writes no line in
+  either app's own log; the web server's access log - uvicorn's, on by
+  default as the backend's Dockerfile and the portal's README start it -
+  still records each request's method, path and query and its status, a NUL
+  in them written as `%00`. A request that did not bring it - the NUL was in a text another
+  system sent while it ran, or in one kept from before - is answered 500
+  with a sentence of its own, and the server log names the request, the
+  statement's table and the name of the value, never the value (N1816). A
+  roster file's NUL refuses the whole
+  import and names the file's row; a directory or GoPhish sync passes over
+  the one record that holds one, counts it in its answer as not synced
+  (N1827) and syncs the rest; the portal's sync passes
+  over the one person, and a ticket's row keeps a note in place of a text
+  that held one. Before, Postgres's driver refused such a text with an error
+  of its own (a 500), and a json column kept it as an escape on which every
+  later read of a value inside it (`->>`) failed. A text kept before this
+  check is not cleaned. On SQLite any text column may hold one - `SELECT
+  rowid FROM <table> WHERE instr(CAST(<column> AS BLOB), x'00') > 0` finds
+  it, and for a json column `SELECT rowid FROM <table> WHERE
+  instr(replace(<column>, '\\', ''), '\u0000') > 0` (once each escaped
+  backslash `\\` is taken out, the stored text holds the escape `\u0000`
+  only where a NUL was - never for the six characters `\u0000` as text; no
+  JSON function is needed, so any SQLite the backend's Python can use runs
+  it); on Postgres only a json column can - `SELECT id FROM <table> WHERE
+  <column>::text ~ '(^|[^\\])(\\\\)*\\u0000'` (an odd number of
+  backslashes before `u0000`: the escape, never the six characters `\u0000`
+  as text). Tests run each of the three on its engine (review S56c-3).
 - **The console's safety net (the user's Gate 2 answer E2):** an error while
   a page of the console is drawn shows a card - "This page could not be
   shown", one sentence and Reload - never a blank page. The error goes to the
@@ -567,10 +651,42 @@ endpoints actively reject credential-shaped fields.
   in - never the page's text, its props or its state. Only drawing is caught
   there: an error in an event handler or in a request's answer is handled
   where it happens, as before. What the console keeps in the browser's
-  storage and reads while drawing - the signed-in profile and the super
-  administrator's last organisation - is checked where it is read: a value of
-  another shape than the console writes counts as none and is removed, so no
-  reload meets it again (a profile of another shape: the signed-out page).
+  storage (the next point) is checked where it is read while drawing: a value
+  of another shape than the console writes counts as none. The profile, an
+  empty last organisation, the theme and the fold are then removed at once,
+  so no reload meets them again (a profile of another shape: the signed-out
+  page); People's saved view keeps only the filters and the sort People
+  knows and is written again as soon as People is shown.
+- **What the console keeps in the browser** (its `localStorage`, on that
+  browser only - never a secret: the session's token is only in its httpOnly
+  cookie):
+  - the signed-in profile (`phish_session`: the account's address, role,
+    organisation and department, and when its sign-in ends) - until a
+    sign-out, an end the server says (a 401) or the next sign-in; a browser
+    closed while signed in keeps it until the console is next opened there
+    and hears that the session has ended;
+  - the super administrator's last organisation (`phish_org`: its id) -
+    until another is opened; a sign-out leaves it;
+  - per organisation, People's saved view (`phish_people_view_<organisation
+    id>`: its filters - department, band, role - and its sort, never its
+    search text) - dropped at a sign-out, at an end the server says and when
+    another account signs in on that browser; the same account signing in
+    again keeps it (Phase 8, F3);
+  - the theme (`phish_console_theme`) and whether the sidebar is folded
+    (`phish_nav_collapsed`) - choices, not personal - until changed.
+
+  Campaign alerts keep nothing there: what each account has been shown is
+  kept on the server, per account (section 2; Phase 8, N1404). What earlier
+  versions kept - Campaign alerts' `phish_campaign_alerts_<organisation id>`
+  (per browser: each campaign's id and how many people had submitted in it)
+  and `phish_signing_in` - is removed when the console loads.
+
+  The tab's history holds one thing more (Phase 8, N1562): each entry the
+  console writes in a tab's history carries a short mark made from the
+  signed-in account's address (no address in it); it stays in the tab's
+  history after the sign-out, so someone with access to that browser can test
+  an address they guess against it - and in a tab the browser restores later;
+  a script on the console's own address can read it too.
 
 
 ## 4. Hardening applied in this pass
@@ -581,7 +697,23 @@ endpoints actively reject credential-shaped fields.
   `Permissions-Policy`, and a **Content-Security-Policy** (`default-src 'none'`
   on the JSON API; a locked, self+inline policy on the portal SPA with
   `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`). `Strict-Transport-
-  Security` is emitted in production. API responses are `Cache-Control: no-store`.
+  Security` is emitted in production. In both services it is the outermost
+  middleware, so every answer gets these headers on its way out - a rate
+  limiter's 429 and an answer CORS makes itself included (the portal's since
+  Phase 8, RS4). A crash's 500, which the framework makes outside every
+  middleware, gets them too - from the same list, with `Cache-Control:
+  no-store` wherever it is; its status and body stay the framework's own
+  ("Internal Server Error", nothing of the error) and the traceback goes to the
+  log as before (Phase 8, N1006). API answers are `Cache-Control: no-store`: the
+  backend's, and since Phase 8 the portal's - every answer under `/api/`, and the
+  development outbox's pages under `/dev/` (they hold live account links).
+  The portal page's own files (`/` and every `.html`, `.js`, `.css` file) are
+  `Cache-Control: no-cache`: the browser asks again at each use (an unchanged
+  file is a short 304), so a new page never runs with old scripts (Phase 8).
+  A browser that kept the page from before Phase 8 by its own guess still asks
+  for the old `/app.js`: that address now answers with one reload, which brings
+  the new page; the style sheet moved to `/css/portal.css`, so an old cached copy
+  is never paired with the new page (item 1b).
 - **Interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are disabled in
   production** on both services.
 
@@ -986,6 +1118,42 @@ endpoints actively reject credential-shaped fields.
   sessions last - and they count in the summary's number as any question
   that brings no answer does (FX127, N639). One account's daily cap is not
   among them: it refuses a question before the lookup takes it.
+- **Pages given back by the browser - what remains (Phase 8, G1).** (1) The
+  browser's own pictures of a page - the swipe-back preview (Chrome on
+  Android, Safari), the tab strip's, the tab switcher's and the system's app
+  switcher's - are taken from the last frame painted before the page was
+  left: outside the page's control, they can show what it showed. (2) The
+  cover hides, it does not erase: a page kept in the cache holds its data in
+  its memory and its document until it comes back and an answer ends it - a
+  value shown only once too (an authenticator key, recovery codes, a link's
+  token and the passwords typed with it, a value just made in Manage >
+  Integration): it is dropped only at the return, then never shown again
+  (G1b; not at the leaving, which may lead nowhere - a person who only went
+  to the authenticator app keeps the key), and a sign-in not finished or a
+  link's page is not shown again at all ("This page was left" - "Start
+  again" loads the console fresh). A sign-in not finished is not given up
+  there, though: until its time ends (30 minutes while two-step sign-in is
+  being set up) it can be taken up again at that browser, by "Start again" or
+  by loading the app, and its set-up shows the same key (N2411). (3) A plain load or a reload of the console draws its menu from the stored
+  profile - the e-mail, role and department - before the server's first
+  answer (no page came back from the cache there; N2309). (4) A set-up's yes
+  that comes after its page was left for good is never taken: the console
+  signs that new session out at once, as its own account, and the cover says
+  that two-step sign-in was set up but its recovery codes were never shown
+  (N2408, N2412 - refused or unanswered, it says the browser is still signed
+  in to it, and tries again while the page lives). When the page did not
+  survive in the browser's cache, though, that answer still sets the
+  browser's session and no script is left to sign it out: it ends by itself
+  at its idle end. A late yes whose screen a pasted account link had
+  replaced is signed out too, but a failed sign-out is then tried again
+  without being said; no try survives a load of the page (N2501, N2502). The
+  recovery codes a yes in time showed at a sign-in take their session with
+  them: when they are dropped at a return, it is signed out the same way,
+  with the same tries, and the cover says so when that fails (N2418). After a
+  leaving that led nowhere only "Start again" drops them, and it sends that
+  sign-out before the page loads afresh, without waiting for its answer; a
+  load by any other way sends none, and that session ends by itself at its
+  idle end.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the

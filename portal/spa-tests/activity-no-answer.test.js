@@ -31,11 +31,11 @@ test("a lost answer of the Activity page is said in the page's own words (FX86)"
   page.App.boot();
   page.App.enter("admin");
   await wait(200);
-  const b = [...document.querySelectorAll("#view button")].find((x) => x.textContent.trim() === "Activity");
+  const b = [...document.querySelectorAll("#view button, #sideNav button")].find((x) => x.textContent.trim() === "Activity");
   b.focus();
   b.click();
   await wait(200);
-  expect(document.querySelector("#admbody h2").textContent).toBe("The activity could not be loaded");
+  expect(document.querySelector("#admbody h1").textContent).toBe("The activity could not be loaded");
   expect(document.querySelector("#admbody p").textContent).toBe(NO_ANSWER);        // was: Failed to fetch
   expect(region("oops")).toBe(NO_ANSWER);
 });

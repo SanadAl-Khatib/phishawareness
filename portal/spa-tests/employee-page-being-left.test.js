@@ -7,7 +7,8 @@
 // current again), nothing marked or drawn, nothing thrown. The same press of the employee's other changes: "I have read
 // and agree" no longer draws Policies over the page chosen; End is said without reading the lists for a page not
 // shown; a two-step change keeps its page - the page chosen meanwhile is given up, so its new codes are shown.
-import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -67,8 +68,8 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const current = () => document.querySelector("#view .tabs [aria-current=page]")?.textContent.trim() ?? null;
-const buttons = (label) => [...$("view").querySelectorAll("button")].filter((x) => x.textContent.trim() === label);
+const current = () => document.querySelector("#sideNav [aria-current=page]")?.textContent.trim() ?? null;
+const buttons = (label) => buttonsIn($("view")).filter((x) => x.textContent.trim() === label);
 async function tap(label) {
   const b = buttons(label)[0];
   if (!b) throw new Error(`no button "${label}"`);
@@ -107,7 +108,7 @@ async function lessonThenBack(gate) {
   await wait(200);
   expect($("examresult")).not.toBeNull();
   readsHeld(gate);
-  [...$("view").querySelectorAll("a")].find((a) => a.textContent.includes("Back to my training")).click();
+  [...$("view").querySelectorAll("button")].find((b) => b.textContent.includes("Back to my training")).click();
   await wait(50);
   expect($("examresult")).not.toBeNull();                             // the lesson still shown: its reads on their way
 }
@@ -144,7 +145,7 @@ describe("Submit answers pressed after \"Back to my training\" was chosen", () =
       const said = toasts();
       exam.resolve(PASSED);
       await wait(400);
-      expect(said()).toEqual(["Module completed!"]);
+      expect(said()).toEqual([withF8("Module completed!")]);         // the tab's first toast (A56-2, N1959)
       const before = counts();
       await tap("Policies");                                          // the data old: read again
       expect(counts()).toEqual(before.map((n) => n + 1));
@@ -159,7 +160,7 @@ describe("Submit answers pressed after \"Back to my training\" was chosen", () =
     const said = toasts();
     exam.resolve(PASSED);
     await wait(400);
-    expect(said()).toEqual(["Module completed!"]);
+    expect(said()).toEqual([withF8("Module completed!")]);           // the tab's first toast (A56-2, N1959)
     expect(document.querySelectorAll(".choice.correct, .choice.wrong")).toHaveLength(0);   // nothing marked
     expect(text($("examresult"))).toBe("");
     gate.resolve();                                                   // the reads that began before that answer
@@ -180,8 +181,8 @@ describe("Submit answers pressed after \"Back to my training\" was chosen", () =
     const said = toasts();
     exam.resolve(NOT_PASSED);
     await wait(400);
-    expect(said()).toEqual(["Not passed: USB safety - 0/1 (0%, need 70%). 2 attempts left before you'll need to "
-      + "study the lesson again."]);
+    expect(said()).toEqual([withF8("Not passed: USB safety - 0/1 (0%, need 70%). 2 attempts left before you'll "
+      + "need to study the lesson again.")]);                         // the tab's first toast (A56-2, N1959)
   });
 });
 
@@ -242,7 +243,7 @@ describe("the employee's other changes, pressed on a page still shown once anoth
     expect(current()).toBe("Two-step sign-in");                       // not drawn over the change on its way
     renew.resolve({ body: { recovery_codes: CODES } });
     await wait(400);
-    expect(document.querySelector("#empbody h4").textContent).toBe("Save your new recovery codes");
+    expect(document.querySelector("#empbody h2").textContent).toBe("Save your new recovery codes");
     expect([...document.querySelectorAll("#empbody ul.codes li")].map((li) => li.textContent)).toEqual(CODES);
     await tap("I have saved them");
     expect(region("say")).toBe(RENEWED);

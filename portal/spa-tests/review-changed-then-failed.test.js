@@ -4,7 +4,7 @@
 // card"): what happened was never said, so a mark that went through read as one that failed. Now Mark reviewed ends
 // as Allow until and Remove do (FX48's way, listAgain): the card replaces the list - no stale list stays -, leads with
 // what happened, and its one alert says both, the focus on its heading. A re-read that works is as before.
-import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -39,7 +39,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const card = () => [text($("admbody").querySelector("h2")), ...[...$("admbody").querySelectorAll("p")].map(text)];
+const card = () => [text($("admbody").querySelector("h1")), ...[...$("admbody").querySelectorAll("p")].map(text)];
 async function markReviewed(answer, again) {
   server = portalServer({ [ADM_SESSION]: session(ADMIN), "GET /api/portal/admin/overview": OVERVIEW,
                           "GET /api/portal/admin/activity": { body: [] }, [REVIEW]: [list(ENTRY), again],
@@ -49,7 +49,7 @@ async function markReviewed(answer, again) {
   page.App.enter("admin");
   await wait(200);
   for (const label of ["Activity", "Mark reviewed"]) {
-    const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+    const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
     b.focus();
     b.click();
     await wait(200);
@@ -80,7 +80,7 @@ describe("Mark reviewed, then the lists cannot be read again: the card says both
       expect(region("oops")).toBe(`${said} ${FAILED}: ${why}`);
       expect(region("say")).toBe("");
       expect($("rv")).toBeNull();                                    // the list read before is gone with it
-      expect(document.activeElement).toBe($("admbody").querySelector("h2"));
+      expect(document.activeElement).toBe($("admbody").querySelector("h1"));
     });
 
   test("the re-read works: the list again, what happened said, the focus on the list's heading - as before",

@@ -34,7 +34,7 @@ test("a recovery code used up on a sign-in Block stopped is said so - not as a s
   page.App.boot();
   page.App.enter("admin");
   await wait(200);
-  const b = [...document.querySelectorAll("#view button")].find((x) => x.textContent.trim() === "Activity");
+  const b = [...document.querySelectorAll("#view button, #sideNav button")].find((x) => x.textContent.trim() === "Activity");
   b.focus();
   b.click();
   await wait(200);

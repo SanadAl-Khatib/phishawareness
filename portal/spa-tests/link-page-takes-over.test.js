@@ -7,7 +7,7 @@
 // the epoch moves (an answer for that account lands nowhere), its dialogs, its question and its outside line go, and
 // the header names no one - its sign-in stays in the browser (the link's own "Save my password" signs out here).
 import {
-  MIN, deferred, dialog, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait,
+  MIN, deferred, dialog, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
@@ -52,10 +52,10 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const heading = () => $("view").querySelector("h2").textContent;
+const heading = () => $("view").querySelector("h1").textContent;
 const open = (d) => !!d && d.open;
 async function tap(label) {
-  const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim().startsWith(label));
+  const b = buttonsIn($("view")).find((x) => x.textContent.trim().startsWith(label));
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

@@ -1,6 +1,6 @@
 // The portal's single-page app under test (Phase 6a-2 review round, D54): the
-// REAL index.html body and app.js run in the test's jsdom; only the outermost
-// I/O is replaced - fetch (a table of answers, like the console's
+// REAL index.html body and the page's scripts run in the test's jsdom; only the
+// outermost I/O is replaced - fetch (a table of answers, like the console's
 // src/test/server.js) and the timers / clock (vi.useFakeTimers in the tests).
 // jsdom has no <dialog> behaviour, so showModal / close / Escape are modelled
 // here the way a browser runs them.
@@ -10,10 +10,23 @@ import process from "node:process";
 
 const STATIC = join(process.cwd(), "..", "portal", "app", "static");     // run from frontend/
 const read = (name) => readFileSync(join(STATIC, name), "utf-8");
-const BODY = read("index.html").match(/<body>([\s\S]*)<\/body>/)[1]
-  .replace(/<script[^>]*><\/script>/g, "");
-const APP_JS = read("app.js");
-export const CSS = read("styles.css");
+const INDEX = read("index.html");
+const PAGE = INDEX.match(/<body>([\s\S]*)<\/body>/)[1];
+const BODY = PAGE.replace(/<script[^>]*><\/script>/g, "");
+// <head>: its scripts run before the body exists, as in the browser - js/theme.js sets the theme before the
+// first paint (Phase 8, item 4) - and its other tags (the metas the theme sets) are put in place first.
+const HEAD = INDEX.match(/<head>([\s\S]*)<\/head>/)[1];
+export const HEAD_SCRIPTS = [...HEAD.matchAll(/<script src="\/([^"]+)"><\/script>/g)].map((m) => m[1]);
+const HEAD_JS = HEAD_SCRIPTS.map(read).join("");
+const HEAD_TAGS = HEAD.replace(/<script[^>]*><\/script>/g, "");
+// The page's code: the scripts index.html's body loads, in its order - one global scope, as in the browser
+// (Phase 8, item 12: app.js was split into ordered plain files). SOURCE is that code, for the tests that
+// read it as text.
+export const SCRIPTS = [...PAGE.matchAll(/<script src="\/([^"]+)"><\/script>/g)].map((m) => m[1]);
+export const SOURCE = SCRIPTS.map(read).join("");
+const APP_JS = SOURCE;
+// the style sheet the page links (Phase 8, item 1b: a new address, so no old cached copy meets the new page)
+export const CSS = read(INDEX.match(/<link rel="stylesheet" href="\/([^"]+)">/)[1]);
 
 export const MIN = 60_000;
 export const NETWORK = Symbol("no answer");     // fetch itself fails (offline)
@@ -150,15 +163,44 @@ export function employeePages(me = {}) {
 export const signedOut = (code = "signed_out", detail = "You are signed out. Sign in to continue.",
                           where = undefined) => ({ status: 401, body: { detail, code, ...(where ? { where } : {}) } });
 
-// Load the page: a fresh body, the cookies given, then app.js as the browser
-// runs it (its own consts, the listeners it adds - removed again by
-// unloadPortal, so one test's page never answers the next one's clicks).
-// `sameTab`: a reload in the same tab - the tab's sessionStorage stays (N654's marker); a new load, a new tab or the
-// next test starts without it.
+// The browser's media settings (jsdom has none): matchMedia's answers for the system's light / dark setting
+// (Phase 8, item 4) and for a screen 1080 px wide or narrower (item 7). `system.change(light)`,
+// `screen.change(narrow)` - the person changes them while the page is open.
+export let system = null;
+export let screen = null;
+export let phone = null;               // 760 px or narrower: the rail is a drawer (item 8) - `phone.change(narrow)`
+function setting(media, matches) {
+  const heard = [];
+  const it = {
+    matches, media,
+    addEventListener(type, fn) { if (type === "change") heard.push(fn); },
+    removeEventListener(type, fn) { const at = heard.indexOf(fn); if (at >= 0) heard.splice(at, 1); },
+    change(now) { it.matches = now; for (const fn of [...heard]) fn({ matches: now, media }); },
+  };
+  return it;
+}
+function mediaSettings(light, narrow, small) {
+  system = setting("(prefers-color-scheme: light)", light);
+  screen = setting("(max-width: 1080px)", narrow || small);
+  phone = setting("(max-width: 760px)", small);
+  const known = [system, screen, phone];
+  window.matchMedia = (query) => known.find((it) => it.media === query)
+    || { matches: false, media: query, addEventListener() {}, removeEventListener() {} };
+}
+
+// Load the page: its <head> first (the theme: the system's setting `prefersLight`, or the choice this browser
+// keeps), a fresh body, the cookies given, then its scripts as the browser runs them (their own consts, the
+// listeners they add - removed again by unloadPortal, so one test's page never answers the next one's clicks).
+// `sameTab`: a reload in the same tab - the tab's sessionStorage stays (N654's marker), and so does the browser's
+// localStorage (the theme chosen); a new load, a new tab or the next test starts without them.
 let added = [];
-export function loadPortal({ cookies = { portal_csrf: "csrf-emp", portal_admin_csrf: "csrf-adm" }, sameTab = false } = {}) {
+export function loadPortal({ cookies = { portal_csrf: "csrf-emp", portal_admin_csrf: "csrf-adm" }, sameTab = false,
+                             prefersLight = false, narrow = false, phone: small = false } = {}) {
   unloadPortal({ sameTab });
   dialogs();
+  mediaSettings(prefersLight, narrow, small);
+  document.head.innerHTML = HEAD_TAGS;
+  new Function(HEAD_JS)();
   document.body.innerHTML = BODY;
   for (const [k, v] of Object.entries(cookies)) document.cookie = `${k}=${v}; path=/`;
   const targets = [document, window];
@@ -185,8 +227,21 @@ export function unloadPortal({ sameTab = false } = {}) {
   for (const [t, type, fn, opts] of added) t.removeEventListener(type, fn, opts);
   added = [];
   document.body.innerHTML = "";
+  document.head.innerHTML = "";
   document.title = "";
-  if (!sameTab) sessionStorage.clear();
+  if (!sameTab) {
+    sessionStorage.clear();
+    localStorage.removeItem("portal_theme");
+    localStorage.removeItem("portal_nav_collapsed");
+  }
+  document.documentElement.removeAttribute("data-theme");
+  document.documentElement.removeAttribute("data-fold");
+  document.documentElement.removeAttribute("data-away");    // a page left covered (G1) is not the next test's
+  delete window.PortalPrefs;
+  delete window.matchMedia;
+  system = null;
+  screen = null;
+  phone = null;
   document.cookie.split(";").forEach((c) => {
     const name = c.split("=")[0].trim();
     if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
@@ -199,6 +254,10 @@ export async function wait(ms = 0) {
 }
 // A live region's text once the 100 ms say() delay is over.
 export const region = (id) => document.getElementById(id).textContent;
+// The first toast said since the tab last moved on (an account leaving or entering) says how to reach its Dismiss,
+// after its words (A56-2, N1959): what the toasts' region (#toast) holds for it.
+export const F8_SAID = "Press F8 to reach Dismiss.";
+export const withF8 = (words) => `${words} ${F8_SAID}`;
 export const dialog = () => document.getElementById("still");
 export const shown = (el) => !!el && !el.classList.contains("hidden");
 export function click(el) {
@@ -207,3 +266,10 @@ export function click(el) {
 }
 export const button = (text, root = document) => [...root.querySelectorAll("button")]
   .find((b) => b.textContent.trim() === text);
+// A finder's buttons (Phase 8, item 5b): those of `root` - and when it is the page (#view), the rail's pages too,
+// after the page's own. The pages left the page for the rail's navigation; no page's name also names a button of
+// the page (rail-pages.test.js pins it), so a finder by name still finds one button.
+export function buttonsIn(root = document) {
+  const own = [...root.querySelectorAll("button")];
+  return root.id === "view" ? [...own, ...document.getElementById("sideNav").querySelectorAll("button")] : own;
+}

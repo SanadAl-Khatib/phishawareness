@@ -130,10 +130,11 @@ def test_the_csp_forbids_inline_script(client):
 
 def test_the_spa_has_no_inline_event_handlers():
     import re
-    from pathlib import Path
-    static = Path(__file__).resolve().parents[1] / "static"
-    for name in ("app.js", "index.html"):
-        text = (static / name).read_text(encoding="utf-8")
+
+    from app.tests.page_files import SCRIPTS, STATIC
+    assert SCRIPTS                          # every script index.html loads, and index.html itself
+    for name in (*SCRIPTS, "index.html"):
+        text = (STATIC / name).read_text(encoding="utf-8")
         assert not re.search(r"\son[a-z]+\s*=\s*[\"']", text), name
         assert "javascript:" not in text, name
 
@@ -182,8 +183,8 @@ def test_module_kind_and_key_are_validated(client, fake_pa):
 
 def test_the_spa_escapes_and_only_runs_its_own_actions():
     import re
-    from pathlib import Path
-    js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+
+    from app.tests.page_files import PAGE_JS as js
     for raw in ("${a.reason}", "${m.kind}", "${m.key}", "}[a.reason]||a.reason"):
         assert raw not in js, raw
     assert re.findall(r'data-n="\$\{NONCE\}" data-act="', js)

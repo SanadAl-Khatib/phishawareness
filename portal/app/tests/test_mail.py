@@ -964,16 +964,21 @@ def test_a_real_address_is_masked_as_before():
 
 
 
-def test_the_startup_line_names_the_viewer_where_the_portal_runs(monkeypatch):
+def test_the_startup_line_names_the_viewer_where_the_portal_runs(monkeypatch, tmp_path):
     """Review RF25 (browser check F1): the line said localhost:<PORT> (8100)
-    while the preview portal ran on 8110 - the address comes from PORTAL_URL."""
+    while the preview portal ran on 8110 - the address comes from PORTAL_URL.
+    The line names the outbox's folder too, and a run's temporary folder may
+    hold the port's digits (pytest's own are named pytest-<N>; the house's
+    jobs name theirs by the clock): the folder is so named here, and the
+    check reads the address, never the digits alone (N1809)."""
     monkeypatch.setattr(settings, "PORT", 8100)
     monkeypatch.setattr(settings, "PORTAL_URL", "http://localhost:8110/")
+    monkeypatch.setattr(settings, "MAIL_OUTBOX_DIR", str(tmp_path / "pytest-8100" / "outbox"))
     said = []
     monkeypatch.setattr(mailer.log, "info", lambda *a, **k: said.append(a[0] % a[1:]))
     mailer.log_configuration()
     assert len(said) == 1 and "http://localhost:8110/dev/outbox" in said[0]
-    assert "8100" not in said[0]
+    assert "localhost:8100" not in said[0]
 
 
 # --- a message that is not delivered tells its sender (Phase 7a, N127) --------------------------

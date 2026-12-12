@@ -56,7 +56,7 @@ async function outAndIn() {
   await wait(200);
   page.App.enter("admin");
   await wait(200);
-  expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+  expect(document.querySelector("#admbody h1").textContent).toBe("Overview");
 }
 
 describe("an administrator's page asked for before the sign-out (FX37)", () => {
@@ -92,7 +92,7 @@ describe("an administrator's page asked for before the sign-out (FX37)", () => {
     await outAndIn();
     held.resolve({ body: [OLD_ROW] });
     await wait(200);
-    expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+    expect(document.querySelector("#admbody h1").textContent).toBe("Overview");
     expect(view()).not.toContain("old@example.test");
     expect(heard).toEqual([]);
   });
@@ -132,7 +132,7 @@ describe("an administrator's page asked for before the sign-out (FX37)", () => {
     await outAndIn();
     held.resolve({ status: 401, body: { detail: "You are signed out. Sign in to continue.", code: "signed_out" } });
     await wait(400);
-    expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+    expect(document.querySelector("#admbody h1").textContent).toBe("Overview");
     expect(page.App.state.admin).not.toBeNull();
     expect(heard).toEqual([]);
   });
@@ -145,7 +145,7 @@ describe("an administrator's page asked for before the sign-out (FX37)", () => {
     await outAndIn();
     held.resolve({ status: 409, body: { detail: "Another account is signed in.", code: "other_account" } });
     await wait(400);
-    expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+    expect(document.querySelector("#admbody h1").textContent).toBe("Overview");
     expect(page.App.state.admin).not.toBeNull();
     expect(heard).toEqual([]);
   });
@@ -190,7 +190,7 @@ describe("an employee's answer asked for before the sign-out (FX37)", () => {
     await wait(200);
     page.App.enter("employee");
     await wait(200);
-    expect(document.querySelector("#view h2").textContent).toBe("My training dashboard");
+    expect(document.querySelector("#view h1").textContent).toBe("My training");
   }
   const status = () => document.querySelector("#view .badge.status").textContent;
 
@@ -218,7 +218,7 @@ describe("an employee's answer asked for before the sign-out (FX37)", () => {
     await outAndInAgain();
     held.resolve({ body: { status: "reported", link: "sent" } });
     await wait(200);
-    expect(document.querySelector("#view h2").textContent).toBe("My training dashboard");
+    expect(document.querySelector("#view h1").textContent).toBe("My training");
     expect(page.App.state.empUser).not.toBeNull();
     expect(heard).toEqual([]);
   });
@@ -237,7 +237,7 @@ describe("a late answer does not move the focus on the next sign-in's page (RF3)
                       unfinished: [{ id: "s2", browser: null, network: null, started_at: AT }],
                       devices: [], sign_ins: [], events: [], wrong_passwords: [] };
   const syncButton = () => document.querySelector('#admbody [data-act="Adm.sync"]');
-  const button = (text) => [...document.querySelectorAll("#view button")].find((b) => b.textContent.includes(text));
+  const button = (text) => [...document.querySelectorAll("#view button, #sideNav button")].find((b) => b.textContent.includes(text));
   async function employee(routes) {
     server = portalServer({ ...employeePages(), [EMP_SESSION]: session(), [EMP_OUT]: { body: { status: "ok" } },
                             ...routes });
@@ -251,7 +251,7 @@ describe("a late answer does not move the focus on the next sign-in's page (RF3)
     await wait(200);
     page.App.enter("employee");
     await wait(200);
-    expect(document.querySelector("#view h2").textContent).toBe("My training dashboard");
+    expect(document.querySelector("#view h1").textContent).toBe("My training");
   }
   // the focus on a control of the new sign-in's page; the old answer comes; the focus is where it was
   async function staysOn(control, answer) {
@@ -317,7 +317,7 @@ describe("a late answer does not move the focus on the next sign-in's page (RF3)
     await wait(0);
     expect(server.sent(HISTORY)).toHaveLength(1);
     await employeeOutAndIn();
-    const other = [...document.querySelectorAll("#view .tabs button")].find((b) => !b.hasAttribute("aria-current"));
+    const other = [...document.querySelectorAll("#sideNav button")].find((b) => !b.hasAttribute("aria-current"));
     await staysOn(other, () => held.resolve({ body: [] }));
   });
 

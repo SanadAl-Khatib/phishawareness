@@ -24,7 +24,7 @@ from app.api import two_step
 from app.api.addresses import account_address, add_account
 from app.api.mail_errors import send_or_undo
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
-from app.api.security import RESET_BY_OWNER, CurrentUser, enforce_tenant
+from app.api.security import RESET_BY_OWNER, CurrentUser, enforce_tenant, served_department
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import mailer, templates
@@ -191,6 +191,11 @@ def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
         sessions.revoke_all(db, u.id, sessions.ACCESS_CHANGED)
     if scope != u.department_scope:
         detail["department_scope"] = [u.department_scope, scope]
+    if served_department(role, scope) != served_department(u.role.value, u.department_scope):
+        # Campaign alerts' "seen" was of figures it is no longer served (N1504): its next look counts all as
+        # new. The person's row first - a mark of theirs running now is stored before, or sees the change
+        sessions.lock_person(db, u.id)
+        db.query(m.CampaignAlertsSeen).filter_by(user_id=u.id).delete(synchronize_session=False)
     u.role, u.department_scope = m.UserRole(role), scope
     _audit(db, tenant_id, user.email, "update_user", detail)
     db.commit()

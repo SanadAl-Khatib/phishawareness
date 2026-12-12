@@ -7,7 +7,8 @@
 // another page; a heartbeat answered late counted as a lost connection; End that went through read the Security lists
 // for a page not shown. Now each takes its page where it asks, and draws, marks, says (a failure) or starts later only
 // while that page is shown; what a change did is still said (the policy acknowledged, the lesson's result).
-import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn, withF8 }
+  from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -71,12 +72,14 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-// the dashboard page marked current - null when no dashboard is drawn (a lesson is)
+// the page drawn: its h1's own words - a dashboard page's name, a lesson's title (without its kind's pill). Not the
+// rail's mark, which says less than it seems: since Phase 8's item 5b (the pages in the rail) it keeps "My training"
+// marked while a lesson is drawn (D2's finding: the checks that leaned on it held less than they read)
 const current = () => {
-  const on = document.querySelector("#view .tabs [aria-current=page]");
-  return on ? on.textContent.trim() : null;
+  const h = $("view").querySelector("h1");
+  return h ? h.firstChild.textContent.trim() : null;
 };
-const button = (label, root = $("view")) => [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+const button = (label, root = $("view")) => buttonsIn(root).find((x) => x.textContent.trim() === label);
 async function tap(label, root) {
   const b = button(label, root);
   if (!b) throw new Error(`no button "${label}"`);
@@ -114,7 +117,7 @@ async function start(i) {
   await wait(200);
 }
 async function backToTraining() {
-  [...$("view").querySelectorAll("a")].find((a) => a.textContent.includes("Back to my training")).click();
+  [...$("view").querySelectorAll("button")].find((b) => b.textContent.includes("Back to my training")).click();
   await wait(200);
 }
 async function answerAndSubmit() {
@@ -133,7 +136,7 @@ describe("I have read and agree, answered on another page", () => {
     server.on(POLICIES, { body: [POLICY(true)] });
     held.resolve({ body: { status: "acknowledged" } });
     await wait(400);
-    expect(said()).toEqual(["toast: Policy acknowledged."]);
+    expect(said()).toEqual([`toast: ${withF8("Policy acknowledged.")}`]);   // the tab's first toast (A56-2, N1959)
     expect(current()).toBe("My training");                            // the page chosen stays
     expect(document.activeElement).toBe(focus);
     expect(reads()).toEqual(before);                                  // nothing read for the page left
@@ -151,7 +154,7 @@ describe("I have read and agree, answered on another page", () => {
     const before = reads(), said = heard();
     await tap("I have read and agree");
     await wait(200);
-    expect(said()).toEqual(["toast: Policy acknowledged."]);
+    expect(said()).toEqual([`toast: ${withF8("Policy acknowledged.")}`]);   // the tab's first toast (A56-2, N1959)
     expect(reads()).toEqual(before.map((n) => n + 1));
     expect(current()).toBe("Policies");
     expect(text($("empbody"))).toContain("Acknowledged");
@@ -188,42 +191,49 @@ describe("Submit answers, answered once the lesson was left", () => {
     expect(server.sent(LESSON("a1"))).toHaveLength(lessons);
     return said();
   }
+  // (each the tab's first toast: heard with how to reach its Dismiss - A56-2, N1959)
   test("passed: the pass's toast, nothing marked or drawn, the training page not drawn later", async () => {
-    expect(await leftLesson(PASSED)).toEqual(["toast: Module completed!"]);
+    expect(await leftLesson(PASSED)).toEqual([`toast: ${withF8("Module completed!")}`]);
   });
   test("not passed: a sentence naming the lesson, with what is left", async () => {
     expect(await leftLesson(NOT_PASSED)).toEqual([
-      "toast: Not passed: USB safety - 0/1 (0%, need 70%). 2 attempts left before you'll need to study the lesson "
-        + "again."]);
+      `toast: ${withF8("Not passed: USB safety - 0/1 (0%, need 70%). 2 attempts left before you'll need to study "
+        + "the lesson again.")}`]);
   });
   test("the last attempt: the sentence naming the lesson, and the lesson not opened again later", async () => {
     expect(await leftLesson(RESTUDY)).toEqual([
-      "toast: Not passed: USB safety - 0/1 (0%, need 70%). That was the last attempt for now - please study the "
-        + "lesson again before retrying."]);
+      `toast: ${withF8("Not passed: USB safety - 0/1 (0%, need 70%). That was the last attempt for now - please "
+        + "study the lesson again before retrying.")}`]);
   });
 
-  test("passed on its own page (as before): marked, the result shown, the training page 1.4 s later", async () => {
+  // since RP1 (WCAG 2.2.1) the result stays until the person moves on - by its button, no longer by a timer
+  test("passed on its own page: marked, the result shown and said, the training page when it is chosen", async () => {
     await employee({ [EXAM]: PASSED });
     await start(0);
     const before = reads(), said = heard();
     await answerAndSubmit();
     expect(text($("examresult"))).toContain("Passed - 1/1 (100%, need 70%).");
     expect(document.querySelector('[data-q="0"] .choice.correct')).not.toBeNull();
-    expect(said()).toEqual(["toast: Module completed!"]);
+    expect(said()).toEqual(["say: Passed - 1/1 (100%, need 70%). Nice work - the right answers are marked above."]);
     await wait(1400);
+    expect(reads()).toEqual(before);
+    await tap("Back to my training");
     expect(reads()).toEqual(before.map((n) => n + 1));
     expect(current()).toBe("My training");
   });
-  test("the last attempt on its own page (as before): the lesson opened again 2.5 s later", async () => {
-    await employee({ [EXAM]: RESTUDY });
-    await start(0);
-    await answerAndSubmit();
-    const lessons = server.sent(LESSON("a1")).length;
-    expect(text($("examresult"))).toContain("That was the last attempt for now");
-    await wait(2500);
-    expect(server.sent(LESSON("a1"))).toHaveLength(lessons + 1);
-  });
-  test("the last attempt on its own page, then left before 2.5 s: the lesson is not opened over the page chosen",
+  test("the last attempt on its own page: the lesson opened again when \"Study the lesson again\" is chosen",
+    async () => {
+      await employee({ [EXAM]: RESTUDY });
+      await start(0);
+      await answerAndSubmit();
+      const lessons = server.sent(LESSON("a1")).length;
+      expect(text($("examresult"))).toContain("That was the last attempt for now");
+      await wait(2500);
+      expect(server.sent(LESSON("a1"))).toHaveLength(lessons);
+      await tap("Study the lesson again");
+      expect(server.sent(LESSON("a1"))).toHaveLength(lessons + 1);
+    });
+  test("the last attempt on its own page, then left: the lesson is not opened over the page chosen",
     async () => {
       await employee({ [EXAM]: RESTUDY });
       await start(0);
@@ -235,7 +245,7 @@ describe("Submit answers, answered once the lesson was left", () => {
       expect(current()).toBe("Policies");
       expect(server.sent(LESSON("a1"))).toHaveLength(lessons);
     });
-  test("passed on its own page, then left before 1.4 s: the training page is not drawn over the page chosen",
+  test("passed on its own page, then left: the training page is not drawn over the page chosen",
     async () => {
       await employee({ [EXAM]: PASSED });
       await start(0);
@@ -278,16 +288,16 @@ describe("a lesson (Start), answered late", () => {
       await employee({ [LESSON("a1")]: () => held.promise });
       await start(0);
       await start(1);
-      expect(text($("view").querySelector("h2"))).toContain("Phishing basics");
+      expect(text($("view").querySelector("h1"))).toContain("Phishing basics");
       held.resolve(lesson("USB safety"));
       await wait(400);
-      expect(text($("view").querySelector("h2"))).toContain("Phishing basics");
+      expect(text($("view").querySelector("h1"))).toContain("Phishing basics");
     });
-  test("its refusal on its own page: said (as before)", async () => {
+  test("its refusal on its own page: said (as before - in the alert line since item 5)", async () => {
     await employee({ [LESSON("a1")]: BUSY });
     const said = heard();
     await start(0);
-    expect(said()).toEqual([`toast: ${BUSY_WORDS}`]);
+    expect(said()).toEqual([`oops: ${BUSY_WORDS}`]);
   });
 });
 
@@ -323,7 +333,8 @@ describe("the lesson's heartbeat, answered once the lesson was left", () => {
     await start(0);
     const said = heard();
     await wait(6200);
-    expect(said()).toEqual(["toast: Lesson timer paused - connection lost. Reopen the lesson to continue."]);
+    // since RP4 in the message line, which stays (messages-stay.test.js) - no longer a toast
+    expect(said()).toEqual(["oops: Lesson timer paused - connection lost. Reopen the lesson to continue."]);
   });
 });
 
@@ -341,7 +352,8 @@ test("History's list answered once History was left: nothing drawn for it", asyn
 
 describe("a page's read that fails once the page was left: not said there", () => {
   const READS = [
-    ["History", "History", HISTORY, `toast: ${BUSY_WORDS}`],
+    // since RP4 said under its page's h1, as the Security page's (failed-reads.test.js) - no longer a toast
+    ["History", "History", HISTORY, `oops: Could not load your training history: ${BUSY_WORDS}`],
     ["the Security page's lists", "Security", SECURITY, `oops: Could not load your sign-ins: ${BUSY_WORDS}`],
     ["the two-step section's count", "Two-step sign-in", TWO_STEP,
      `oops: Could not check your recovery codes: ${BUSY_WORDS}`],

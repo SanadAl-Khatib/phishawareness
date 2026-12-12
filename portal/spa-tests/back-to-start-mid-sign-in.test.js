@@ -6,7 +6,7 @@
 // so a late answer is one for a sign-in the page has left: the administrator's yes is signed out at once, quietly,
 // as that administrator (Adm.unwanted - FX131's N842); the employee's password step signs nobody in, and its yes is
 // not taken (FX131's guard); a refusal is not said. Nothing is drawn over the start page.
-import { deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait,
+import { deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-27T09:00:00Z");
@@ -40,8 +40,8 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const h2 = () => $("view").querySelector("h2").textContent;
-const button = (label) => [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const h1 = () => $("view").querySelector("h1").textContent;
+const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 // the form's fields filled and sent - its answer may be held: not waited for
 function send(values) {
   for (const [id, value] of Object.entries(values)) $(id).value = value;
@@ -52,8 +52,8 @@ async function back() {
   b.focus();
   b.click();
   await wait(200);
-  expect(h2()).toBe(START);
-  expect(document.activeElement).toBe($("view").querySelector("h2"));
+  expect(h1()).toBe(START);
+  expect(document.activeElement).toBe($("view").querySelector("h1"));
 }
 // every text the status line, the alert line and the toast take from now on
 function heard() {
@@ -81,7 +81,7 @@ async function stays(held, answer) {
   const focus = document.activeElement, said = heard();
   held.resolve(typeof answer === "function" ? answer() : answer);
   await wait(400);
-  expect(h2()).toBe(START);
+  expect(h1()).toBe(START);
   expect(document.activeElement).toBe(focus);
   expect($("who").textContent).toBe("");
   expect(said()).toEqual([]);
@@ -136,11 +136,11 @@ describe("the administrator's sign-in on its way, then \"Back to the start page\
     await stays(held, { body: { admin: ADMIN, signed_in_until: UNTIL } });
     page.App.enter("admin");
     await wait(200);
-    expect(h2()).toBe("Administrator sign in");
+    expect(h1()).toBe("Administrator sign in");
     send(admin);
     await wait(400);
     expect(server.sent(ADM_LOGIN)).toHaveLength(2);
-    expect(h2()).toBe("Overview");
+    expect(h1()).toBe("Overview");
     expect($("who").textContent).toContain(ADMIN.email);
   });
 });
@@ -176,25 +176,28 @@ describe("the employee's password step on its way, then \"Back to the start page
     await stays(held, { status: 401, body: { detail: "Incorrect email or password." } });
   });
 
-  test("the address typed stays for the next sign-in (as before)", async () => {
-    const held = deferred();
-    await form("employee", { [EMP_SESSION]: [signedOut(), signedOut(), session()], [LOGIN]: () => held.promise });
-    send(employee);
-    await wait(200);
-    await back();
-    await stays(held, { status: 401, body: { detail: "Incorrect email or password." } });
-    page.App.enter("employee");
-    await wait(200);
-    expect(h2()).toBe("Sign in");
-    expect($("le").value).toBe(EMAIL);
-  });
+  // (it pinned "the address typed stays for the next sign-in (as before)"; since N1822 the start page empties it: the
+  // next "I'm an employee" may be the next person at this computer - typed-address-own-steps.test.js)
+  test("the address typed does not stay for the next sign-in once the start page was gone back to (N1822)",
+    async () => {
+      const held = deferred();
+      await form("employee", { [EMP_SESSION]: [signedOut(), signedOut(), session()], [LOGIN]: () => held.promise });
+      send(employee);
+      await wait(200);
+      await back();
+      await stays(held, { status: 401, body: { detail: "Incorrect email or password." } });
+      page.App.enter("employee");
+      await wait(200);
+      expect(h1()).toBe("Sign in");
+      expect($("le").value).toBe("");
+    });
 });
 
 describe("\"Back to the start page\" with nothing on its way (as before)", () => {
   test.each([["employee", "Sign in"], ["admin", "Administrator sign in"]])("the %s's form: the start page, its heading focused",
     async (mode, title) => {
       await form(mode, {});
-      expect(h2()).toBe(title);
+      expect(h1()).toBe(title);
       await back();
     });
 });

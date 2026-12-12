@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { NOT_RESENT } from "../api.js";
+import { NOT_RESENT, UNREAD_CHANGE } from "../api.js";
 import { focusIsStill } from "../hooks.js";
 import { looksLikeAppCode, refusalText } from "../twoStep.js";
 
@@ -47,7 +47,8 @@ export default function CodeForm({ title, intro, label, hint = "", any = false, 
       setErr(refusalText(ex, { recovery }));
       // an app code works once: the next try is a new one - so after a code sent
       // before this network's code (N125), whatever kind was typed
-      if (ex.code === NOT_RESENT || (ex.code === "wrong_code" && !recovery)) setCode("");
+      // ... and a change made with an answer that could not be read (N1565): its code was used
+      if (ex.code === NOT_RESENT || ex.code === UNREAD_CHANGE || (ex.code === "wrong_code" && !recovery)) setCode("");
       if (ex.code === NOT_RESENT) setAgain((n) => n + 1);
       if (focusIsStill(from)) field.current?.focus();
     }

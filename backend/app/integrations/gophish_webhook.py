@@ -36,7 +36,7 @@ from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
 from app.integrations.recipients import upsert_recipient
-from app.logging_config import get_logger
+from app.logging_config import get_logger, one_line
 from app.tenancy import shared_credential_allowed
 
 log = get_logger(__name__)
@@ -116,7 +116,7 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     #    which tenant ids exist (audit M14); the reason goes to the log.
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
-        log.info("webhook refused: unknown tenant %s", tenant_id)
+        log.info("webhook refused: unknown tenant %s", one_line(tenant_id))   # the caller's text (N2108)
         raise HTTPException(401, _BAD_SIGNATURE)
     secret = tenant.webhook_secret
     if not secret and shared_credential_allowed(tenant):
@@ -181,10 +181,12 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
             reasons.append("campaign_not_linked")
         if employee is None:
             reasons.append("employee_not_found")
+        # GoPhish's texts on one line - a line break in them cannot forge the
+        # next (N2108); the audit row keeps them as they came
         log.warning(
             "gophish webhook unmapped: tenant=%s campaign_ref=%s email=%s "
             "message=%s reasons=%s",
-            tenant_id, gp_campaign, email or "<none>", message, ",".join(reasons))
+            tenant_id, one_line(gp_campaign), one_line(email or "<none>"), message, ",".join(reasons))
         db.add(m.AuditLog(
             tenant_id=tenant_id, actor="gophish-webhook",
             action="ingest_gophish_event_unmapped",

@@ -1,5 +1,6 @@
 """
-Dashboard read API - the five views, role-scoped.
+Dashboard read API - the five views, role-scoped - and Campaign alerts'
+one change: the campaigns an account has seen there (Phase 8, N1404).
 
 Access model:
   * super_admin / org_admin / operator : whole tenant
@@ -7,7 +8,8 @@ Access model:
 
 All aggregates are computed over the *visible* employee set so a
 departmental viewer's summary, heatmap, and campaign stats only reflect
-their own department.
+their own department - and the campaigns listed and counted are only
+those that reached their department's people (N1139).
 """
 
 from __future__ import annotations
@@ -15,14 +17,18 @@ from __future__ import annotations
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import distinct, func
+from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
+from app.accounts import sessions
+from app.api import schemas as s
+from app.api import two_step
 from app.api.security import (
     CurrentUser,
     dept_filter_for,
     enforce_tenant,
     require_roles,
+    visible_campaign_filter,
     visible_employee_filter,
     visible_employee_ids,
 )
@@ -62,13 +68,24 @@ def summary(tenant_id: str, db: Session = Depends(get_db),
         hrs_vals.append(r.hrs)
         sus_vals.append(r.susceptibility_index)
 
-    breached = (db.query(m.CampaignScoreRow)
-                .filter_by(tenant_id=tenant_id, breached=True).count())
-    n_campaigns = db.query(m.Campaign).filter_by(tenant_id=tenant_id).count()
+    # the people this viewer may see - the same as `employees` - with a breached submission among the saved
+    # campaign scores, each once (N1126, review S-1): never a row each, never another department's people or
+    # people who left
+    cs = m.CampaignScoreRow
+    breached = (db.query(func.count(distinct(cs.employee_id)))
+                .filter(cs.tenant_id == tenant_id, cs.breached.is_(True),
+                        cs.employee_id.in_(visible_employee_ids(tenant_id, user)))
+                .scalar())
+    # the campaigns this viewer is served, as `campaigns` lists them (N1139)
+    n_campaigns = db.query(m.Campaign).filter(*visible_campaign_filter(tenant_id, user)).count()
+    # when the scores this answer counts were computed (N1007): the newest of the same rows as `scored`,
+    # so a department viewer is told their own department's; none counted, None
+    newest = max((r.computed_at for r in scores), default=None)
 
     return {
         "employees": len(emps),
         "scored": len(scores),
+        "scores_as_of": newest.isoformat() if newest else None,
         "campaigns": n_campaigns,
         "band_distribution": bands,
         "mean_hrs": round(sum(hrs_vals) / len(hrs_vals), 1) if hrs_vals else 0,
@@ -113,22 +130,43 @@ def departments(tenant_id: str, db: Session = Depends(get_db),
 
 
 # --- View 3: per-campaign aggregates ------------------------------------
+def visible_figures(db: Session, tenant_id: str, user: CurrentUser,
+                    campaign_ids: list[str] | None = None) -> dict[str, dict[str, int]]:
+    """camp -> event type -> how many of the people the caller may see have
+    such an event in it: the campaigns read's figures, and the figure a mark
+    of Campaign alerts is held to - one count, one place (N1503). Counted in
+    the database, one query however many campaigns and events there are
+    (audit M7); `campaign_ids`: only those campaigns."""
+    ev = m.InteractionEvent
+    query = (db.query(ev.campaign_id, ev.event_type, func.count(distinct(ev.employee_id)))
+             .filter(ev.tenant_id == tenant_id, ev.employee_id.in_(visible_employee_ids(tenant_id, user))))
+    if campaign_ids is not None:
+        query = query.filter(ev.campaign_id.in_(campaign_ids))
+    people = defaultdict(dict)
+    for cid, etype, n in query.group_by(ev.campaign_id, ev.event_type):
+        people[cid][etype.value if hasattr(etype, "value") else etype] = n
+    return people
+
+
 @router.get("/campaigns")
 def campaigns(tenant_id: str, db: Session = Depends(get_db),
               user: CurrentUser = Depends(_ANY_ROLE)):
+    """Each campaign the caller is served, with its figures for the people
+    they may see - and `seen`: how many of its submissions THIS account was
+    shown in Campaign alerts (N1404), 0 when never; as stored, so it may be
+    above `submitted` once people have left - and `department`: whose people
+    its figures count, None for the whole organisation (N1511; a mark says
+    it back)."""
     enforce_tenant(user, tenant_id)
+    department = dept_filter_for(user)
     visible = visible_employee_ids(tenant_id, user)
-    camps = db.query(m.Campaign).filter_by(tenant_id=tenant_id).all()
+    camps = db.query(m.Campaign).filter(*visible_campaign_filter(tenant_id, user)).all()
 
     # counted in the database, a fixed number of queries however many
     # campaigns and events there are (audit M7)
-    ev = m.InteractionEvent
-    people = defaultdict(dict)       # camp -> etype -> distinct visible people
-    for cid, etype, n in (db.query(ev.campaign_id, ev.event_type,
-                                   func.count(distinct(ev.employee_id)))
-                          .filter(ev.tenant_id == tenant_id, ev.employee_id.in_(visible))
-                          .group_by(ev.campaign_id, ev.event_type)):
-        people[cid][etype.value if hasattr(etype, "value") else etype] = n
+    people = visible_figures(db, tenant_id, user)    # camp -> etype -> distinct visible people
+    sn = m.CampaignAlertsSeen
+    seen = dict(db.query(sn.campaign_id, sn.seen).filter(sn.user_id == user.id, sn.tenant_id == tenant_id))
 
     cs = m.CampaignScoreRow
     depth_by_camp = defaultdict(list)
@@ -156,9 +194,89 @@ def campaigns(tenant_id: str, db: Session = Depends(get_db),
             "downloaded": stats.get("download", 0),
             "reported": stats.get("reported", 0),
             "mean_depth": round(sum(depths) / len(depths), 1) if depths else 0,
+            "seen": seen.get(c.id, 0),
+            "department": department,
         })
     out.sort(key=lambda x: x["created_at"] or "", reverse=True)
     return out
+
+
+def _store_seen(db: Session, rows: list[dict]) -> None:
+    """Insert or update, in one statement that never fails on the key - two
+    tabs of one account at once included (the dialect switch of
+    integrations/recipients._insert_targets, N1404's point 4)."""
+    if db.get_bind().dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert
+    new = insert(m.CampaignAlertsSeen.__table__).values(rows)
+    db.execute(new.on_conflict_do_update(index_elements=["user_id", "campaign_id"],
+                                         set_={"seen": new.excluded.seen}))
+
+
+@router.post("/campaigns/seen", response_model=s.CampaignsSeen, responses=s.refusals(401, 403, 409, 503))
+def campaigns_seen(tenant_id: str, body: s.CampaignsSeenIn, db: Session = Depends(get_db),
+                   user: CurrentUser = Depends(_ANY_ROLE)):
+    """Campaign alerts showed these campaigns, each with the `submitted`
+    figure it showed: they are seen by this account (the user's answer
+    N1404). For each, the smaller of the campaigns read's own figure for
+    this account now (N1503) and the larger of what is stored and the figure
+    shown is stored (`_seen_now`, N1513) - a submission that came after the
+    alerts' read stays new, a mark from an older read lowers nothing, and
+    nothing is stored above what is counted. A campaign named twice: the
+    smaller of its figures. Only the campaigns this account is served
+    (N1502): any other id is passed over in silence, and the answer is the
+    same. The account's row first, then those campaigns FOR KEY SHARE (the
+    house's order, N1655): two tabs of one account are stored one after the
+    other, and a campaign deleted meanwhile is either waited for or found
+    gone - never a foreign key error. Under that row the account is read
+    again: gone - nothing; and only when what it is served NOW is the
+    `department` the read gave (N1511) is anything stored, counted for what
+    it is served now - a tab that read before a department change marks
+    nothing after it (S-1, N1504). A busy database: 503, nothing stored. No
+    audit row: an account's own reading state, as its last-seen time (N1658)."""
+    enforce_tenant(user, tenant_id)
+    shown: dict[str, int] = {}
+    for one in body.campaigns:
+        shown[one.campaign_id] = min(one.submitted, shown.get(one.campaign_id, one.submitted))
+    if shown:
+        with two_step.short_wait(db):
+            sessions.lock_person(db, user.id)
+            now_as = _as_served_now(db, user)
+            if now_as is not None and dept_filter_for(now_as) == body.department:
+                theirs = select(m.Campaign.id).where(*visible_campaign_filter(tenant_id, now_as),
+                                                     m.Campaign.id.in_(list(shown)))
+                served = db.execute(theirs.with_for_update(read=True, key_share=True)).scalars().all()
+                if served:
+                    now = visible_figures(db, tenant_id, now_as, list(served))
+                    sn = m.CampaignAlertsSeen
+                    had = dict(db.execute(select(sn.campaign_id, sn.seen).where(
+                        sn.user_id == user.id, sn.campaign_id.in_(list(served)))).all())
+                    _store_seen(db, [{"user_id": user.id, "campaign_id": cid, "tenant_id": tenant_id,
+                                      "seen": _seen_now(now.get(cid, {}).get("submitted", 0),
+                                                        had.get(cid, 0), shown[cid])}
+                                     for cid in sorted(served)])
+        db.commit()
+    return {"status": "seen"}
+
+
+def _seen_now(now: int, had: int, shown: int) -> int:
+    """What a mark stores (N1513, replacing N1657 - review R-2): the smaller of the server's own figure now
+    and the larger of what was stored and what the alerts showed. A mark from an older read lowers nothing a
+    newer one marked; a submission that came after the alerts' read stays new; a figure that fell (people
+    left) is brought down."""
+    return min(now, max(had, shown))
+
+
+def _as_served_now(db: Session, user: CurrentUser) -> CurrentUser | None:
+    """Under the account's row: the account as the database holds it now - its role and department
+    decide what it is served (N1511) - or None when it is gone. A change of its role or department
+    (manage/users.update_user, N1504) holds that row first."""
+    now = db.execute(select(m.User.role, m.User.department_scope).where(m.User.id == user.id)).first()
+    if now is None:
+        return None
+    return CurrentUser({"sub": user.id, "email": user.email, "role": now.role.value,
+                        "tenant_id": user.tenant_id, "dept": now.department_scope})
 
 
 # --- View 1: employee list ----------------------------------------------
@@ -223,7 +341,8 @@ def employee_detail(tenant_id: str, employee_id: str,
                     db: Session = Depends(get_db),
                     user: CurrentUser = Depends(_ANY_ROLE)):
     enforce_tenant(user, tenant_id)
-    e = db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).first()
+    # a person who left answers as one who does not exist, as their trend does (N1137; audit M6)
+    e = db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id, active=True).first()
     if not e:
         raise HTTPException(404, "employee not found")
     dept = dept_filter_for(user)

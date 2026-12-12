@@ -49,7 +49,7 @@ describe("an answer that would throw while the list is drawn is a failed read - 
   ])("%s", async (_, entries) => {
     list(entries);
     expect(await screen.findByText(FAILED)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "To review" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What the sign-in watch noticed" })).toBeInTheDocument();   // RA9
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.queryByText("ana@example.test")).toBeNull();
   });

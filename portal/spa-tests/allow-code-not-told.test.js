@@ -5,7 +5,7 @@
 // refusal now carries `code` "not_told", and the page spends the code for it exactly as for `day_full`: the field
 // emptied, the refusal said at the field, the focus back in it. A 403 with no such code (refused before the code was
 // checked - your own entry) keeps the code; with Chosen countries (no code typed) the refusal is said as before.
-import { loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -51,7 +51,7 @@ async function allowDialog(answers, scope) {
   page.App.enter("admin");
   await wait(200);
   for (const label of ["Activity", "Allow until"]) {
-    const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+    const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
     b.focus();
     b.click();
     await wait(200);

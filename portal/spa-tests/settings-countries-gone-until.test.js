@@ -43,7 +43,7 @@ async function lines(body) {
   page.App.boot();
   page.App.enter("admin");
   await wait(200);
-  const b = [...document.querySelectorAll("#view button")].find((x) => x.textContent.trim() === "Settings");
+  const b = [...document.querySelectorAll("#view button, #sideNav button")].find((x) => x.textContent.trim() === "Settings");
   b.focus();
   b.click();
   await wait(200);

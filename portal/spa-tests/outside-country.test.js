@@ -52,7 +52,7 @@ afterEach(() => {
   process.env.TZ = TZ;
 });
 
-const heading = () => document.querySelector("#view h2");
+const heading = () => document.querySelector("#view h1");
 const line = () => document.getElementById("outside");
 async function employee(routes = {}) {
   server = portalServer({ [EMP_SESSION]: session(), ...employeePages(), ...routes });
@@ -78,7 +78,7 @@ describe("a running sign-in on a network Block refuses", () => {
     expect(region("outside")).toBe("");
     await wait(MIN);
     expect(server.sent(EMP_SESSION)).toHaveLength(3);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
     expect(document.getElementById("who").textContent).toBe("ann@example.test");
     expect(line().getAttribute("role")).toBe("alert");
     expect(line().closest(".notices")).not.toBeNull();             // with the page's other messages
@@ -96,7 +96,7 @@ describe("a running sign-in on a network Block refuses", () => {
     await wait(MIN);                                               // from a trusted network: through
     expect(server.sent(EMP_SESSION)).toHaveLength(5);
     expect(region("outside")).toBe("");
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 
   test("said once: a second refusal does not say it again", async () => {
@@ -127,7 +127,7 @@ describe("a running sign-in on a network Block refuses", () => {
     expect(region("outside")).toBe("");
     await wait(MIN);
     expect(region("outside")).toBe(OUTSIDE);                       // a blank one: the page's own
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 
   test("a page's own request refused: it says why where it is, and the tab stays signed in", async () => {
@@ -142,7 +142,7 @@ describe("a running sign-in on a network Block refuses", () => {
     expect(document.getElementById("logoutBtn").classList.contains("hidden")).toBe(false);
     button("Try again").click();                                   // from a trusted network
     await wait(200);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
     expect(region("outside")).toBe("");
   });
 
@@ -152,7 +152,7 @@ describe("a running sign-in on a network Block refuses", () => {
     expect(region("outside")).toBe(OUTSIDE);
     document.getElementById("logoutBtn").click();
     await wait(200);
-    expect(heading().textContent).not.toBe("My training dashboard");
+    expect(heading().textContent).not.toBe("My training");
     expect(region("outside")).toBe("");
   });
 
@@ -219,7 +219,7 @@ describe("a running sign-in on a network Block refuses", () => {
     expect(dialog()?.open ?? false).toBe(false);
     await wait(MIN + 1000);
     expect(dialog().open).toBe(true);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 
   test("\"Still there?\": a Stay Block refused is said in the dialog, which stays - no end", async () => {
@@ -230,7 +230,7 @@ describe("a running sign-in on a network Block refuses", () => {
     await wait(200);
     expect(document.getElementById("still-err").textContent).toBe(OUTSIDE);
     expect(dialog().open).toBe(true);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 
   test("a tab opened there: its sign-in could not be checked - never \"You are signed out\"", async () => {
@@ -241,7 +241,7 @@ describe("a running sign-in on a network Block refuses", () => {
     expect(region("outside")).toBe("");                            // no account in this tab yet
     button("Try again").click();
     await wait(200);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 
   test("an administrator's sign-in: no end either", async () => {
@@ -281,7 +281,7 @@ describe("the code to go on, from a network Block refuses", () => {
     await sendCode("123456");                                      // from a trusted network
     expect(asked().open).toBe(false);
     expect(server.sent(ME)).toHaveLength(2);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
     expect(region("outside")).toBe("");
   });
 
@@ -314,7 +314,7 @@ describe("the code to go on, from a network Block refuses", () => {
     expect(region("outside")).toBe(OUTSIDE);
     await sendCode("123456");
     expect(asked().open).toBe(false);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 });
 

@@ -4,7 +4,7 @@
 // trusted countries is stopped ..." while nothing was checked). The console's twin says it of its own server's data.
 // In the page's alert style and said as an alert - as the card's failed read is (FX41); with Off, or with this
 // install's switch off (nothing is checked either way - the switch's own line says why), or with data: no such line.
-import { loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -47,7 +47,7 @@ async function settingsPage(body) {
   page.App.boot();
   page.App.enter("admin");
   await wait(200);
-  const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === "Settings");
+  const b = buttonsIn($("view")).find((x) => x.textContent.trim() === "Settings");
   b.focus();
   b.click();
   await wait(200);

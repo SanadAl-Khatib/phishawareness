@@ -2,13 +2,15 @@
 // where the keyboard focus is. `input:focus{outline:none;border-color:...}` took the browser's own ring away from
 // every input - and a border colour draws nothing on a native radio or box (the browser paints those itself): the
 // "Allow until" choices (the dialog's first focus), the picker's boxes, the quiz's answers and the Settings boxes
-// showed no focus at all. Now they have a ring of their own, as the console's (`frontend/src/styles.css:60`); the
-// text fields keep their look - no ring, their border in the accent colour.
+// showed no focus at all. Now they have a ring of their own, as the console's (`frontend/src/styles.css`, its
+// `:focus-visible` rule); the text fields - which kept their look (no ring, their border in the accent colour) -
+// take the page's one ring too since N1804, their border still in the accent colour (field-focus-ring.test.js).
 //
-// The cascade is the browser's: of the rules of styles.css that apply to the focused element (by keyboard, nothing
+// The cascade is the browser's: of the rules of the page's style sheet that apply to the focused element (by keyboard, nothing
 // hovered), the most specific selector wins, then the later rule - computed here for the real page's own fields
 // (jsdom draws nothing).
-import { CSS, employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { CSS, employeePages, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
+import { PALETTES, colour } from "./cascade.js";
 
 // The style sheet's rules in order - an @media block's are for other widths and left out.
 const RULES = (() => {
@@ -68,8 +70,7 @@ function cascade(el, prop, from = {}) {
   }
   return best && best.value;
 }
-const ROOT = RULES.find((r) => r.selectors.includes(":root")).decls;
-const colour = (value) => { const m = /^var\(--([\w-]+)\)$/.exec(value); return m ? ROOT[`--${m[1]}`] : value; };
+// the colours: tokens followed to their hex in each palette (Phase 8, item 2 - cascade.js's)
 const lum = (hex) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
     .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -84,13 +85,15 @@ function expectRing(el) {
   expect(outline, `the ring of ${el.outerHTML}`).toMatch(/^\d+(\.\d+)?px solid \S+$/);
   const [width, , hue] = outline.split(/\s+/);
   expect(parseFloat(width)).toBeGreaterThanOrEqual(2);
-  expect(ratio(colour(hue), ROOT["--card"])).toBeGreaterThanOrEqual(3);
+  for (const palette of Object.values(PALETTES)) {                   // both palettes (Phase 8, item 2)
+    expect(ratio(colour(hue, palette), colour("var(--card)", palette))).toBeGreaterThanOrEqual(3);
+  }
   expect(parseFloat(cascade(el, "outline-offset"))).toBeGreaterThan(0);
 }
-// A text field keeps its look: no ring, the border in the accent colour.
+// A text field's look (N1804 - it was "no ring to be seen", its outline transparent): the page's one ring, as every
+// other control, and its border in the accent colour too.
 function expectFieldLook(el) {
-  el.focus();
-  expect(cascade(el, "outline"), el.outerHTML).toBe("none");
+  expectRing(el);
   expect(cascade(el, "border-color", { border: (v) => v.split(/\s+/).slice(2).join(" ") })).toBe("var(--accent)");
 }
 
@@ -120,7 +123,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();
@@ -139,8 +142,10 @@ function choose(value) {
   radio.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-describe("a radio or a box with the keyboard focus shows a ring; a text field keeps its look (FX36, A1)", () => {
-  test("Allow until: the choices - the dialog's first focus -, the picker's boxes; its fields as before", async () => {
+describe("a radio or a box with the keyboard focus shows a ring (FX36, A1); a text field the page's one ring too "
+  + "(N1804)", () => {
+  test("Allow until: the choices - the dialog's first focus -, the picker's boxes; its fields ringed too (N1804)",
+    async () => {
     await adminPage({ "GET /api/portal/admin/activity": { body: [] },
                       "GET /api/portal/admin/activity/review": { body: { entries: [ANN] } } });
     await tap("Activity");
@@ -181,7 +186,7 @@ describe("a radio or a box with the keyboard focus shows a ring; a text field ke
     for (const answer of answers) expectRing(answer);
   });
 
-  test("the Settings boxes - Ticketing and publishing a policy; their fields as before", async () => {
+  test("the Settings boxes - Ticketing and publishing a policy; their fields ringed too (N1804)", async () => {
     await adminPage({
       "GET /api/portal/admin/ticket-config": { body: { enabled: false, webhook_url: "", auth_header_name: "",
                                                         auth_header_set: false, system_label: "Jira" } },

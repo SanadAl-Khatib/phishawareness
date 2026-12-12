@@ -6,12 +6,47 @@ attempt and the response, and stop there.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 import httpx
 
 from app import models as m
+from app.db import _holds_nul
+from app.logging_config import one_line
 from app.outbound import HostNotAllowed, check_webhook_url
+
+log = logging.getLogger(__name__)
+
+# what the ticket's row keeps in place of a text holding a NUL character, which no
+# database is given (the webhook's answer, or a value of what was sent - N1816)
+NOT_KEPT = "(not kept: it held a NUL character (0x00))"
+
+
+def _kept(value):
+    """`value` as the ticket's row can keep it: each text holding a NUL - in a
+    dict too - replaced by NOT_KEPT; the rest as it is."""
+    if isinstance(value, dict):
+        return {key: _kept(item) for key, item in value.items()}
+    return NOT_KEPT if _holds_nul(value) else value
+
+
+def _write(db, row, event: str) -> None:
+    """The ticket's row, written. A text it would keep that holds a NUL - the
+    webhook's answer, a text of what was sent - is kept as NOT_KEPT instead:
+    the row, its `ok` and its status are written as the webhook gave them, so
+    a ticket that went out is never sent again for want of its row (N1816,
+    review S56b-1 (b)); the log says what was not kept."""
+    if _holds_nul(row.response_snippet):
+        log.warning("ticket %s: the webhook's answer held a NUL character (0x00) - kept as a note, not as "
+                    "it was: %s", event, one_line(row.response_snippet))
+        row.response_snippet = NOT_KEPT
+    if _holds_nul(row.payload):
+        row.payload = _kept(row.payload)
+        log.warning("ticket %s: a text of what was sent held a NUL character (0x00) - kept as a note, not "
+                    "as it was", event)
+    db.add(row)
+    db.commit()
 
 
 def _cfg(db):
@@ -53,26 +88,24 @@ def build_inperson_payload(user, days: int, reason: str) -> dict:
 
 def _send(db, payload: dict, event: str, user=None) -> dict:
     cfg = _cfg(db)
-    log = m.TicketLog(
+    row = m.TicketLog(
         user_id=getattr(user, "id", None),
         user_email=getattr(user, "email", None),
         event=event, payload=payload)
 
     if not cfg or not cfg.enabled or not cfg.webhook_url:
-        log.ok = False
-        log.response_snippet = "ticketing disabled or no webhook configured"
-        db.add(log)
-        db.commit()
-        return {"ok": False, "disabled": True, "reason": log.response_snippet}
+        row.ok = False
+        row.response_snippet = "ticketing disabled or no webhook configured"
+        _write(db, row, event)
+        return {"ok": False, "disabled": True, "reason": row.response_snippet}
 
     try:
         check_webhook_url(cfg.webhook_url)     # saved before the check existed
     except HostNotAllowed as e:
-        log.ok = False
-        log.response_snippet = str(e)[:300]
-        db.add(log)
-        db.commit()
-        return {"ok": False, "reason": log.response_snippet}
+        row.ok = False
+        row.response_snippet = str(e)[:300]
+        _write(db, row, event)
+        return {"ok": False, "reason": row.response_snippet}
 
     headers = {"Content-Type": "application/json"}
     if cfg.auth_header_name and cfg.auth_header_value:
@@ -82,16 +115,15 @@ def _send(db, payload: dict, event: str, user=None) -> dict:
         # resolve names the check above could not see
         r = httpx.post(cfg.webhook_url, json=payload, headers=headers, timeout=10.0,
                        follow_redirects=False, trust_env=False)
-        log.status_code = r.status_code
-        log.ok = 200 <= r.status_code < 300
-        log.response_snippet = (r.text or "")[:300]
+        row.status_code = r.status_code
+        row.ok = 200 <= r.status_code < 300
+        row.response_snippet = (r.text or "")[:300]
     except Exception as e:
-        log.ok = False
-        log.response_snippet = f"error: {e}"[:300]
-    db.add(log)
-    db.commit()
-    return {"ok": log.ok, "status_code": log.status_code,
-            "response": log.response_snippet}
+        row.ok = False
+        row.response_snippet = f"error: {e}"[:300]
+    _write(db, row, event)
+    return {"ok": row.ok, "status_code": row.status_code,
+            "response": row.response_snippet}
 
 
 def raise_inperson_ticket(db, user, days: int, reason: str) -> dict:

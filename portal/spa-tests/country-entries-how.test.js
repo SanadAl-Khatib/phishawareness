@@ -4,7 +4,7 @@
 // session's request from outside), "late" (the lookup service's answer came after the registry files had let the
 // sign-in or request through); null on any other kind. The admins' Activity review and the employee's Security page
 // say it alike - the emails' words, and the console's (agent C2's).
-import { employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { employeePages, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADMIN = { id: "pa-1", email: "boss@acme.test", role: "org_admin", tenant_id: "t1" };
@@ -29,7 +29,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 async function press(label) {
-  const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
   b.focus();
   b.click();
   await wait(200);
@@ -92,7 +92,7 @@ describe("a country entry says how it came (W1, N508)", () => {
     page.App.enter("employee");
     await wait(200);
     await press("Security");
-    const noticed = [...$("empbody").querySelectorAll("section")].find((s) => s.querySelector("h4").textContent
+    const noticed = [...$("empbody").querySelectorAll("section")].find((s) => s.querySelector("h2").textContent
       === "What was noticed");
     expect(noticed.querySelector("li b").textContent).toBe(said);
   });

@@ -23,6 +23,12 @@ grant. Scripts use service tokens (app/accounts/service_tokens.py), never a
 person's session: a service token opens only the endpoints of its scopes
 (require_roles_or_scope), and anything meant for people refuses it (403). An
 ended session answers 401 {"detail": <one sentence>, "code": <why>} (main.py).
+
+The console names the account its tab shows in X-Console-As (the address,
+percent-encoded as UTF-8): when the browser's session is now another
+account's (signed in again in another tab), the request is refused before
+anything happens - 409 {"code": "other_account"} (Phase 8, N1005; the
+portal's own rule, X-Portal-As).
 """
 
 from __future__ import annotations
@@ -31,16 +37,18 @@ import hashlib
 import hmac
 import ipaddress
 import os
+import re
 import threading
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import datetime
 from functools import partial
 from time import sleep
 from typing import NoReturn, Optional
+from urllib.parse import unquote
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.accounts import devices, service_tokens, sessions
@@ -49,6 +57,7 @@ from app.api.csrf import verify_csrf
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
+from app.db.maintenance import normalise_email
 from app.logging_config import get_logger
 from app.mail.templates import WHERE_SECURITY
 from app.timeutil import as_utc
@@ -71,7 +80,9 @@ _COOKIE_MAX_AGE = int((sessions.ABSOLUTE + sessions.IDLE).total_seconds())
 # sign-in answers with cookies, never a token to paste (review FX21). The
 # console's own requests carry the session cookie instead.
 _bearer = HTTPBearer(auto_error=False, description="A session token (pas_...) or a service token "
-                                                   "(pa_svc_...). The console uses its session cookie.")
+                                                   "(pa_svc_...). The console uses its session cookie, and "
+                                                   "names the account its tab shows in X-Console-As: "
+                                                   "another account's session answers 409 `other_account`.")
 
 
 def bearer_token(credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer)) -> Optional[str]:
@@ -127,6 +138,22 @@ class SessionEnded(HTTPException):
                          headers={"WWW-Authenticate": "Bearer"})
         self.code = code
         self.where = where
+
+
+# The account a console tab shows (Phase 8, N1005 - the portal's own rule, X-Portal-As): its address,
+# percent-encoded as UTF-8 (the page's encodeURIComponent), so any address fits a header (check_tab).
+AS_HEADER = "X-Console-As"
+OTHER_ACCOUNT = "This browser is now signed in to another account."
+_BROKEN_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")       # a "%" that is not "%" and two hex digits
+
+
+class OtherAccount(HTTPException):
+    """409: the tab names another account (X-Console-As) than the one whose
+    session the browser holds now - nothing was done (check_tab); main.py
+    answers {"detail", "code": "other_account"}."""
+
+    def __init__(self):
+        super().__init__(status.HTTP_409_CONFLICT, OTHER_ACCOUNT)
 
 
 # --- password hashing ----------------------------------------------------
@@ -426,7 +453,9 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
                   touch: bool, stay: bool = False, network: bool = True) -> CurrentUser:
     """The request's console session, checked (audit H1): unusable -> 401
     with why. Used from another browser than the one that signed in, it
-    ends (require_same_browser); from a network it has not used, it waits
+    ends (require_same_browser); from a tab that names another account it
+    is refused next, before anything happens (check_tab: 409, N1005); from
+    a network it has not used, it waits
     for the owner's code (require_known_network - unless `network` is False:
     the request that brings that code). By cookie, a state change must carry
     the session's CSRF value. The account is re-read every time: missing or not active -> 401; role,
@@ -442,9 +471,12 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
     try:
         row = sessions.find(db, token, m.SessionApp.console)
     except sessions.Ended as ended:
+        if ended.session is not None:         # another account's ENDED session: refused as a live one (N1127)
+            check_tab(request, db, ended.session)
         raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session)) from None
     audit_context.note_session(row.id)        # the audit rows this request writes say so
     require_same_browser(request, db, row)
+    check_tab(request, db, row)               # not another account's tab (N1005): before anything else
     if by_cookie:
         verify_csrf(request, csrf_value(row.id))
     account = db.get(m.User, row.user_id)
@@ -486,6 +518,44 @@ def require_same_browser(request: Request, db: Session, row: m.AuthSession) -> N
     if sessions.same_browser(row.ua_family, family):
         return
     _end_in_another_browser(db, row, family, client_ip(request))
+
+
+def check_tab(request: Request, db: Session, row: m.AuthSession) -> None:
+    """409 when the tab names another account (X-Console-As) than the one
+    whose console session this is (Phase 8, N1005 - review RS1; the
+    portal's check_tab) - BEFORE anything happens: after the same-browser
+    check, before CSRF, the account's, country and network checks, the
+    super administrator's note and the activity write; the sign-out too.
+    Compared as a sign-in compares addresses (normalise_email). A value that
+    cannot be decoded names no account: 409 too. A request without the
+    header is not refused (a script, an older page). A session whose account
+    is gone (a removal mid-request) is not compared - nobody knows its
+    address any more: the checks after this say it has ended. An ENDED
+    session is compared too (N1127): that account's end, and where it signed
+    in again, are told only to a tab that names it or names none. Not for the
+    portal's admin sessions nor an unfinished sign-in."""
+    shown = request.headers.get(AS_HEADER)
+    if shown is None:
+        return
+    account = db.get(m.User, row.user_id)
+    if account is None:          # gone (a removal mid-request): the checks after say so - 401 removed
+        return
+    named = _named(shown)
+    if named is None or normalise_email(named) != normalise_email(account.email):
+        raise OtherAccount()
+
+
+def _named(value: str) -> str | None:
+    """The address X-Console-As names: percent-encoded UTF-8 decoded (the
+    inverse of the page's encodeURIComponent - a "+" stays a "+"); None
+    when it cannot be decoded - a "%" without two hex digits after it, or
+    bytes that are not UTF-8."""
+    if _BROKEN_ESCAPE.search(value):
+        return None
+    try:
+        return unquote(value, errors="strict")
+    except UnicodeDecodeError:
+        return None
 
 
 def require_known_network(request: Request, db: Session, row: m.AuthSession, account: m.User) -> None:
@@ -903,9 +973,15 @@ def enforce_tenant(user: CurrentUser, tenant_id: str):
 
 def dept_filter_for(user: CurrentUser) -> Optional[str]:
     """A departmental viewer is scoped to their own department; others see all."""
-    if user.role == "dept_viewer":
-        return user.department_scope
-    return None
+    return served_department(user.role, user.department_scope)
+
+
+def served_department(role: str, department: Optional[str]) -> Optional[str]:
+    """The department whose figures an account of `role` is served: its own
+    for a departmental viewer, None - the whole organisation - for every other
+    role (dept_filter_for's rule, for an account as the database holds it:
+    Campaign alerts' "seen", N1504)."""
+    return department if role == "dept_viewer" else None
 
 
 def visible_employee_filter(tenant_id: str, user: CurrentUser) -> list:
@@ -921,3 +997,17 @@ def visible_employee_filter(tenant_id: str, user: CurrentUser) -> list:
 def visible_employee_ids(tenant_id: str, user: CurrentUser):
     """The same people as a subquery, for filtering in the database."""
     return select(m.Employee.id).where(*visible_employee_filter(tenant_id, user))
+
+
+def visible_campaign_filter(tenant_id: str, user: CurrentUser) -> list:
+    """Which campaigns the caller is served: the tenant's, only those that reached their people for a
+    departmental viewer (N1139) - someone of `visible_employee_ids` was targeted in it or has an event in it
+    (the events API records events without a target row). Any other campaign is left out of every list and
+    count, as if it did not exist."""
+    conds = [m.Campaign.tenant_id == tenant_id]
+    if dept_filter_for(user):
+        people = visible_employee_ids(tenant_id, user)
+        targeted = select(m.CampaignTarget.campaign_id).where(m.CampaignTarget.employee_id.in_(people))
+        with_events = select(m.InteractionEvent.campaign_id).where(m.InteractionEvent.employee_id.in_(people))
+        conds.append(or_(m.Campaign.id.in_(targeted), m.Campaign.id.in_(with_events)))
+    return conds

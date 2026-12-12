@@ -1,17 +1,14 @@
 """The portal SPA's Phase 5c pages (app/static): what pytest can pin down
 without a browser - the real-click checks are in the phase's browser run
 (Gate 1 Q2). Since the 6a-2 review round a minimal jsdom harness runs the
-real app.js too (portal/spa-tests, `npm run test:portal` from frontend/ -
-D54); the app.js split stays in Phase 8b."""
+real page too (portal/spa-tests, `npm run test:portal` from frontend/ -
+D54). The page's code is read as index.html loads it (page_files.py; Phase 8 split app.js)."""
 import re
-from pathlib import Path
 
 import pytest
 
-STATIC = Path(__file__).resolve().parents[1] / "static"
-APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
-INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
-STYLES = (STATIC / "styles.css").read_text(encoding="utf-8")
+from app.tests.page_files import INDEX, STYLES
+from app.tests.page_files import PAGE_JS as APP_JS
 
 
 def _function(name):
@@ -37,18 +34,19 @@ def test_live_regions_stay_in_the_accessibility_tree_while_empty():
     """RF1 (a11y H-1): display:none or visibility:hidden takes a region out of
     the accessibility tree, and a message put into a region that appears with
     it is often not announced - empty regions collapse, the toast only fades."""
-    for part in (".notice", ".toast"):
+    for part in (".notice", ".toast", ".sr-only"):
         rules = _rules_for(part)
         assert rules, part
         for selector, body in rules:
             assert "display:none" not in body and "visibility:hidden" not in body, selector
     assert "padding:0" in dict(_rules_for(".notice:empty"))[".notice:empty"]
-    off = dict(_rules_for(".toast.off"))[".toast.off"]
-    assert "opacity:0" in off and "pointer-events:none" in off
+    # the toasts (Phase 8, N1512): each stays on its stack until it is dismissed - no fade, no clock; their
+    # words are said by ONE persistent region for a screen reader (#toast, .sr-only - clipped, never out of
+    # the tree)
     toast_div = re.search(r'<div id="toast"[^>]*>', INDEX).group(0)
-    assert 'class="toast off"' in toast_div and 'role="status"' in toast_div
+    assert 'class="sr-only"' in toast_div and 'role="status"' in toast_div
     body = _plain_function("toast")
-    assert "'hidden'" not in body and "classList.add('off')" in body
+    assert "'hidden'" not in body and "classList" not in body
 
 
 def test_a_repeated_message_is_announced_again():
@@ -60,10 +58,14 @@ def test_a_repeated_message_is_announced_again():
     empty = max(body.index("$('say').textContent=''"), body.index("$('oops').textContent=''"))
     later = body.index("sayLater=setTimeout(")
     assert cancel < empty < later
-    # 6c review A5: into the top open dialog's status line when it has one
-    assert "(box || $(kind==='alert'?'oops':'say')).textContent=text; },100)" in body[later:]
+    # 6c review A5: into the top open dialog's status line when it has one - then (Phase 8, A56-8) the line
+    # under a control pressed is brought into view, once the words are in
+    assert ("(box || $(kind==='alert'?'oops':'say')).textContent=text; lineInSight(); },100)"
+            in body[later:])
     toast = _plain_function("toast")
-    assert toast.index("t.textContent=''") < toast.index("t._s=setTimeout(()=>{ t.textContent=msg;")
+    # (Phase 8, A56-2: its sentence - the first since the tab moved on says how to reach its Dismiss)
+    timer = "t._s=setTimeout(()=>{ t.textContent=sentenceOf(msg);"
+    assert toast.index("t.textContent=''") < toast.index(timer)
 
 
 def test_sign_up_sends_only_an_address():
@@ -122,9 +124,9 @@ def test_every_account_form_submits_with_enter_and_is_checked_first(action):
 def test_the_submit_listener_checks_before_it_sends():
     listener = APP_JS[APP_JS.index("document.addEventListener('submit'"):]
     listener = listener[:listener.index("\n});") + 4]
-    order = ["ev.preventDefault();", "form.dataset.n !== NONCE",
+    order = ["ev.preventDefault();", "form.dataset.n !== NONCE", "actionOf(form.dataset.submit)",
              "btn.getAttribute('aria-disabled') === 'true'", "App.checkFields(form)",
-             "target[fn]()", "btn.setAttribute('aria-disabled', 'true')"]
+             "act.target[act.fn]()", "btn.setAttribute('aria-disabled', 'true')"]
     places = [listener.index(part) for part in order]
     assert places == sorted(places)
     check = _plain_function("checkFields")
@@ -157,7 +159,9 @@ def test_signing_in_lands_on_the_dashboard_heading():
     assert loaded < body.index("App.focusHeading();")
     assert loaded < body.index("App.say(left==null ? 'Signed in.'")
     render = _plain_function("render")
-    assert render.index("<h2") < render.index('<div class="tabs"')
+    # the dashboard's pages are the rail's since Phase 8, item 5b - drawn after the page's own heading
+    assert '<div class="tabs"' not in render
+    assert render.index("<h1") < render.index("App.rail(")
 
 
 def test_the_way_back_is_a_real_button():
@@ -179,7 +183,7 @@ def test_only_a_refused_link_is_called_unusable():
     page = _function("linkPage")
     assert "const dead=failed.status===400;" in page
     assert "${dead?'This link cannot be used':'The link could not be checked'}" in page
-    assert re.search(r"\$\{dead\?'':`<button class=\"primary\" data-n=\"\$\{NONCE\}\" "
+    assert re.search(r"\$\{dead\?'':`<button type=\"button\" class=\"primary\" data-n=\"\$\{NONCE\}\" "
                      r"data-act=\"Emp.linkPage\">Try again</button>", page)
 
 
@@ -189,7 +193,8 @@ def test_a_used_link_updates_the_header_and_sign_out_forgets_the_address():
     the next person at this computer."""
     body = _function("doLink")
     cleared = body.index("App.stopWatch(); App.state.empUser=null;")
-    assert cleared < body.index("App.setChrome();") < body.index("authScreen('login');")
+    # the sign-in form after it: a sign-in begun, through signInAgain (N1805, N1952)
+    assert cleared < body.index("App.setChrome();") < body.index("App.signInAgain('employee');")
     assert "Emp.forget();" in _function("logout")
     forget = _plain_function("forget")
     assert "prefill='';" in forget and "linkToken=null;" in forget
@@ -224,8 +229,7 @@ def test_the_link_page_names_the_account_for_password_managers():
 
 @pytest.mark.parametrize("where,title", [
     ("landing", "title('');"), ("authScreen", "App.title(TITLES[tab]);"),
-    ("render", "App.title(tab==='two-step' ? 'Two-step sign-in' : "
-               "tab==='security' ? 'Security' : 'My training');"),
+    ("render", "App.title(ownName(tab));"),     # each page its own name (Phase 8, item 6b - N706)
 ])
 def test_every_screen_has_its_own_title(where, title):
     """RF24 (a11y L-4): the tab title never changed, so a screen reader user
@@ -238,7 +242,8 @@ def test_the_link_page_titles_say_what_the_link_is_for():
     assert "App.title(dead?'Link cannot be used':'Link not checked');" in page
     assert "App.title(LINK_TITLES[info.purpose]||'Choose a password');" in page
     helper = _plain_function("title")
-    assert "document.title" in helper and "Awareness & Remediation Portal" in helper
+    assert "document.title" in helper and "PRODUCT" in helper  # the name is one constant (Phase 8, T4)
+    assert "const PRODUCT='Awareness & Remediation Portal';" in APP_JS
 
 
 @pytest.mark.parametrize("screen", ["landing", "authScreen", "linkPage"])
@@ -254,15 +259,19 @@ def test_every_action_on_the_account_screens_is_a_button(screen):
 def test_the_choices_and_tabs_say_what_they_are():
     landing = _plain_function("landing")
     assert landing.count('<button type="button" class="card"') == 2
+    # Phase 8, B5-5 (WCAG 2.5.3): each card is named by all it shows - its words - not by its title alone with
+    # the line under it as a description (start-cards-named.test.js reads the names)
+    assert "aria-labelledby" not in landing and "aria-describedby" not in landing
     for who in ("emp", "adm"):
-        assert f'aria-labelledby="choose-{who}-t" aria-describedby="choose-{who}-d"' in landing
         assert f'id="choose-{who}-t"' in landing and f'id="choose-{who}-d"' in landing
     screen = _plain_function("authScreen")
     assert '<div class="tabs" role="group" aria-label="Sign in or create an account">' in screen
     assert screen.count('<button type="button" class="tab') == 2
     assert "aria-pressed=\"${tab==='login'}\"" in screen
     assert "aria-pressed=\"${tab==='register'}\"" in screen
-    button_tab = dict(_rules_for("button.tab"))["button.tab"]
+    # the first rule named button.tab - the one outside every @media block: the forced-colours block names
+    # button.tab too (RP6), after every rule it overrides (forced-colours.test.js pins that)
+    button_tab = [body for selector, body in _rules_for("button.tab") if selector == "button.tab"][0]
     assert "background:none" in button_tab and "border:0" in button_tab
 
 
@@ -272,12 +281,16 @@ def test_a_dashboard_that_did_not_load_says_so():
     body = _function("dashboard")
     failed = body[body.index("}catch(e){"):body.index("render(tab);")]
     assert "if(e.handled) return false;" in failed     # a 401: the signed-out screen says it
-    for part in ("App.title('Training not loaded');", "<h2>Your training could not be loaded</h2>",
+    assert "return trainingFailed(tab, e.status ? e.message : 'The portal did not answer.', lead);" in failed
+    # its card - one place for a failed read and an answer it cannot draw (item 6, L1), led by what a change
+    # did; the focus to where the person can be when the card took it - never from where they have it (C-4)
+    card = _plain_function("trainingFailed")
+    for part in ("App.title('Training not loaded');", "<h1>${TRAINING_FAILED}</h1>",
                  """data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>""",
-                 "App.focusHeading();",
-                 "App.say(e.message,'alert');", "return false;"):
-        assert part in failed, part
-    assert body.rstrip().endswith("render(tab); return true;")
+                 "if(App.focusLost()) App.regain();", "return false;"):
+        assert part in card, part
+    assert "const TRAINING_FAILED='Your training could not be loaded';" in APP_JS
+    assert body.rstrip().endswith("return true;")
 
 
 def test_the_focus_lands_somewhere_after_sign_out_and_back():
@@ -285,7 +298,7 @@ def test_the_focus_lands_somewhere_after_sign_out_and_back():
     replaced the focused button - the focus fell to the page body and nothing
     was said; a saved sign-in opened the dashboard without moving the focus."""
     landing = _plain_function("landing")
-    heading = landing.index('<h2 class="center choose-heading">How would you like to continue?</h2>')
+    heading = landing.index('<h1 class="center choose-heading">How would you like to continue?</h1>')
     assert heading < landing.index('<div class="choose">')
     assert landing.rstrip().endswith("focusHeading();")
     logout = _function("logout")
@@ -356,8 +369,11 @@ def test_the_sync_toast_says_who_could_not_be_synced():
     body = re.search(r"async function sync\(\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
     assert "r.not_on_roster" in body and "r.unreachable" in body
     assert "not on the staff list" in body and "could not be asked" in body
-    toast = body[body.index("App.toast(`Synced"):]
-    assert "${also}" in toast[:toast.index("overview()")]         # the toast says them
+    # since item 6 (L1) the result's words are made once, then said - by the toast, or as the lead of the
+    # overview's failure card when the overview read after the sync fails (N1011)
+    words = body[body.index("const words=`Synced"):]
+    assert "${also}" in words[:words.index("\n")]                 # the words say them
+    assert "App.toast(words" in body and "overview(words)" in body
 
 
 def test_a_used_link_signs_out_whoever_was_signed_in_here():

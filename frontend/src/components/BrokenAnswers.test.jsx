@@ -62,7 +62,7 @@ describe("the review list: a field that would throw while drawn is no proper ans
     const caught = await reviewList(entries);
     expect(await screen.findByText(LIST_FAILED)).toBeInTheDocument();
     expect(caught).toEqual([]);
-    expect(screen.getByRole("heading", { name: "To review" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What the sign-in watch noticed" })).toBeInTheDocument();   // RA9
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 

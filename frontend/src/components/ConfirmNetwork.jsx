@@ -17,11 +17,18 @@ import Dialog from "./Dialog.jsx";
 // and the line go at the next send. There is nothing to
 // cancel to - every request waits for the code - so Escape does nothing here;
 // `onSignOut` is the other way out (and a recovery code works at the next
-// sign-in). `sentence`: the server's.
+// sign-in). `sentence`: the server's. `typed`: what was typed for this
+// question before its dialog was drawn again (an account link's page took the
+// tab, then its Cancel) - given back, the caret after it; `onTyped` hears each
+// change of the field, so App keeps it for the question (api.js keepTyped).
 export const INCOMPLETE = "Type the 6 digits your authenticator app shows now.";
 
-export default function ConfirmNetwork({ sentence, onConfirmed, onSignOut }) {
-  const [code, setCode] = useState("");
+export default function ConfirmNetwork({ sentence, typed = "", onTyped = () => {}, onConfirmed, onSignOut }) {
+  const [code, setCodeHere] = useState(typed);
+  const setCode = (value) => {
+    setCodeHere(value);
+    onTyped(value);
+  };
   const [err, setErr] = useState("");
   const [incomplete, setIncomplete] = useState(false);   // the last send was no complete code: the field is marked
   const [line, sayLine] = useSaid();
@@ -61,7 +68,10 @@ export default function ConfirmNetwork({ sentence, onConfirmed, onSignOut }) {
   }
 
   return (
-    <Dialog title="Type your code to go on" describedBy="confirm-network-text" onCancel={() => {}}>
+    // shown above the cover of a page given back from the browser's cache: it holds nothing of the account and is the
+    // only way to the server's answer that takes the cover away (Phase 8, G1 R5 - away.js, styles.css)
+    <Dialog title="Type your code to go on" describedBy="confirm-network-text" onCancel={() => {}}
+            className="over-cover">
       <p id="confirm-network-text">{sentence}</p>
       <form onSubmit={submit}>
         <div className="field">

@@ -406,6 +406,30 @@ class EmployeeScoreRow(Base):
     computed_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
+# --- Campaign alerts: what each account has seen (Phase 8, N1404) ----------
+class CampaignAlertsSeen(Base):
+    """What an account has been shown of a campaign's submissions in Campaign
+    alerts (the user's answer N1404: remembered on the server, per account):
+    the campaign's `submitted` figure as the campaigns read serves it to that
+    account, at the last opening that showed it (api/routes_dashboard.py
+    `campaigns_seen`). No row: nothing seen. One row per account and
+    campaign; it goes with its account, its campaign and its organisation
+    (each key cascades), and when what the account is served changes
+    (manage/users.update_user, N1504). A figure - no name, no address."""
+    __tablename__ = "campaign_alerts_seen"
+    __table_args__ = (
+        Index("ix_campaign_alerts_seen_campaign_id", "campaign_id"),     # the campaign's cascade
+        Index("ix_campaign_alerts_seen_tenant_id", "tenant_id"),         # the organisation's cascade
+    )
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    campaign_id: Mapped[str] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    seen: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 # --- dashboard users (our app's own auth; NOT harvested creds) ----------
 class User(Base):
     __tablename__ = "users"

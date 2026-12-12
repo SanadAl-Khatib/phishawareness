@@ -11,6 +11,9 @@
 const LINK_PREFIX = "#link=";
 const TOKEN = /^[A-Za-z0-9_-]{1,256}$/;
 
+// The address holds a link (Phase 8, N2409 - a page left for good leaves it there and loads afresh: main.jsx takes it).
+export const linkInAddress = () => window.location.hash.startsWith(LINK_PREFIX);
+
 // The token; "" for a damaged link (the page then says it cannot be used);
 // null when the address holds no link.
 export function takeLinkToken() {

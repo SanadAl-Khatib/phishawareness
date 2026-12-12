@@ -10,15 +10,17 @@ call, so a change to that logic never needs to be made twice.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
 
 from app.db import models as m
+from app.db.base import _holds_nul
 from app.db.maintenance import normalise_email
+from app.logging_config import get_logger
+from app.mail.mailer import mask
 from app.tenancy import lock_roster
 
-log = logging.getLogger(__name__)
+log = get_logger(__name__)      # the backend's log stream (review S56c-5) - not Python's last-resort handler
 
 
 def upsert_roster_from_directory(
@@ -47,7 +49,10 @@ def upsert_roster_from_directory(
     # one sync (or recompute) per tenant at a time; locked first, before any
     # employee row, so the two can't deadlock on Postgres
     lock_roster(db, tenant_id)
-    counts = dict.fromkeys(("created", "updated", "skipped", "renamed", "reactivated",
+    # "skipped": a record left out by design (no address; a new one whose account is disabled);
+    # "not_synced": one passed over because a text of it holds a NUL - its own count, by the
+    # name the portal's sync gives its own (N1827)
+    counts = dict.fromkeys(("created", "updated", "skipped", "not_synced", "renamed", "reactivated",
                             "deactivated", "conflicts"), 0)
     now = datetime.now(timezone.utc)
     mine = f"{source}:"
@@ -70,12 +75,23 @@ def upsert_roster_from_directory(
         if not email:
             counts["skipped"] += 1
             continue
+        # a text of this record - each is stored - holds a NUL: no database is given
+        # one, so this ONE record is passed over before anything of it is applied, named
+        # in the log and counted as not synced; the rest is synced (N1816, review C56b-3)
+        held = next((field for field, value in d.items() if _holds_nul(value)), None)
+        if held:
+            log.warning("directory record %s not synced in tenant %s: its %s holds a NUL character (0x00), "
+                        "which cannot be stored", mask(email), tenant_id, held)
+            counts["not_synced"] += 1
+            continue
         emp = by_dir.get(did) if did else None
         if emp is not None and emp.email != email:
             if email in by_email:
+                # masked, as every line of the sync: a person's address, and a line
+                # break in it cannot forge the next line (S12's note (b))
                 log.warning("directory rename of %s to %s skipped in tenant %s: "
                             "that address already belongs to another record",
-                            emp.email, email, tenant_id)
+                            mask(emp.email), mask(email), tenant_id)
                 counts["conflicts"] += 1
             else:
                 by_email.pop(emp.email, None)
@@ -91,7 +107,7 @@ def upsert_roster_from_directory(
             elif did and old and old != did and old.startswith(mine):
                 if old in in_this_run:
                     log.warning("two %s accounts claim %s in tenant %s; record left as is",
-                                source, email, tenant_id)
+                                source, mask(email), tenant_id)
                     counts["conflicts"] += 1
                     continue
                 by_dir.pop(old, None)            # re-created under a new id

@@ -199,5 +199,5 @@ test("a Stay answered after the user signed out says nothing over the new screen
   held.resolve();
   await wait(200);
   expect(region("say")).toBe("Signed out.");
-  expect(document.querySelector("h2").textContent).toBe("How would you like to continue?");
+  expect(document.querySelector("h1").textContent).toBe("How would you like to continue?");
 });

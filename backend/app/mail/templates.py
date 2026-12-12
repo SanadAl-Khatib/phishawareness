@@ -20,9 +20,11 @@ from app.mail.mailer import InvalidMail, Mail
 
 FOOTER = "--\nPhishAwareness account email. It was sent automatically; replies are not read."
 # Where an account's Security is (Gate 2, G2-F 1): the console has no Security tab - it is a
-# section of the Account view. The same words wherever PhishAwareness sends someone there
-# (api/security.py's sentences, the console's SignedOut.jsx, the portal's admin pages).
-WHERE_SECURITY = "In the console, open Account (top right): Security is on that page."
+# section of the Account view, which the side menu opens (Phase 8's layout: S14 / item 11,
+# N1507). The same words wherever PhishAwareness sends someone there (api/security.py's
+# sentences, the console's SignedOut.jsx, the portal's admin pages).
+WHERE_SECURITY = ("In the console, open Account in the side menu (on a phone: Menu, then Account). "
+                  "Security is on that page.")
 ROLE_NAMES = {"super_admin": "super administrator", "org_admin": "organisation administrator",
               "operator": "operator", "dept_viewer": "department viewer"}
 

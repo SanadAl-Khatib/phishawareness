@@ -4,7 +4,7 @@
 // ended an intruder's sign-in read as one that failed. Now the Security page ends as the Activity review does
 // (FX48's way, FX110 - activityFailed(text, lead)): the failure card replaces the lists - no stale list stays -,
 // leads with what was done (or the 404's words), and its ONE alert says both; the focus on the page's heading.
-import { NETWORK, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { NETWORK, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -42,7 +42,7 @@ afterEach(() => {
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

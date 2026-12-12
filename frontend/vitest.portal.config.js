@@ -1,5 +1,5 @@
 // The portal's page tests (`npm run test:portal`, also run in CI): the real
-// portal/app/static/index.html + app.js in jsdom, with only fetch and the
+// portal/app/static/index.html and the scripts it loads, in jsdom, with only fetch and the
 // clock replaced (portal/spa-tests/harness.js). They live with the portal and
 // run on the console's Vitest + jsdom - nothing installed for them.
 import { defineConfig } from "vitest/config";

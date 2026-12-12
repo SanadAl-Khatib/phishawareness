@@ -1,0 +1,53 @@
+// Phase 8, S11: Manage, Integration, Settings, Two-step, Security and the countries screens take the new look - a look,
+// checked by the contrast and reflow tests and in a browser. What behaves: Manage's tabs become his underlined tabs, so
+// which one is open must not be colour and shape alone - it is said (aria-current), as the console's own tabs say it;
+// and axe finds nothing on Manage.
+import React from "react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test } from "vitest";
+import App from "./App.jsx";
+import { expectAccessible } from "./test/axe.js";
+import { rulesFor } from "./test/css.js";
+import { fakeServer, sections, signIn } from "./test/server.js";
+
+const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
+
+async function manage() {
+  signIn({ role: "org_admin", tenant_id: "t1", email: "admin@example.test" });
+  fakeServer({
+    ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
+      (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, NOT_HERE])),
+    "GET /api/v1/tenants/t1/manage/campaigns": { body: [] },
+    "GET /api/v1/tenants/t1/manage/employees": { body: [] },
+  });
+  render(<App />);
+  const user = userEvent.setup();
+  await screen.findByRole("banner");
+  await user.click(within(sections()).getByRole("link", { name: "Manage" }));
+  return user;
+}
+const tabIn = (name) => within(screen.getByRole("main")).getByRole("button", { name });
+
+describe("Manage's tabs", () => {
+  test("the open one is said, not only drawn", async () => {
+    const user = await manage();
+    expect(await screen.findByRole("button", { name: "Campaigns" })).toHaveAttribute("aria-current", "true");
+    expect(tabIn("Employees")).not.toHaveAttribute("aria-current");
+    await user.click(tabIn("Employees"));
+    expect(tabIn("Employees")).toHaveAttribute("aria-current", "true");
+    expect(tabIn("Campaigns")).not.toHaveAttribute("aria-current");
+  });
+
+  test("the open one is underlined in the accent colour (WCAG 1.4.11: >= 3:1, checked by contrast.test.js)", () => {
+    expect(rulesFor(".admin-tab.active")).toMatch(/border-bottom-color:\s*var\(--brand\)/);
+    expect(rulesFor(".admin-tabs")).toMatch(/border-bottom:\s*1px solid var\(--line\)/);
+  });
+
+  test("axe finds nothing on Manage's campaigns", async () => {
+    await manage();
+    await screen.findByRole("button", { name: "Campaigns" });
+    // nothing skipped: O1 named the empty header cells "Actions" (FR1, RR11 - the stale skip guarded nothing)
+    await expectAccessible(document);
+  });
+});

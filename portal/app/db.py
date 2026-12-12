@@ -1,6 +1,7 @@
 """SQLAlchemy engine/session for the portal's own database."""
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import datetime, timezone
 
@@ -28,6 +29,93 @@ def _sqlite_foreign_keys(dbapi_conn, _record):
         # file's: every connection sets it (B1, N650)
         cur.execute("PRAGMA secure_delete=ON")
         cur.close()
+
+
+NUL = "\x00"
+# what a request whose text holds a NUL is answered - 422, as the house refuses a
+# malformed value (main.py; Phase 8, review S56-2, N1806; as the backend's)
+NUL_REFUSED = "The request holds a NUL character (0x00), which cannot be accepted - remove it and try again."
+# ... and what a request is answered when the NUL was in a text it did NOT bring - one
+# kept from before this guard, or one another system sent while it ran (main.py; Phase 8,
+# N1816, review C56b-3; as the backend's): never the request's sentence above
+NUL_ELSEWHERE = ("This could not be done: a text that did not come with the request - one kept from before, "
+                 "or one another system sent - holds a NUL character (0x00). The server log says where it "
+                 "was met.")
+
+
+class NulInText(Exception):
+    """A text bound for the database holds a NUL character (0x00). Postgres's
+    driver refuses such a text with a ValueError - a 500; SQLite keeps it, and
+    its own functions cut it short. No engine is given one: a request is
+    refused (main.py), the sync passes over the one person whose text held it
+    (N1816). `where` names the statement and the value - never the value - for
+    a log line, with a NUL of it shown as "?": the statement's first word is
+    taken as written, and its own text may hold one there (a log line never
+    does - N2027). As the backend's app/db/base.py."""
+
+    def __init__(self, where: str):
+        where = where.replace(NUL, "?")
+        super().__init__(f"a text bound for the database holds a NUL character (0x00): {where}")
+        self.where = where
+
+
+# a statement's first table: the name after its first FROM, INTO or UPDATE
+_TABLE = re.compile(r"\b(?:FROM|INTO|UPDATE)\s+(\w+)")
+
+
+def _where(statement: str, values) -> str:
+    """Where a NUL was met, for a log line (N1816): the statement's verb, its
+    first table and the name of the value that held it - a column, a bound
+    parameter, a driver statement's place - or "its own text"; never a value
+    (the statement's text holds none: values are bound). `values` as the
+    guard reads them: a list of rows, or one row of the driver's."""
+    named = statement.split(None, 1)[0]
+    table = _TABLE.search(statement)
+    if table:
+        named += " " + table.group(1)
+    if NUL in statement:
+        return f"{named}, in its own text"
+    for row in values if isinstance(values, list) else [values]:
+        pairs = row.items() if isinstance(row, dict) else enumerate(row) if isinstance(row, tuple) else ()
+        for name, value in pairs:
+            if _holds_nul(value):
+                return f"{named}, in {name}"
+    return named
+
+
+def _holds_nul(value) -> bool:
+    """Does `value` - a bound value as Python has it: a text, or the dict or
+    list a JSON column stores, its keys too - hold a NUL? Bytes are not text."""
+    if isinstance(value, str):
+        return NUL in value
+    if isinstance(value, dict):
+        return any(_holds_nul(key) or _holds_nul(item) for key, item in value.items())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_holds_nul(item) for item in value)
+    return False
+
+
+@event.listens_for(Engine, "before_cursor_execute")
+def _refuse_nul(conn, cursor, statement, parameters, context, executemany):
+    """No text with a NUL reaches a database (S56-2, N1806) - on every Engine,
+    as the listener above: the statement's own text, and every value bound
+    into it - as Python has them when the statement was compiled (a JSON
+    column's dict, not its text), else as the driver is given them (a
+    statement sent as the driver's own text). SQLAlchemy calls this before
+    its own error handling: NulInText goes up as raised, nothing was sent,
+    and the request's session is rolled back when it closes (get_db).
+    A large INSERT is sent in batches of 1,000 rows ("insertmanyvalues"),
+    and this is called for each batch with the same context, whose compiled
+    values hold every row of the execution: they are read at its first batch
+    only - once, not once per batch (review C56b-1)."""
+    compiled = getattr(context, "compiled", None)
+    if compiled is not None:
+        if getattr(context, "_nul_read", False):
+            return
+        context._nul_read = True
+    values = context.compiled_parameters if compiled is not None else parameters
+    if NUL in statement or _holds_nul(values):
+        raise NulInText(_where(statement, values))
 
 
 class TZDateTime(TypeDecorator):

@@ -9,6 +9,8 @@
 // serve the built console on the API's own host (in dev Vite proxies /api).
 // VITE_API_BASE only for the same host name on another port - the session
 // cookies are SameSite=Lax and the CSRF cookie is host-only (review FX18).
+import { saveFile } from "./download.js";
+import { forgetViews } from "./peopleView.js";
 
 const BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -68,6 +70,8 @@ let requestsSent = 0;
 let refusedPlace = 0;
 let passedPlace = 0;
 function nextAccount() {
+  shared = null;                // another account: no campaigns read of the last one's is shared (F9)
+  kept = [];                    // ... and nothing of what the last one's marks stored is counted (R56-3)
   generation += 1;
   const over = pause;
   pause = null;
@@ -86,29 +90,64 @@ function nextAccount() {
 // sign-in; a tab whose account it is not sends nothing more. (The same person
 // signed in again elsewhere - a new session - is still this tab's account.)
 let shown = getSession()?.email ?? null;
+// A tab that has heard its account left - the browser signed out of it, or now answers for another, both found by
+// a request (notThisTabs) or by App (another account's sign-in) - is nobody's until a sign-in in THIS tab
+// (setSession): nothing it asks goes, and it never takes the stored account as its own - the reads that start in
+// the same moment as the one that heard it (the Overview's four) included (Phase 8, O5, BD51-1).
+const LEFT = Symbol("left");
 const sameEmail = (a, b) => typeof a === "string" && typeof b === "string"
   && a.toLowerCase() === b.toLowerCase();
 
 export function setSession(session) {
+  // People's saved views (F3) are the account's that kept them: they go wherever this browser drops its account - a
+  // sign-out, a session the server ended (an idle end, a sign-out in another tab: a 401) - and when another account
+  // signs in here; the same account signing in again keeps them (F3b, the manager's finding)
+  if (!session || !sameEmail(getSession()?.email, session.email)) forgetViews();
   nextAccount();
-  shown = session ? session.email : null;
+  // signed out here, or a real 401: nobody's until a sign-in here - the next session read takes no stored account
+  // (FR1, RS3; only a page opened with nobody signed in takes it at its first request)
+  shown = session ? session.email : LEFT;
   if (session) localStorage.setItem("phish_session", JSON.stringify(session));
   else localStorage.removeItem("phish_session");
 }
+
+// A page opened with nobody signed in - the test setup's state between two tests (a sign-out in a page leaves it
+// nobody's, RS3, which is not where the next test's page starts). FOR THE TESTS' SETUP ONLY (the re-review's RX): a
+// call from the console - a sign-out, a 401 - would quietly undo RS3, the page taking the next stored account again
+// (leftTab.test.js pins that only test/setup.js calls it; the build drops it, nothing imports it).
+export function pageOpenedSignedOut() {
+  setSession(null);
+  shown = null;
+}
+
+// Every request that goes with this tab's account names it (Phase 8, N1005 - the security review's RS1): the
+// server refuses another account's session with 409 `other_account` before anything happens there (backend
+// security.py), so a request on its way when another tab's sign-in or set-up takes the browser's one cookie
+// changes nothing - also while that tab shows "Save your recovery codes", the cookie its account's and the stored
+// profile still this tab's. The address percent-encoded as UTF-8: any address fits a header. A tab that shows no
+// account yet names none (a request without the header is not refused).
+const AS_HEADER = "X-Console-As";
+export const OTHER_ACCOUNT_CODE = "other_account";
+const asThisTab = () => (typeof shown === "string" ? { [AS_HEADER]: encodeURIComponent(shown) } : {});
+// Last night's build marked a set-up's account here for the other tabs (FR1's client half of RS1); the server's
+// rule replaced it (N1017) - a key left in a browser is removed when a page opens, and never read.
+try { localStorage.removeItem("phish_signing_in"); } catch { /* storage unavailable: nothing was kept */ }
 
 // This tab stops showing its account because the browser now answers for
 // another one: work started for it lands nowhere, and the stored profile -
 // the other tab's - stays.
 export function forgetThisAccount() {
   nextAccount();
-  shown = null;
+  shown = LEFT;
 }
 
 // "mine" - the request goes; "other" - the browser now answers for another
 // account; "gone" - the browser has signed out of this tab's account (in
 // another tab, or a sign-out the server did not confirm): its cookie may by
-// now be someone else's, so nothing goes either (re-review L4b).
+// now be someone else's, so nothing goes either (re-review L4b); "left" -
+// this tab has heard one of those already (O5): nothing goes, nothing is said.
 function thisTabsAccount() {
+  if (shown === LEFT) return "left";
   const stored = getSession();
   if (shown === null) {
     shown = stored ? stored.email : null;
@@ -275,26 +314,37 @@ async function send(path, opts) {
 // (review FX20) - and the tab is signed out, saying why; the 401 to throw (a
 // 401 like an ended session - the console has already said why).
 function notThisTabs(account) {
+  if (account === "left") return new ApiError(401, SIGNED_OUT);     // said already (O5)
   if (account === "other") {
     forgetThisAccount();
     announce({ code: "other_account", detail: "", where: null });
     return new ApiError(401, OTHER_ACCOUNT);
   }
   handleUnauthorized({ code: "signed_out", detail: "", where: null });
+  shown = LEFT;                 // ... and nobody's until a sign-in here (O5): never the next stored account
   return new ApiError(401, SIGNED_OUT);
 }
 async function call(path, opts, { retried = false, noSession = false, mayPause = true, oneTimeCode = false } = {}) {
   const account = noSession ? "mine" : thisTabsAccount();
   if (account !== "mine") throw notThisTabs(account);
+  // ... and names this tab's account (N1005); one without a session names none
+  const sent = noSession ? opts : { ...opts, headers: { ...opts.headers, ...asThisTab() } };
   const asked = generation;
   const before = confirms;              // the confirms heard before this request went (FX16)
   const place = ++requestsSent;         // ... and its place among the requests sent (RQ1)
-  const res = await send(path, opts);
+  const res = await send(path, sent);
   if (res.ok) {
     if (!noSession) wentThrough(place);
     return res;
   }
   const body = await bodyOf(res);
+  // refused as another account's session (N1005): nothing happened there - this tab stops as when it finds that
+  // itself before sending (notThisTabs); a late answer for an account that has left meanwhile does nothing (FX3).
+  // Any other 409 is the change's own refusal.
+  if (res.status === 409 && !noSession && body?.code === OTHER_ACCOUNT_CODE) {
+    if (generation === asked) throw notThisTabs("other");
+    throw toError(res, body);
+  }
   // not an end either (Phase 7b, N192): Block refused this network - the session goes on, and the
   // next request from a trusted network simply works
   if (res.status === 401 && !noSession && body?.code === OUTSIDE_COUNTRY) {
@@ -311,7 +361,7 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
     // again, it counts from now: a second pause asks)
     if (confirms !== before) return call(path, opts, { retried, noSession });
     // a plain read may be the one asked again when the tab is shown (FX16 - see shownAgain())
-    const probe = (opts.method || "GET").toUpperCase() === "GET" && !oneTimeCode ? { path, opts } : null;
+    const probe = (opts.method || "GET").toUpperCase() === "GET" && !oneTimeCode ? { path, opts: sent } : null;
     await paused(textOrNull(body.detail) || CONFIRM_SENTENCE, probe);
     if (probe?.res) return probe.res;                 // its own answer, got when the tab was shown
     if (oneTimeCode) throw new ApiError(428, CODE_FIRST, { code: NOT_RESENT });     // never answered: not sent
@@ -393,7 +443,7 @@ function paused(sentence, probe = null) {
     let reject;
     const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
     questions += 1;
-    pause = { promise, resolve, reject, id: questions, sentence, probe: null, probing: false };
+    pause = { promise, resolve, reject, id: questions, sentence, probe: null, probing: false, typed: "" };
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("phish-confirm-again", { detail: { sentence, id: questions } }));
     }
@@ -406,6 +456,17 @@ function paused(sentence, probe = null) {
 // answered busy) is not lost (FX16).
 export function pendingQuestion() {
   return pause ? { id: pause.id, sentence: pause.sentence } : null;
+}
+// What was typed for the question waiting now (the seventh browser look; chat 58): kept ON the question - in this
+// page's memory only, never in the browser's storage, never in the address - so it lives exactly as long as the
+// question: given back only for its own id (its dialog drawn again: an account link's page took the tab, then its
+// Cancel - App), gone with it (answered here or in another tab, another account, an end: `pause` is let go) and at a
+// sign-out (logout()). A next question starts with nothing.
+export function typedFor(id) {
+  return pause && pause.id === id ? pause.typed : "";
+}
+export function keepTyped(id, code) {
+  if (pause && pause.id === id) pause.typed = code;
 }
 function pauseOver(over) {
   confirms += 1;
@@ -450,6 +511,10 @@ async function shownAgain() {
     return;
   }
   const body = await bodyOf(res);
+  if (res.status === 409 && body?.code === OTHER_ACCOUNT_CODE) {   // another account's session (N1005): this tab stops
+    if (generation === asked) notThisTabs("other");
+    return;
+  }
   if (res.status === 401 && body?.code === OUTSIDE_COUNTRY) {      // no end: the question stays (N192)
     if (generation === asked && place > passedPlace) outsideSaid(textOrNull(body.detail) || OUTSIDE_SENTENCE, place);
     return;
@@ -464,19 +529,21 @@ if (typeof document !== "undefined") document.addEventListener("visibilitychange
 // page in place of the API) reads as a sentence, not a parser error.
 const notProper = (status) => new ApiError(status,
   `The server did not answer properly (${status}) - try again in a moment.`);
-async function readJson(res) {
+// `unreadable`: what a request's own answer that cannot be read says - a change's is not a read's (C-4, `change` below)
+async function readJson(res, unreadable = notProper) {
   if (res.status === 204) return null;
   try {
     return await res.json();
   } catch {
-    throw notProper(res.status);
+    throw unreadable(res.status);
   }
 }
 
 // What proves the request is this page's own: the session's CSRF value, read
 // from its cookie - or `proof`, the value of the unfinished sign-in this page
 // is in (second-step calls; null: it is in none, and nothing is sent).
-async function req(path, { noSession = false, mayPause = true, oneTimeCode = false, proof, ...opts } = {}) {
+async function req(path, { noSession = false, mayPause = true, oneTimeCode = false, proof, unreadable,
+                            ...opts } = {}) {
   return readJson(await call(path, {
     ...opts,
     headers: {
@@ -484,7 +551,7 @@ async function req(path, { noSession = false, mayPause = true, oneTimeCode = fal
       ...(proof === undefined ? csrfHeaders(opts.method) : proofHeader(proof)),
       ...(opts.headers || {}),
     },
-  }, { noSession, mayPause, oneTimeCode }));
+  }, { noSession, mayPause, oneTimeCode }), unreadable);
 }
 
 // --- auth: a sign-in has two steps (Phase 6b) ---
@@ -598,9 +665,15 @@ export async function getTwoStep() {
 // A step-up's request: its body carries a code - never sent again after a
 // pause (N125; the new app's code too: by then it may be past its time).
 const withCode = (code) => ({ ...post({ code }), oneTimeCode: true });
-// Ten new recovery codes (the earlier ones stop working) - `code`: the authenticator's.
+// Ten new recovery codes (the earlier ones stop working) - `code`: the authenticator's. An answer that cannot be read -
+// no JSON, or no codes in it - is a change made all the same (C-4's way, N1565): the server replaced the codes before
+// it answered, so it is said as made - never "try again" as for a read (UNREAD_CHANGE).
+const RENEWED_UNREAD = "New recovery codes were made, but the server's answer could not be read, so they cannot be "
+  + "shown - the codes you had no longer work. Make new recovery codes again to get codes you can save.";
+const codesShaped = (b) => Array.isArray(b?.recovery_codes) && b.recovery_codes.length > 0
+  && b.recovery_codes.every(filled);
 export const renewRecoveryCodes = async (code) =>
-  newCodes(await req("/api/v1/auth/two-step/recovery-codes", withCode(code)));
+  newCodes(await change("/api/v1/auth/two-step/recovery-codes", withCode(code), codesShaped, RENEWED_UNREAD));
 // Another authenticator app: its key, once `code` (the current app's, or a
 // recovery code) shows who asks ...
 export const replaceStart = async (code) =>
@@ -733,7 +806,8 @@ export const getSessionState = () => req("/api/v1/auth/session");
 // set-up, and only the server knows whose cookie the browser holds (review
 // FX8, re-review RR2, final review F1). "mine" | "other" | "none" (no session
 // any more). No usable answer counts as "mine": the console's session watch
-// asks again as soon as it opens. A plain question - nothing is signed out.
+// asks again as soon as it opens. A plain question - nothing is signed out -
+// that names no account (N1005): whose the session is, is what it asks.
 export async function whoseSessionNow(email) {
   try {
     const now = await req("/api/v1/auth/session", { noSession: true });
@@ -765,13 +839,18 @@ export async function confirmNetwork(code) {
 //   "unconfirmed"   - no answer in time, or another refusal: forgotten here,
 //                     the session ends by itself after IDLE without use;
 //   "other_account" - this browser now answers for another account: nothing
-//                     was sent (it would have signed THAT one out).
+//                     was sent (it would have signed THAT one out) - or the
+//                     server refused it as that account's (N1005), changing
+//                     nothing; this tab stops showing its account either way.
 // The server waits up to 5 s for the database before it answers busy
 // (backend two_step.SIGN_IN_WAIT_MS): wait clearly longer, or "busy" could
 // never be heard (re-review M1).
 const LOGOUT_WAIT_MS = 8000;
 export async function logout() {
-  if (thisTabsAccount() === "other") {
+  if (pause) pause.typed = "";     // a sign-out forgets what was typed for the question - also one answered busy
+  const account = thisTabsAccount();
+  // a tab that has left (O5) with another account stored now is the other case: its cookie is that account's
+  if (account === "other" || (account === "left" && getSession() !== null)) {
     forgetThisAccount();
     return "other_account";
   }
@@ -783,10 +862,11 @@ export async function logout() {
     const res = await fetch(BASE + "/api/v1/auth/logout", {
       method: "POST",
       credentials: "include",
-      headers: csrfHeaders("POST"),
+      headers: { ...csrfHeaders("POST"), ...asThisTab() },
       signal: stop.signal,
     });
     if (res.ok || res.status === 401) outcome = "signed_out";
+    else if (res.status === 409 && (await bodyOf(res))?.code === OTHER_ACCOUNT_CODE) outcome = "other_account";
     else if (toError(res, null).busy) outcome = "busy";
   } catch {
     /* no connection, or no answer in time */
@@ -794,8 +874,57 @@ export async function logout() {
     clearTimeout(timer);
   }
   if (generation !== leaving) return "signed_out";   // the account had left meanwhile (a 401)
+  if (outcome === "other_account") {
+    forgetThisAccount();                               // as above: that account's session and profile stay
+    return outcome;
+  }
   if (outcome !== "busy") setSession(null);
   return outcome;
+}
+
+// A set-up's yes for a sign-in this page has left (Phase 8, the manager's N2408 - the security review's S59-1): the
+// browser now holds that account's session, which nobody chose. It is signed out at once, quietly, AS THAT ACCOUNT - the
+// request names the set-up's own address (N1005) and carries `proof`, the CSRF value that answer set - never through
+// logout(): this tab shows no account, so logout() would take the stored profile (another tab's) as its own - and send
+// nothing, or be refused - and its setSession(null) would drop that tab's profile. Nothing stored is touched. Never
+// throws; gives up after LOGOUT_WAIT_MS. true: no session of it stands in this browser any more - signed out, ended
+// already (401), or the browser is another account's now (409); false: refused, or no answer in time.
+export async function signOutLeft(email, proof) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), LOGOUT_WAIT_MS);
+  try {
+    const res = await fetch(BASE + "/api/v1/auth/logout", {
+      method: "POST",
+      credentials: "include",
+      headers: { ...proofHeader(proof), [AS_HEADER]: encodeURIComponent(email) },
+      signal: stop.signal,
+    });
+    if (res.ok || res.status === 401) return true;
+    return res.status === 409 && (await bodyOf(res))?.code === OTHER_ACCOUNT_CODE;
+  } catch {
+    return false;                       // no connection, or no answer in time
+  } finally {
+    clearTimeout(timer);
+  }
+}
+// The CSRF value of the browser's session now - one per session (the server's HMAC of its id): what tells a session
+// apart without asking (a late yes's sign-out is tried again only while the browser's session is still that one)
+export const sessionProof = () => csrfCookie(SESSION_CSRF);
+// The session a set-up's yes set, on a page that has left it - a late yes (N2408: SetUpTwoStep), or the recovery codes a
+// timely one showed at a sign-in, dropped at a return (N2418, the security review's S59b-1: Entrance) - signed out as
+// that account (signOutLeft); `proof`: the CSRF value that answer set. `told(gone)` after each try - the screen's words
+// are the caller's. Refused or unanswered, it is tried again at 10 s, 1 minute, 5 minutes, then just past the idle end
+// (the portal's leftSignedIn), each only while the browser's session is still that one (another sign-in since: not this
+// browser's any more - nothing is sent, told as gone). Within this page only: no try survives a load (N2502).
+const LEFT_AGAIN_MS = [10_000, 60_000, 300_000, 31 * 60_000];
+export function signOutLeftYes(email, proof, told) {
+  let tries = 0;
+  async function attempt() {
+    const gone = !proof || sessionProof() !== proof || await signOutLeft(email, proof);
+    told(gone);
+    if (!gone && tries < LEFT_AGAIN_MS.length) setTimeout(attempt, LEFT_AGAIN_MS[tries++]);
+  }
+  attempt();
 }
 
 // Gives this browser's unfinished sign-in up ("Use another account"). Never
@@ -831,7 +960,9 @@ export const completeLink = (token, password) =>
 export const forgotPassword = (email) => req("/api/v1/account/forgot", free(post({ email })));
 
 // --- organisations (super admin) ---
-export const listOrganisations = () => req("/api/v1/organisations");
+// Checked for what the picker and the Organisations view draw (Phase 8, O4b - O4's rule; organisationsShaped, with
+// the management lists below): another shape is a failed read (backend schemas.py OrganisationOut).
+export const listOrganisations = async () => asShaped(await req("/api/v1/organisations"), organisationsShaped);
 export const createOrganisation = (name, admin_email) =>
   req("/api/v1/organisations", post({ name, admin_email }));
 // "Load sample data": development servers only (anywhere else a plain 404)
@@ -853,37 +984,177 @@ const aText = (v) => typeof v === "string";
 const aRecord = (v) => anObject(v) && !Array.isArray(v);
 const numbers = (o, keys) => keys.every((k) => aNumber(o[k]));
 const BANDS = ["Low", "Moderate", "High", "Critical"];
+// `scores_as_of` (Phase 8, N1007 / N1008): when the saved scores it counts were computed - a time, or none (null:
+// none is counted; not there: an older server - not known); the Overview says it beside what it draws from them
 const summaryShaped = (s) => aRecord(s)
   && numbers(s, ["scored", "campaigns", "mean_hrs", "max_hrs", "mean_susceptibility",
                  "employees_with_breached_submission"])
   && noneOr(s.band_distribution, (b) => aRecord(b) && BANDS.every((k) => noneOr(b[k], aNumber)))
-  && noneOr(s.scope, (sc) => aRecord(sc) && noneOr(sc.department, aText));
+  && noneOr(s.scope, (sc) => aRecord(sc) && noneOr(sc.department, aText))
+  && noneOr(s.scores_as_of, aTime);
 const departmentsShaped = (list) => Array.isArray(list) && list.every((x) => aRecord(x)
   && aText(x.department) && aText(x.band) && numbers(x, ["employees", "worst_hrs", "mean_hrs"]));
+// ... and `seen` (Phase 8, N1404): how many of its submissions THIS account was shown in Campaign alerts - a whole
+// number, 0 or more (N1570: as every figure the console reads; a read without it is another shape) - and `department`
+// (N1511, the security re-review's S-1): the department whose people its figures count, text, or null for the whole
+// organisation (the server's `served_department` for the caller) - so one for the whole read (N1700, N1701).
+// Campaign alerts' mark sends it back (`markCampaignsSeen`).
+const aCount = (v) => Number.isInteger(v) && v >= 0;
+const aDepartment = (v) => v === null || aText(v);
 const campaignsShaped = (list) => Array.isArray(list) && list.every((c) => aRecord(c)
   && ["campaign_id", "name", "vector"].every((k) => aText(c[k]))
-  && numbers(c, ["tier", "targets", "mean_depth", "opened", "clicked", "submitted", "reported"]));
+  && numbers(c, ["tier", "targets", "mean_depth", "opened", "clicked", "submitted", "reported"]) && aCount(c.seen)
+  && aDepartment(c.department) && c.department === list[0].department);
 const trendShaped = (t) => aRecord(t) && Array.isArray(t.points)
-  && t.points.every((p) => aRecord(p) && aText(p.date) && numbers(p, ["mean_hrs", "high_or_critical"]));
+  && t.points.every((p) => aRecord(p) && aText(p.date) && numbers(p, ["mean_hrs", "high_or_critical", "n"]));
 const asShaped = (body, check) => {
   if (!check(body)) throw notProper(200);
   return body;
 };
+// A CHANGE whose answer cannot be read - no JSON, or not of its shape (another server version, a proxy's page) - was
+// made all the same: the server made it before it answered. It is said as made, with what the person must do to see
+// it - never "try again" as for a read (C-4, N1131: tried again, a rotation makes a second secret, and the first, never
+// shown, has replaced the old one already). `said`: the change's own words; the view says them as made (UNREAD_CHANGE).
+export const UNREAD_CHANGE = "unread_change";
+async function change(path, opts, check, said) {
+  const unread = (status = 200) => new ApiError(status, said, { code: UNREAD_CHANGE });
+  const body = await req(path, { ...opts, unreadable: unread });
+  if (!check(body)) throw unread();
+  return body;
+}
 export const getSummary = async (tid) => asShaped(await req(`${d(tid)}/summary`), summaryShaped);
 export const getDepartments = async (tid) => asShaped(await req(`${d(tid)}/departments`), departmentsShaped);
 export const getCampaigns = async (tid) => asShaped(await req(`${d(tid)}/campaigns`), campaignsShaped);
-export const getEmployees = (tid, params = {}) => {
+// The campaigns read, shared by the Overview and Campaign alerts (F9 - the user: "from the campaigns read the Overview
+// already makes. No extra request"): the Overview reads afresh (`fresh`) and leaves its answer here; the alerts take
+// that answer for the same organisation and round (a Recompute is a new round), read only where none is - and take
+// every read made anew after it (`alertsReads`: the Overview shown again - the fourth browser look's B4-1, N1704). A
+// failed read is not kept; another account starts with none. Each read is numbered as it starts (`n`); `list`: its
+// answer once it came.
+let shared = null;
+let started = 0;                       // the campaigns reads this tab has started
+const takers = new Set();              // the alerts drawn: each is given every read of its organisation and round
+export function sharedCampaigns(tid, round, { fresh = false } = {}) {
+  const key = `${tid}|${round}`;
+  if (fresh || shared?.key !== key) {
+    const answer = getCampaigns(tid);
+    const asked = { key, n: ++started, answer, list: null };
+    shared = asked;
+    answer.then((list) => {
+      asked.list = list;
+      if (shared !== asked) return;              // left behind by a read started since - or by another account
+      kept = kept.filter((m) => m.at >= asked.n);                     // this read holds them, and every later one
+      for (const give of [...takers]) give(asked);
+    }, () => { if (shared === asked) shared = null; });
+  }
+  return shared.answer;
+}
+// What this tab's marks stored (N1514 with B4-1, N1724): a read that started before a mark's 200 came may not hold it -
+// the server answers the two in its own order - so on such a read each campaign named counts as seen what the server
+// stores for a mark (N1513: the smaller of its figure and the larger of its seen and the figure marked), by the read's
+// own figures; a read started after the 200 holds it - the server's word: the newest read's coming drops what it
+// holds, and a read given late (the alerts' first answer, N1725) gets only what it may not hold (R56-3: every kept
+// mark was laid on it). Only on a read of the department the mark was made under (S56-3): since N1511 a 200 for
+// another department's figures stored nothing. So the alerts, and alerts drawn again (the console shown again after an
+// account link's page, say), never count again what was just marked, and read nothing. `at`: how many reads had
+// started when its 200 came; `department`: the one the mark said (null: the whole organisation); `figures`: campaign
+// id -> the figure marked (the server's own ids: one organisation's never another's).
+let kept = [];
+export const seenAfter = (c, figure) => Math.min(c.submitted, Math.max(c.seen, figure));
+function withKept(asked) {
+  const department = asked.list[0]?.department;
+  const counted = kept.filter((m) => m.at >= asked.n && m.department === department);
+  return !counted.length ? asked.list : asked.list.map((c) => counted.reduce((x, m) => (m.figures.has(x.campaign_id)
+    ? { ...x, seen: seenAfter(x, m.figures.get(x.campaign_id)) } : x), c));
+}
+// Campaign alerts' reads: `take(list)` is given the shared answer for the organisation and round - read where none is -
+// then every read made anew (B4-1), each once: never one older than the read given last, and a read a newer one has
+// left behind only when it is the alerts' first answer and nothing was given yet (N1725 - they never wait on a newer
+// read that may fail); `failed(e)` the first answer's failure, while nothing was given - a later read that fails
+// leaves the alerts as they were (the Overview says it). Returns the stop.
+export function alertsReads(tid, round, take, failed) {
+  const key = `${tid}|${round}`;
+  let last = 0;                                       // the number of the read given last
+  const give = (asked) => {
+    if (asked.key !== key || asked.n <= last) return;
+    last = asked.n;
+    take(withKept(asked));
+  };
+  takers.add(give);
+  sharedCampaigns(tid, round);
+  const first = shared;
+  first.answer.then(() => give(first), (e) => { if (!last) failed(e); });
+  return () => takers.delete(give);
+}
+// Campaign alerts' mark (Phase 8, N1404 = D, the user's answer of 30 Nov): what the alerts showed is seen, ON THE
+// SERVER, for this account - [{campaign_id, submitted}], each with the figure shown (backend routes_dashboard.py
+// `campaigns_seen`, for the campaigns the account is served: it stores the smaller of its own figure now and the
+// larger of what it held and the figure sent - N1513). Its answer is the same whatever was stored, {"status":
+// "seen"}: any other is no proof the mark was stored (a proxy's page) - a failure, as a refusal is: nothing is
+// called seen (N1571; marking again costs nothing). `department`: the one the read said its figures count, sent
+// back as it gave it (N1511): the server stores the mark only while the account is served that department still -
+// a tab that read before its viewer was moved marks nothing.
+// What a 200 stored is kept for this account's reads that may not hold it (B4-1, N1724) - never for another account
+// signed in here meanwhile (its `seen` is its own).
+export async function markCampaignsSeen(tid, campaigns, department) {
+  const who = getSession()?.email;
+  const body = await req(`${d(tid)}/campaigns/seen`, post({ campaigns, department }));
+  if (body?.status !== "seen") throw notProper(200);
+  if (sameEmail(shown, who)) {
+    kept.push({ at: started, department, figures: new Map(campaigns.map((c) => [c.campaign_id, c.submitted])) });
+  }
+}
+// People and a person's drill-down too (Phase 8, P1 - K2's rule): the list, the person and the person's trend are
+// checked for what the page and the drawer draw from (routes_dashboard.py `employees`, `employee_detail`,
+// `employee_trend`: a person with no score yet has zeros and "Low"; a campaign gone has "" for its name and vector).
+const aBool = (v) => typeof v === "boolean";
+const aBand = (v) => BANDS.includes(v);
+const employeesShaped = (list) => Array.isArray(list) && list.every((r) => aRecord(r)
+  && ["employee_id", "full_name", "department"].every((k) => aText(r[k]))
+  && noneOr(r.job_title, aText) && noneOr(r.seniority_level, aText) && aBand(r.hrs_band)
+  && numbers(r, ["hrs", "susceptibility_index", "org_risk", "campaigns_scored"]));
+const personsCampaignShaped = (c) => aRecord(c) && aText(c.campaign_id) && aText(c.vector)
+  && noneOr(c.campaign_name, aText) && noneOr(c.tier, aNumber) && noneOr(c.penetration_ratio, aNumber)
+  && numbers(c, ["compromise_depth", "campaign_risk_severity"]) && aBool(c.reported) && aBool(c.breached)
+  && Array.isArray(c.reasons) && c.reasons.every(aText);
+const employeeShaped = (e) => aRecord(e) && ["full_name", "department"].every((k) => aText(e[k]))
+  && noneOr(e.job_title, aText) && noneOr(e.summary, aText) && aBand(e.hrs_band)
+  && numbers(e, ["hrs", "susceptibility_index", "org_risk"])
+  && Array.isArray(e.campaigns) && e.campaigns.every(personsCampaignShaped);
+const employeeTrendShaped = (t) => aRecord(t) && Array.isArray(t.points)
+  && t.points.every((p) => aRecord(p) && aText(p.date) && aNumber(p.hrs));
+export const getEmployees = async (tid, params = {}) => {
   const q = new URLSearchParams(params).toString();
-  return req(`${d(tid)}/employees${q ? "?" + q : ""}`);
+  return asShaped(await req(`${d(tid)}/employees${q ? "?" + q : ""}`), employeesShaped);
 };
-export const getEmployee = (tid, eid) => req(`${d(tid)}/employees/${eid}`);
+export const getEmployee = async (tid, eid) => asShaped(await req(`${d(tid)}/employees/${eid}`), employeeShaped);
 export const getOrgTrend = async (tid, weeks = 8) => asShaped(await req(`${d(tid)}/trend?weeks=${weeks}`), trendShaped);
-export const getEmployeeTrend = (tid, eid, weeks = 8) =>
-  req(`${d(tid)}/employees/${eid}/trend?weeks=${weeks}`);
+export const getEmployeeTrend = async (tid, eid, weeks = 8) =>
+  asShaped(await req(`${d(tid)}/employees/${eid}/trend?weeks=${weeks}`), employeeTrendShaped);
 
 // --- management: campaigns ---
 const mg = (tid) => `/api/v1/tenants/${tid}/manage`;
-export const listCampaigns = (tid) => req(`${mg(tid)}/campaigns`);
+// The management lists (Phase 8, O4 - K2's rule): each answer is checked for what its list draws (backend
+// schemas.py CampaignOut, EmployeeOut, UserOut, ServiceTokenOut; a field with a default may be left out); another
+// shape is a failed read - the list's own error line and "Try again" - never a list that cannot be drawn.
+const listOf = (shaped) => (list) => Array.isArray(list) && list.every((x) => aRecord(x) && shaped(x));
+const manageCampaignsShaped = listOf((c) => ["id", "name", "attack_vector", "status"].every((k) => aText(c[k]))
+  && aNumber(c.tier) && noneOr(c.targets, aNumber) && noneOr(c.events, aNumber)
+  && noneOr(c.notice, aText) && noneOr(c.external_ref, aText));
+const rosterShaped = listOf((e) => ["id", "full_name", "email", "department"].every((k) => aText(e[k]))
+  && noneOr(e.job_title, aText) && noneOr(e.seniority_level, aText) && noneOr(e.active, aBool));
+const usersShaped = listOf((u) => ["id", "email", "role"].every((k) => aText(u[k])) && noneOr(u.status, aText)
+  && noneOr(u.department_scope, aText) && noneOr(u.confirmed, aBool) && noneOr(u.two_step, aBool));
+const tokensShaped = listOf((t) => ["id", "name", "status"].every((k) => aText(t[k]))
+  && Array.isArray(t.scopes) && t.scopes.every(aText) && noneOr(t.created_by, aText)
+  && aTime(t.created_at) && aTime(t.expires_at) && noneOr(t.last_used_at, aTime) && noneOr(t.revoked_at, aTime));
+const organisationsShaped = listOf((o) => aText(o.id) && aText(o.name)
+  && numbers(o, ["users", "invited", "employees"]) && noneOr(o.created_at, aTime));
+// O4b: what the Integration tab and the scoring model draw - each field of its type (noneOr where the server may
+// leave it out or send null); every answer the backend gives passes
+const texts = (o, keys) => keys.every((k) => noneOr(o[k], aText));
+const bools = (o, keys) => keys.every((k) => noneOr(o[k], aBool));
+export const listCampaigns = async (tid) => asShaped(await req(`${mg(tid)}/campaigns`), manageCampaignsShaped);
 export const createCampaign = (tid, body) =>
   req(`${mg(tid)}/campaigns`, { method: "POST", body: JSON.stringify(body) });
 export const updateCampaign = (tid, cid, body) =>
@@ -892,7 +1163,7 @@ export const deleteCampaign = (tid, cid) =>
   req(`${mg(tid)}/campaigns/${cid}`, { method: "DELETE" });
 
 // --- management: roster ---
-export const listRoster = (tid) => req(`${mg(tid)}/employees`);
+export const listRoster = async (tid) => asShaped(await req(`${mg(tid)}/employees`), rosterShaped);
 export const createEmployee = (tid, body) =>
   req(`${mg(tid)}/employees`, { method: "POST", body: JSON.stringify(body) });
 export const updateEmployee = (tid, eid, body) =>
@@ -910,7 +1181,7 @@ export async function importRoster(tid, file) {
 }
 
 // --- management: users (invitations - nobody is ever given a password) ---
-export const listUsers = (tid) => req(`${mg(tid)}/users`);
+export const listUsers = async (tid) => asShaped(await req(`${mg(tid)}/users`), usersShaped);
 export const inviteUser = (tid, body) => req(`${mg(tid)}/users`, post(body));
 export const resendInvite = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}/resend-invite`, { method: "POST" });
@@ -927,7 +1198,7 @@ export const resetTwoStep = (tid, uid, code) =>
 // --- management: service tokens for the organisation's scripts (org admins;
 // the token itself is in makeServiceToken's answer and nowhere else) ---
 const st = (tid) => `${mg(tid)}/service-tokens`;
-export const listServiceTokens = (tid) => req(st(tid));
+export const listServiceTokens = async (tid) => asShaped(await req(st(tid)), tokensShaped);
 export const makeServiceToken = (tid, body) => req(st(tid), post(body));
 export const revokeServiceToken = (tid, id) => req(`${st(tid)}/${id}`, { method: "DELETE" });
 
@@ -940,28 +1211,38 @@ export async function downloadEmployeesCsv(tid) {
     if (e.status === 401) return;          // signed out already - nothing to report
     throw e;
   }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "risk_scores.csv";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  saveFile("risk_scores.csv", await res.blob());   // its address let go after a minute, never at once (F4)
 }
 
 // --- management: integration (webhook + beacon config, secret rotation) ---
-export const getIntegration = (tid) => req(`${mg(tid)}/integration`);
-export const rotateSecret = (tid, field) =>
-  req(`${mg(tid)}/integration/rotate`, { method: "POST", body: JSON.stringify({ field }) });
-// live inbound-event health (proves GoPhish/beacon are actually delivering)
-export const getIntegrationStatus = (tid) => req(`${mg(tid)}/integration/status`);
+// (O4b: backend IntegrationConfigOut; a rotation's SecretRotateResult - its value is shown once)
+const integrationShaped = (c) => aRecord(c) && ["tenant_id", "webhook_url", "beacon_url"].every((k) => aText(c[k]))
+  && aBool(c.webhook_secret_set) && aBool(c.ingest_token_set) && bools(c, ["portal_service_token_set"]);
+export const getIntegration = async (tid) => asShaped(await req(`${mg(tid)}/integration`), integrationShaped);
+// `first`: no value was there before - its row said "not set", its button Generate - so its words speak of no old
+// value and of nothing rotated (I1, N1712); the row says "configured" by then, its button Rotate (Integration.jsx)
+export const rotateSecret = async (tid, field, { first = false } = {}) => change(`${mg(tid)}/integration/rotate`,
+  { method: "POST", body: JSON.stringify({ field }) }, (r) => aRecord(r) && aText(r.value),
+  first ? "A value was made, but the server's answer could not be read, so it cannot be shown. Rotate it to get one "
+    + "you can copy."
+    : "A new value was made, but the server's answer could not be read, so it cannot be shown - the old value no longer "
+  + "works. Rotate again to get one you can copy.");
+// live inbound-event health (proves GoPhish/beacon are actually delivering) - O4b: IntegrationStatusOut, SourceHealth
+const sourceShaped = (s) => aRecord(s) && aText(s.source) && numbers(s, ["total_events", "events_24h"])
+  && noneOr(s.last_event_at, aTime) && noneOr(s.event_types, (t) => aRecord(t) && Object.values(t).every(aNumber));
+const integrationStatusShaped = (st) => aRecord(st) && Array.isArray(st.sources) && st.sources.every(sourceShaped)
+  && numbers(st, ["linked_campaigns", "total_campaigns"]) && noneOr(st.other_events, aNumber);
+export const getIntegrationStatus = async (tid) =>
+  asShaped(await req(`${mg(tid)}/integration/status`), integrationStatusShaped);
 
-// --- management: scoring settings (aggregation model) ---
-export const getSettings = (tid) => req(`${mg(tid)}/settings`);
-export const updateSettings = (tid, body) =>
-  req(`${mg(tid)}/settings`, { method: "PATCH", body: JSON.stringify(body) });
+// --- management: scoring settings (aggregation model) - O4b: ScoringSettingsOut, the save's answer too (it is
+// drawn as the model in use) ---
+const scoringShaped = (c) => aRecord(c) && ["aggregation", "aggregation_source", "default_aggregation"]
+  .every((k) => aText(c[k])) && numbers(c, ["blend_alpha", "default_blend_alpha"]);
+export const getSettings = async (tid) => asShaped(await req(`${mg(tid)}/settings`), scoringShaped);
+export const updateSettings = async (tid, body) => change(`${mg(tid)}/settings`,
+  { method: "PATCH", body: JSON.stringify(body) }, scoringShaped,
+  "Saved, but the server's answer could not be read - reload the page to see the model in use.");
 
 // --- management: the sign-in countries (Phase 7b, N185-N187, N209; administrators) ---
 // The answer has the shape the page draws (review FX47 - FX29's rule): every field it reads, of its
@@ -1024,27 +1305,66 @@ export async function saveSignInCountries(tid, { mode, countries, time_zone, sec
 }
 
 // --- management: GoPhish sync (single-console, read-only pull) ---
-export const getGoPhishStatus = (tid) => req(`${mg(tid)}/integration/gophish/status`);
-export const setGoPhishConfig = (tid, body) =>
-  req(`${mg(tid)}/integration/gophish/config`, { method: "POST", body: JSON.stringify(body) });
-export const listGoPhishCampaigns = (tid) => req(`${mg(tid)}/integration/gophish/campaigns`);
-export const syncGoPhish = (tid) =>
-  req(`${mg(tid)}/integration/gophish/sync`, { method: "POST" });
+// (O4b: GoPhishStatusOut - the save's answer too, drawn as the connection - and GoPhishCampaignView)
+const gophishShaped = (s) => aRecord(s) && aBool(s.configured) && aBool(s.reachable) && aText(s.base_url)
+  && aNumber(s.campaign_count) && texts(s, ["error", "source"])
+  && bools(s, ["api_key_set", "verify_tls", "verify_tls_override"]);
+const gophishCampaignsShaped = listOf((c) => noneOr(c.id, aNumber) && texts(c, ["name", "status"])
+  && bools(c, ["linked"]) && noneOr(c.stats, (st) => aRecord(st)
+    && ["opened", "clicked", "submitted"].every((k) => noneOr(st[k], aNumber))));
+export const getGoPhishStatus = async (tid) =>
+  asShaped(await req(`${mg(tid)}/integration/gophish/status`), gophishShaped);
+export const setGoPhishConfig = async (tid, body) => change(`${mg(tid)}/integration/gophish/config`,
+  { method: "POST", body: JSON.stringify(body) }, gophishShaped,
+  "Saved, but the server's answer could not be read - reload the page to see the connection.");
+export const listGoPhishCampaigns = async (tid) =>
+  asShaped(await req(`${mg(tid)}/integration/gophish/campaigns`), gophishCampaignsShaped);
+// The sync's answer (GoPhishSyncResult) - what its line draws: the campaigns synced, the events ingested and those
+// already known, each a whole number, 0 or more; and the recipients left out of their campaign and the campaigns not
+// synced because GoPhish sent a text holding a NUL character, which no database is given (N1816, S11's `3e6fd37`) - an
+// older server leaves those two out. A sync is a change: an answer it cannot read is said as made (C-4, N1131).
+const gophishSyncShaped = (r) => aRecord(r)
+  && ["campaigns_synced", "events_ingested", "skipped_existing"].every((k) => aCount(r[k]))
+  && ["recipients_not_synced", "campaigns_not_synced"].every((k) => noneOr(r[k], aCount));
+export const syncGoPhish = (tid) => change(`${mg(tid)}/integration/gophish/sync`, { method: "POST" },
+  gophishSyncShaped,
+  "Synced, but the server's answer could not be read - sync again to see what was synced and what was not.");
 
 
 // --- management: Entra (Azure AD) directory sync ---
+// (O4b: the plain answers of manage/directory.py - a connection test merged with the saved settings - and a preview
+// of the people the directory would bring in)
+const directoryShaped = (s) => aRecord(s) && aBool(s.ok) && aBool(s.configured) && texts(s, ["error", "source"]);
+const entraShaped = (s) => directoryShaped(s) && texts(s, ["entra_tenant_id"])
+  && bools(s, ["client_id_set", "client_secret_set"]);
+const previewShaped = (p) => aRecord(p) && listOf((u) => ["full_name", "email", "department", "job_title"]
+  .every((k) => aText(u[k])) && texts(u, ["seniority_level"]))(p.users);
 export const setEntraConfig = (tid, body) =>
   req(`${mg(tid)}/integration/entra/config`, { method: "POST", body: JSON.stringify(body) });
-export const getEntraStatus = (tid) => req(`${mg(tid)}/integration/entra/status`);
-export const previewEntra = (tid) => req(`${mg(tid)}/integration/entra/preview`);
-export const syncEntra = (tid) =>
-  req(`${mg(tid)}/integration/entra/sync`, { method: "POST" });
+export const getEntraStatus = async (tid) => asShaped(await req(`${mg(tid)}/integration/entra/status`), entraShaped);
+export const previewEntra = async (tid) => asShaped(await req(`${mg(tid)}/integration/entra/preview`), previewShaped);
+// The directory sync's answer (upsert_roster_from_directory, Entra's and on-prem AD's) - what its line draws: the people
+// the directory sent and those new, updated and skipped, each a whole number, 0 or more; and `not_synced`, the records
+// passed over because a text of theirs holds a NUL character (N1816 - S12's own count, the manager's N1827) - an older
+// server leaves it out. An import is a change: an answer it cannot read is said as made (C-4, N1131).
+const directorySyncShaped = (r) => aRecord(r)
+  && ["total", "created", "updated", "skipped"].every((k) => aCount(r[k])) && noneOr(r.not_synced, aCount);
+const IMPORT_UNREAD = "Imported, but the server's answer could not be read - import again to see what was imported "
+  + "and what was not.";
+export const syncEntra = (tid) => change(`${mg(tid)}/integration/entra/sync`, { method: "POST" },
+  directorySyncShaped, IMPORT_UNREAD);
 
 // --- management: GoPhish full campaign lifecycle (operator control) ---
-export const gpTemplates = (tid) => req(`${mg(tid)}/integration/gophish/templates`);
-export const gpPages = (tid) => req(`${mg(tid)}/integration/gophish/pages`);
-export const gpSmtp = (tid) => req(`${mg(tid)}/integration/gophish/smtp`);
-export const gpGroups = (tid) => req(`${mg(tid)}/integration/gophish/groups`);
+// (O4b: what the campaign control lists - integrations/gophish_admin.py: GoPhish's id and name, a page's capture
+// flags, a sending profile's address, a group's number of targets)
+const named = (more = () => true) => listOf((x) => noneOr(x.id, aNumber) && texts(x, ["name"]) && more(x));
+export const gpTemplates = async (tid) => asShaped(await req(`${mg(tid)}/integration/gophish/templates`), named());
+export const gpPages = async (tid) => asShaped(await req(`${mg(tid)}/integration/gophish/pages`),
+  named((p) => bools(p, ["capture_credentials", "capture_passwords"])));
+export const gpSmtp = async (tid) => asShaped(await req(`${mg(tid)}/integration/gophish/smtp`),
+  named((m) => texts(m, ["from_address"])));
+export const gpGroups = async (tid) => asShaped(await req(`${mg(tid)}/integration/gophish/groups`),
+  named((g) => noneOr(g.targets, aNumber)));
 export const gpGroupFromRoster = (tid, body) =>
   req(`${mg(tid)}/integration/gophish/groups/from-roster`, { method: "POST", body: JSON.stringify(body) });
 export const gpLaunch = (tid, body) =>
@@ -1058,7 +1378,9 @@ export const gpDelete = (tid, id) =>
 // --- management: on-prem AD (LDAP) directory sync ---
 export const setLdapConfig = (tid, body) =>
   req(`${mg(tid)}/integration/ldap/config`, { method: "POST", body: JSON.stringify(body) });
-export const getLdapStatus = (tid) => req(`${mg(tid)}/integration/ldap/status`);
-export const previewLdap = (tid) => req(`${mg(tid)}/integration/ldap/preview`);
-export const syncLdap = (tid) =>
-  req(`${mg(tid)}/integration/ldap/sync`, { method: "POST" });
+const ldapShaped = (s) => directoryShaped(s)
+  && texts(s, ["ldap_uri", "ldap_base_dn", "ldap_bind_dn", "ldap_user_filter"]) && bools(s, ["bind_password_set"]);
+export const getLdapStatus = async (tid) => asShaped(await req(`${mg(tid)}/integration/ldap/status`), ldapShaped);
+export const previewLdap = async (tid) => asShaped(await req(`${mg(tid)}/integration/ldap/preview`), previewShaped);
+export const syncLdap = (tid) => change(`${mg(tid)}/integration/ldap/sync`, { method: "POST" },
+  directorySyncShaped, IMPORT_UNREAD);

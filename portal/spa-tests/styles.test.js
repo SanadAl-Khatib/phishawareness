@@ -1,13 +1,16 @@
-// The portal's colours (WCAG 1.4.3 text >= 4.5:1) - computed from styles.css
+// The portal's colours (WCAG 1.4.3 text >= 4.5:1) - computed from the page's style sheet
 // itself, so a later change that breaks them fails here. The real browser
 // check confirms the computed colours.
 import { CSS } from "./harness.js";
+import { PALETTES, ROOT, colour } from "./cascade.js";
 
-const token = (name) => {
-  const m = CSS.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`));
-  if (!m) throw new Error(`no --${name} token`);
-  return m[1];
+// a token's colour in a palette (Phase 8, item 2: every check here holds in both)
+const token = (name, palette) => {
+  const value = colour(`var(--${name})`, palette);
+  if (!/^#[0-9a-fA-F]{6}$/.test(value || "")) throw new Error(`no --${name} colour`);
+  return value;
 };
+const PALETTE_NAMES = Object.keys(PALETTES);
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const lum = (hex) => {
   const [r, g, b] = rgb(hex).map((v) => {
@@ -29,21 +32,24 @@ const rule = (selector) => {
 describe('"Still there?" (a <dialog> styled as a card) - review A1', () => {
   // A dialog's own browser colours are CanvasText on Canvas (black on white):
   // on the card's dark background its text was near-black (~1.3:1).
-  test("its text has the page's text colour", () => {
+  test.each(PALETTE_NAMES)("its text has the page's text colour (%s)", (name) => {
     expect(rule("dialog")).toMatch(/color:\s*var\(--text\)/);
     expect(rule(".card")).toMatch(/background:\s*var\(--card\)/);
-    expect(ratio(token("text"), token("card"))).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(token("text", PALETTES[name]), token("card", PALETTES[name]))).toBeGreaterThanOrEqual(4.5);
   });
 
-  test("a problem said inside it is readable and its region never leaves the page (review B1)", () => {
+  test.each(PALETTE_NAMES)("a problem said inside it is readable and its region never leaves the page (review B1; %s)", (name) => {
     expect(rule("#still-err")).toMatch(/color:\s*var\(--bad\)/);
-    expect(ratio(token("bad"), token("card"))).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(token("bad", PALETTES[name]), token("card", PALETTES[name]))).toBeGreaterThanOrEqual(4.5);
     expect(rule("#still-err:empty")).not.toMatch(/display/);
     expect(CSS).not.toMatch(/#still-err[^{]*\{[^}]*display:\s*none/);
   });
 
   test("the page behind it is shaded while it is open", () => {
-    expect(rule("dialog::backdrop")).toMatch(/background:\s*rgba\(0,\s*0,\s*0,\s*\.6\)/);
+    // a colour token since Phase 8, item 2 - since RC12 a shade of each palette's own, the console's --scrim (N1060)
+    expect(rule("dialog::backdrop")).toMatch(/background:\s*var\(--backdrop\)/);
+    expect(ROOT["--backdrop"]).toMatch(/^rgba\(8,\s*13,\s*18,\s*\.62\)$/);
+    expect(PALETTES.light["--backdrop"]).toMatch(/^rgba\(21,\s*36,\s*44,\s*\.32\)$/);
   });
 });
 
@@ -72,9 +78,11 @@ describe("at 320 px wide (6c review FX12)", () => {
     // seven admin tabs in one row made the page 682 px wide at 320 px: a phone then widens its
     // layout viewport, and the reset dialog (fixed, max 100% - 30px) is centred off the screen
     expect(rule(".tabs")).toMatch(/flex-wrap:\s*wrap/);
-    // ... and so did the top bar: the account's address and the sign-in's end beside the name
-    expect(rule(".topbar")).toMatch(/flex-wrap:\s*wrap/);
-    expect(rule(".topbar .who")).toMatch(/overflow-wrap:\s*anywhere/);
+    // ... and so did the top bar: the account's address and the sign-in's end beside the name - since Phase 8
+    // the rail's account block; on a phone the rail is a fixed drawer never wider than the screen (item 8), and
+    // the address breaks anywhere
+    expect(CSS).toMatch(/@media\(max-width:760px\)\{[^@]*\n {2}\.rail\{position:fixed;[^}]*width:min\(280px,85vw\)/);
+    expect(rule(".account #who")).toMatch(/overflow-wrap:\s*anywhere/);
   });
 
   test("the 7a dialogs are never wider than the screen; a row's words break and its button wraps (Phase 7a)", () => {
@@ -88,9 +96,10 @@ describe("at 320 px wide (6c review FX12)", () => {
     expect(rule(".sec-what")).toMatch(/min-width:\s*0/);
   });
 
-  test("a long address breaks anywhere rather than push its box past the screen", () => {
+  test("a long address breaks rather than push its box past the screen", () => {
     expect(rule("#reset-dlg h2,#reset-dlg p")).toMatch(/overflow-wrap:\s*anywhere/);
-    expect(rule(".addr")).toMatch(/overflow-wrap:\s*anywhere/);
+    // since B2-7 break-word: only where it must - a table keeps it whole and scrolls in its box (addresses.test.js)
+    expect(rule(".addr")).toMatch(/overflow-wrap:\s*break-word/);
   });
 
   test("a wide table scrolls inside its own box rather than widen the page (7a browser check, D3)", () => {

@@ -20,7 +20,7 @@ function asSuperAdmin(routes = {}) {
   render(<App />);
   return { server, user: userEvent.setup() };
 }
-const tabs = () => within(screen.getByRole("navigation")).getAllByRole("button").map((b) => b.textContent);
+const tabs = () => within(screen.getByRole("navigation")).getAllByRole("link").map((b) => b.textContent);
 const rowOf = async (name) => (await screen.findByRole("rowheader", { name })).closest("tr");
 
 describe("the super admin's organisations", () => {
@@ -60,7 +60,7 @@ describe("the super admin's organisations", () => {
     expect(open).toHaveAttribute("aria-disabled", "true");               // o1 is open already
     await user.click(open);                                              // ...and it refuses
     expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Overview" })).toBeInTheDocument();   // o1 still open
+    expect(screen.getByRole("link", { name: "Overview" })).toBeInTheDocument();   // o1 still open
     await user.selectOptions(screen.getByLabelText("Organisation"), "o2");   // arrowing through
     expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(0);
     await user.click(open);
@@ -102,11 +102,11 @@ describe("the super admin's organisations", () => {
     localStorage.setItem("phish_org", "o1");
     const { server, user } = asSuperAdmin({ ...dashboard("o1"), ...dashboard("o2") });
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(1));
-    await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: "Organisations" }));
+    await user.click(within(screen.getByRole("navigation")).getByRole("link", { name: "Organisations" }));
     expect(within(await rowOf("Contoso")).queryByRole("button", { name: "Open" })).toBeNull();   // open now
     await user.click(within(await rowOf("Northwind")).getByRole("button", { name: "Open" }));
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(1));
-    expect(within(screen.getByRole("navigation")).getByRole("button", { name: "Overview" }))
+    expect(within(screen.getByRole("navigation")).getByRole("link", { name: "Overview" }))
       .toHaveClass("active");
   });
 
@@ -155,17 +155,18 @@ describe("switching organisation while an action runs (review FX5)", () => {
     const { user } = asSuperAdmin({ ...dashboard("o1"), ...dashboard("o2"),
                                     "POST /api/v1/tenants/o1/recompute": () => held.promise });
     await user.click(await screen.findByRole("button", { name: /Recompute/ }));
-    expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
+    // busy is aria-disabled (RA15: a disabled button drops the focus) - and free is without it
+    expect(screen.getByRole("button", { name: /Recomputing/ })).toHaveAttribute("aria-disabled", "true");
     const picker = screen.getByLabelText("Organisation");
     await user.selectOptions(picker, "o2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
     const again = await screen.findByRole("button", { name: /Recompute/ });
-    expect(again).toBeEnabled();
+    expect(again).not.toHaveAttribute("aria-disabled");
     expect(again).not.toHaveTextContent("Recomputing");
     held.resolve({ status: 500, body: { detail: "scoring failed" } });
     await act(async () => { await held.promise; });
     expect(screen.queryByText(/Recompute failed/)).toBeNull();
-    expect(screen.getByRole("button", { name: /Recompute/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Recompute/ })).not.toHaveAttribute("aria-disabled");
   });
 
   test("the last organisation's late answer does not end the next one's recompute", async () => {
@@ -179,12 +180,12 @@ describe("switching organisation while an action runs (review FX5)", () => {
     await user.selectOptions(screen.getByLabelText("Organisation"), "o2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
     await user.click(await screen.findByRole("button", { name: /Recompute/ }));
-    expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Recomputing/ })).toHaveAttribute("aria-disabled", "true");
     first.resolve({ body: { scored: 1 } });                          // o1's answer, late
     await act(async () => { await first.promise; });
-    expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Recomputing/ })).toHaveAttribute("aria-disabled", "true");
     second.resolve({ body: { scored: 2 } });
-    expect(await screen.findByRole("button", { name: /^.?\s*Recompute$/ })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: /^.?\s*Recompute$/ })).not.toHaveAttribute("aria-disabled");
   });
 
   test("so does an export", async () => {
@@ -195,7 +196,7 @@ describe("switching organisation while an action runs (review FX5)", () => {
     await user.click(await screen.findByRole("button", { name: /Export/ }));
     await user.selectOptions(screen.getByLabelText("Organisation"), "o2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
-    expect(await screen.findByRole("button", { name: /Export/ })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: /Export/ })).not.toHaveAttribute("aria-disabled");
     held.resolve({ status: 500, body: { detail: "export broke" } });
     await act(async () => { await held.promise; });
     expect(screen.queryByText(/Export failed/)).toBeNull();
@@ -207,7 +208,7 @@ test("Try again keeps the focus on the panel (re-review RL3)", async () => {
   const { user } = asSuperAdmin({ [`GET ${ORGS}`]: [
     { status: 503, body: { detail: "The server is busy - try again in a moment." } }, () => held.promise] });
   await user.click(await screen.findByRole("button", { name: "Try again" }));
-  expect(screen.getByRole("heading", { name: "Organisations" })).toHaveFocus();
+  expect(screen.getByRole("heading", { name: "All organisations" })).toHaveFocus();   // the panel's, under the view's h1 (S7)
   held.resolve({ body: LIST });
   expect(await rowOf("Contoso")).toBeInTheDocument();
 });

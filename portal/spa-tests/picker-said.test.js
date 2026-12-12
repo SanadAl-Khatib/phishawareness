@@ -5,7 +5,7 @@
 // "4 countries match.", "No other country matches that.", "12 shown - type more of the name to see the others." -
 // emptied and said a moment later, as the page's say(): the same words again are heard again; and a ticked match is
 // named in the count line: "Canada (CA) added - 2 chosen - at most 30.".
-import { loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -42,7 +42,7 @@ async function picker() {
   page.App.enter("admin");
   await wait(200);
   for (const label of ["Activity", "Allow until"]) {
-    const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+    const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
     b.focus();
     b.click();
     await wait(200);

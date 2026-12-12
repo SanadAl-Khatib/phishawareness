@@ -3,10 +3,83 @@
 This covers the operator/admin control surface added on top of the scoring
 core, how to manage the database schema, and how to tune the headline score.
 
-## Management (the "Manage" tab / API)
+## The console's layout (Phase 8)
 
-Once signed in as an **operator** or **org admin**, the console gains a
-**Manage** tab with three sections:
+- **The side menu.** A rail at the left holds the console's mark and name,
+  **Collapse sidebar**, the pages this account may open - **Overview**,
+  **People**, **Trends** and, but for a department viewer, **Manage** (these
+  four with an organisation open), **Organisations** (the super
+  administrator) and **To review** (organisation administrators and the super
+  administrator) - and at its foot "Your account": the address and the role (a
+  department viewer's department too), **Account** (your two-step sign-in and
+  Security), the **Dark mode** switch and **Sign out**. Each page is a link to
+  its address (below).
+- **The top bar** says the page's name, with a line under it, and holds
+  **Search**, **Campaign alerts** (with an organisation open), the organisation
+  picker (the super administrator), **Export** (with an organisation open),
+  **Recompute** (not for a department viewer) and "Signed in until" with its
+  time - at every width.
+- **The fold.** **Collapse sidebar** folds the rail to its icons (76 px); the
+  button then reads **Expand sidebar**. Folded, each icon shows its name as a
+  tooltip, and a screen reader still hears every name. With no choice made, a
+  window 1080 px wide or narrower starts folded and follows the window's width;
+  a choice is kept in that browser (`phish_nav_collapsed`).
+- **On a phone** - a window 760 px wide or narrower - the side menu is a drawer
+  behind **Menu**, at the top bar's left. **Close menu** (first in the drawer),
+  Escape, a tap outside it, or a page chosen in it closes it; the focus goes
+  back to Menu, or to the page chosen. While it is open nothing behind it can
+  be reached - Tab goes round inside it - and the console's error lines are
+  still said.
+- **The keyboard.** A move to a page puts the focus on its name - the heading
+  in the top bar - and the browser tab's title names it ("People - Phishing
+  Risk Console"); a sign-in does the same for the page it opens. **Skip to
+  content**, first in the page, moves the focus to the page's name and leaves
+  the address as it is.
+- **The theme.** Dark or light as the system's setting says - also when that
+  changes while the console is open - until the person chooses with the
+  **Dark mode** switch; the choice is kept in that browser
+  (`phish_console_theme`), and its other tabs follow it.
+- **Search** (the command palette). **Search** in the top bar, or Ctrl+K (Cmd+K
+  on a Mac) anywhere in the console, opens one field over the page that finds
+  the pages this account may open (Account too), the organisations (the super
+  administrator), the people of the organisation open and its campaigns - a
+  department viewer is offered pages and people only. The field says what it
+  searches ("Search pages, people and campaigns"). The arrow keys move through
+  the results and Enter opens one; Escape, **Close**, Ctrl+K again or a tap
+  outside it closes it. Nothing typed is kept.
+- **Notes that stay** (toasts). The console puts a note at the foot of the
+  window for three things only: "Exported 3 selected people." after an export
+  of chosen rows, and "Filters cleared." or "Selection cleared." with **Undo**.
+  None goes by itself: each stays until its **×** (to a screen reader,
+  "Dismiss:" and its words) is pressed, its Undo is used, or the person moves to
+  another page, organisation or account. At most three are shown - plain notes
+  never push an Undo out, and a newer Undo takes an older one's place. F8 takes
+  the focus to the Undo shown, else to the newest note's Dismiss; after either,
+  the focus goes back where it was, or to the page's name. Pressed with the
+  mouse or a finger, a note's × or Undo does the same without moving the page.
+  A screen reader hears each note's words once, and how F8 reaches it: "Press F8 to reach
+  Undo." after every note with Undo, and "Press F8 to reach Dismiss." after
+  the first note it hears on a page while no Undo is shown. While notes are
+  shown the page keeps their height free at its foot, so they never cover what
+  has the focus. In a window 480 px tall or less (a phone held sideways, a page
+  zoomed to 400 %) they are in the page's flow instead, after its content, and
+  no room is kept: they cover nothing there, and a new one can be out of sight
+  until the page is scrolled to its end or F8 is pressed. Everything else stays
+  in the console's own lines and banners; an error line has its own
+  **Dismiss**.
+- **A department viewer** works in their department only: the Overview (its
+  line reads "Risk across the department at a glance"), People, Trends,
+  Campaign alerts and Export show its people - and only the campaigns that
+  reached them (below); Manage, Recompute and To review are not shown.
+- **Accessibility.** How both apps were tested, what was not, and the known
+  limits: `docs/ACCESSIBILITY.md`.
+
+## Management (the "Manage" page / API)
+
+Once signed in as an **operator** or **org admin** (or as the super
+administrator, with an organisation open), the side menu has **Manage**, with
+the tabs **Campaigns**, **Employees**, **Users** (administrators only - an
+operator has the other four), **Integration** and **Settings**:
 
 - **Campaigns** - create, list, update (status, GoPhish link), and delete
   campaigns. A campaign here is a metadata record; link it to a real
@@ -14,9 +87,17 @@ Once signed in as an **operator** or **org admin**, the console gains a
   `GoPhish_Integration.md`), and inbound events are attributed to it.
 - **Employees** - add employees individually or **import a CSV roster**;
   update and remove people. Sample: `backend/data/sample_roster.csv`.
-- **Users** (org admin only) - provision console accounts, change roles,
-  reset passwords, and remove users. New accounts and resets return a
-  **one-time password**, shown once for you to share.
+- **Users** (organisation administrators and the super administrator) -
+  provision console accounts, change roles, reset passwords, and remove
+  users. Nobody is given a password: a new account gets an invitation by
+  e-mail, and a reset a link by e-mail, with which the person chooses their
+  own - until that link is used, the current password keeps working (an
+  account set aside by "This wasn't me" has none).
+- **Integration** - directory sync, GoPhish (its sync, campaign control and
+  webhook), the landing-page beacon, the portal's service token and - for
+  administrators - service tokens for scripts (`docs/INTEGRATIONS_GUIDE.md`).
+- **Settings** - the scoring model (below) and, for administrators, the
+  organisation's sign-in countries (below).
 
 Everything is tenant-scoped, role-gated, and written to the audit log.
 
@@ -29,7 +110,11 @@ saved has to be typed again. The error itself goes to the browser's console
 CSV roster columns: `full_name,email,department,job_title` plus optional
 `manager_email,seniority_level` (seniority one of Staff/Manager/Director/
 Exec). Existing people are matched by email and updated; new emails are
-created. Credential-like columns are rejected.
+created. Credential-like columns are rejected. A file that holds a NUL
+character (0x00) - invisible on screen; a file saved as UTF-16 has one after
+every letter - is refused whole, before anything is imported, and the refusal
+names its row: for row 1, the column names, it asks for the file to be saved as
+CSV UTF-8.
 
 ### Roles at a glance
 | Capability | super_admin | org_admin | operator | dept_viewer |
@@ -39,6 +124,41 @@ created. Credential-like columns are rejected.
 | Manage campaigns & roster | Yes | Yes | Yes | - |
 | Manage users | Yes | Yes | - | - |
 | Export CSV | Yes | Yes | Yes | Yes (own dept) |
+
+A department viewer's dashboards are their department's: its people, their scores, and only the campaigns that
+reached them - those in which one of its people was targeted or has an event recorded (events can come without a
+target: sent through the events API or imported from a CSV - `POST /api/v1/tenants/{tid}/events`, `/events/csv`). The
+Overview's count of campaigns is the same; when no campaign has reached the department yet, its campaigns panel says
+so.
+
+**Campaign alerts** - the bell in the top bar, with an organisation open - lists the newest campaigns where someone
+submitted credentials (up to six) and counts the submissions that are new to you. What you were shown is kept on the
+server for your account, not in the browser: opening the alerts in one browser marks them seen in every other browser
+after its next read (the Overview opened again, a reload, or - where you may - a Recompute), and another account at the
+same browser has its own count. When marking them fails, they stay new, and their next opening marks them again; the
+alerts say so while they are open - a failure answered after they were closed is not said. An account whose department
+(a department viewer's) or whose role, to or from department viewer, changes starts again with every submission new.
+
+### The console's addresses
+Each page of the console has an address of its own - `#/overview`, `#/people`, `#/trends`, `#/manage` and the rest -
+to bookmark, to share, or to open in a new tab (a section with Ctrl, Cmd or the middle button). It keeps what the page
+shows: People's department, band and role filters and its sort, the Trends range, the Manage tab - and, for a super
+administrator, the organisation open (its id). It never holds a name, an email or People's search text. An address
+opens after the sign-in - but where the server ended a sign-in (after inactivity, say) and another account signs in at
+that tab, that account starts on the Overview, with nothing of the address. A page the role may not open is the
+Overview; an organisation not on your list is not opened (the console says so); a filter these people do not have is
+left out. Back and Forward go through the pages opened -
+a filter, a range or a tab changed replaces the entry, it adds none. A page opened while another account was signed
+in at that tab is never opened again: Back or Forward onto it leaves the page on show, and puts its address back.
+While a dialog is open - a person's details, the
+search (Ctrl+K), a question the console asks - Back, Forward and an address typed in change nothing: the address is
+put back, and the dialog stays as it is. Close it first.
+
+### The Overview's dates
+The Overview's tiles, risk bands and department heatmap are drawn from the scores saved at the last **Recompute**,
+and each says when those were computed ("Scores as of ..."). Its trend is worked out from the events whenever it is
+read ("Trend as of today"), so the two can differ until the next Recompute. When the saved scores are more than
+three days old, a note at the top suggests a Recompute - or, to a department viewer, asking an administrator.
 
 ## Two-step sign-in
 
@@ -68,7 +188,7 @@ pause always ends by itself; an administrator's reset of the person's
 two-step sign-in (below) ends it at once. Sign-ins that used up their tries,
 pauses and refused codes in the dialogs below are written to the audit log.
 
-**Your own account** (header -> **Account**):
+**Your own account** (**Account**, in the side menu):
 
 | You want to | Do this | You need |
 |---|---|---|
@@ -111,7 +231,7 @@ have two-step sign-in of their own in the portal - see
 PhishAwareness watches every sign-in and every signed-in request, and tells
 the account's owner what it noticed - by email, and on their **Security**
 page. Every email, notice and sign-out screen that sends someone there says where it is:
-"In the console, open Account (top right): Security is on that page."
+"In the console, open Account in the side menu (on a phone: Menu, then Account). Security is on that page."
 
 **Emails to the owner.** A sign-in from a new device or a new network
 (a network none of the account's sign-ins used in 90 days - at most one
@@ -144,7 +264,7 @@ out everywhere. Five wrong codes
 from one network end the sign-in. The portal's administrator pages ask the
 same way (PhishAwareness checks the code).
 
-**The Security page** (Account, top right - every role): where the account
+**The Security page** (Account, in the side menu - every role): where the account
 is signed in now (**End** another sign-in), the sign-ins waiting for a code
 (someone typed the password - **End** it), the devices of the last 90 days
 (**Forget** one: it asks first, naming the device - its next sign-in counts
@@ -172,8 +292,8 @@ answered; after that it is refused until PhishAwareness answers again. And
 for 15 seconds after a check that got no answer, a change does not ask again
 (even if PhishAwareness is answering again by then).
 
-**"To review"** (the tab for organisation administrators and the super
-administrator). What the sign-in watch put on your list about the accounts
+**"To review"** (a page of the side menu, for organisation administrators and
+the super administrator). What the sign-in watch put on your list about the accounts
 you look after: sign-ins that stopped after the password, the high-risk
 events (marked **High risk**: a copied device cookie, a pause of the code
 checks, another browser, wrong codes from a new network, "This wasn't me";
@@ -400,7 +520,7 @@ organisation may tick "Also check with IPinfo Lite".
 
 ## CSV export
 
-The **⬇ Export** button (and `GET /api/v1/tenants/{tid}/manage/export/employees.csv`)
+The **Export** button in the top bar (and `GET /api/v1/tenants/{tid}/manage/export/employees.csv`)
 downloads current risk scores. A departmental viewer's export is scoped to
 their department.
 
@@ -419,6 +539,54 @@ The headline HRS can combine a person's campaigns three ways, set via env
 The susceptibility index always uses the weighted mean. Change the mode in
 `.env` (or the environment) and run **Recompute**. Nothing else hard-codes
 the choice - all point values remain in `app/scoring/constants.py`.
+
+## Serving the console (the web host)
+
+The console (`frontend/`, built by `npm run build` into `frontend/dist/`) is served by a web host that is not part of
+this repository. Whatever serves it MUST send these headers (Phase 8, the security review's RS6; pinned by
+`frontend/src/hosting.test.js`):
+
+- **The content security policy**, on every page and file of the console:
+
+  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
+
+  Checked against what the built console loads: its scripts are files of its own site (the bundle under `/assets/`
+  and `/theme-boot.js`; `index.html` has no inline script, no inline handler and no inline style sheet); its one style
+  sheet; its fonts from `/fonts/`; its favicon `/favicon.svg` and inline SVG drawings; its app manifest
+  `/manifest.webmanifest` and the icons under `/icons/` (`manifest-src` falls back to `default-src 'self'`). React's
+  `style` props are set
+  through the CSS object model, which `style-src 'self'` allows. `form-action` does not fall back to `default-src`,
+  so it is named: every form of the console is sent by its script and names no address. Three notes:
+  - `connect-src 'self'` holds while the API is served from the console's own origin (the default:
+    `VITE_API_BASE` empty). If the API is on another origin, add exactly that origin to `connect-src` - nothing
+    wider. Every request a signed-in tab sends is then preflighted (the browser sends an `OPTIONS` request first):
+    it carries the header `X-Console-As`, the address of the account the tab shows (Phase 8, N1005). The backend
+    allows every header for the origins in `CORS_ORIGINS`; a proxy or gateway in front of it must let `OPTIONS`
+    through and allow `X-Console-As` too.
+  - `img-src 'self' data:`: the console loads no `data:` image today; `img-src 'self'` would also do.
+  - `frame-ancestors` works only as a header (never in a `<meta>` tag).
+- **Caching:** `Cache-Control: no-cache` for `/`, `/index.html` and `/theme-boot.js` - they name the current build,
+  and a browser must ask again after an upgrade. The files under `/assets/` carry a hash in their names and may be
+  kept long (`Cache-Control: max-age=31536000, immutable`). `/fonts/`, `/favicon.svg`, `/manifest.webmanifest` and
+  `/icons/` keep their names when their content changes: a short cache only (for example a day).
+- **Types:** `X-Content-Type-Options: nosniff`, with each file's correct type - `text/html`, `text/javascript`,
+  `text/css`, `font/woff2`, `image/svg+xml`, `image/png`, and `application/manifest+json` for the manifest.
+- **The installable app** (Phase 8, O2a): the console can be installed as an app of its own where the browser offers
+  that, from its manifest. **There is no offline mode:** the console has no service worker. How long a browser may
+  keep the console's files is the host's (Caching, above), and the backend tells it never to keep its answers
+  (`no-store`); a console already open says that a request failed ("The server cannot be reached - check the
+  connection and try again."). A console page the browser kept in its back-forward cache - left for another site,
+  then come back to with Back - is covered until the server confirms that its account is still signed in ("Checking
+  your sign-in"): nothing of the account shows on the browser's word alone. With the server stopped - or with no
+  answer from it within ten seconds - the cover stays and says so, with "Try again"; Back or Forward between the
+  console's own pages still draws them, their reads failing; a reload shows the browser's own error page. Its
+  icons are drawn from the console's mark by `frontend/scripts/icons.js`
+  (`node scripts/icons.js` from `frontend/` after the mark changes).
+- **The backend's own headers** (`backend/app/api/security_headers.py`), on the console's files too:
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy: geolocation=(), microphone=(), camera=(), interest-cohort=()`,
+  `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, and in production
+  `Strict-Transport-Security: max-age=63072000; includeSubDomains`.
 
 ## Database migrations (Alembic)
 
@@ -468,10 +636,31 @@ database itself.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on push/PR: it installs the backend, runs
-the full test suite and the scoring-evaluation gate, and builds the
-frontend. Green CI means the scoring properties still hold and the UI still
-compiles.
+`.github/workflows/ci.yml` runs on every push to `main` (or `master`), on
+every pull request and when started by hand. Its six jobs, by the names
+GitHub lists them under:
+
+- **Lint (ruff)** - `ruff check` over the backend and the portal, and a check
+  that the packages the two apps' locks share have the same versions
+  (`backend/scripts/check_lock_versions.py`).
+- **Backend tests, eval, audit** - the backend's test suite (on SQLite), the
+  scoring-evaluation gate (`backend/scripts/run_eval.py`) and `pip-audit` of
+  the backend's two locks.
+- **Postgres (migrations + Postgres-only tests)** - a Postgres 16 database:
+  the backend's migrations up, checked against the models (`alembic check`),
+  down to nothing and up again; then the tests that need Postgres - the
+  backend's (`backend/app/tests/test_postgres.py`) and, with the portal's lock
+  installed too, the portal's (`portal/app/tests/test_nul_refused_on_postgres.py`,
+  its tables in a schema of their own).
+- **Portal tests, audit** - the portal's test suite and `pip-audit` of its two
+  locks.
+- **Console lint, tests, build, audit** - ESLint, the console's tests and the
+  portal page's tests (Vitest), the console's build, and `npm audit` (high and
+  above).
+- **Audit (Windows-only packages)** - `pip-audit` of all four locks on
+  Windows, where the packages only Windows installs are checked too.
+
+Green CI means every one of these passed.
 
 
 

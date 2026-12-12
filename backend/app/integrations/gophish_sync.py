@@ -17,11 +17,21 @@ from typing import NamedTuple
 
 from app.config import settings
 from app.db import models as m
+from app.db.base import NUL, _holds_nul
 from app.db.maintenance import normalise_email
 from app.integrations import outbound
 from app.integrations.recipients import record_recipients
+from app.logging_config import get_logger, one_line
+from app.mail.mailer import mask
 from app.tenancy import is_only_tenant, lock_roster
 from app.timeutil import as_utc
+
+log = get_logger(__name__)      # the backend's log stream (review S56c-5) - not Python's last-resort handler
+
+# a campaign GoPhish listed that the sync could not store (N1816): said in its details
+CAMPAIGN_NOT_SYNCED = "Its id or its name in GoPhish holds a NUL character (0x00), which cannot be stored."
+# what GoPhish says of a recipient that a NEW roster record is made from (_new_employee)
+_NEW_PERSON_FIELDS = ("first_name", "last_name", "department", "position")
 
 # GoPhish timeline/webhook message -> our EventType value
 _EVENT_MAP = {
@@ -225,6 +235,17 @@ def _campaign_people(db, tenant_id, emails, ids):
     return {e.email: e for e in found.values()}, found
 
 
+def _campaign_not_synced(out: dict, tenant_id: str, ext: str, held: str) -> None:
+    """A campaign GoPhish listed whose id, or name for a new link, holds a NUL:
+    not synced, said in the answer's details and named in the log (N1816) -
+    on one line, whatever else the id holds (N2108)."""
+    log.warning("gophish sync: campaign %s not synced in tenant %s: its %s holds a NUL character (0x00), "
+                "which cannot be stored", one_line(ext), tenant_id, held)
+    out["campaigns_not_synced"] += 1
+    out["details"].append({"gophish_id": ext.replace(NUL, "?"), "name": None,
+                           "not_synced": CAMPAIGN_NOT_SYNCED})
+
+
 def sync_tenant(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
@@ -242,24 +263,41 @@ def sync_tenant(db, tenant_id):
         raise GoPhishError("unexpected GoPhish response")
 
     out = {"campaigns_synced": 0, "employees_created": 0,
-           "events_ingested": 0, "skipped_existing": 0, "details": []}
+           "events_ingested": 0, "skipped_existing": 0, "details": [],
+           "recipients_not_synced": 0, "campaigns_not_synced": 0}
 
     # Bulk, and committed per campaign: row-by-row work held SQLite's single
     # write lock for the whole sync, so webhooks arriving meanwhile failed
     # with "database is locked".
+    # A text GoPhish sent that would be stored or looked up holds a NUL (N1816,
+    # review C56b-3): no database is given one - that ONE recipient is left out of
+    # its campaign (no roster record, no target, no event), or that ONE campaign
+    # is not synced, each named in the log; the rest is synced.
     for gc in campaigns:
         ext = str(gc.get("id"))
+        if _holds_nul(ext):
+            _campaign_not_synced(out, tenant_id, ext, "id")
+            continue
+        left = {}            # an address left out of this campaign -> what of theirs held the NUL
         names = {}
         for res in gc.get("results", []) or []:
             em = normalise_email(res.get("email") or "")
             if em:
-                names[em] = res
+                held = ("address" if _holds_nul(em) else
+                        "rid" if res.get("id") and _holds_nul(str(res["id"])) else None)
+                if held:
+                    left.setdefault(em, held)
+                else:
+                    names[em] = res
         timeline = []
         for ev in gc.get("timeline", []) or []:
             et = _EVENT_MAP.get(ev.get("message"))
             em = normalise_email(ev.get("email") or "")
             if et is not None and em:
-                timeline.append((m.EventType(et), em, ev))
+                if _holds_nul(em):
+                    left.setdefault(em, "address")
+                elif em not in left:
+                    timeline.append((m.EventType(et), em, ev))
 
         rids = {em: (str(res["id"]) if res.get("id") else None) for em, res in names.items()}
         for _, em, _ in timeline:
@@ -270,6 +308,9 @@ def sync_tenant(db, tenant_id):
         # since the last campaign committed
         lock_roster(db, tenant_id)
         camp = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=ext).first()
+        if camp is None and _holds_nul(gc.get("name")):     # a new link stores its name
+            _campaign_not_synced(out, tenant_id, ext, "name")
+            continue
         if camp is None:
             # New link: default tier/vector; the operator can refine in Manage.
             camp = m.Campaign(tenant_id=tenant_id, name=gc.get("name") or f"GoPhish {ext}",
@@ -289,11 +330,17 @@ def sync_tenant(db, tenant_id):
             if rid in bound and bound[rid] in by_id:
                 person[em] = by_id[bound[rid]]
 
-        # 1) a roster record for every other address GoPhish mentions - one flush
+        # 1) a roster record for every other address GoPhish mentions - one flush;
+        #    one whose details hold a NUL gets none, and is left out (N1816)
         for em in rids:
             if em not in person:
                 if em not in roster:
-                    roster[em] = _new_employee(tenant_id, em, names.get(em, {}))
+                    details = names.get(em, {})
+                    held = next((f for f in _NEW_PERSON_FIELDS if _holds_nul(details.get(f))), None)
+                    if held:
+                        left.setdefault(em, held)
+                        continue
+                    roster[em] = _new_employee(tenant_id, em, details)
                     db.add(roster[em])
                     out["employees_created"] += 1
                 person[em] = roster[em]
@@ -304,7 +351,7 @@ def sync_tenant(db, tenant_id):
         # 2) every recipient, with GoPhish's rid (results[].id) - including the
         #    ones who never opened anything: the rid is the only key the public
         #    beacon may use (C2), the target row records the send (H11)
-        record_recipients(db, camp, [(person[em], rid) for em, rid in rids.items()])
+        record_recipients(db, camp, [(person[em], rid) for em, rid in rids.items() if em in person])
 
         # 3) timeline events not stored yet - by the webhook, a previous sync or
         #    earlier in this one: one query for what exists (audit M4)
@@ -313,6 +360,8 @@ def sync_tenant(db, tenant_id):
                            m.InteractionEvent.occurred_at).filter_by(campaign_id=camp.id)}
         ingested = 0
         for et, em, ev in timeline:
+            if em not in person:             # left out (N1816)
+                continue
             occurred = _parse_time(ev.get("time"))
             key = (person[em].id, et, as_utc(occurred))     # stored times are UTC (M8)
             if key in stored:
@@ -329,8 +378,14 @@ def sync_tenant(db, tenant_id):
         out["events_ingested"] += ingested
         out["campaigns_synced"] += 1
         out["details"].append({"gophish_id": ext, "name": gc.get("name"),
-                               "events_ingested": ingested, "stats": _stats(gc)})
+                               "events_ingested": ingested, "stats": _stats(gc),
+                               "recipients_not_synced": len(left)})
         db.commit()      # release the write lock between campaigns
+        out["recipients_not_synced"] += len(left)
+        for em, held in left.items():
+            log.warning("gophish sync: recipient %s left out of campaign %s in tenant %s: their %s holds a "
+                        "NUL character (0x00), which cannot be stored",
+                        mask(em), one_line(ext), tenant_id, held)
 
     db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action="sync_gophish",
                       detail={"campaigns": out["campaigns_synced"],

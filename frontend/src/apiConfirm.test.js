@@ -14,7 +14,7 @@ const SCORED = { scored: 3, campaigns: 0, mean_hrs: 0, max_hrs: 0, mean_suscepti
                  employees_with_breached_submission: 0 };
 // ... and a campaign as it reads one
 const CAMPAIGN = { campaign_id: "c1", name: "c1", tier: 1, vector: "link_only", targets: 0, mean_depth: 0,
-                   opened: 0, clicked: 0, submitted: 0, reported: 0 };
+                   opened: 0, clicked: 0, submitted: 0, reported: 0, seen: 0, department: null };
 const CAMPAIGNS = "GET /api/v1/tenants/t1/dashboard/campaigns";
 const CONFIRM = "POST /api/v1/auth/session/confirm";
 const LOGOUT = "POST /api/v1/auth/logout";
@@ -24,7 +24,7 @@ const PAUSED = { status: 401, body: { detail: PAUSED_SAID, code: "confirm_again"
 const WRONG_SAID = "That code is not right. Type the code your authenticator app shows now.";
 const WRONG = { status: 403, body: { detail: WRONG_SAID, code: "wrong_code" } };
 const ENDED_SAID = "You were signed out because wrong codes were typed for this sign-in from a network it had not "
-  + "used. If that wasn't you, sign in again and " + "go to Security. In the console, open Account (top right): Security is on that page.";
+  + "used. If that wasn't you, sign in again and " + "go to Security. In the console, open Account in the side menu (on a phone: Menu, then Account). Security is on that page.";
 const OK = { body: { status: "ok" } };
 const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
 

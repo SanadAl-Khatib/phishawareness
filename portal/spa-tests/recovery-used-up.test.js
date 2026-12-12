@@ -37,7 +37,7 @@ afterEach(() => {
   process.env.TZ = TZ;
 });
 
-const heading = () => document.querySelector("#view h2");
+const heading = () => document.querySelector("#view h1");
 function submit(values) {
   for (const [id, value] of Object.entries(values)) document.getElementById(id).value = value;
   document.querySelector("#view form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
@@ -67,7 +67,7 @@ async function codeStep(answer, { recovery = true } = {}) {
   await wait(200);
   await submit({ le: EMAIL, lp: "correct horse battery staple" });
   if (recovery) {
-    [...document.querySelectorAll("#view button")].find((b) => b.textContent === "Use a recovery code").click();
+    [...document.querySelectorAll("#view button, #sideNav button")].find((b) => b.textContent === "Use a recovery code").click();
     await wait(200);
     expect(document.getElementById("cs-hint")).not.toBeNull();       // the recovery code's field
   }

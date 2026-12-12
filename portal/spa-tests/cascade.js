@@ -1,4 +1,4 @@
-// The browser's cascade, from the portal's own styles.css (Phase 7b's review fixes): of the rules that apply to an
+// The browser's cascade, from the portal's own style sheet, css/portal.css (Phase 7b's review fixes): of the rules that apply to an
 // element - :focus and :focus-visible only while it has the (keyboard) focus, nothing hovered or pressed, no
 // pseudo-element, no @media block (those are for other widths) - the most specific selector wins, then the later
 // rule. jsdom draws nothing: this is what a browser would draw.
@@ -63,8 +63,22 @@ export function cascade(el, prop, from = {}) {
   return best && best.value;
 }
 export const ROOT = RULES.find((r) => r.selectors.includes(":root")).decls;
-// a colour as written (#hex, or var(--token) of :root) -> #hex
-export const colour = (value) => { const m = /^var\(--([\w-]+)\)$/.exec(value); return m ? ROOT[`--${m[1]}`] : value; };
+// The two palettes (Phase 8, item 2): the dark one is :root's tokens; the light one is :root's with the light
+// block's on top - the block that applies when <html> carries data-theme="light".
+export const LIGHT_BLOCK = ':root[data-theme="light"]';
+const light = RULES.find((r) => r.selectors.includes(LIGHT_BLOCK));
+export const PALETTES = { dark: ROOT, light: { ...ROOT, ...(light ? light.decls : {}) } };
+// a colour as written (#hex, or var(--token), followed through tokens that name tokens) -> #hex, in the
+// palette given (the dark one unless another is named)
+export const colour = (value, palette = ROOT) => {
+  let v = value;
+  for (let i = 0; i < 8; i += 1) {
+    const m = /^var\(--([\w-]+)\)$/.exec(v);
+    if (!m) return v;
+    v = palette[`--${m[1]}`];
+  }
+  return v;
+};
 const lum = (hex) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
     .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));

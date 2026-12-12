@@ -11,7 +11,7 @@ import { describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import Entrance from "./components/Entrance.jsx";
 import TwoStepPanel from "./components/TwoStepPanel.jsx";
-import { CODE, LOGIN, deferred, fakeServer, inMinutes, signIn, signInSteps } from "./test/server.js";
+import { CODE, LOGIN, accountBlock, deferred, fakeServer, inMinutes, signIn, signInSteps } from "./test/server.js";
 
 const STATE = "GET /api/v1/auth/two-step";
 const START = "POST /api/v1/auth/totp/start";
@@ -52,7 +52,7 @@ describe("the note after a sign-in with a recovery code", () => {
   const NEXT = { role: "operator", tenant_id: "t1", email: "next@example.test", department_scope: null };
   const dashboard = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
     (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
-  const account = () => within(screen.getByRole("banner")).getByRole("button", { name: "Account" });
+  const account = () => within(accountBlock()).getByRole("link", { name: "Account" });
 
   async function signedInWithARecoveryCode(routes = {}) {
     fakeServer({ ...dashboard, [STATE]: left(2), "GET /api/v1/setup/status": { body: { needed: false } },
@@ -74,7 +74,7 @@ describe("the note after a sign-in with a recovery code", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Two-step sign-in" })).toHaveFocus();
   });
 
-  test("'Dismiss' takes it to the Account button - where the note's subject lives", async () => {
+  test("'Dismiss' takes it to Account - where the note's subject lives", async () => {
     const user = await signedInWithARecoveryCode();
     await user.click(screen.getByRole("button", { name: "Dismiss the note about recovery codes" }));
     expect(account()).toHaveFocus();
@@ -95,10 +95,11 @@ describe("the note after a sign-in with a recovery code", () => {
     expect(await screen.findByRole("heading", { name: "Save your new recovery codes" })).toHaveFocus();
   }, 20_000);
 
-  test("opening the Account view from the header leaves the focus on its button", async () => {
+  // a deliberate move to a view puts the focus on the view's name (Phase 8, S7; N706) - it was left on the button
+  test("opening the Account view from the account group puts the focus on the view's name", async () => {
     const user = await signedInWithARecoveryCode();
     await user.click(account());
     await screen.findByRole("heading", { level: 2, name: "Two-step sign-in" });
-    expect(account()).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Account" })).toHaveFocus();
   });
 });

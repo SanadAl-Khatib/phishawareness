@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { getSettings, updateSettings, recompute } from "../api.js";
-import { useLatest } from "../hooks.js";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { UNREAD_CHANGE, getSettings, updateSettings, recompute } from "../api.js";
+import { focusIsStill, useLatest } from "../hooks.js";
+import { Icon } from "./icons.jsx";
 import SignInCountries from "./SignInCountries.jsx";
 
 const MODES = [
@@ -13,6 +14,7 @@ const MODES = [
 ];
 
 export default function ManageSettings({ tenantId, role }) {
+  const ids = useId();            // each label tied to its field (FR1, RA4)
   const isAdmin = role === "org_admin" || role === "super_admin";
   const [cfg, setCfg] = useState(null);
   const [mode, setMode] = useState("blend");
@@ -24,6 +26,7 @@ export default function ManageSettings({ tenantId, role }) {
   const [savedMsg, setSavedMsg] = useState("");
   const [recomputing, setRecomputing] = useState(false);
   const [recomputed, setRecomputed] = useState(false);
+  const message = useRef(null);       // the status region: the focus lands here when Save has nothing left to save
 
   const latest = useLatest();
 
@@ -43,7 +46,11 @@ export default function ManageSettings({ tenantId, role }) {
 
   const change = (fn) => { fn(); setDirty(true); setSavedMsg(""); setRecomputed(false); };
 
+  // Busy, Save and Recompute now are aria-disabled, never disabled - a disabled button drops the keyboard focus
+  // (RA15, FX9's rule): each refuses while its work is on the way.
   async function save() {
+    if (saving) return;
+    const from = document.activeElement;
     setSaving(true);
     setErr("");
     try {
@@ -58,12 +65,25 @@ export default function ManageSettings({ tenantId, role }) {
       setOverrideAgg(c.aggregation_source === "tenant");
       setDirty(false);
       setSavedMsg("Saved. Recompute to apply the change to stored scores.");
-    } catch (e) { setErr(e.message); }
+      // Save has nothing left to save - it is disabled, as before a change: the focus goes to the line that says it
+      // saved, never to the page body
+      if (focusIsStill(from)) message.current?.focus();
+    } catch (e) {
+      // saved, its answer unread (C-4, N1131): said where "Saved" is, with what to do to see the model - nothing is
+      // left to save
+      if (e.code === UNREAD_CHANGE) {
+        setDirty(false);
+        setSavedMsg(e.message);
+        if (focusIsStill(from)) message.current?.focus();
+      } else setErr(e.message);
+    }
     finally { setSaving(false); }
   }
 
   async function doRecompute() {
+    if (recomputing) return;
     setRecomputing(true);
+    setErr("");                       // each action starts clean: the same error again is said again
     try { await recompute(tenantId); setRecomputed(true); setSavedMsg(""); }
     catch (e) { setErr(e.message); }
     finally { setRecomputing(false); }
@@ -93,7 +113,8 @@ export default function ManageSettings({ tenantId, role }) {
             <span className="faint">Currently scoring with</span>{" "}
             <span className="pill">{cfg.aggregation}{cfg.aggregation === "blend" ? ` - alpha=${cfg.blend_alpha}` : ""}</span>{" "}
             <span className={`int-status ${cfg.aggregation_source === "tenant" ? "ok" : "off"}`}>
-              {cfg.aggregation_source === "tenant" ? "● org override" : "○ server default"}
+              <span aria-hidden="true">{cfg.aggregation_source === "tenant" ? "● " : "○ "}</span>
+              {cfg.aggregation_source === "tenant" ? "org override" : "server default"}
             </span>
           </div>
 
@@ -122,8 +143,8 @@ export default function ManageSettings({ tenantId, role }) {
 
               {overrideAgg && mode === "blend" && (
                 <div className="set-alpha">
-                  <label>Blend alpha (peak weight): <strong>{Number(alpha).toFixed(2)}</strong></label>
-                  <input type="range" min="0" max="1" step="0.05" value={alpha}
+                  <label htmlFor={`${ids}-1`}>Blend alpha (peak weight): <strong>{Number(alpha).toFixed(2)}</strong></label>
+                  <input id={`${ids}-1`} type="range" min="0" max="1" step="0.05" value={alpha}
                          onChange={(e) => change(() => setAlpha(e.target.value))} />
                   <div className="faint set-alpha-scale">
                     <span>0 = all average</span><span>1 = all peak</span>
@@ -131,16 +152,22 @@ export default function ManageSettings({ tenantId, role }) {
                 </div>
               )}
 
-              {err && <div className="banner banner-error" style={{ marginTop: 12 }}>{err}</div>}
-              {savedMsg && <div className="banner banner-ok" style={{ marginTop: 12 }}>{savedMsg}</div>}
-              {recomputed && <div className="banner banner-ok" style={{ marginTop: 12 }}>Recompute complete - scores now reflect this model.</div>}
+              {/* live regions present from the start: what appears in them is said (RA15) - one for the outcome
+                  (a save, a recompute: never both at once), one for an error */}
+              <div role="alert" className={err ? "banner banner-error" : undefined}
+                   style={err ? { marginTop: 12 } : undefined}>{err}</div>
+              <div role="status" ref={message} tabIndex={-1}
+                   className={savedMsg || recomputed ? "banner banner-ok" : undefined}
+                   style={savedMsg || recomputed ? { marginTop: 12 } : undefined}>
+                {savedMsg || (recomputed ? "Recompute complete - scores now reflect this model." : "")}
+              </div>
 
               <div className="form-actions" style={{ marginTop: 14 }}>
-                <button className="btn btn-primary" disabled={saving || !dirty} onClick={save}>
+                <button className="btn btn-primary" disabled={!dirty} aria-disabled={saving || undefined} onClick={save}>
                   {saving ? "Saving..." : "Save"}
                 </button>
-                <button className="btn" disabled={recomputing} onClick={doRecompute}>
-                  {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute now"}
+                <button className="btn" aria-disabled={recomputing || undefined} onClick={doRecompute}>
+                  {recomputing ? <><span className="spinner" />Recomputing...</> : <><Icon name="recompute" />Recompute now</>}
                 </button>
               </div>
             </>

@@ -7,8 +7,8 @@ import { fakeServer, signIn } from "../test/server.js";
 
 // The overview's reads are checked for what the overview draws from (the user's Gate 2 answer K2; N907), as the
 // newer screens' are (FX47, FX90, FX106): an answer of another shape is a FAILED READ - the overview says its own
-// "Couldn't load overview: ..." (summary, departments and campaigns are one read there), the trend's panel is left
-// out as when its read fails, and the Trends page says its own "Couldn't load trend: ..." - never the safety-net
+// "Couldn't load overview: ..." (summary, departments and campaigns are one read there), the trend's panel says
+// "Couldn't load trend: ..." (Phase 8, S12 - it was left out without a word), as the Trends page says - never the safety-net
 // card. Every answer the backend gives is drawn as before (backend routes_dashboard.py: an organisation with no
 // data yet, a department viewer's, the sample). Only fetch is replaced (src/test/server.js).
 const D = "/api/v1/tenants/t1/dashboard";
@@ -25,7 +25,7 @@ const DEPT = { department: "Finance", employees: 4, mean_hrs: 52.3, band: "High"
                worst_hrs: 80.1 };
 const CAMP = { campaign_id: "c1", name: "Invoice lure", tier: 2, vector: "credential_harvest",
                created_at: "2026-11-01T09:00:00", targets: 10, opened: 7, clicked: 4, submitted: 2, downloaded: 0,
-               reported: 1, mean_depth: 1.4 };
+               reported: 1, mean_depth: 1.4, seen: 0, department: null };
 const POINT = (i, hrs) => ({ date: `2026-11-0${i}`, mean_hrs: hrs, high_or_critical: 3, n: 10 });
 const TREND = { points: [POINT(1, 40), POINT(2, 42.5), POINT(3, 41.5)] };
 
@@ -132,12 +132,14 @@ describe("an answer of another shape is a failed read, never the card (K2, N907)
     ["a point's mean an object", { points: [POINT(1, 40), { ...POINT(2, 42), mean_hrs: {} }] }],
     ["a point's count of High / Critical a text", { points: [POINT(1, 40), { ...POINT(2, 42), high_or_critical: "3" }] }],
     ["a point's date missing", { points: [POINT(1, 40), without(POINT(2, 42), "date")] }],
-  ])("%s: the overview leaves its trend out, as when that read fails - the rest is drawn", async (_, body) => {
+    ["a point's people not counted", { points: [POINT(1, 40), without(POINT(2, 42), "n")] }],      // S13
+  ])("%s: the trend's panel says it could not be read - the rest is drawn", async (_, body) => {
     overview({ trend: body });
     await drawn();
     expect(screen.getByText("Invoice lure")).toBeInTheDocument();
-    await new Promise((resolve) => { setTimeout(resolve, 100); });
-    expect(screen.queryByRole("heading", { name: "Org HRS trend" })).toBeNull();
+    // was: the panel left out without a word (GATE2_PHASE7B 12.3) - now it stays and says so (Phase 8, S12)
+    expect(await screen.findByText(TREND_FAILED)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Org HRS trend" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: CARD })).toBeNull();
   });
 
@@ -148,7 +150,7 @@ describe("an answer of another shape is a failed read, never the card (K2, N907)
   ])("the Trends page says its own failed read for a trend of another shape: %s", async (_, trend) => {
     overview({ trend });
     await drawn();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Trends" }));
+    await userEvent.setup().click(screen.getByRole("link", { name: "Trends" }));
     expect(await screen.findByText(TREND_FAILED)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: CARD })).toBeNull();
   });

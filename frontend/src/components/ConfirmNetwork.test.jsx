@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import App from "../App.jsx";
-import { authenticator, deferred, fakeServer, screenTold, signIn, signInSteps, typeCode } from "../test/server.js";
+import { accountBlock, authenticator, deferred, fakeServer, screenTold, signIn, signInSteps, typeCode } from "../test/server.js";
 import { localTime } from "../time.js";
 
 // The console's code-to-continue step (Phase 7a, N19): a request from a
@@ -21,7 +21,7 @@ const PAUSED_SAID = "This sign-in is being used from a network it has not used b
 const WRONG_SAID = "That code is not right. Type the code your authenticator app shows now.";
 const LOCKED_SAID = "Too many wrong codes for this account - codes are not checked again for a while.";
 const ENDED_SAID = "You were signed out because wrong codes were typed for this sign-in from a network it had not "
-  + "used. If that wasn't you, sign in again and " + "go to Security. In the console, open Account (top right): Security is on that page.";
+  + "used. If that wasn't you, sign in again and " + "go to Security. In the console, open Account in the side menu (on a phone: Menu, then Account). Security is on that page.";
 const SCORES = { scored: 7, campaigns: 2, mean_hrs: 41, max_hrs: 80, mean_susceptibility: 0.3,
                  employees_with_breached_submission: 1, band_distribution: {}, scope: null };
 const OK = { body: { status: "ok" } };
@@ -206,7 +206,7 @@ test("a step-up paused for this network's code is not sent again: no wrong code 
     "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 7 } },
     [RENEW]: [PAUSE, (r) => (a.take(r.json().code) ? { body: { recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] } } : REFUSED)],
   }));
-  await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "Account" }));
+  await user.click(within(accountBlock()).getByRole("link", { name: "Account" }));
   await user.click(await screen.findByRole("button", { name: "Make new recovery codes" }));
   const form = screen.getByRole("form", { name: "Make new recovery codes" });
   const code = within(form).getByLabelText("Code from your authenticator app");
@@ -231,7 +231,7 @@ test("so is an administrator's reset of someone's two-step sign-in: the reset di
     [`GET ${USERS}`]: { body: [OP] },
     [RESET]: [PAUSE, (r) => (a.take(r.json().code) ? { status: 204 } : REFUSED)],
   }));
-  await user.click(await screen.findByRole("button", { name: "Manage" }));
+  await user.click(await screen.findByRole("link", { name: "Manage" }));
   await user.click(screen.getByRole("button", { name: "Users" }));
   const row = (await screen.findByText("op@example.test")).closest("tr");
   await user.click(within(row).getByRole("button", { name: "Reset two-step sign-in" }));
@@ -300,7 +300,7 @@ describe("the question's loose ends (FX16)", () => {
       render(<App />);
       const user = userEvent.setup();
       await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
-      await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "Sign out" }));
+      await user.click(within(accountBlock()).getByRole("button", { name: "Sign out" }));
       expect(await screen.findByText("Signing out...")).toBeInTheDocument();
       held.resolve(PAUSE);                           // heard while the console is not on show
       await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
@@ -377,7 +377,8 @@ test("the code asked for over 'Still there?': the focus comes back to the view, 
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(document.activeElement).not.toBe(document.body);
     expect(document.querySelector("main").contains(document.activeElement)).toBe(true);
-    expect(document.activeElement.tagName).toBe("H2");          // the view's first heading
+    // the view's first heading: its name, the h1 that opens main since Phase 8's S7 (N734) - an h2 before it
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Overview" }));
   });
 
 test("a view without a heading yet: the focus goes to the view itself (FX22)", async () => {

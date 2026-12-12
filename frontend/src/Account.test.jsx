@@ -6,7 +6,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
-import { CODE, fakeServer, inMinutes, signIn, signInSteps } from "./test/server.js";
+import { CODE, accountBlock, fakeServer, inMinutes, signIn, signInSteps } from "./test/server.js";
 
 const TWO_STEP = "GET /api/v1/auth/two-step";
 const dashboard = (tid) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
@@ -21,7 +21,7 @@ function consoleFor(profile, routes = {}) {
   render(<App />);
   return { server, user: userEvent.setup() };
 }
-const account = () => within(screen.getByRole("banner")).getByRole("button", { name: "Account" });
+const account = () => within(accountBlock()).getByRole("link", { name: "Account" });
 
 describe("the Account view", () => {
   // the whole app: the Account view and its two-step panel read, then back to Overview - 0.7 s alone, up to 3.2 s beside three whole suites (FX120b)
@@ -33,11 +33,11 @@ describe("the Account view", () => {
     expect(await screen.findByText("You have 7 recovery codes left.")).toBeInTheDocument();
     expect(account()).toHaveAttribute("aria-current", "page");
     expect(account()).toHaveClass("active");
-    expect(screen.getByRole("button", { name: "Overview" })).not.toHaveClass("active");   // no tab is the page now
+    expect(screen.getByRole("link", { name: "Overview" })).not.toHaveClass("active");   // no tab is the page now
     expect(server.sent(TWO_STEP)).toHaveLength(1);
-    await user.click(screen.getByRole("button", { name: "Overview" }));
+    await user.click(screen.getByRole("link", { name: "Overview" }));
     expect(screen.queryByRole("heading", { name: "Two-step sign-in" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
+    expect(screen.getByRole("link", { name: "Overview" })).toHaveClass("active");
     expect(account()).not.toHaveAttribute("aria-current");
     expect(account()).not.toHaveClass("active");
   }, 20_000);
@@ -58,7 +58,7 @@ describe("the Account view", () => {
     await user.click(account());
     expect(await screen.findByRole("heading", { name: "Two-step sign-in" })).toBeInTheDocument();
     expect(screen.queryByRole("rowheader", { name: "Contoso" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Organisations" }));
+    await user.click(screen.getByRole("link", { name: "Organisations" }));
     expect(await screen.findByRole("rowheader", { name: "Contoso" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Two-step sign-in" })).toBeNull();
   });
@@ -72,7 +72,7 @@ describe("the Account view", () => {
     await screen.findByRole("heading", { name: "Two-step sign-in" });
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     await signInWith(user, "123456");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active"));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Overview" })).toHaveClass("active"));
     expect(screen.queryByRole("heading", { name: "Two-step sign-in" })).toBeNull();
   });
 });
@@ -97,7 +97,7 @@ describe("after signing in with a recovery code", () => {
     render(<App />);
     const user = userEvent.setup();
     await signInWith(user, "abcd-efgh-jklm-npqr");
-    await screen.findByRole("button", { name: "Overview" });
+    await screen.findByRole("link", { name: "Overview" });
     return { server, user };
   }
   const NOTE = /^You signed in with a recovery code\./;
@@ -129,7 +129,7 @@ describe("after signing in with a recovery code", () => {
     await user.click(screen.getByRole("button", { name: "Dismiss the note about recovery codes" }));
     expect(screen.queryAllByText(NOTE)).toEqual([]);
     expect(screen.queryByRole("button", { name: "Open two-step sign-in" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
+    expect(screen.getByRole("link", { name: "Overview" })).toHaveClass("active");
   });
 
   // the whole app: a sign-in with a recovery code, a sign-out, a sign-in with the app's code - 0.6 s alone, up to 3.1 s beside three whole suites (FX120b)
@@ -138,7 +138,7 @@ describe("after signing in with a recovery code", () => {
     await screen.findByText(NOTE, { selector: "[aria-live]" });
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     await signInWith(user, "123456");
-    await screen.findByRole("button", { name: "Overview" });
+    await screen.findByRole("link", { name: "Overview" });
     expect(screen.queryAllByText(NOTE)).toEqual([]);
   }, 20_000);
 
@@ -159,7 +159,7 @@ describe("after signing in with a recovery code", () => {
     await user.type(await screen.findByLabelText("Code the app shows"), "123456");
     await user.click(screen.getByRole("button", { name: "Finish setting up" }));
     await user.click(await screen.findByRole("button", { name: "I have saved them" }));
-    await screen.findByRole("button", { name: "Overview" });
+    await screen.findByRole("link", { name: "Overview" });
     expect(getStoredProfile()).toEqual(NEXT);
     expect(screen.queryAllByText(NOTE)).toEqual([]);
     expect(screen.queryByRole("button", { name: "Open two-step sign-in" })).toBeNull();
@@ -170,7 +170,7 @@ describe("after signing in with a recovery code", () => {
                  ...signInSteps({ ...NEXT, recovery_codes_left: null }) });
     render(<App />);
     await signInWith(userEvent.setup(), "123456");
-    await screen.findByRole("button", { name: "Overview" });
+    await screen.findByRole("link", { name: "Overview" });
     expect(screen.queryAllByText(NOTE)).toEqual([]);
     expect(screen.queryByRole("button", { name: "Open two-step sign-in" })).toBeNull();
   });

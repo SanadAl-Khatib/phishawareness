@@ -35,6 +35,14 @@ export function useSaid() {
   return [text, say];
 }
 
+// A view's settings (Phase 8, R1d - People's filters and sort, Trends' weeks, Manage's tab): App's when it hands
+// them in with the setter its address follows; the view's own when it is drawn alone (as in a test).
+const NO_SETTINGS = Object.freeze({});
+export function useSettings(given, onChange) {
+  const [own, setOwn] = useState(NO_SETTINGS);
+  return onChange ? [given || NO_SETTINGS, onChange] : [own, setOwn];
+}
+
 // After a request, move the focus only if the person has not moved it
 // elsewhere meanwhile: it is still on the control that started the request,
 // or that control is gone and the focus fell to the page body (re-review RL2).
@@ -45,16 +53,26 @@ export function focusIsStill(from) {
 
 // The focus goes back to `to` when a dialog closes - unless it has left the
 // page meanwhile (review A3, FX22: "Still there?" swapped for the code to go
-// on, whose answer then removed it): then to the view on show - its first
-// heading, else the view itself (App's <main>) - never to the page body.
-export function focusBack(to) {
-  if (to && to.isConnected && typeof to.focus === "function") {
-    to.focus();
-    return;
+// on, whose answer then removed it), or cannot take the focus now (A-15 = R-7:
+// hidden meanwhile - Ctrl+K closes the phone's drawer it was in -, or
+// disabled), or it is the page body - nothing had the focus when the dialog
+// opened (A56-9: Ctrl+K as the page loads; a tap on iOS Safari): then to the
+// view on show - its first heading, else the view itself (App's <main>) -
+// never to the page body. After a pointer's press (`byPointer` - a toast's
+// Dismiss or Undo clicked, A56b-5, as the portal's N1750) the page does not
+// move under it: back without scrolling - and, that gone or never there, the
+// view's heading without scrolling: never the page body either (A56c-3,
+// N1948 - a screen reader's press taken for a pointer's lost its place there).
+export function focusBack(to, { byPointer = false } = {}) {
+  if (to && to !== document.body && to.isConnected && typeof to.focus === "function") {
+    if (byPointer) to.focus({ preventScroll: true });
+    else to.focus();
+    if (document.activeElement === to) return;
   }
   const view = document.querySelector("main");
   const target = view?.querySelector("h1, h2") || view;
   if (!target) return;
   if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
-  target.focus();
+  if (byPointer) target.focus({ preventScroll: true });
+  else target.focus();
 }

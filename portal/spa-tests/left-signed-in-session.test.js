@@ -9,7 +9,7 @@
 // (d) After the ladder's last try the line could outlive the session: one last try just past its idle end (30 minutes
 // after its last request - the portal's sessions.IDLE - a minute late).
 import { createHash } from "node:crypto";
-import { deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait,
+import { deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
@@ -52,8 +52,8 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const h2 = () => $("view").querySelector("h2").textContent;
-const button = (label) => [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const h1 = () => $("view").querySelector("h1").textContent;
+const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 const line = () => $("left-in").textContent;
 const marker = () => sessionStorage.getItem(KEY);
 const sha = (value) => createHash("sha256").update(value, "utf8").digest("hex");
@@ -85,7 +85,7 @@ async function adminLeft(routes, csrf = "csrf-L") {
   held.resolve((() => { setCookie("portal_admin_csrf", csrf); return { body: { admin: ADMIN, signed_in_until: UNTIL } };
   })());
   await wait(400);
-  expect(h2()).toBe(START);
+  expect(h1()).toBe(START);
 }
 const outs = () => server.sent(ADM_OUT);
 // the same administrator signs in properly in ANOTHER tab of this browser: its answer sets the session's cookies anew
@@ -126,7 +126,7 @@ describe("(a) the record means the session left - never another session of that 
     page.App.enter("admin");
     await wait(400);
     expect(outs()).toHaveLength(1);
-    expect(h2()).toBe("Overview");
+    expect(h1()).toBe("Overview");
     expect(line()).toBe("");
   });
 
@@ -139,7 +139,7 @@ describe("(a) the record means the session left - never another session of that 
     expect(outs()).toHaveLength(1);
     expect(line()).toBe("");
     expect(marker()).toBeNull();
-    expect(h2()).toBe(START);
+    expect(h1()).toBe(START);
   });
 
   test("its cookie gone (signed out in another tab): nothing sent, the record goes", async () => {
@@ -246,7 +246,7 @@ describe("(b) the next press keeps the record while nothing could be checked", (
     page.App.enter("admin");
     await wait(400);
     expect(outs()).toHaveLength(2);
-    expect(h2()).toBe("Your sign-in could not be checked");
+    expect(h1()).toBe("Your sign-in could not be checked");
     expect(line()).toBe(LEFT_ADMIN);
     expect(JSON.parse(marker())).toEqual({ admin: { as: "pa-1", session: sha("csrf-L") } });
     await wait(10_000);
@@ -260,7 +260,7 @@ describe("(b) the next press keeps the record while nothing could be checked", (
     button("Try again").click();
     await wait(400);
     expect(outs()).toHaveLength(3);
-    expect(h2()).toBe("Administrator sign in");
+    expect(h1()).toBe("Administrator sign in");
     expect(line()).toBe("");
     expect(marker()).toBeNull();
   });
@@ -269,7 +269,7 @@ describe("(b) the next press keeps the record while nothing could be checked", (
     await adminLeft({ [ADM_OUT]: BUSY, [ADM_SESSION]: [signedOut(), signedOut("idle", "You were signed out.")] });
     page.App.enter("admin");
     await wait(400);
-    expect(h2()).toBe("You are signed out");
+    expect(h1()).toBe("You are signed out");
     expect(line()).toBe("");
     expect(marker()).toBeNull();
     const sent = outs().length;                                       // (the signed-out screen's own ?ended=1 too)

@@ -3,7 +3,7 @@
 // focus, and its failure was drawn as muted text with no role - a screen reader heard nothing, and later it read as
 // one of the card's facts. Now it is said in the page's alert line, shown in the card - not muted - with "Try
 // again": the focus to the card's heading, what was said of the failure goes, then the read again.
-import { NETWORK, deferred, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { NETWORK, deferred, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -40,7 +40,7 @@ const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 const card = () => $("sic-body");
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

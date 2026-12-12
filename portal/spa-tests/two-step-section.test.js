@@ -50,9 +50,9 @@ afterEach(() => {
 
 const refused = (status, code, detail, more = {}) => ({ status, body: { detail, code, ...more } });
 const left = (n) => ({ body: { recovery_codes_left: n } });
-const h3 = () => document.querySelector("#empbody h3");          // the page's own heading
-const h4 = () => document.querySelector("#empbody h4");          // a form's, or the new codes'
-const button = (text) => [...document.querySelectorAll("#view button")].find((b) => b.textContent.trim() === text);
+const h1 = () => document.querySelector("#view h1");          // the page's own heading
+const h2 = () => document.querySelector("#empbody h2");          // a form's, or the new codes'
+const button = (text) => [...document.querySelectorAll("#view button, #sideNav button")].find((b) => b.textContent.trim() === text);
 const tap = async (text) => {
   const b = button(text);
   if (!b) throw new Error(`no button "${text}"`);
@@ -82,18 +82,18 @@ async function section(routes = {}) {
 describe("the page", () => {
   test("the dashboard's pages are buttons - the one shown is marked", async () => {
     await section();
-    const tabs = [...document.querySelectorAll("#view .tabs button")];
+    const tabs = [...document.querySelectorAll("#sideNav button")];
     expect(tabs.map((b) => b.textContent.trim()))
       .toEqual(["My training", "Policies", "History", "Two-step sign-in", "Security"]);       // Security: Phase 7a
     expect(tabs.map((b) => b.getAttribute("aria-current"))).toEqual([null, null, null, "page", null]);
     expect(tabs.every((b) => b.type === "button")).toBe(true);
-    // the button pressed went with the old page: the focus is on the one now marked
-    expect(document.activeElement).toBe(tabs[3]);
+    // the button pressed went with the old page: the focus is on the new page's h1 (N706)
+    expect(document.activeElement).toBe(document.querySelector("#view h1"));
   });
 
   test("says what two-step sign-in is and how many recovery codes are left", async () => {
     await section();
-    expect(h3().textContent).toBe("Two-step sign-in");
+    expect(h1().textContent).toBe("Two-step sign-in");
     expect(document.getElementById("ts-left").textContent).toBe("You have 10 recovery codes left.");
     expect(button("Make new recovery codes")).toBeTruthy();
     expect(button("Change authenticator app")).toBeTruthy();
@@ -115,7 +115,7 @@ describe("the page", () => {
     expect(region("oops")).toBe("Could not check your recovery codes: The server is busy - try again in a moment.");   // nothing was said before it (A7)
     await tap("Try again");
     expect(document.getElementById("ts-left").textContent).toBe("You have 4 recovery codes left.");
-    expect(document.activeElement).toBe(h3());          // the button went: the focus to the heading
+    expect(document.activeElement).toBe(h1());          // the button went: the focus to the heading
   });
 });
 
@@ -124,7 +124,7 @@ describe("new recovery codes", () => {
     await section();
     await tap("Make new recovery codes");
     const form = document.querySelector("#empbody form");
-    expect(form.querySelector("h4").textContent).toBe("Make new recovery codes");
+    expect(form.querySelector("h2").textContent).toBe("Make new recovery codes");
     expect(document.getElementById("ts-renew-intro").textContent)
       .toBe("New codes replace the ones you have now - those stop working.");
     expect(document.querySelector('label[for="ts-renew"]').textContent).toBe("Code from your authenticator app");
@@ -142,20 +142,20 @@ describe("new recovery codes", () => {
     expect(sent.json()).toEqual({ code: "123456" });
     expect(sent.headers["X-CSRF-Token"]).toBe("csrf-emp");           // the session's own
     expect(sent.headers["X-Portal-As"]).toBe("u1");
-    expect(h4().textContent).toBe("Save your new recovery codes");
-    expect(document.activeElement).toBe(h4());
+    expect(h2().textContent).toBe("Save your new recovery codes");
+    expect(document.activeElement).toBe(h2());
     expect([...document.querySelectorAll("#empbody ul.codes li")].map((li) => li.textContent)).toEqual(CODES);
     expect(region("say")).toBe("");                                   // "Checking your code..." is over (A4)
     // the other pages wait
     await tap("My training");
     expect(region("oops")).toBe(SAVE_FIRST);
-    expect(h4().textContent).toBe("Save your new recovery codes");
+    expect(h2().textContent).toBe("Save your new recovery codes");
     await tap("I have saved them");
     expect(region("say")).toBe(RENEWED);
     expect(document.getElementById("ts-left").textContent).toBe("You have 10 recovery codes left.");
-    expect(document.activeElement).toBe(h3());
+    expect(document.activeElement).toBe(h1());
     await tap("My training");
-    expect(document.querySelector("#view h2").textContent).toBe("My training dashboard");
+    expect(document.querySelector("#view h1").textContent).toBe("My training");
   });
 
   test("a count that cannot be read after saving: what changed is still said, the failure in the count (review A7)", async () => {
@@ -187,7 +187,7 @@ describe("new recovery codes", () => {
     expect(field().value).toBe("");
     expect(region("oops")).toBe(WRONG);
     expect(document.activeElement).toBe(field());
-    expect(document.querySelector("#view h2").textContent).toBe("My training dashboard");
+    expect(document.querySelector("#view h1").textContent).toBe("Two-step sign-in");
   });
 
   test("a locked account: from when codes are checked again", async () => {
@@ -210,7 +210,7 @@ describe("new recovery codes", () => {
     expect(server.sent("GET /api/portal/policies")).toHaveLength(1);        // only the dashboard's own load
     held.resolve({ body: { recovery_codes: CODES } });
     await wait(200);
-    expect(h4().textContent).toBe("Save your new recovery codes");
+    expect(h2().textContent).toBe("Save your new recovery codes");
   });
 
   test("an older answer about the count never overwrites a newer one", async () => {
@@ -264,9 +264,9 @@ describe("new recovery codes", () => {
                     "POST /api/portal/auth/logout": { status: 204 } });
     await tap("Make new recovery codes");
     await submit("123456");
-    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
+    expect(document.querySelector("#view h1").textContent).toBe("You are signed out");
     expect(region("oops")).toContain("That sign-in was at");
-    expect(document.activeElement).toBe(document.querySelector("#view h2"));
+    expect(document.activeElement).toBe(document.querySelector("#view h1"));
   });
 });
 
@@ -274,7 +274,7 @@ describe("changing the authenticator app", () => {
   test("first a code that shows who asks - the current app's or a recovery code", async () => {
     await section();
     await tap("Change authenticator app");
-    expect(document.querySelector("#empbody form h4").textContent).toBe("Change authenticator app");
+    expect(document.querySelector("#empbody form h2").textContent).toBe("Change authenticator app");
     expect(document.querySelector('label[for="ts-replace"]').textContent)
       .toBe("Code from your current authenticator app, or a recovery code");
     expect(document.getElementById("ts-replace-hint").textContent)
@@ -292,8 +292,8 @@ describe("changing the authenticator app", () => {
     await submit("AAAA-BBBB-CC");
     expect(server.sent(START)[0].json()).toEqual({ code: "AAAA-BBBB-CC" });
     const form = document.querySelector("#empbody form");
-    expect(form.querySelector("h4").textContent).toBe("Add the new app");
-    expect(document.activeElement).toBe(form.querySelector("h4"));
+    expect(form.querySelector("h2").textContent).toBe("Add the new app");
+    expect(document.activeElement).toBe(form.querySelector("h2"));
     expect(form.querySelector("svg.qr")).not.toBeNull();
     expect(document.getElementById("ts-key").textContent).toBe("JBSW Y3DP EHPK 3PXP");
     expect(document.getElementById("ts-confirm-hint").textContent)
@@ -329,7 +329,7 @@ describe("changing the authenticator app", () => {
     await submit("123456");
     await submit("654321");
     expect(server.sent(CONFIRM)[0].json()).toEqual({ code: "654321" });
-    expect(h4().textContent).toBe("Save your new recovery codes");
+    expect(h2().textContent).toBe("Save your new recovery codes");
     await tap("History");
     expect(region("oops")).toBe(SAVE_FIRST);
     await tap("I have saved them");
@@ -343,7 +343,7 @@ describe("changing the authenticator app", () => {
     await submit("000000");
     expect(region("oops")).toBe(`${WRONG} 3 tries left.`);
     expect(field().value).toBe("");
-    expect(document.querySelector("#empbody form h4").textContent).toBe("Add the new app");
+    expect(document.querySelector("#empbody form h2").textContent).toBe("Add the new app");
   });
 
   test("its last try: the first step again, saying why", async () => {
@@ -352,13 +352,13 @@ describe("changing the authenticator app", () => {
     await tap("Change authenticator app");
     await submit("123456");
     await submit("000000");
-    expect(document.querySelector("#empbody form h4").textContent).toBe("Change authenticator app");
+    expect(document.querySelector("#empbody form h2").textContent).toBe("Change authenticator app");
     expect(region("oops")).toBe(KEY_TRIED_OUT);
     // the first step again, its field empty and new: nothing wrong in it yet -
     // the focus on the form's heading, the field next (A3)
     expect(fieldError().textContent).toBe("");
     expect(field().getAttribute("aria-invalid")).toBeNull();
-    expect(document.activeElement).toBe(h4());
+    expect(document.activeElement).toBe(h2());
   });
 
   test("a key no longer waiting and a count that cannot be read: why is still said (review A7)", async () => {
@@ -376,10 +376,10 @@ describe("changing the authenticator app", () => {
     await tap("Change authenticator app");
     await submit("123456");
     await submit("654321");
-    expect(document.querySelector("#empbody form h4").textContent).toBe("Change authenticator app");
+    expect(document.querySelector("#empbody form h2").textContent).toBe("Change authenticator app");
     expect(region("oops")).toBe(KEY_GONE);
     expect(field().getAttribute("aria-invalid")).toBeNull();        // the new field: nothing wrong in it (A3)
-    expect(document.activeElement).toBe(h4());
+    expect(document.activeElement).toBe(h2());
     // what began it elsewhere may have spent a recovery code: the count is read again
     expect(server.sent(STATE)).toHaveLength(3);
   });
@@ -394,12 +394,12 @@ describe("changing the authenticator app", () => {
     await tap("My training");
     expect(region("oops")).toBe("Finish adding the new app, or choose \"Cancel\" to give it up - the key on screen "
       + "is shown only here, and starting again takes another code.");
-    expect(h4().textContent).toBe("Add the new app");
+    expect(h2().textContent).toBe("Add the new app");
     expect(document.getElementById("ts-key").textContent).toBe("JBSW Y3DP EHPK 3PXP");
     expect(server.sent(CANCEL)).toEqual([]);
     await tap("Cancel");
     await tap("My training");
-    expect(document.querySelector("#view h2").textContent).toBe("My training dashboard");
+    expect(document.querySelector("#view h1").textContent).toBe("My training");
     expect(document.querySelector("#empbody form")).toBeNull();
   });
 

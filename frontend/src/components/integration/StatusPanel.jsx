@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   getIntegrationStatus,
 } from "../../api.js";
+import { Icon } from "../icons.jsx";
 import { timeAgo } from "./util.jsx";
 import { useLatest } from "../../hooks.js";
 
@@ -13,6 +14,7 @@ export default function StatusPanel({ tenantId }) {
 
   const load = useCallback(() => {
     setBusy(true);
+    setErr("");                       // each read starts clean: the same error again is said again
     const current = latest();
     getIntegrationStatus(tenantId)
       .then((s) => { if (current()) { setSt(s); setErr(""); } })
@@ -28,15 +30,19 @@ export default function StatusPanel({ tenantId }) {
       <div className="panel-head">
         <h2>Connection status</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={load} disabled={busy}>
-            {busy ? "..." : "↻ Refresh"}
+          {/* busy: aria-disabled, never disabled - it keeps the keyboard focus (RA15); a press meanwhile is refused */}
+          <button className="btn btn-xs" onClick={() => { if (!busy) load(); }} aria-disabled={busy || undefined}>
+            {busy ? "Refreshing..." : <><Icon name="recompute" />Refresh</>}
           </button>
         </div>
       </div>
       <div className="panel-body">
-        {err && <div className="banner banner-error">{err}</div>}
+        {/* a live region present from the start: an error that appears in it is said (RA15) */}
+        <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
+        {/* a first read that failed is said above (its alert), with Refresh to ask again - never "Checking..." for
+            ever (O4b: an answer of another shape is a failed read) */}
         {!st ? (
-          <div className="center-msg"><span className="spinner" />Checking...</div>
+          !err && <div className="center-msg"><span className="spinner" />Checking...</div>
         ) : (
           <>
             <p className="faint int-intro">

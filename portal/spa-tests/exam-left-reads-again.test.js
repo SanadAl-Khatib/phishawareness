@@ -3,7 +3,7 @@
 // dashboard's data out of date (only "I have read and agree" did): "My training", chosen next, was drawn from the list
 // read when "<- Back to my training" was pressed, before the answer - the module not shown completed. Now an exam's
 // answer on a page left marks it too: the next page chosen reads the dashboard again, as after a policy acknowledged.
-import { deferred, employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -43,11 +43,11 @@ afterEach(() => {
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 const current = () => {
-  const on = document.querySelector("#view .tabs [aria-current=page]");
+  const on = document.querySelector("#sideNav [aria-current=page]");
   return on ? on.textContent.trim() : null;
 };
 async function tap(label) {
-  const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();
@@ -67,7 +67,7 @@ async function answeredOnPageLeft(answer, after) {
   await wait(200);
   document.querySelector('input[name="q0"][value="1"]').checked = true;
   await tap("Submit answers");
-  [...$("view").querySelectorAll("a")].find((a) => a.textContent.includes("Back to my training")).click();
+  [...$("view").querySelectorAll("button")].find((b) => b.textContent.includes("Back to my training")).click();
   await wait(200);
   await tap("Policies");
   server.on(ASSIGNMENTS, { body: [after] });                        // what the server now has

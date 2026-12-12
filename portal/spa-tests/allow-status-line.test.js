@@ -3,7 +3,7 @@
 // region without the role (the console's N571), so App.say() - which writes a status into the top dialog's FIRST
 // [role="status"] - reaches the dialog's own line: "Allowing..." and the Escape sentence are said above the buttons, and
 // an answer's say('') no longer wipes what the search found.
-import { deferred, loadPortal, portalServer, pressEscape, session, unloadPortal, wait } from "./harness.js";
+import { deferred, loadPortal, portalServer, pressEscape, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -46,7 +46,7 @@ async function pickerFound(answer) {
   page.App.enter("admin");
   await wait(200);
   for (const label of ["Activity", "Allow until"]) {
-    const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+    const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
     b.focus();
     b.click();
     await wait(200);

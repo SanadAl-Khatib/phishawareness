@@ -4,7 +4,7 @@
 // "Allowed. ..." as an alert, Remove's twin "Removed. ...", Mark reviewed's twin "Marked as reviewed. ..." as a status -
 // each for something that did not happen (or a blank alert, for spaces). Now each says a fixed sentence of its own, as
 // an alert as a 404's words are, which claims nothing that did not happen. A 404 with words says them, as before.
-import { loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -45,7 +45,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

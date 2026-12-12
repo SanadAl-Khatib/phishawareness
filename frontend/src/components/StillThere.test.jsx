@@ -3,7 +3,7 @@ import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "../App.jsx";
-import { CODE, LOGIN, deferred, fakeServer, signIn } from "../test/server.js";
+import { CODE, LOGIN, accountBlock, deferred, fakeServer, signIn } from "../test/server.js";
 import { localTime } from "../time.js";
 
 // "Still there?" (Phase 6a-1, WCAG 2.2.1): while signed in the console asks
@@ -194,7 +194,8 @@ describe("two minutes before the idle end", () => {
   });
 
   test("Escape means stay - and closes nothing behind the question (a person's drawer stays)", async () => {
-    // review FX5: the drawer listens for Escape on window; the dialog's key must not reach it
+    // review FX5: the question's key must not reach the drawer. Phase 8, P1: the drawer is a dialog of the console
+    // now - it hears keys on the document, but not while "Still there?" holds the shell inert
     const { server } = session();
     server.on("GET /api/v1/tenants/t1/dashboard/employees", { body: [{
       employee_id: "e1", full_name: "Dana Fox", department: "IT", seniority_level: null, hrs: 40,
@@ -202,7 +203,7 @@ describe("two minutes before the idle end", () => {
     server.on("GET /api/v1/tenants/t1/dashboard/employees/e1", never);
     server.on("GET /api/v1/tenants/t1/dashboard/employees/e1/trend", never);
     await open();
-    fireEvent.click(screen.getByRole("button", { name: "People" }));
+    fireEvent.click(screen.getByRole("link", { name: "People" }));
     await wait(0);
     fireEvent.click(screen.getByText("Dana Fox"));
     await wait(0);
@@ -217,12 +218,16 @@ describe("two minutes before the idle end", () => {
     expect(server.sent(KEEP)).toHaveLength(1);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getByRole("dialog")).toBeInTheDocument();              // still open
-    const answered = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-    answered.preventDefault();                                           // something else's Escape
-    await act(async () => { window.dispatchEvent(answered); });
+    // something else's Escape - already answered - sent where a key goes, the focused element: the drawer, a dialog
+    // listening on the document, leaves it (FR1, RR9 - changed on purpose: sent to window, which the dialog's
+    // listener never hears, this check could not fail)
+    const answered = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+    answered.preventDefault();
+    await act(async () => { document.activeElement.dispatchEvent(answered); });
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-    expect(screen.queryByRole("dialog")).toBeNull();                     // its own Escape closes it
+    // its own Escape closes it - a key goes where the focus is (P1: no longer heard on window alone)
+    fireEvent.keyDown(document.activeElement, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("'Sign out' signs out", async () => {
@@ -263,13 +268,13 @@ describe("two minutes before the idle end", () => {
     await wait(0);
     s.email = "bob@example.test";                          // someone else signs in at this browser
     await signInAs("bob@example.test");
-    expect(within(screen.getByRole("banner")).getByText("bob@example.test")).toBeInTheDocument();
+    expect(within(accountBlock()).getByText("bob@example.test")).toBeInTheDocument();
     held.resolve({ body: { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null,
                            signed_in_until: iso(T0 + 8 * 60 * MIN), idle_until: iso(T0 + 58 * MIN),
                            now: iso(Date.now()) } });       // Ana's late answer
     await wait(0);
     expect(screen.queryByRole("heading", { name: "Signed in to another account" })).toBeNull();
-    expect(within(screen.getByRole("banner")).getByText("bob@example.test")).toBeInTheDocument();
+    expect(within(accountBlock()).getByText("bob@example.test")).toBeInTheDocument();
   });
 
   test("an answer that left before 'Stay' cannot bring the question back", async () => {
@@ -468,7 +473,7 @@ describe("other tabs and activity", () => {
 });
 
 describe("signed in until", () => {
-  const until = () => within(screen.getByRole("banner")).getByText(/^Signed in until/);
+  const until = () => within(screen.getByRole("main")).getByText(/^Signed in until/);   // the top bar, in main (S7)
 
   test("the header says until when the sign-in lasts, in local time", async () => {
     session();                                         // 8 hours from 09:00 UTC
@@ -546,10 +551,10 @@ describe("the account's details as the server has them now (review FX10)", () =>
     signIn({ email: "ana@example.test", role: "dept_viewer", department_scope: "Finance" });
     const { s } = session({ role: "dept_viewer", department: "Finance" });
     await open();
-    expect(within(screen.getByRole("banner")).getByText(/dept viewer - Finance/)).toBeInTheDocument();
+    expect(within(accountBlock()).getByText(/dept viewer - Finance/)).toBeInTheDocument();
     s.department = "HR";
     await wait(MIN);
-    expect(within(screen.getByRole("banner")).getByText(/dept viewer - HR/)).toBeInTheDocument();
+    expect(within(accountBlock()).getByText(/dept viewer - HR/)).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem("phish_session")).department_scope).toBe("HR");
     const stored = vi.spyOn(Storage.prototype, "setItem");
     await wait(2 * MIN);                                   // the same details again: nothing to change

@@ -14,6 +14,7 @@ from app.api.security import (
     CurrentUser,
     dept_filter_for,
     enforce_tenant,
+    visible_campaign_filter,
     visible_employee_ids,
 )
 from app.db import models as m
@@ -55,7 +56,8 @@ def list_campaigns(tenant_id: str, db: Session = Depends(get_db),
                    user: CurrentUser = Depends(_ANY)):
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
-    camps = (db.query(m.Campaign).filter_by(tenant_id=tenant_id)
+    # a departmental viewer is listed only the campaigns that reached their people (N1139)
+    camps = (db.query(m.Campaign).filter(*visible_campaign_filter(tenant_id, user))
              .order_by(m.Campaign.created_at.desc()).all())
     # two grouped counts for the whole list, not two per campaign (audit M7);
     # a departmental viewer's cover only the people they may see

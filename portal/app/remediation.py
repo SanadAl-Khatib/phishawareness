@@ -22,6 +22,7 @@ from app import models as m
 from app import pa_client as pa
 from app import sessions, ticket
 from app.config import settings
+from app.db import NulInText
 from app.logging_config import one_line
 from app.mail.mailer import mask
 
@@ -37,6 +38,11 @@ _ESCALATION_RETRY = timedelta(hours=1)
 
 class SyncBusy(Exception):
     """Another sync is running."""
+
+
+# why the sync could not sync someone (N1816): said with them in its answer
+NOT_SYNCED = ("A text for them holds a NUL character (0x00), which cannot be stored or used - the server log "
+              "says where.")
 
 _BAND_RANK = {"Low": 0, "Moderate": 1, "High": 2, "Critical": 3}
 
@@ -441,16 +447,29 @@ def sync_all(db, now: datetime | None = None) -> dict:
 def _sync_all(db, now: datetime | None = None) -> dict:
     now = now or _now()
     users = db.query(m.PortalUser).all()
-    results = [sync_user(db, u, now) for u in users]
+    results = []
+    for user in users:
+        email = user.email
+        try:
+            results.append(sync_user(db, user, now))
+        except NulInText as refused:
+            # a text met in this person's sync holds a NUL - their record in PhishAwareness, or a
+            # text kept from before the guard: nothing of their sync is kept, they are named among
+            # those not synced, and everyone else is synced (N1816, review S56b-1)
+            db.rollback()
+            log.warning("sync: %s was not synced - a text for them holds a NUL character (0x00): %s",
+                        mask(email), refused.where)
+            results.append({"email": email, "actions": ["not_synced"], "why": NOT_SYNCED})
     down = [r for r in results if "pa_unreachable" in r["actions"]]
     if down:      # review SF-2: a manual sync used to say nothing at all
         log.warning("sync: PhishAwareness could not be asked about %d of %d accounts (%s)",
                     len(down), len(results), "; ".join(sorted({r["why"] for r in down})))
     changed = [r for r in results if r.get("actions") and
-               r["actions"] not in (["pa_unreachable"], ["not_on_roster"])]
+               r["actions"] not in (["pa_unreachable"], ["not_on_roster"], ["not_synced"])]
     out = {"synced": len(results), "changed": len(changed),
            "not_on_roster": sum(1 for r in results if "not_on_roster" in r["actions"]),
-           "unreachable": len(down), "results": results}
+           "unreachable": len(down),
+           "not_synced": sum(1 for r in results if "not_synced" in r["actions"]), "results": results}
     if looks_misbound(out):
         log.warning("sync: %d of %d accounts are on no roster record - is the portal bound "
                     "to the right PhishAwareness organisation (its tenant id)?",

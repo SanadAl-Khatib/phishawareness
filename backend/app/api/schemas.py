@@ -201,6 +201,36 @@ class CampaignOut(BaseModel):
     notice: Optional[str] = None      # something an admin should correct
 
 
+# ---- Campaign alerts: what this account has seen (Phase 8, N1404) ----
+SEEN_MAX_CAMPAIGNS = 50               # the alerts name six (N1653)
+SEEN_MAX_FIGURE = 1_000_000
+
+
+# A campaign's id as the model makes every one (models._uuid: str(uuid.uuid4()) - lower-case hex,
+# 8-4-4-4-12): an id of any other shape names no campaign, and is refused at the edge (S-2, N1665) - a NUL
+# in it was a 500 on Postgres, whose driver refuses one.
+CAMPAIGN_ID_SHAPE = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+
+class CampaignSeenIn(BaseModel):
+    """A campaign the alerts showed, with the `submitted` figure they showed."""
+    campaign_id: str = Field(pattern=CAMPAIGN_ID_SHAPE)
+    submitted: int = Field(ge=0, le=SEEN_MAX_FIGURE)
+
+
+class CampaignsSeenIn(BaseModel):
+    """What Campaign alerts showed: at most 50 campaigns, each with the figure shown (none: nothing
+    done) - and the department the read gave its figures for (N1511: None, or not said, for the whole
+    organisation)."""
+    campaigns: list[CampaignSeenIn] = Field(max_length=SEEN_MAX_CAMPAIGNS)
+    department: Optional[str] = Field(default=None, max_length=120)      # as the read gave it (N1511)
+
+
+class CampaignsSeen(BaseModel):
+    """The same answer whatever was stored (N1502, N1654)."""
+    status: Literal["seen"]
+
+
 # ---- employees / roster ----
 class EmployeeCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
@@ -625,6 +655,9 @@ class GoPhishSyncResult(BaseModel):
     events_ingested: int
     skipped_existing: int
     details: list = []
+    # what GoPhish sent that holds a NUL character, which no database is given (N1816)
+    recipients_not_synced: int = 0
+    campaigns_not_synced: int = 0
 
 
 # --- first-run setup and recovery (Phase 5b-1) -----------------------------

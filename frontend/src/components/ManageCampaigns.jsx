@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listCampaigns, createCampaign, updateCampaign, deleteCampaign } from "../api.js";
-import { useLatest } from "../hooks.js";
+import { focusIsStill, useLatest } from "../hooks.js";
+import ScrollBox from "./ScrollBox.jsx";
 
 const VECTORS = ["link_only", "credential_harvest", "attachment_download", "chatbot", "mixed"];
 const STATUSES = ["draft", "scheduled", "running", "completed", "halted"];
@@ -8,13 +9,19 @@ const STATUSES = ["draft", "scheduled", "running", "completed", "halted"];
 const blank = { name: "", tier: 1, attack_vector: "credential_harvest", external_ref: "" };
 
 export default function ManageCampaigns({ tenantId }) {
+  const ids = useId();            // each label tied to its field (FR1, RA4)
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
+  const [ok, setOk] = useState("");               // what just happened (the status region)
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
-  const [rowBusy, setRowBusy] = useState("");   // id of the campaign being changed
+  const [rowBusy, setRowBusy] = useState("");     // "<action>:<campaign id>" in progress - one row action at a time
+  const [pending, setPending] = useState(null);   // {id, status}: the status being saved, shown meanwhile
   const latest = useLatest();
+  const heading = useRef(null);       // "Try again": the focus stays on the panel
+  const toggle = useRef(null);        // "+ New campaign": the focus comes back here when the form closes
+  const message = useRef(null);       // the status region: the focus lands here when the row used is gone
 
   const load = useCallback(() => {
     setErr("");
@@ -25,14 +32,20 @@ export default function ManageCampaigns({ tenantId }) {
   }, [tenantId, latest]);
   useEffect(() => { load(); }, [load]);
 
+  // Busy controls are aria-disabled, never disabled - a disabled control drops the keyboard focus to the page body
+  // (RA15, FX9's rule): each handler refuses while its work is on the way.
   async function submit() {
+    if (busy) return;
+    const from = document.activeElement;
+    const { name } = form;
     setBusy(true);
-    setErr("");
+    setErr(""); setOk("");
     try {
-      await createCampaign(tenantId, { ...form, tier: Number(form.tier),
-        external_ref: form.external_ref || null });
+      await createCampaign(tenantId, { ...form, tier: Number(form.tier), external_ref: form.external_ref || null });
       setForm(blank);
       setShowForm(false);
+      setOk(`Campaign "${name}" created.`);
+      if (focusIsStill(from)) toggle.current?.focus();     // the form and its button are gone
       load();
     } catch (e) {
       setErr(e.message);
@@ -41,24 +54,33 @@ export default function ManageCampaigns({ tenantId }) {
     }
   }
 
+  // A status is saved when it is chosen. While it is on its way the select keeps the focus and shows it; a change
+  // made meanwhile (arrowing a closed select) is refused, so what is shown is what is saved.
   async function setStatus(cid, status) {
-    setRowBusy(cid); setErr("");
+    if (rowBusy) return;
+    setRowBusy(`status:${cid}`); setPending({ id: cid, status }); setErr(""); setOk("");
     try { await updateCampaign(tenantId, cid, { status }); await load(); }
-    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
+    catch (e) { setErr(e.message); } finally { setRowBusy(""); setPending(null); }
   }
   async function remove(cid, name) {
+    if (rowBusy) return;
     if (!window.confirm(`Delete campaign "${name}" and its events? Scores refresh on Recompute.`)) return;
-    setRowBusy(cid); setErr("");
-    try { await deleteCampaign(tenantId, cid); await load(); }
-    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
+    const from = document.activeElement;
+    setRowBusy(`delete:${cid}`); setErr(""); setOk("");
+    try {
+      await deleteCampaign(tenantId, cid);
+      await load();
+      setOk(`Deleted "${name}".`);
+      if (focusIsStill(from)) message.current?.focus();   // its row is gone: the line that says so
+    } catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
 
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2>Campaigns</h2>
+        <h2 ref={heading} tabIndex={-1} id={`${ids}-head`}>Campaigns</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={() => setShowForm((v) => !v)}>
+          <button className="btn btn-xs" ref={toggle} onClick={() => setShowForm((v) => !v)}>
             {showForm ? "Cancel" : "+ New campaign"}
           </button>
         </div>
@@ -68,42 +90,48 @@ export default function ManageCampaigns({ tenantId }) {
         <div className="form-panel">
           <div className="form-grid">
             <div className="form-field">
-              <label>Name</label>
-              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+              <label htmlFor={`${ids}-1`}>Name</label>
+              <input id={`${ids}-1`} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
                      placeholder="e.g. Q1 Finance credential test" />
             </div>
             <div className="form-field">
-              <label>Tier</label>
-              <select value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
+              <label htmlFor={`${ids}-2`}>Tier</label>
+              <select id={`${ids}-2`} value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
                 <option value={1}>Tier 1 - generic</option>
                 <option value={2}>Tier 2 - role-based</option>
                 <option value={3}>Tier 3 - manager impersonation</option>
               </select>
             </div>
             <div className="form-field">
-              <label>Attack vector</label>
-              <select value={form.attack_vector} onChange={(e) => setForm({ ...form, attack_vector: e.target.value })}>
+              <label htmlFor={`${ids}-3`}>Attack vector</label>
+              <select id={`${ids}-3`} value={form.attack_vector} onChange={(e) => setForm({ ...form, attack_vector: e.target.value })}>
                 {VECTORS.map((v) => <option key={v} value={v}>{v.replace(/_/g, " ")}</option>)}
               </select>
             </div>
             <div className="form-field">
-              <label>GoPhish campaign id (optional)</label>
-              <input value={form.external_ref} onChange={(e) => setForm({ ...form, external_ref: e.target.value })}
+              <label htmlFor={`${ids}-4`}>GoPhish campaign id (optional)</label>
+              <input id={`${ids}-4`} value={form.external_ref} onChange={(e) => setForm({ ...form, external_ref: e.target.value })}
                      placeholder="link to a GoPhish campaign" />
             </div>
           </div>
           <div className="form-actions">
-            <button className="btn btn-primary" disabled={busy || !form.name} onClick={submit}>
+            <button className="btn btn-primary" disabled={!form.name} aria-disabled={busy || undefined} onClick={submit}>
               {busy ? "Creating..." : "Create campaign"}
             </button>
           </div>
         </div>
       )}
 
-      {err && <div className="banner banner-error">{err}</div>}
+      {/* live regions present from the start: what appears in them is said (RA15) */}
+      <div role="status" ref={message} tabIndex={-1} className={ok ? "banner banner-ok" : undefined}>{ok}</div>
+      <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
 
-      <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
-        {!rows ? (
+      {/* the table scrolls in a named box the keyboard reaches (T1) */}
+      <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={`${ids}-head`}>
+        {/* a first read that failed (O4: one of another shape too): a way to try again, as Users and Tokens have */}
+        {!rows && err ? (
+          <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>
+        ) : !rows ? (
           <div className="center-msg"><span className="spinner" />Loading...</div>
         ) : (
           <table className="table">
@@ -112,13 +140,14 @@ export default function ManageCampaigns({ tenantId }) {
                 <th>Name</th><th>Tier</th><th>Vector</th><th>Status</th>
                 <th style={{ textAlign: "right" }}>Targets</th>
                 <th style={{ textAlign: "right" }}>Events</th>
-                <th>GoPhish</th><th></th>
+                <th>GoPhish</th><th><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
               {rows.map((c) => (
                 <tr key={c.id}>
-                  <td className="name">{c.name}</td>
+                  {/* the row's header: it describes the row's buttons (A-16, as Users' rows) */}
+                  <th scope="row" className="name" id={`${ids}-c-${c.id}`}>{c.name}</th>
                   <td className="mono">T{c.tier}</td>
                   <td className="dim">
                     {c.attack_vector.replace(/_/g, " ")}
@@ -129,7 +158,8 @@ export default function ManageCampaigns({ tenantId }) {
                     )}
                   </td>
                   <td>
-                    <select className="inline" value={c.status} disabled={!!rowBusy}
+                    <select className="inline" value={pending?.id === c.id ? pending.status : c.status}
+                            aria-disabled={rowBusy ? true : undefined} aria-label={`Status of ${c.name}`}
                             onChange={(e) => setStatus(c.id, e.target.value)}>
                       {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
                     </select>
@@ -138,8 +168,9 @@ export default function ManageCampaigns({ tenantId }) {
                   <td className="num dim">{c.events}</td>
                   <td className="dim mono" style={{ fontSize: 12 }}>{c.external_ref || "-"}</td>
                   <td className="actions">
-                    <button className="btn btn-xs btn-danger" disabled={!!rowBusy}
-                            onClick={() => remove(c.id, c.name)}>{rowBusy === c.id ? "..." : "Delete"}</button>
+                    <button className="btn btn-xs btn-danger" aria-disabled={rowBusy ? true : undefined}
+                            aria-describedby={`${ids}-c-${c.id}`} onClick={() => remove(c.id, c.name)}>
+                      {rowBusy === `delete:${c.id}` ? "Deleting..." : "Delete"}</button>
                   </td>
                 </tr>
               ))}
@@ -151,7 +182,7 @@ export default function ManageCampaigns({ tenantId }) {
             </tbody>
           </table>
         )}
-      </div>
+      </ScrollBox>
     </div>
   );
 }

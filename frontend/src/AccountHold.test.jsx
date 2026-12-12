@@ -9,7 +9,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
-import { deferred, fakeServer, signIn, signInSteps, typeCode } from "./test/server.js";
+import { accountBlock, deferred, fakeServer, sections, signIn, signInSteps, typeCode } from "./test/server.js";
+import { fakeMedia } from "./test/window.js";
 
 const TWO_STEP = "GET /api/v1/auth/two-step";
 const RENEW = "POST /api/v1/auth/two-step/recovery-codes";
@@ -27,8 +28,8 @@ const SAVE_FIRST = "Save your new recovery codes first - they are shown only thi
 const WAIT = "Your two-step sign-in is being changed - wait for the answer.";
 const TITLE = "Save your new recovery codes";
 
-const account = () => within(screen.getByRole("banner")).getByRole("button", { name: "Account" });
-const tab = (name) => within(screen.getByRole("banner")).getByRole("button", { name });
+const account = () => within(accountBlock()).getByRole("link", { name: "Account" });
+const tab = (name) => within(sections()).getByRole("link", { name });
 
 // The console with the Account view open and "Make new recovery codes" sent.
 async function codesAskedFor() {
@@ -107,13 +108,13 @@ describe("while new recovery codes are on screen", () => {
       [LOGOUT]: { body: { status: "logged_out" } }, "GET /api/v1/setup/status": { body: { needed: false } },
       ...signInSteps(OPERATOR) });
     await screen.findByRole("heading", { name: TITLE });
-    await user.click(tab("Sign out"));
+    await user.click(within(accountBlock()).getByRole("button", { name: "Sign out" }));
     await user.type(await screen.findByLabelText("Email"), OPERATOR.email);
     expect(server.sent(LOGOUT)).toHaveLength(1);
     await user.type(screen.getByLabelText("Password"), "a long passphrase here");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await typeCode(user);
-    await user.click(await screen.findByRole("button", { name: "People" }));
+    await user.click(await screen.findByRole("link", { name: "People" }));
     expect(tab("People")).toHaveClass("active");
   }, 20_000);
 });
@@ -196,5 +197,23 @@ describe("while a change is on its way", () => {
     await user.type(screen.getByLabelText("Code from your authenticator app"), "123456");
     await user.click(tab("Overview"));
     expect(tab("Overview")).toHaveClass("active");
+  });
+});
+
+// FR1 (the React review's RR3): on a phone the tabs are in the drawer, over the inert page - a move refused while the
+// codes are on screen closes the drawer, so the panel's "save first" is seen and heard (FX2), and the focus goes
+// back to Menu
+describe("on a phone", () => {
+  test("a move refused from the drawer closes it: the panel says why, the focus is back on Menu", async () => {
+    fakeMedia({ phone: true });
+    const { user } = await operatorWithNewCodes();
+    await screen.findByRole("heading", { name: TITLE });
+    const menu = () => screen.getByRole("button", { name: "Menu" });
+    await user.click(menu());
+    await user.click(tab("Overview"));
+    expect(menu()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+    expect(await screen.findByText(SAVE_FIRST)).toHaveAttribute("role", "alert");
+    expect(menu()).toHaveFocus();
   });
 });

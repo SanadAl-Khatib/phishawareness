@@ -1,0 +1,506 @@
+/* The page's fonts (Phase 8, item 3): served by the portal itself (fonts/README.txt) - Fontsource 5.3.0,
+   each weight's latin and latin-ext file with its subset's range, so a name with accents is drawn in
+   the same face; while a file loads, the system's font shows the words (swap), never nothing. */
+@font-face{font-family:"IBM Plex Sans";font-style:normal;font-weight:400;font-display:swap;
+  src:url("/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"IBM Plex Sans";font-style:normal;font-weight:400;font-display:swap;
+  src:url("/fonts/ibm-plex-sans-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"IBM Plex Sans";font-style:normal;font-weight:500;font-display:swap;
+  src:url("/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"IBM Plex Sans";font-style:normal;font-weight:500;font-display:swap;
+  src:url("/fonts/ibm-plex-sans-latin-ext-500-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"IBM Plex Sans";font-style:normal;font-weight:600;font-display:swap;
+  src:url("/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"IBM Plex Sans";font-style:normal;font-weight:600;font-display:swap;
+  src:url("/fonts/ibm-plex-sans-latin-ext-600-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"IBM Plex Mono";font-style:normal;font-weight:400;font-display:swap;
+  src:url("/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"IBM Plex Mono";font-style:normal;font-weight:400;font-display:swap;
+  src:url("/fonts/ibm-plex-mono-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"IBM Plex Mono";font-style:normal;font-weight:500;font-display:swap;
+  src:url("/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"IBM Plex Mono";font-style:normal;font-weight:500;font-display:swap;
+  src:url("/fonts/ibm-plex-mono-latin-ext-500-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:500;font-display:swap;
+  src:url("/fonts/space-grotesk-latin-500-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:500;font-display:swap;
+  src:url("/fonts/space-grotesk-latin-ext-500-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:600;font-display:swap;
+  src:url("/fonts/space-grotesk-latin-600-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:600;font-display:swap;
+  src:url("/fonts/space-grotesk-latin-ext-600-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+/* The two palettes (Phase 8, item 2): every colour of the page is one of these tokens. Dark is :root's; the
+   light block overrides it token by token when <html> carries data-theme="light". The critical band's text is
+   --critical-text (readable as text in each palette; its wash and its line are tokens of their own - RC7 took
+   the unused --critical away). A tint is a token too, computed as
+   color-mix(in srgb) would - a hue over the page, a wash at 10 %, a line at 40 % (N710) - so the contrast test
+   reads it directly. --field-edge: a field's border, 3:1 against its fill (WCAG 1.4.11; both apps share it). */
+:root{
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --display:"Space Grotesk","IBM Plex Sans",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Consolas,monospace;
+  --bg:#080d12; --bg2:#0d141b; --card:#0d141b; --card2:#121c25;
+  --line:#22323f; --line-soft:#16232e; --field-edge:#4c6771;
+  --text:#e6eef2; --muted:#9db0ba; --faint:#8ea4b0;
+  --accent:#5fd3c4; --accent-hover:#6fd6ca; --on-accent:#04222e; --bad:#ff9aa8;
+  --low:#5fd3a0; --moderate:#e3b341; --high:#f08a4b; --critical-text:#ff9aa8;
+  --accent-wash:#112124; --accent-line:#2b5c59; --low-wash:#112120; --low-line:#2b5c4b;
+  --moderate-wash:#1e1e17; --moderate-line:#604f25; --high-wash:#1f1a18; --high-line:#653f29;
+  --critical-wash:#1e1318; --critical-line:#60252a;
+  --backdrop:rgba(8,13,18,.62);
+  --radius:12px; --shadow:0 6px 24px rgba(0,0,0,.35);
+  color-scheme:dark;
+}
+/* light: neutral white, the same roles and bands */
+:root[data-theme="light"]{
+  --bg:#f1f3f4; --bg2:#fcfdfd; --card:#fcfdfd; --card2:#e9edef;
+  --line:#d6dde0; --line-soft:#e5eaec; --field-edge:#889598;
+  --text:#1a262d; --muted:#42545c; --faint:#4c5f67;
+  --accent:#0a5f67; --accent-hover:#0c5860; --on-accent:#fcfdfd; --bad:#96122b;
+  --low:#0a6b4a; --moderate:#7a5300; --high:#98440a; --critical-text:#96122b;
+  --accent-wash:#dae4e6; --accent-line:#95b8bc; --low-wash:#dae5e3; --low-line:#95bdb0;
+  --moderate-wash:#e5e3dc; --moderate-line:#c1b392; --high-wash:#e8e2dd; --high-line:#cdad96;
+  --critical-wash:#eadfe1; --critical-line:#d4a3a7;
+  --backdrop:rgba(21,36,44,.32);
+  --shadow:0 6px 24px rgba(26,38,45,.18);
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+  font-family:var(--sans);
+  line-height:1.55;font-size:15px}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+h1,h2,h3{margin:.2em 0 .5em;font-family:var(--display);font-weight:600;letter-spacing:-.01em}
+code,pre{font-family:var(--mono);font-variant-numeric:tabular-nums}
+h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
+.hidden{display:none !important}
+.muted{color:var(--muted)}
+.small{font-size:.85rem}
+.center{text-align:center}
+.row{display:flex;gap:14px;flex-wrap:wrap}
+.row.between{justify-content:space-between;align-items:center}
+.grow{flex:1}
+.spacer{height:14px}
+/* one focus ring everywhere (the fourth browser look's question 6; WCAG 2.4.7): a control the keyboard reaches - a
+   button, a link, a scroll box, a text field (N1804) - is ringed in the accent colour, set off from it, as the
+   console's; a heading its wider offset, the main part none (main:focus) */
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* the shell (Phase 8, item 5a): a rail at the side - the product, its pages, the account at its foot - and the
+   main part, a reading column of 1080 px at most. At 760 px or narrower the rail is a drawer over the page,
+   opened from the phone bar's menu button (item 8). The skip link comes first in the tab order and shows
+   when it has the focus - but each screen puts the focus on its own h1 when it is drawn (item 6), so on a
+   first load Tab goes on into the screen and Shift+Tab goes back through the rail (on a phone, the menu
+   button) to the skip link. */
+.shell{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
+.rail{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:22px;
+  padding:20px 14px 16px;background:var(--bg2);border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0;padding:0 4px}
+.mark{flex:none;display:grid;place-items:center;width:34px;height:34px;color:var(--accent)}
+.mark svg{width:30px;height:30px}
+.brand-copy{display:flex;flex-direction:column;min-width:0}
+.brand .name{font-family:var(--display);font-size:15px;font-weight:600;line-height:1.2}
+.brand .mode{font-size:12px;line-height:1.35;color:var(--muted)}
+/* the account's pages (Phase 8, item 5b): a column of real buttons, the one shown marked */
+.side-nav{display:flex;flex-direction:column;gap:2px}
+.side-nav[hidden]{display:none}
+.side-nav .tab{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:9px 10px;border:0;
+  border-radius:9px;background:transparent;color:var(--muted);font-weight:500}
+.side-nav .tab svg{flex:none;width:18px;height:18px}
+/* the fold (item 7): an icon button at the rail's top; its arrow turns while the rail is folded */
+.rail-toggle{align-self:flex-end;display:grid;place-items:center;width:32px;height:32px;padding:0;
+  border-radius:8px;background:transparent;color:var(--muted)}
+.rail-toggle svg{width:16px;height:16px}
+html[data-fold="1"] .rail-toggle svg{transform:rotate(180deg)}
+#logoutBtn{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+#logoutBtn svg{flex:none;width:16px;height:16px}
+.side-nav .tab:hover{background:var(--card2);color:var(--text)}
+.side-nav .tab.active{background:var(--accent-wash);color:var(--text);font-weight:600;
+  box-shadow:inset 3px 0 0 var(--accent)}
+.side-nav .tab .pill{float:right}
+.account{margin-top:auto;display:flex;flex-direction:column;gap:10px;padding:14px 4px 0;
+  border-top:1px solid var(--line)}
+.account .who{margin:0;font-size:13px;line-height:1.4;color:var(--muted)}
+.account #who{display:block;color:var(--text);font-weight:500;overflow-wrap:anywhere}
+.account .until{display:block;font-size:12px}
+.account-actions{display:flex;flex-wrap:wrap;gap:8px}
+.account-actions button{flex:1 1 auto;padding:7px 10px;font-size:13px}
+/* the theme switch: its words stay "Dark mode"; its track is filled while the page is dark (N707) */
+button.switch{display:inline-flex;align-items:center;gap:8px}
+button.switch::before{content:"";flex:none;width:26px;height:14px;border-radius:7px;
+  border:1px solid var(--field-edge);background:var(--bg)}
+button.switch[aria-checked="true"]::before{background:var(--accent);border-color:var(--accent)}
+main{min-width:0}
+/* the skip link's target: a whole part of the page, not a control - no ring of its own */
+main:focus{outline:none}
+.skip-link{position:absolute;left:12px;top:-64px;z-index:80;padding:8px 12px;border-radius:9px;
+  background:var(--bg2);color:var(--text);border:1px solid var(--accent)}
+.skip-link:focus{top:12px}
+/* the phone (item 8, BW2): a bar with the menu button; the rail is a drawer - off the screen, hidden and inert
+   while closed (Tab and a screen reader never reach it), over the page with a shade while open; targets 44 px */
+.phone-bar{display:none}
+.until-bar:empty{display:none}
+.drawer-close{display:none}
+@media(max-width:760px){
+  /* one column of blocks: the header (the phone bar - the drawer is fixed, out of the flow) as tall as its bar, the
+     main part below it - never a grid's rows, which the shell's min-height stretched (B2-2) and inside whose own
+     row a sticky header could not move (the header sticks in a window tall enough for it: the block after this) */
+  .shell{display:block}
+  .phone-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 12px;background:var(--bg2);
+    border-bottom:1px solid var(--line)}
+  /* the sign-in's end on a line of its own under the bar's row (N1001) */
+  .until-bar{flex-basis:100%;margin:0;font-size:12px;line-height:1.4;color:var(--muted)}
+  /* the portal's name on Menu's row (N1140, the user's two rows): from no width of its own it never takes a row of
+     its own - it grows into the row's rest and is cut with "..." where it does not fit. For the eye only: its words
+     are whole in the page, and the open drawer's head shows them whole (N1216). A box that clips is positioned
+     (N1004) */
+  .phone-bar .name{position:relative;flex:1 1 0;min-width:0;font-family:var(--display);font-size:14px;
+    font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .menu-btn{display:inline-flex;align-items:center;gap:8px;min-width:44px;min-height:44px;padding:0 12px}
+  .menu-btn svg{width:20px;height:20px}
+  /* the drawer's own way out (B2-1): first in it, a 44 px target - the console's "Close menu" */
+  .drawer-close{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;min-width:44px;min-height:44px;padding:0 12px}
+  .drawer-close svg{width:20px;height:20px}
+  .rail{position:fixed;left:0;top:0;bottom:0;z-index:60;width:min(280px,85vw);height:100%;transform:translateX(-100%);
+    visibility:hidden;transition:transform .2s ease,visibility 0s linear .2s;box-shadow:var(--shadow)}
+  .shell.drawer-open .rail{transform:none;visibility:visible;transition:transform .2s ease}
+  .scrim{position:fixed;inset:0;z-index:55;background:var(--backdrop)}
+  .side-nav .tab,.account-actions button{min-height:44px}
+  .rail-toggle{display:none}
+}
+/* a phone's window tall enough for the bar (N1132): the header sticks - the bar with Menu and the sign-in's end
+   stays at the top while the page scrolls (RP12, N1001); above a toast, as the drawer and its shade were before.
+   Lower - a phone on its side (320-430 px tall), a window zoomed to 400 % (about 320 x 225 CSS px) - the bar would
+   cover a third of the window or more: it scrolls away with the page, as the console's top bar does (WCAG 1.4.10;
+   the accessibility review's A-9), the header in the flow - the drawer and its shade above a toast by their own.
+   480 px: the bar (78 px) is then a sixth of the window or less, and every phone held upright (568 px tall and
+   more) keeps it */
+@media(max-width:760px) and (min-height:480px){
+  header.frame{position:sticky;top:0;z-index:55}
+  /* a control scrolled into view is never left under the bar (WCAG 2.4.11): each of the main part's controls keeps
+     the bar's height above it - two rows, 78 px signed in: 6 + 44 (Menu's row) + 4 + 17 (the sign-in's line) + 6 + 1
+     (N1140; the third browser look measured 103 px while the portal's name took a row of its own) - and 10 px of
+     air. A margin of the controls', never a padding of the page's: the bar's own Menu button lies in such a band, and
+     each time the focus came onto it the browser scrolled the page to its top (N1124; the console's B3-1,
+     measured). Only where the bar sticks: where it scrolls away it covers nothing. The line a refusal puts under a
+     control, brought into view by the script (A56-8), keeps it too */
+  main a[href],main button,main input,main select,main textarea,main iframe,main [tabindex],
+  main .refusal-under{scroll-margin-top:88px}
+}
+/* reduce motion: the phone's drawer opens and closes at once. Each rule that moves it is named again with its own
+   selector - a rule of a lower specificity loses, whatever comes last - and this block comes after them (RP7) */
+@media(prefers-reduced-motion:reduce){.rail,.shell.drawer-open .rail{transition:none}}
+/* folded (item 7, N708): a column of icons, 76 px. Every word of the rail is clipped for the eye, never removed -
+   each button keeps its name; only the time the sign-in ends by stays in sight (N1001). Only above 760 px: at
+   760 px or narrower the rail is the phone's drawer, never folded. */
+@media(min-width:761px){
+  html[data-fold="1"] .shell{grid-template-columns:76px minmax(0,1fr)}
+  html[data-fold="1"] .rail{padding:20px 10px 16px;align-items:center}
+  html[data-fold="1"] .rail .label,html[data-fold="1"] .brand-copy,html[data-fold="1"] .account #who,
+  html[data-fold="1"] .account .until-words,
+  html[data-fold="1"] .side-nav .pill{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;
+    clip:rect(0 0 0 0);white-space:nowrap;border:0}
+  /* its page buttons fill its width, the marked page's tint a block - not 18 px round the icon (B2-3) */
+  html[data-fold="1"] .side-nav{align-self:stretch}
+  html[data-fold="1"] .side-nav .tab{justify-content:center;padding:10px 0}
+  /* the count of the policies to acknowledge is clipped with the words: a dot on the icon says that some wait - drawn
+     by its edge, which a contrast theme draws too (RP9) */
+  html[data-fold="1"] .side-nav .tab.counted{position:relative}
+  html[data-fold="1"] .side-nav .tab.counted::after{content:"";position:absolute;top:6px;left:calc(50% + 5px);
+    width:0;height:0;border:4px solid var(--accent);border-radius:50%}
+  html[data-fold="1"] .account{align-items:center;padding:14px 0 0}
+  html[data-fold="1"] .account-actions{flex-direction:column}
+  html[data-fold="1"] .rail-toggle{align-self:center}
+}
+
+.wrap{max-width:1080px;margin:0 auto;padding:22px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--line);margin:6px 0 18px}
+.tab{padding:9px 16px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent}
+.tab.active{color:var(--text);border-bottom-color:var(--accent)}
+
+/* cards */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:18px;box-shadow:var(--shadow);margin-bottom:16px}
+.card.tight{padding:14px}
+/* "Still there?" is a <dialog> card: a dialog's own colours are the
+   browser's black on white - its text needs the page's (review A1) */
+dialog{color:var(--text)}
+dialog::backdrop{background:var(--backdrop)}
+/* its own alert region (review B1): always in the page, so it is read when
+   its text changes - no space while empty */
+#still-err{color:var(--bad)}
+#still-err:empty{margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+
+/* stat tiles */
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
+/* the numbers in Plex Mono, figures of one width (Phase 8, item 10b) */
+.stat .n{font-family:var(--mono);font-size:1.85rem;font-weight:500;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat .l{color:var(--muted);font-size:.8rem;font-weight:500}
+
+/* buttons */
+button,.btn{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);
+  background:var(--bg2);color:var(--text);padding:8px 13px;font-size:.88rem;font-weight:500;
+  transition:background-color .15s ease,border-color .15s ease}
+button:hover,.btn:hover{border-color:var(--field-edge);background:var(--card2)}
+button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+button.primary:hover{background:var(--accent-hover)}
+button.ghost{background:transparent}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.danger{color:var(--bad);border-color:var(--critical-line)}
+
+/* forms */
+label{display:block;margin:10px 0 4px;color:var(--muted);font-size:.85rem}
+input,select,textarea{width:100%;background:var(--bg2);border:1px solid var(--field-edge);
+  color:var(--text);border-radius:9px;padding:10px 12px;font:inherit}
+/* a placeholder - some say what a field means - in the faint text colour, 4.5 : 1 or more against the field in both
+   palettes, at full strength (a browser lowers its opacity of its own) - never a browser's own grey (RP10) */
+::placeholder{color:var(--faint);opacity:1}
+/* a focused text field: the page's one ring (:focus-visible above - 3 : 1 or more against the card and the page in
+   both palettes; a contrast theme draws it in its own colour), and its border in the accent colour too (N1804, the
+   small re-review's question 9: the border's change alone was 2.4 : 1 in the light palette, the soft ring that went
+   with it 2.1 : 1 - WCAG 1.4.11) */
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
+/* a radio or a box draws no border colour (the browser paints it itself): its keyboard focus is a ring
+   of its own, as the console's (7b review A1, WCAG 2.4.7) */
+input[type=checkbox]:focus-visible,input[type=radio]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+textarea{min-height:90px;resize:vertical}
+.formgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+
+/* tables */
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line-soft);font-size:.92rem}
+th{color:var(--muted);font-weight:600;font-size:.8rem;border-bottom-color:var(--line)}
+td{font-variant-numeric:tabular-nums}
+/* a row's header cell - its name (RP5) - is drawn as the other cells of its row, not as a column's header */
+th[scope="row"]{color:var(--text);font-weight:400;font-size:.92rem;border-bottom-color:var(--line-soft)}
+tr:hover td,tr:hover th[scope="row"]{background:var(--card2)}
+
+/* badges */
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:.78rem;font-weight:500;
+  border:1px solid transparent}
+/* a band's wash and its line; the band is still its word, never colour alone (item 10b) */
+.badge.Low{background:var(--low-wash);border-color:var(--low-line);color:var(--low)}
+.badge.Moderate{background:var(--moderate-wash);border-color:var(--moderate-line);color:var(--moderate)}
+.badge.High{background:var(--high-wash);border-color:var(--high-line);color:var(--high)}
+.badge.Critical{background:var(--critical-wash);border-color:var(--critical-line);color:var(--critical-text)}
+.badge.status{background:var(--card2);color:var(--muted)}
+.badge.status.onboarding{color:var(--accent)}
+.badge.status.active{color:var(--low)}
+.badge.status.remediation{color:var(--moderate)}
+.badge.status.flagged{color:var(--critical-text)}
+.pill{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--card2);
+  font-size:.75rem;color:var(--muted);margin-left:6px}
+
+.banner{border-radius:var(--radius);padding:14px 16px;margin-bottom:16px;border:1px solid var(--line)}
+.banner.info{background:var(--accent-wash);border-color:var(--accent-line)}
+.banner.warn{background:var(--moderate-wash);border-color:var(--moderate-line)}
+.banner.bad{background:var(--critical-wash);border-color:var(--critical-line)}
+.banner.ok{background:var(--low-wash);border-color:var(--low-line)}
+
+.progress{position:relative;height:9px;background:var(--bg);border-radius:6px;overflow:hidden;border:1px solid var(--line)}
+.progress > i{display:block;height:100%;background:var(--accent);width:0}
+/* a lesson's or a policy's own content, as an administrator wrote it (RP8): what is wider than a phone - a table,
+   preformatted text - scrolls inside this box, never widening the page (WCAG 1.4.10; positioned, N1004), its
+   preformatted lines wrap; a link in its words is underlined, never told by its colour alone (1.4.1). A long word
+   breaks rather than widen it: only a table - two-dimensional - can be wider, and then the box is a Tab stop (RP8b) */
+.lesson{position:relative;overflow-x:auto;overflow-wrap:break-word;background:var(--bg);border:1px solid var(--line);
+  border-radius:var(--radius);padding:16px 20px;margin:10px 0}
+.lesson pre{white-space:pre-wrap}
+.lesson a{text-decoration:underline}
+/* a lesson's own sections, whatever level they are drawn at (their top is an h2 since the headings shift) */
+.lesson h2,.lesson h3,.lesson h4,.lesson h5,.lesson h6{color:var(--accent)}
+/* a policy's name heads its card - an h2, its sections from h3 (Y1, N1010) - and looks as the bold name it was, in
+   its line beside the version */
+.policy-name{display:inline;margin:0;font-family:inherit;font-size:inherit;font-weight:700;letter-spacing:normal}
+.choice{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);
+  border-radius:9px;margin:6px 0;cursor:pointer}
+.choice:hover{border-color:var(--accent)}
+.choice.correct{border-color:var(--low);background:var(--low-wash)}
+.choice.wrong{border-color:var(--bad);background:var(--critical-wash)}
+.choice input{width:auto}
+/* a question of the knowledge check is a group named by its question (RP1): the card's look, not the browser's frame,
+   its legend inside the card; right and wrong in words beside the colour; the form's own alert line, beside its
+   button - always in the page, so it is read when its words change; no space while empty (as #still-err) */
+fieldset.question{min-width:0;margin:0 0 16px}
+fieldset.question legend{float:left;width:100%;padding:0;margin:0 0 8px}
+fieldset.question .choice{clear:both}
+.verdict{margin-left:auto;font-size:.8rem;font-weight:600}
+#exam-error{color:var(--bad)}
+#exam-error:empty{margin:0}
+/* the toasts (N1512): a stack at the window's foot, the newest first, each until its Dismiss is pressed - under the
+   phone's bar, its drawer and its shade (the header's 55 and 60); between its toasts the pointer reaches the page */
+.toasts{position:fixed;right:22px;bottom:22px;z-index:50;display:flex;flex-direction:column;gap:8px;
+  width:max-content;max-width:min(340px,calc(100vw - 44px));pointer-events:none}
+.toast{display:flex;align-items:flex-start;gap:10px;background:var(--card2);border:1px solid var(--accent);
+  padding:8px 8px 8px 16px;border-radius:10px;box-shadow:var(--shadow);pointer-events:auto}
+.toast > span{flex:1 1 auto;min-width:0;padding-top:5px;overflow-wrap:anywhere}
+.toast-x{flex:none;min-width:32px;min-height:32px;padding:0 8px;line-height:1}
+/* while toasts are shown (N1752 - the console's N1516): their height is kept free at the main part's foot, and a
+   control of the page scrolled into view - by Tab, by a script's focus - stops above them (WCAG 2.4.11); the script
+   measures it (--toast-room). A margin of the page's own controls, as the phone bar's (N1124): never the toasts' - and
+   of the line a refusal puts under a control, brought into view by the script once said (A56-8) */
+main{padding-bottom:var(--toast-room,0px)}
+main #view a[href],main #view button,main #view input,main #view select,main #view textarea,main #view iframe,
+main #view [tabindex],main #view .refusal-under{scroll-margin-bottom:var(--toast-room,0px)}
+@media(max-width:760px){
+  .toasts{left:12px;right:12px;bottom:12px;width:auto;max-width:none}
+  .toast-x{min-width:44px;min-height:44px}
+}
+/* a window too short to show the page and the stack (A56-1 - A-9's line, 480 px: a phone on its side, a window zoomed
+   to 400 %, at any width): three toasts fixed at its foot left a sliver of the page in sight, and none goes by itself
+   (N1512) - so there the stack is in the page's flow, at the main part's end (where it is read, and where Tab reaches
+   it), in the page's column, never over the page. It then covers nothing: the script keeps no room for it. After the
+   phone's block - a phone on its side is both */
+@media(max-height:480px){
+  .toasts{position:static;width:auto;max-width:1080px;margin:0 auto;padding:0 22px 22px}
+}
+.videowrap{position:relative;padding-top:56%;border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);margin:10px 0}
+.videowrap iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+/* the screens drawn as a card on their own (Phase 8, item 9): one class, .wide for the longer ones; the two
+   sign-in cards open with the product's mark and name; the start page is one card of two choice rows */
+.auth-card{width:min(430px,100%);margin:6vh auto 16px;padding:26px 24px}
+.auth-card.wide{width:min(560px,100%)}
+.card-brand{display:flex;align-items:center;gap:10px;margin:0 0 18px;padding:0 0 14px;
+  border-bottom:1px solid var(--line-soft)}
+.card-brand .name{font-family:var(--display);font-size:15px;font-weight:600;line-height:1.2}
+.start-card{width:min(520px,100%);margin:6vh auto 16px;padding:28px 26px}
+.choose{display:flex;flex-direction:column;gap:10px}
+.choose .card{width:100%;margin:0;padding:14px 16px;text-align:left;cursor:pointer;background:var(--bg);box-shadow:none}
+.choose .card:hover{border-color:var(--accent)}
+/* the start page's choices and the sign-in tabs are real buttons (re-review A1) */
+button.card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;font:inherit}
+.choose-title{font-family:var(--display);font-size:1.05rem;font-weight:600}
+.choose-heading{margin:0 0 6px}
+.choose-heading + .choose{margin-top:16px}
+button.tab{background:none;border:0;border-bottom:2px solid transparent;border-radius:0}
+@media(max-width:640px){.formgrid{grid-template-columns:1fr}}
+/* Phase 5c: messages, busy buttons, link-looking buttons */
+.notices{padding-top:0;padding-bottom:0}
+.notice{border-radius:var(--radius);padding:12px 16px;margin:12px auto 0;max-width:440px;
+  border:1px solid var(--accent-line);background:var(--accent-wash)}
+.notice.bad{border-color:var(--critical-line);background:var(--critical-wash)}
+/* empty live regions collapse but stay in the accessibility tree (RF1) */
+.notice:empty{padding:0;margin:0;border:0}
+.problems{margin:8px 0 0 18px;padding:0}
+/* field errors are tied to their inputs by aria-describedby (RF11) */
+.problems:empty{display:none}
+.field-error{margin:4px 0 0}
+.field-error:empty{display:none}
+/* a refusal said under the control pressed (A-1, N1754) - on a line of its own also in a row of buttons */
+.refusal-under{flex-basis:100%;margin:6px 0 0;color:var(--bad)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+/* a read-only field (the link page's Account) must not look typeable (re-review A6) */
+input[readonly]{background:transparent;border-style:dashed}
+[aria-disabled="true"]{opacity:.6;cursor:progress}
+button.linkish{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline}
+h1:focus,h2:focus{outline:2px solid var(--accent);outline-offset:4px}
+/* a heading the page focuses is as wide as its words, so the ring hugs them - not as wide as its card (N706) */
+h1,h2[tabindex]{width:fit-content;max-width:100%}
+h1.center{margin-left:auto;margin-right:auto}
+/* Phase 6c: two-step sign-in */
+/* the QR code: a size of its own (an svg with only a viewBox fills its
+   box), dark on the light ground its own rect paints */
+.qr{display:block;width:200px;height:200px;margin:10px 0}
+/* forced colours (a contrast theme) draw every colour themselves and drop every shadow, but keep the system colours
+   a page names (CSS Color Adjust 1, 3.1): each state a colour alone told is told again in them - after every rule
+   it overrides, so the same selector wins (RP6). A transparent edge is drawn by such a theme, so the tabs that
+   are not pressed get the page's own colour; the marked page's bar takes its width from the padding; the QR code
+   keeps its own two fills, or no camera could read it */
+@media(forced-colors:active){
+  button.switch[aria-checked="true"]::before{background:Highlight;border-color:Highlight}
+  .side-nav .tab.active{border-left:3px solid Highlight;padding-left:7px}
+  button.tab{border-bottom-color:Canvas}
+  button.tab.active{border-bottom-color:Highlight}
+  .qr{forced-color-adjust:none}
+}
+code.key,.codes code{font-family:var(--mono);font-size:1rem;letter-spacing:.04em}
+code.key{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+.key-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+ol.steps{padding-left:20px}
+ol.steps li{margin:8px 0}
+/* a list styled without bullets keeps role=list for every screen reader;
+   a code is never broken in two (it would be misread) and a column is as
+   wide as one - two at 520 px, one at 320 px (6c review FX12 / A2, 1.4.10) */
+ul.codes{list-style:none;padding:0;margin:12px 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(12em,1fr));gap:6px 18px}
+.codes code{white-space:nowrap}
+.step-links{display:flex;justify-content:center;gap:18px;margin-top:14px;flex-wrap:wrap}
+/* the reset dialog's own alert region (the page behind a modal is inert):
+   always in the page, no space while empty - like #still-err */
+#reset-err{color:var(--bad)}
+#reset-err:empty{margin:0}
+#reset-status:empty{margin:0}
+/* never wider than the screen: this max-width replaces the browser's own
+   limit for a modal dialog - and an address is one word no line breaks, so
+   it breaks anywhere (6c review FX12 / A1, 1.4.10 at 320 px) */
+#reset-dlg{max-width:min(480px,calc(100% - 2em))}
+#reset-dlg h2,#reset-dlg p{overflow-wrap:anywhere}
+/* an address in the sign-in's lines and the Activity list breaks only where it must (B2-7): `break-word` keeps its
+   whole width in a table - which scrolls inside its own box (below) - and still breaks one that cannot fit a line
+   of a card at 320 px; `anywhere` gave it a width of one letter, and a table squeezed it mid-word with room to spare */
+.addr{overflow-wrap:break-word}
+/* a table wider than a phone scrolls inside its own box, so the page stays
+   as wide as the screen and a dialog is centred on it (7a browser check D3,
+   1.4.10 at 320 px); the box is a named region a keyboard can scroll. It is positioned, so words placed absolutely
+   inside it (a screen reader's .sr-only) stay in it - the console's B1-2 (RC10) */
+.table-scroll{overflow-x:auto;position:relative}
+/* Phase 7a: the code to go on, the Security page, "This wasn't me" and the
+   review list - dialogs never wider than the screen; a row's words break
+   anywhere and its button wraps under them at 320 px (1.4.10) */
+#confirm-dlg,#wasnt-dlg,#review-dlg,#forget-dlg{max-width:min(480px,calc(100% - 2em))}
+#confirm-dlg h2,#confirm-dlg p,#wasnt-dlg h2,#wasnt-dlg p,#wasnt-dlg li,#review-dlg h2,#review-dlg p,#forget-dlg h2,#forget-dlg p,#forget-dlg li{overflow-wrap:anywhere}
+#confirm-err,#wasnt-err,#review-err,#forget-err{color:var(--bad)}
+#confirm-err:empty,#wasnt-err:empty,#review-err:empty,#forget-err:empty,#confirm-status:empty,#wasnt-status:empty,#review-status:empty,#forget-status:empty{margin:0}
+.sec-report{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 8px}
+.sec-report p{margin:0;flex:1 1 220px}
+ul.sec-list{list-style:none;padding:0;margin:6px 0 14px}
+.sec-item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.sec-what{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
+.sec-what>span{display:block}
+.sec-what>span.badge{display:inline-block;margin-left:4px}
+/* Phase 7b: "Allow until" and Remove on the review list - dialogs never wider than the screen, their
+   words break anywhere (1.4.10 at 320 px); a choice or a box reads as an option, not a field: not an
+   upper label, its box not a field's full width; an entry's allowances on a line of their own */
+#allow-dlg,#remove-dlg{max-width:min(480px,calc(100% - 2em))}
+#allow-dlg h2,#allow-dlg p,#allow-dlg label,#remove-dlg h2,#remove-dlg p,#remove-dlg li{overflow-wrap:anywhere}
+#allow-err,#remove-err{color:var(--bad)}
+#allow-err:empty,#remove-err:empty,#allow-status:empty,#remove-status:empty{margin:0}
+fieldset.field{border:0;padding:0;margin:10px 0 0;min-width:0}
+fieldset.field legend{color:var(--muted);font-size:.85rem;padding:0;margin-bottom:4px}
+label.check{display:flex;align-items:center;gap:8px;margin:6px 0;color:var(--text);font-size:inherit}
+label.check input{width:auto;margin:0;flex:none}
+ul.plain-list{list-style:none;padding:0;margin:4px 0}
+ul.allowances{flex:1 1 100%;list-style:none;padding:0;margin:0}
+ul.allowances li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:4px 0}
+.credit{margin:8px 0 0}
+/* its link is told from its muted sentence by more than its hue (1.2:1): underlined, as the console's (7b review
+   A2, WCAG 1.4.1) */
+.credit a{text-decoration:underline}
+/* the cover (Phase 8, Gate 2's G1 - N2300, N2303; the security review's changes 1 and 7): while <html> carries
+   data-away - set by the page's own pagehide handler - every element of the page is hidden but the cover and the code
+   to go on, with what is in them; !important, so the open phone drawer's own visibility is beaten. Visibility, not
+   display: the page keeps its layout, its scroll places and its state, and comes back as it was; what is hidden is out
+   of the Tab order and of what a screen reader reads. The cover is drawn while the page is away - also before the
+   return opens it above every dialog - over the whole window, in the page's own colour */
+html[data-away] body *{visibility:hidden !important}
+html[data-away] #away,html[data-away] #away *,html[data-away] #confirm-dlg,html[data-away] #confirm-dlg *{visibility:visible !important}
+html[data-away] #away{display:flex}
+#away{position:fixed;inset:0;z-index:90;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:22px;
+  border:0;overflow:auto;align-items:center;justify-content:center;background:var(--bg);color:var(--text)}
+#away::backdrop{background:var(--bg)}
+.away-card{margin:auto}

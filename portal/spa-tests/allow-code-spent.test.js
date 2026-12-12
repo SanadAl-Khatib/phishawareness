@@ -5,7 +5,7 @@
 // replayed it: refused as wrong, counted on your account's lock. As the reset's dialog does: emptied, said in the
 // alert - the server's words, or with no answer the page's ("... try again with a new code: the one you typed may
 // have been used.") -, the focus back in the field; Allow with the field empty sends nothing.
-import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -49,7 +49,7 @@ async function allowDialog(answers) {
   page.App.enter("admin");
   await wait(200);
   for (const label of ["Activity", "Allow until"]) {
-    const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+    const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
     b.focus();
     b.click();
     await wait(200);

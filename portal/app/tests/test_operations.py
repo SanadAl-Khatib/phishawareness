@@ -10,6 +10,7 @@ stalling every portal request while it ran.
 import asyncio
 import logging
 import threading
+from datetime import datetime, timezone
 
 import pytest
 
@@ -31,18 +32,32 @@ def test_the_portal_logs_through_its_own_handler():
     assert configure_logging() is logger and len(own()) == 1              # idempotent
 
 
+# S9's job (5 Dec): "500" was looked for in the answer - and the time of that run held it
+# ('2026-12-05T08:45:51.150001+00:00'). The clock is set to such a time here: the checks read no digits
+# (N1809).
+A_TIME_WITH_500 = datetime(2026, 12, 5, 8, 45, 51, 150001, tzinfo=timezone.utc)
+
+
+class _Clock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return A_TIME_WITH_500.astimezone(tz)
+
+
 def test_a_failed_automatic_sync_is_logged_and_reported(client, monkeypatch):
     logged = []
     monkeypatch.setattr(main.log, "exception", lambda msg, *a: logged.append(msg % a))
+    monkeypatch.setattr(main, "datetime", _Clock)
 
     def boom(db, now=None):
         raise RuntimeError("PhishAwareness answered 500")
     monkeypatch.setattr(rem, "sync_all", boom)
     asyncio.run(main.run_auto_sync())
     assert logged and "sync" in logged[0]
-    health = client.get("/health").json()["auto_sync"]
-    assert health["ok"] is False and health["last_run"]
-    assert "500" not in str(health)                     # details stay in the log
+    r = client.get("/health")
+    # time and outcome only, the time the clock's - and the failure's words stay in the log
+    assert r.json()["auto_sync"] == {"last_run": A_TIME_WITH_500.isoformat(), "ok": False}
+    assert "answered" not in r.text
 
 
 def test_the_sync_runs_off_the_event_loop(client, monkeypatch):

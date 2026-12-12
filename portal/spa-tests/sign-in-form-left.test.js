@@ -5,7 +5,7 @@
 // said there. Now leaving the sign-in form drops that sign-in's run, as the start page does (point 1): the password
 // step's late yes is not taken (it signs nobody in), a late refusal is not said - nothing of it is drawn over the page
 // the person went to. Pressing "Sign in" on the sign-in form itself leaves nothing: the late yes goes on (as before).
-import { deferred, loadPortal, portalServer, session, signedOut, unloadPortal, wait } from "./harness.js";
+import { deferred, loadPortal, portalServer, session, signedOut, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -32,8 +32,8 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const h2 = () => $("view").querySelector("h2").textContent;
-const button = (label) => [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const h1 = () => $("view").querySelector("h1").textContent;
+const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 async function press(label) {
   const b = button(label);
   if (!b) throw new Error(`no button "${label}"`);
@@ -67,7 +67,7 @@ async function passwordStepHeld() {
   page.App.boot();
   page.App.enter("employee");
   await wait(200);
-  expect(h2()).toBe(SIGN_IN);
+  expect(h1()).toBe(SIGN_IN);
   $("le").value = EMAIL;
   $("lp").value = "correct horse battery staple";
   $("view").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
@@ -78,11 +78,11 @@ async function passwordStepHeld() {
 // The screen the person went to stays once the late answer is in: its heading, the focus where it was, no code
 // step, nothing asked about the sign-in, nothing said.
 async function stays(held, answer, title) {
-  expect(h2()).toBe(title);
+  expect(h1()).toBe(title);
   const focus = document.activeElement, said = heard();
   held.resolve(typeof answer === "function" ? answer() : answer);
   await wait(400);
-  expect(h2()).toBe(title);
+  expect(h1()).toBe(title);
   expect($("cs")).toBeNull();                                         // no code step
   expect(document.activeElement).toBe(focus);
   expect(server.sent(STATE)).toHaveLength(0);
@@ -129,10 +129,10 @@ describe("the sign-in form itself is not left (as before)", () => {
   test("\"Sign in\" pressed on it while the step is on its way: the late yes goes on - the code step", async () => {
     const held = await passwordStepHeld();
     await press("Sign in");
-    expect(h2()).toBe(SIGN_IN);
+    expect(h1()).toBe(SIGN_IN);
     held.resolve(begins());
     await wait(400);
-    expect(h2()).toBe("Enter your code");
+    expect(h1()).toBe("Enter your code");
     expect($("cs")).not.toBeNull();
   });
 
@@ -140,6 +140,6 @@ describe("the sign-in form itself is not left (as before)", () => {
     const held = await passwordStepHeld();
     held.resolve(begins());
     await wait(400);
-    expect(h2()).toBe("Enter your code");
+    expect(h1()).toBe("Enter your code");
   });
 });

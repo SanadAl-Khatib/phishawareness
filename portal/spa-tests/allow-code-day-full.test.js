@@ -5,7 +5,7 @@
 // for FX46's 503 and no answer, the focus back in the field. The rate limiter's 429 (no code: nothing was checked)
 // keeps the code. Every refusal that comes after the code's check spends it: a 503 (not told; busy), the day full,
 // no answer; a 404 then closes the dialog (its field goes with it).
-import { loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -50,7 +50,7 @@ async function allowDialog(answers, scope) {
   page.App.enter("admin");
   await wait(200);
   for (const label of ["Activity", "Allow until"]) {
-    const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+    const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
     b.focus();
     b.click();
     await wait(200);

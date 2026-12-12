@@ -5,7 +5,7 @@
 // may not. Now such a 404 says the page's own sentence of what is there now - never what was done (it did not happen
 // here): End - "That sign-in is no longer waiting for a code."; Forget - "That device is no longer on your list." A
 // 404 with words: its words, as before; one with no detail at all: api()'s "HTTP 404", as everywhere on the page.
-import { employeePages, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-27T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -46,7 +46,7 @@ afterEach(() => {
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

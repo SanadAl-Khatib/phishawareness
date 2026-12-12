@@ -5,7 +5,7 @@
 // refusal's own sentence>" - "Not marked as reviewed: ", "Not allowed: ", "Not removed: " and, for the reset of an
 // employee's two-step sign-in, "Not reset: ". Only on that path: on the change's own page a refusal is said as
 // before (in its dialog, or in the page when the dialog was closed anyway). A refusal is never dropped.
-import { NETWORK, deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
+import { NETWORK, deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-27T09:00:00Z");
@@ -65,11 +65,11 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const tabs = () => document.querySelector("#view .tabs");
+const tabs = () => document.getElementById("sideNav");
 const current = () => tabs().querySelector("[aria-current=page]").textContent;
-const heading = () => text($("admbody").querySelector("h2"));
+const heading = () => text($("admbody").querySelector("h1"));
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

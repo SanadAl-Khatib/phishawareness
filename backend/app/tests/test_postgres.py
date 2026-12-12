@@ -101,6 +101,59 @@ def test_recompute_dashboards_and_trends(client):
     assert len(manage) == 3
 
 
+def test_the_summarys_breached_people_are_counted_by_postgres():
+    """Review S-1 (N1126): the summary's breached figure - the viewer's people, each once - is counted by
+    Postgres (a DISTINCT count over the visible people) as on SQLite. On a client of its own: its sign-ins
+    leave no cookie on the module's."""
+    from app.tests.test_summary_breached_people import every_case_at_once
+    every_case_at_once(TestClient(app))
+
+
+def test_a_department_viewers_campaigns_are_chosen_by_postgres():
+    """N1139: the campaigns a department viewer is served - those that reached their people, by a target or by
+    an event - are chosen by Postgres (two IN subqueries over the visible people) as on SQLite. On a client of
+    its own, as the test above."""
+    from app.tests.test_department_viewer_campaigns import every_case_at_once
+    every_case_at_once(TestClient(app))
+
+
+# --- N1404: Campaign alerts' "seen", per account, on the server ---------------------------------------------
+from app.tests import campaign_alerts_seen_cases as seen_cases  # noqa: E402
+
+
+def test_campaign_alerts_seen_is_each_accounts_own_on_postgres():
+    """N1404: no row - everything new; a mark stores the smaller of the figure shown and the read's own
+    figure for that account (N1501, N1503) - a department viewer's their department's - as on SQLite."""
+    seen_cases.a_mark_is_this_accounts_own()
+    seen_cases.a_department_viewers_mark_agrees_with_their_read()
+    seen_cases.the_read_names_the_department_its_figures_count()          # N1511
+    seen_cases.a_tab_read_before_a_move_marks_nothing_after_it()
+    seen_cases.an_id_of_another_shape_is_refused()                        # S-2: a NUL was a 500 here
+
+
+@pytest.mark.parametrize("case", seen_cases.AT_ONCE, ids=lambda case: case.__name__)
+def test_campaign_alerts_seen_at_the_same_moment_on_postgres(case):
+    """N1655, N1504: two tabs of one account - the second waits for the first's hold on the account's row,
+    then stores its own figure (ON CONFLICT ... DO UPDATE: never a failure on the key); a campaign deleted, an
+    account removed or moved to another department at the same moment - waited for, or found gone or
+    changed (the campaign held FOR KEY SHARE). Never a 500."""
+    case()
+
+
+def test_the_campaign_alerts_seen_migration_on_postgres():
+    """N1650: the table, its key and its three cascades, its downgrade - on a fresh scratch schema."""
+    from sqlalchemy import text
+    schema = "campaign_alerts_seen_ci"
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    eng = create_engine(PG, connect_args={"options": f"-c search_path={schema}"})
+    try:
+        seen_cases.the_seen_table_and_its_cascades(eng)
+    finally:
+        _drop_schema(eng, schema)
+
+
 def test_integration_status_groups_by_json_source(client):
     """M7: the JSON-path GROUP BY behind the integration health panel."""
     tid, h = _org(client, n_campaigns=1)
@@ -124,6 +177,18 @@ def test_integration_status_groups_by_json_source(client):
     assert src["gophish"]["event_types"] == {"clicked": 1, "opened": 1}
     assert (src["beacon"]["total_events"], src["beacon"]["events_24h"]) == (1, 1)
     assert j["other_events"] == seeded + 2
+
+
+# --- S56-2 (N1806): a NUL in a request's text never reaches Postgres --------------------------------------
+from app.tests import nul_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", nul_cases.ENGINE + nul_cases.THROUGH_THE_APP, ids=lambda c: c.__name__)
+def test_a_nul_never_reaches_postgres(case):
+    """psycopg2 refused a str holding a NUL with a ValueError - a 500, before any account on the sign-in
+    and the beacon - and a json column kept the escape \\u0000, which made the integration status read
+    above fail for good: the engine refuses first, and the request is answered 422, as on SQLite."""
+    case()
 
 
 def test_startup_migration_is_a_no_op_on_an_upgraded_database():
@@ -1681,3 +1746,29 @@ def test_the_summarys_organisation_lock_lets_its_other_inserts_go_on_postgres(mo
     monkeypatch.setattr(upkeep, "_organisation_admins", inside)
     upkeep.summarise(datetime.now(timezone.utc))
     assert seen == ["went in"]
+
+
+def test_the_query_that_finds_a_kept_nul_finds_it_and_nothing_else():
+    """Review S56c-3: the query SECURITY.md gives for Postgres, as written (kept_nul_queries.py), on a
+    json column holding the escape \\u0000 as a row kept before the guard could - Postgres's driver
+    never stored a NUL in a text column, so only a json column can hold one: found in a value, a key
+    and after a backslash of the value's own; never the six characters \\u0000 as text. The rows go at
+    the end - a json column with the escape fails every ->> read of it."""
+    import uuid
+
+    from sqlalchemy import text
+
+    from app.tests import kept_nul_queries as kept
+    action = "kept_nul_" + uuid.uuid4().hex[:12]
+    with base.SessionLocal() as s:
+        ids = kept.audit_rows(s, action)
+    try:
+        kept.keep_as_before(base.engine, "audit_log", "detail",
+                            {ids[case]: kept.json_text(value) for case, (value, _) in kept.JSON_ROWS.items()})
+        query = kept.filled(kept.documented()["postgres_json"], "audit_log", "detail")
+        with base.engine.connect() as c:
+            found = {row[0] for row in c.exec_driver_sql(query)}
+        assert found & set(ids.values()) == {ids[case] for case, (_, held) in kept.JSON_ROWS.items() if held}
+    finally:
+        with base.engine.begin() as c:
+            c.execute(text("DELETE FROM audit_log WHERE action = :action"), {"action": action})

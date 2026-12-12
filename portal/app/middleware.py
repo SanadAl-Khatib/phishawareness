@@ -2,6 +2,10 @@
 Portal middleware: security response headers + small rate limits on sign-in
 (per address; an employee's second step per person) and on lesson heartbeats /
 exam answers (per person).
+
+A crash's 500 is made by Starlette's ServerErrorMiddleware, OUTSIDE every
+middleware: crashed() gives it the same headers from the same list (secure),
+and `no-store` (Phase 8, N1006).
 """
 from __future__ import annotations
 
@@ -12,7 +16,7 @@ from collections import defaultdict
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 
 from app import sessions
 from app.config import settings
@@ -37,22 +41,57 @@ def _csp() -> str:
 
 _DOCS = ("/docs", "/redoc", "/openapi.json")
 
+# The page's own text files carry no version in their address: a browser that keeps them by its own guess can
+# pair a new index.html with old scripts. `no-cache` makes it ask first at every use - an unchanged file is a
+# short 304 by its ETag. Fonts and images are left to the browser (Phase 8, item 1 - by the file's kind, so a
+# new script is never missed).
+_REVALIDATE = (".html", ".js", ".css", ".webmanifest")
+
+
+def _revalidate(path: str) -> bool:
+    return path == "/" or path.endswith(_REVALIDATE)
+
+
+def secure(path: str, headers) -> None:
+    """The security headers of an answer at `path` - the ONE list: the middleware puts them on every
+    answer on its way out, crashed() on a crash's 500 (Phase 8, N1006). A header the answer set itself
+    is kept."""
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("X-Frame-Options", "DENY")
+    headers.setdefault("Referrer-Policy", "no-referrer")
+    headers.setdefault("Permissions-Policy",
+                       "geolocation=(), microphone=(), camera=()")
+    if path.startswith(("/api/", "/dev/")):
+        # the portal's own API answers are never stored - not by the browser, not on the way: a
+        # person's training, sign-ins and lists stay off a shared computer's disk (Phase 8, item 1c);
+        # nor are the development outbox's pages, which hold live account links (RS4)
+        headers.setdefault("Cache-Control", "no-store")
+    elif _revalidate(path):
+        headers.setdefault("Cache-Control", "no-cache")
+    if not path.startswith(_DOCS):
+        headers.setdefault("Content-Security-Policy", _csp())
+    if settings.is_production():
+        headers.setdefault("Strict-Transport-Security",
+                           "max-age=63072000; includeSubDomains")
+
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         resp = await call_next(request)
-        h = resp.headers
-        h.setdefault("X-Content-Type-Options", "nosniff")
-        h.setdefault("X-Frame-Options", "DENY")
-        h.setdefault("Referrer-Policy", "no-referrer")
-        h.setdefault("Permissions-Policy",
-                     "geolocation=(), microphone=(), camera=()")
-        if not request.url.path.startswith(_DOCS):
-            h.setdefault("Content-Security-Policy", _csp())
-        if settings.is_production():
-            h.setdefault("Strict-Transport-Security",
-                         "max-age=63072000; includeSubDomains")
+        secure(request.url.path, resp.headers)
         return resp
+
+
+async def crashed(request, exc) -> PlainTextResponse:
+    """A crash's answer (Phase 8, N1006): main.py makes this the 500 handler, which Starlette's
+    ServerErrorMiddleware calls outside every middleware. The framework's own status and body (500,
+    "Internal Server Error" - nothing of the error), `no-store` wherever it is (the page's own address
+    too), and the security headers from secure(), the middleware's own list. Starlette raises the
+    exception on after this answer, so the server logs the traceback as before."""
+    resp = PlainTextResponse("Internal Server Error", status_code=500)
+    resp.headers["Cache-Control"] = "no-store"
+    secure(request.url.path, resp.headers)
+    return resp
 
 
 # Sign-in is limited per address. Lesson heartbeats and exam answers are

@@ -3,33 +3,92 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#080d12">
   <title>Awareness &amp; Remediation Portal</title>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <!-- the installable app (Phase 8, item 17a): its manifest, and the icon a phone's home screen takes without one -
+       the console's icons, the same mark (N702) -->
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <!-- the theme, before the first paint: the system's light or dark, or the person's choice (js/theme.js) -->
+  <script src="/js/theme.js"></script>
+  <!-- the text's and the headings' fonts are fetched at once (the portal's own files - fonts/README.txt) -->
+  <link rel="preload" href="/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/space-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/portal.css">
 </head>
 <body>
-  <div class="topbar">
-    <div class="brand">
-      <span class="dot"></span>
-      <span>Awareness &amp; Remediation Portal</span>
-      <small id="modeLabel"></small>
-    </div>
-    <div class="row" style="align-items:center;gap:14px">
-      <span class="who" id="who"></span>
-      <span class="who small muted" id="until"></span>
-      <button id="logoutBtn" class="ghost hidden">Sign out</button>
-    </div>
+  <!-- first in the Tab order (each screen puts the focus on its own h1 when drawn): past the rail to the page -
+       by script, so the address (where account links arrive) stays -->
+  <a class="skip-link" id="skipLink" href="#main">Skip to content</a>
+  <div class="shell">
+    <header class="frame">
+      <!-- on a phone (760 px or narrower): the bar with the menu button that opens the rail as a drawer (item 8) -->
+      <div class="phone-bar">
+        <button type="button" class="ghost menu-btn" id="menuBtn" aria-expanded="false" aria-controls="rail"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span class="label">Menu</span></button>
+        <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 21.5 20h-19Z"/><circle cx="12.8" cy="9.3" r="0.9"/><path d="M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1"/></svg></span><span class="name">Awareness &amp; Remediation Portal</span>
+        <!-- the sign-in's end, here too - the account block is in the closed drawer (N1001) -->
+        <p class="until-bar" id="untilBar"></p>
+      </div>
+      <!-- the rail: the product, its pages (Phase 8, item 5b) and the account -->
+      <div class="rail" id="rail">
+      <!-- the drawer's own way out, first in it, drawn only while the rail is the phone's drawer: a touch screen
+           reader has no Escape key, and Menu lies under the open drawer (B2-1) -->
+      <button type="button" class="ghost drawer-close" id="drawerClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="label">Close menu</span></button>
+      <div class="brand">
+        <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 21.5 20h-19Z"/><circle cx="12.8" cy="9.3" r="0.9"/><path d="M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1"/></svg></span>
+        <span class="brand-copy"><span class="name">Awareness &amp; Remediation Portal</span>
+          <span class="mode" id="modeLabel"></span></span>
+      </div>
+      <!-- the fold: the rail to its icons and back (Phase 8, item 7) - its name says what it will do (N719) -->
+      <button type="button" class="rail-toggle" id="railToggle" aria-label="Collapse sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <nav class="side-nav" id="sideNav" aria-label="Pages" hidden></nav>
+      <!-- the account block: the group "Your account" while someone is signed in (setChrome - RP11) -->
+      <div class="account">
+        <p class="who"><span id="who"></span> <span class="until" id="until"></span></p>
+        <div class="account-actions">
+          <button type="button" class="ghost switch" id="themeBtn" role="switch" aria-checked="true"><span class="label">Dark mode</span></button>
+          <button type="button" class="ghost hidden" id="logoutBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9"/></svg><span class="label">Sign out</span></button>
+        </div>
+      </div>
+      </div>
+      <!-- the shade beside the open drawer: a click there closes it. In the header with the drawer: on a phone the
+           header sticks, and a sticky box is a stacking context of its own - the drawer above the shade (RP12) -->
+      <div class="scrim" id="scrim" hidden></div>
+    </header>
+    <main id="main" tabindex="-1">
+      <!-- persistent live regions: only their text changes, so it is announced -->
+      <div class="wrap notices">
+        <div id="say" class="notice" role="status" aria-live="polite"></div>
+        <div id="oops" class="notice bad" role="alert"></div>
+        <!-- Block refuses this network (Phase 7b): said until a request goes through -->
+        <div id="outside" class="notice bad" role="alert"></div>
+        <!-- a sign-in this tab left went through and could not be signed out (N654): said until it is, or is opened -->
+        <div id="left-in" class="notice bad" role="alert"></div>
+      </div>
+      <div id="view" class="wrap"></div>
+      <!-- the toasts (N1512): each stays until its Dismiss is pressed - the newest first, at most three. The stack is
+           no live region (its buttons are no news): the region after it says each toast's words, for a screen reader -->
+      <div id="toasts" class="toasts"></div>
+      <div id="toast" class="sr-only" role="status"></div>
+    </main>
   </div>
-  <!-- persistent live regions: only their text changes, so it is announced -->
-  <div class="wrap notices">
-    <div id="say" class="notice" role="status" aria-live="polite"></div>
-    <div id="oops" class="notice bad" role="alert"></div>
-    <!-- Block refuses this network (Phase 7b): said until a request goes through -->
-    <div id="outside" class="notice bad" role="alert"></div>
-    <!-- a sign-in this tab left went through and could not be signed out (N654): said until it is, or is opened -->
-    <div id="left-in" class="notice bad" role="alert"></div>
-  </div>
-  <div id="view" class="wrap"></div>
-  <div id="toast" class="toast off" role="status"></div>
-  <script src="/app.js"></script>
+  <!-- the cover (Phase 8, Gate 2's G1): at every pagehide of an account's pages <html data-away> hides the page but this
+       and the code to go on (css/portal.css); a page the browser gives back from its back-forward cache stays covered
+       until the server says the sign-in still holds (js/core.js, "the cover") -->
+  <dialog id="away" aria-labelledby="away-name">
+    <div class="card auth-card away-card">
+      <div class="card-brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 21.5 20h-19Z"/><circle cx="12.8" cy="9.3" r="0.9"/><path d="M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1"/></svg></span><span class="name" id="away-name">Awareness &amp; Remediation Portal</span></div>
+      <h2 id="away-h" tabindex="-1">Checking your sign-in</h2>
+      <p id="away-p" aria-live="polite">This page is hidden until the server confirms that you are still signed in.</p>
+      <button type="button" class="primary hidden" id="awayAgain">Try again</button>
+    </div>
+  </dialog>
+  <!-- the page's code, in this order: each part uses the ones before it (one global scope) -->
+  <script src="/js/core.js"></script>
+  <script src="/js/employee.js"></script>
+  <script src="/js/admin.js"></script>
+  <script src="/js/start.js"></script>
 </body>
 </html>

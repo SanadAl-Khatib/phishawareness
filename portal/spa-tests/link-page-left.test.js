@@ -4,7 +4,7 @@
 // forget() moves it - and forget() would drop the link's own token and the address): ann's dashboard, still on its
 // way, was drawn over the link's password form - and over the sign-in form once the password was set there (the
 // account signed out by it).
-import { deferred, employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ME = "GET /api/portal/me";
@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const heading = () => $("view").querySelector("h2").textContent;
+const heading = () => $("view").querySelector("h1").textContent;
 // ann on her Policies page; "I have read and agree" - the dashboard is read again, its /me held; then a link page
 async function linkOverADashboardOnItsWay(routes = {}) {
   const held = deferred();
@@ -40,10 +40,10 @@ async function linkOverADashboardOnItsWay(routes = {}) {
   page.App.boot();
   page.App.enter("employee");
   await wait(200);
-  const tab = [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Policies"));
+  const tab = buttonsIn($("view")).find((b) => b.textContent.trim().startsWith("Policies"));
   tab.click();
   await wait(200);
-  [...$("view").querySelectorAll("button")].find((b) => b.textContent === "I have read and agree").click();
+  buttonsIn($("view")).find((b) => b.textContent === "I have read and agree").click();
   await wait(200);
   window.location.hash = "#link=tok-123";                           // the link pasted into this open tab
   await wait(200);

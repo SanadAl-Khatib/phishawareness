@@ -5,7 +5,7 @@
 // is about the code but finds nothing wrong in it (the code to go on came first; a lock) is said in the alert, the
 // focus back in the field, the field not marked. Any other refusal stays in the dialog's alert with the focus on it -
 // and is shown there even after a wrong code was heard (not seen twice) in that alert.
-import { deferred, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { deferred, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -47,7 +47,7 @@ async function allowAny(answers) {
   page.App.enter("admin");
   await wait(200);
   for (const label of ["Activity", "Allow until"]) {
-    const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+    const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
     b.focus();
     b.click();
     await wait(200);

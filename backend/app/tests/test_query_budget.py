@@ -164,12 +164,15 @@ def test_campaign_counts_stay_inside_the_callers_scope(client):
                             if e.employee_id in mine)
                   for c in s.query(m.Campaign).filter_by(tenant_id=tid)}
     assert mine and 0 < sum(targets.values())
+    # only the campaigns that reached their people are listed (N1139) - and the data holds one that did not
+    theirs = {cid for cid in targets if targets[cid] or events[cid]}
+    assert theirs and theirs != set(targets)
 
     dash = client.get(f"/api/v1/tenants/{tid}/dashboard/campaigns", headers=hv).json()
-    assert {c["campaign_id"]: c["targets"] for c in dash} == targets
+    assert {c["campaign_id"]: c["targets"] for c in dash} == {cid: targets[cid] for cid in theirs}
     manage = client.get(f"/api/v1/tenants/{tid}/manage/campaigns", headers=hv).json()
     assert {c["id"]: (c["targets"], c["events"]) for c in manage} == {
-        cid: (targets[cid], events[cid]) for cid in targets}
+        cid: (targets[cid], events[cid]) for cid in theirs}
     # the org admin still sees the whole organisation in Manage
     full = client.get(f"/api/v1/tenants/{tid}/manage/campaigns", headers=ha).json()
     assert sum(c["targets"] for c in full) > sum(targets.values())

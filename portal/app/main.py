@@ -9,7 +9,9 @@ employee + admin single-page app and talks to PhishAwareness only over REST.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import mimetypes
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -30,12 +32,12 @@ from app.accounts.signup import wait_until_done as wait_for_sign_ups
 from app.config import settings
 from app.countries import refresh as country_data
 from app.crypto import ensure_secrets_encrypted
-from app.db import SessionLocal, init_db
+from app.db import NUL, NUL_ELSEWHERE, NUL_REFUSED, NulInText, SessionLocal, _holds_nul, init_db
 from app.logging_config import configure_logging
 from app.mail import mailer
 from app.mail.mailer import log_configuration as log_mail_configuration
 from app.mail.mailer import wait_until_sent as wait_for_queued_mail
-from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
+from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware, crashed
 from app.routes_account import router as account_router
 from app.routes_admin import router as admin_router
 from app.routes_dev import router as dev_router
@@ -45,6 +47,9 @@ from app.security import OtherAccount, SessionEnded, StepRefused, clear_pending_
 from app.seed import ensure_seed
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+# The page's fonts are served as fonts on every platform: Python's own table (and the Windows registry it also
+# reads) need not know .woff2 - Python 3.12's does not (Phase 8, item 3).
+mimetypes.add_type("font/woff2", ".woff2")
 log = logging.getLogger(__name__)
 
 
@@ -77,10 +82,11 @@ async def run_auto_sync() -> None:
         log.exception("automatic sync failed")
         _last_sync.update(ok=False, synced=0)
         return
-    # not ok when PhishAwareness could not be asked about someone, or when most
+    # not ok when PhishAwareness could not be asked about someone, when someone
+    # could not be synced (a text for them holds a NUL - N1816), or when most
     # accounts are on no roster record (the wrong organisation - review SF-3);
     # the sync itself logs how many and why (review SF-2)
-    ok = not out.get("unreachable") and not rem.looks_misbound(
+    ok = not out.get("unreachable") and not out.get("not_synced") and not rem.looks_misbound(
         {"not_on_roster": out.get("not_on_roster", 0), "synced": out.get("synced", 0)})
     _last_sync.update(ok=ok, synced=out.get("synced", 0))
 
@@ -175,6 +181,44 @@ async def _validation_error(request, exc):
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
+def brought_nul(request) -> bool:
+    """Did the request itself bring the NUL its text met at the database
+    (Phase 8, N1816, review C56b-3)? Yes when its path or its query holds one,
+    or a JSON body the application read - its values and keys, parsed again;
+    yes too when it brought a body the application read another way - a form,
+    a file -, which cannot be looked at here and so counts as the request's.
+    Only a request seen whole, with no NUL in it, met a text it did not bring.
+    Its cookies are not read: every cookie a query uses is checked against its
+    pattern first (sessions.find, devices.well_formed), so none reaches the
+    database. As the backend's."""
+    if NUL in request.scope["path"] or _holds_nul(request.query_params.multi_items()):
+        return True
+    body = getattr(request, "_body", None)      # what request.body() read: FastAPI's way for JSON
+    if body is not None:
+        try:
+            return _holds_nul(json.loads(body))
+        except ValueError:
+            return NUL.encode() in body
+    return (request.headers.get("content-length", "0") != "0"
+            or "chunked" in request.headers.get("transfer-encoding", "").lower())
+
+
+@app.exception_handler(NulInText)
+async def _nul_in_text(request, exc: NulInText):
+    """A text bound for the database held a NUL character (app/db.py). The
+    request brought it: it is refused as a malformed value is - 422, one
+    sentence, never the value - on every engine (Phase 8, review S56-2, N1806).
+    It did not - a text kept from before this guard, or one PhishAwareness sent
+    while the request ran: 500 with a sentence of its own, never "remove it",
+    and the log names the request and where the NUL was met - never a value
+    (N1816, review C56b-3). As the backend does."""
+    if brought_nul(request):
+        return JSONResponse(status_code=422, content={"detail": NUL_REFUSED})
+    log.error("%s %s met a NUL character (0x00) in a text the request did not bring: %s",
+              request.method, request.url.path, exc.where)
+    return JSONResponse(status_code=500, content={"detail": NUL_ELSEWHERE})
+
+
 @app.exception_handler(SessionEnded)
 async def _session_ended(request, exc: SessionEnded):
     """Why a session ended, in the body: {"detail", "code"[, "where"]}."""
@@ -203,12 +247,19 @@ async def _other_account(request, exc: OtherAccount):
                         content={"detail": exc.detail, "code": "other_account"})
 
 
-app.add_middleware(SecurityHeadersMiddleware)
+# Middleware order: Starlette makes the LAST one added the OUTERMOST. So a request passes the security
+# headers -> CORS -> the rate limit -> the app, and every answer - the limiter's 429 and the answers CORS
+# makes itself included - gets the security headers on its way out (Phase 8, RS4: the limiter and CORS
+# were outside them; the backend's order since its review FA-L6). Preflights never reach the limiter.
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware, allow_origins=settings.cors_list(),
     allow_methods=["*"], allow_headers=["*"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
+# ... and on a crash's 500, which Starlette makes outside every middleware: the same list, with no-store;
+# the exception still goes on to the server's log (Phase 8, N1006).
+app.add_exception_handler(Exception, crashed)
 
 
 @app.get("/health")

@@ -148,7 +148,7 @@ ingestion endpoints are secret-gated.
 | Group | Representative endpoints |
 |---|---|
 | Auth | `POST /auth/login` - `/auth/login/{state-code-cancel}` - `/auth/totp/{start-confirm}` - `POST /auth/logout` - `GET /auth/session` - `POST /auth/session/keepalive` - `/auth/two-step` (+ `/recovery-codes`, `/replace/{start-confirm}`) - `POST /auth/verify` and `POST /auth/portal-session/step-up` (portal) |
-| Dashboards (read) | `GET /tenants/{t}/dashboard/{summary-departments-campaigns-employees-employees/{id}-trend}` |
+| Dashboards | `GET /tenants/{t}/dashboard/{summary-departments-campaigns-employees-employees/{id}-trend}` - `POST /tenants/{t}/dashboard/campaigns/seen` (Campaign alerts: what this account was shown) |
 | Management | `/tenants/{t}/manage/{campaigns-employees-users}` - CSV import/export - `/settings` |
 | Directory sync | `/tenants/{t}/manage/integration/directory/{entra-ldap}` - test - preview - import |
 | GoPhish control | `/tenants/{t}/manage/gophish/{config-status-campaigns-sync-group-launch-complete-delete}` |
@@ -190,6 +190,7 @@ people.
 | `docs/PhishAwareness_Deck.pptx` | defence slide deck (25 slides) |
 | `docs/PhishAwareness_Executive_Summary.docx` | plain-language summary |
 | `docs/PORTAL_GUIDE.md` | the Awareness & Remediation Portal |
+| `docs/ACCESSIBILITY.md` | accessibility of the console and the portal - how they were tested, the known limits |
 | `docs/INTEGRATIONS_GUIDE.md` | directory sync (Entra/LDAP) + GoPhish control |
 | `SECURITY.md` | the secure-coding review and hardening |
 | `docs/Administration.md` | admin, migrations, calibration |
