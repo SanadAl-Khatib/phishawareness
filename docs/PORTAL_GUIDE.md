@@ -142,19 +142,23 @@ you like to continue?" - **I'm an employee** or **I'm an administrator**.
   sight - is it shown as it was, and a sign-in that ended meanwhile shows
   "You are signed out". A value shown only once - an authenticator app's key,
   recovery codes - is not shown again: a line in its place says how to get a
-  new one, and takes the focus when the page is shown again (the words that
-  pointed at the value go with it); the set-up of a sign-in and a link's page
+  new one, and takes the focus when the page is shown again (the sentence that
+  asked to scan the new app's QR code goes with it); the set-up of a sign-in
+  and a link's page
   are not shown again at all ("This page was left", with "Start again"; a
   link's page says to open the link in the e-mail again), and an answer that
   was on its way when they were left shows nothing - a set-up it finished is
   signed out again at once, and the cover then says that its recovery codes
-  were never shown and how to make new ones. A sign-in not finished can still
+  were never shown and how to make new ones; while that sign-out does not
+  work (it is tried again), the cover also says that this browser is still
+  signed in to that account. A sign-in not finished can still
   be taken up again in that browser until its time ends (30 minutes while
   two-step sign-in is being set up) - by "Start again" or by loading the
   portal, by anyone at that browser - and its set-up shows the same key.
   With the server stopped, or no answer within 10 seconds, it
   stays hidden, says that the sign-in could not be checked and offers "Try
-  again"; a reload shows the browser's own error page.
+  again" (not said while the code to go on is asked for: that question is the
+  server's answer); a reload shows the browser's own error page.
 - **Accessibility.** How both apps were tested, what was not, and the known
   limits: `docs/ACCESSIBILITY.md`.
 

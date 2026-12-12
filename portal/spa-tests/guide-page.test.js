@@ -205,12 +205,21 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   holds(read("js", "employee.js"), /<span data-for-once="key">In the new app, add an account and scan this QR code\. <\/span>/);
   holds(core, /const LEFT_CODES='It is not shown again after you have left it\. Two-step sign-in was set up, but its recovery codes '\s*\+'were never shown: sign in again and make new ones on the Two-step sign-in page\.';/);
   holds(read("js", "employee.js"), /const setUp=r\.away\s*&&\s*Array\.isArray\(d\.recovery_codes\);\s*const codes=\(\)=>\{\s*if\s*\(\s*setUp\s*\)\s*App\.codesNeverShown\(\);/);
+  // chat 59's third round: only the new app's QR sentence goes with its key (N2542 - the fronts' F59b-6); a set-up's
+  // late yes whose sign-out does not work: the cover says the browser is still signed in to it, tried again (N2419)
   expect(page).toContain("A value shown only once - an authenticator app's key, recovery codes - is not shown again: "
-    + "a line in its place says how to get a new one, and takes the focus when the page is shown again (the words that "
-    + "pointed at the value go with it); the set-up of a sign-in and a link's page are not shown again at all (\"This "
-    + "page was left\", with \"Start again\"; a link's page says to open the link in the e-mail again), and an answer "
-    + "that was on its way when they were left shows nothing - a set-up it finished is signed out again at once, and the "
-    + "cover then says that its recovery codes were never shown and how to make new ones.");
+    + "a line in its place says how to get a new one, and takes the focus when the page is shown again (the sentence "
+    + "that asked to scan the new app's QR code goes with it); the set-up of a sign-in and a link's page are not shown "
+    + "again at all (\"This page was left\", with \"Start again\"; a link's page says to open the link in the e-mail "
+    + "again), and an answer that was on its way when they were left shows nothing - a set-up it finished is signed "
+    + "out again at once, and the cover then says that its recovery codes were never shown and how to make new ones; "
+    + "while that sign-out does not work (it is tried again), the cover also says that this browser is still signed in "
+    + "to that account.");
+  expect(page).not.toContain("the words that pointed at the value go with it");
+  holds(core, /const LEFT_CODES_IN='[^;]*?signing it out again did not work: this browser is still signed in to that account\./);
+  holds(core, /leftKept\(\);\s*leftLine\(\);\s*leftLater\(kind\);\s*if\s*\(\s*codes\s*\)\s*codesNeverShown\(\s*true\s*\);/);
+  holds(core, /if\s*\(\s*l\.codes\s*&&\s*leftCodes\s*===\s*'in'\s*\)\s*codesNeverShown\(\);/);
+  holds(read("js", "employee.js"), /App\.leftSignedIn\(\s*'employee',\s*d\.user\.id,\s*value,\s*setUp\s*\)/);
   // N2411 (the security review's S59-6 - not built; a limit, put to the user): Start again, or a load of the portal,
   // takes an unfinished sign-in up again with the same key until its time ends
   holds(core, /function startAgain\(\)\{[\s\S]*?Emp\.resume\(\);/);
@@ -220,8 +229,11 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   expect(guide).toContain("from an earlier try that was not finished, delete it - its codes do not work. Until the 30 "
     + "minutes end, a sign-in not finished can be taken up again in that browser, by anyone at it - by \"Start again\" "
     + "on a page left, or by loading the portal - and its set-up shows the same key.");
+  // ... not said under the code to go on, whatever the reason (N2413 - the fronts' F59b-3)
   expect(page).toContain(`With the server stopped, or no answer within ${one(core, /const AWAY_WAIT_MS=(\d+)000;/)} `
-    + "seconds, it stays hidden, says that the sign-in could not be checked and offers \"Try again\"; a reload shows "
-    + "the browser's own error page.");
+    + "seconds, it stays hidden, says that the sign-in could not be checked and offers \"Try again\" (not said while "
+    + "the code to go on is asked for: that question is the server's answer); a reload shows the browser's own error "
+    + "page.");
+  holds(core, /function awayFailed\(text\)\{\s*if\s*\(\s*!away\s*\|\|\s*pause\s*\|\|/);
   expect(page).not.toContain("is shown as it was, with its data");
 });
