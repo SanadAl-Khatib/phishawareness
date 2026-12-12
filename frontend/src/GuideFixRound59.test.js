@@ -13,6 +13,8 @@
 // The third fix round (brief_p8_c59c.md, C20's items 1 and 5): (d) and (e) follow the code they read, moved by item 1;
 // (f) a late yes after a pasted link and the tries' limit (N2501, N2502), and the recovery codes a sign-in showed take
 // their session with them (the security review's S59b-1, the manager's N2418).
+// The fourth fix round (brief_p8_c59d.md, C21's item 3): (b) gains that nothing new is said while the code to go on is
+// asked for - both apps (the console's N2413, the portal's F59b-3).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -42,11 +44,16 @@ test("(b) SECURITY.md's sessions sentence: shown, nothing confirmed by a screen 
       + "left, nor by a \"Stay\" answered late; an end or another account shows its own screen, a screen that took the "
       + "account's place only for a while (in the console: an account link's page, a sign-out the server answered "
       + "busy) confirms nothing - the account's pages drawn again are covered again until that answer - and while the "
-      + "server does not answer, or has not answered within ten seconds, the cover stays and says so");
+      + "server does not answer, or has not answered within ten seconds, the cover stays and says so (but nothing new "
+      + "while the code to go on is asked for: that question is the server's answer; what remains: section 5).");
     const away = read("frontend", "src", "away.js");
     expect(away).toMatch(/document\.visibilityState !== "visible"\) return false;/);
     expect(away).toMatch(/if \(showing && unconfirmed && !isCovered\(\)\) coverAgain\(\);/);
     expect(away).toMatch(/const NO_ANSWER_MS = 10_000;/);
+    // chat 59's fourth round (changed on purpose): nothing new while the code question shows - both apps (the
+    // console's N2413; the portal's F59b-3)
+    expect(away).toMatch(/!isCovered\(\) \|\| document\.querySelector\(SHOWN_OVER\)\) return;\n {2}say\(sentence \|\| /);
+    expect(read("portal", "app", "static", "js", "core.js")).toMatch(/function awayFailed\(text\)\{\s*if\(!away \|\| pause \|\|/);
   });
 
 test("(c) the Users tab: invited and reset by an e-mailed link - nobody is given a password", () => {

@@ -187,12 +187,15 @@ confirms the sign-in: a screen of its own with the app's name, the heading
 "Checking your sign-in" and one sentence, heard; the code question, when the
 server asks for it, shows above the cover. While the server does not answer -
 or has not answered within ten seconds - the cover says so and offers "Try
-again". A value shown only once - an authenticator key, recovery codes, a token
-- is not shown again after such a return, and a sign-in not finished or a
-link's page is not shown at all: "This page was left", "Start again" - its
-sentence says the way on (for a link's page: the link in the e-mail again; for
-a set-up the server finished after the page was left: that its recovery codes
-were never shown, and where to make new ones), and no code question shows above
+again"; while the code question shows, it says nothing new - that question is
+the server's answer. A value shown only once - an authenticator key, recovery
+codes, a token - is not shown again after such a return, and a sign-in not
+finished or a link's page is not shown at all: "This page was left", "Start
+again" - its sentence says the way on (for a link's page: the link in the
+e-mail again; for a set-up the server finished after the page was left: that
+its recovery codes were never shown, and where to make new ones - and, while
+signing it out again does not work, that this browser is still signed in to
+it), and no code question shows above
 it. In the console the cover's heading takes the focus as the page is left -
 the code question's field instead, when it shows and holds it - and keeps it
 while the page is covered, each of the cover's sentences heard once; when the
@@ -200,7 +203,11 @@ cover goes, the focus goes to the line that now says a value shown once is
 gone, whenever one was (in Integration: the row's button, which that line
 describes), and else back where it was; nothing hidden under the cover - a
 dialog left open, the phone's menu - can be reached meanwhile by keyboard,
-pointer or a screen reader.
+pointer or a screen reader. The console's cover is a dialog named by its
+heading, and its sentence has a line of its own: at a return a screen reader is
+told that sentence once (the line is written again a moment after the page is
+back), and the heading as the dialog's name as it moves on in the cover - never
+anything of the page hidden under it.
 
 ### 2.3 By reading the code
 

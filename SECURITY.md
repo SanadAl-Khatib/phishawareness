@@ -108,8 +108,9 @@ endpoints actively reject credential-shaped fields.
   for a while (in the console: an account link's page, a sign-out the server
   answered busy) confirms nothing - the account's pages drawn again are
   covered again until that answer - and while the server does not answer, or
-  has not answered within ten seconds, the cover stays and says so (what
-  remains: section 5).
+  has not answered within ten seconds, the cover stays and says so (but
+  nothing new while the code to go on is asked for: that question is the
+  server's answer; what remains: section 5).
   Scripts use
   **service tokens** (per organisation, scoped, SHA-256 stored, shown once,
   1-year default, revocable) - never a person's session. The portal's admin

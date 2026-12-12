@@ -292,16 +292,27 @@ test("since the seventh look: a page given back from the browser's cache is cove
     + "gives back from its back-forward cache is covered until the server confirms the sign-in: a screen of its own "
     + "with the app's name, the heading \"Checking your sign-in\" and one sentence, heard;");
   // chat 59's fix round (changed on purpose): the ten seconds (N2403), the left page's way on (N2402) and no code
-  // question above it (F58r-2), the line that takes the focus (F58r-1)
+  // question above it (F58r-2), the line that takes the focus (F58r-1); its fourth round (changed on purpose): nothing
+  // new said under the code question, in both apps (the console's N2413, the portal's F59b-3)
   expect(text).toContain("While the server does not answer - or has not answered within ten seconds - the cover says "
-    + "so and offers \"Try again\".");
+    + "so and offers \"Try again\"; while the code question shows, it says nothing new - that question is the server's "
+    + "answer.");
+  expect(away).toMatch(/if \(left \|\| at !== number \|\| !isCovered\(\) \|\| document\.querySelector\(SHOWN_OVER\)\) return;/);
+  const core = read("portal", "app", "static", "js", "core.js");
+  expect(core).toMatch(/function awayFailed\(text\)\{\s*if\(!away \|\| pause \|\|/);
   // the second fix round (changed on purpose): a set-up finished after the page was left (N2412); the heading's focus
   // from the leave on (N2416) and kept while covered (N2410), each sentence heard once (N2417), the line whenever a
-  // value was dropped - in Integration the row's button (N2407, F59r-9)
+  // value was dropped - in Integration the row's button (N2407, F59r-9); the fourth round (changed on purpose): while
+  // its sign-out does not work, both apps' covers say the browser is still signed in to it (N2500, N2419)
   expect(text).toContain("a sign-in not finished or a link's page is not shown at all: \"This page was left\", "
     + "\"Start again\" - its sentence says the way on (for a link's page: the link in the e-mail again; for a set-up "
     + "the server finished after the page was left: that its recovery codes were never shown, and where to make new "
-    + "ones), and no code question shows above it.");
+    + "ones - and, while signing it out again does not work, that this browser is still signed in to it), and no code "
+    + "question shows above it.");
+  for (const code of [away, core]) {
+    expect(code.replace(/["'+\s]+/g, " ")).toContain("codes were never shown, and signing it out again did not work: "
+      + "this browser is still signed in to that account. Sign in again, make new ones");
+  }
   expect(text).toContain("In the console the cover's heading takes the focus as the page is left - the code "
     + "question's field instead, when it shows and holds it - and keeps it while the page is covered, each of the "
     + "cover's sentences heard once; when the cover goes, the focus goes to the line that now says a value shown once "
@@ -312,6 +323,16 @@ test("since the seventh look: a page given back from the browser's cache is cove
   expect(away).toContain('export const COVER_TITLE = "Checking your sign-in";');
   expect(away).toContain('const TRY_AGAIN = "Try again";');
   expect(text).toContain("from the browser's back-forward cache - the administrator's page with its data");   // history
+  // chat 59's fourth round - the NVDA experiment's LX-4 (B8b-LN2-1, B8b-LN2-2): the console's cover a dialog named by
+  // its heading, described by nothing; its sentence by its own line alone, written again a moment after a return
+  expect(text).toContain("The console's cover is a dialog named by its heading, and its sentence has a line of its "
+    + "own: at a return a screen reader is told that sentence once (the line is written again a moment after the page "
+    + "is back), and the heading as the dialog's name as it moves on in the cover - never anything of the page hidden "
+    + "under it.");
+  expect(away).toMatch(/role: "alertdialog", "aria-modal": "true",\s+"aria-labelledby": "away-title" \}, box\);/);
+  expect(away).not.toMatch(/aria-describedby/);
+  expect(away).toContain("const SAY_AGAIN_MS = 100;");
+  expect(away).toMatch(/cover\.text\.textContent = "";\n\s+again = setTimeout\(/);
 });
 
 test("both guides and the README's list of documents lead to it", () => {
