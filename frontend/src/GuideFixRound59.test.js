@@ -10,6 +10,9 @@
 // (S59-5, the manager's N2414) - and its pin holds App's use of the mark and that the mark holds no address (F59r-9);
 // (c) the reset sentence gains its exception (S59-5); (d) the limit of "Start again" (S59-6, the manager's N2411 - not
 // built); (e) a set-up's late yes signed out, and the limit when the page did not survive (N2408, N2412, N2414).
+// The third fix round (brief_p8_c59c.md, C20's items 1 and 5): (d) and (e) follow the code they read, moved by item 1;
+// (f) a late yes after a pasted link and the tries' limit (N2501, N2502), and the recovery codes a sign-in showed take
+// their session with them (the security review's S59b-1, the manager's N2418).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -87,4 +90,26 @@ test("(e) SECURITY.md: a set-up's late yes is signed out as its own account - an
   expect(read("frontend", "src", "api.js")).toMatch(/\[AS_HEADER\]: encodeURIComponent\(email\)/);
   expect(LEFT_SET_UP_OUT).toBe("It is not shown again after you have left it. Two-step sign-in was set up, but its "
     + "recovery codes were never shown: sign in again and make new ones under Account.");
+});
+
+test("(f) SECURITY.md: a late yes after a pasted link and the tries' limit; the recovery codes a sign-in showed take "
+  + "their session with them - Start again sends that sign-out before the load (N2501, N2502, N2418)", () => {
+  expect(words("SECURITY.md")).toContain("at its idle end. A late yes whose screen a pasted account link had replaced "
+    + "is signed out too, but a failed sign-out is then tried again without being said; no try survives a load of the "
+    + "page (N2501, N2502). The recovery codes a yes in time showed at a sign-in take their session with them: when "
+    + "they are dropped at a return, it is signed out the same way, with the same tries, and the cover says so when "
+    + "that fails (N2418). After a leaving that led nowhere only \"Start again\" drops them, and it sends that sign-out "
+    + "before the page loads afresh, without waiting for its answer; a load by any other way sends none, and that "
+    + "session ends by itself at its idle end.");
+  const setUp = read("frontend", "src", "components", "SetUpTwoStep.jsx");
+  expect(setUp).toMatch(/if \(!current\(\) \|\| isLeft\(\)\) \{/);             // a replaced screen's yes too ...
+  expect(read("frontend", "src", "away.js")).toMatch(/if \(!left \|\| leftSaid === sentence\) return;/);  // ... unsaid
+  const api = read("frontend", "src", "api.js");
+  expect(api).toContain("if (!gone && tries < LEFT_AGAIN_MS.length) setTimeout(attempt, LEFT_AGAIN_MS[tries++]);");
+  expect(api).not.toMatch(/keepalive:\s*true/);                                 // this page's timers: none outlives it
+  const entrance = read("frontend", "src", "components", "Entrance.jsx");
+  expect(entrance).toContain("setSetUp({ profile, codes, proof: sessionProof() });");
+  expect(entrance).toContain("signOutLeftYes(shown.profile.email, shown.proof, (gone) => leftSays(gone ? LEFT_CODES "
+    + ": LEFT_CODES_IN));");
+  expect(read("frontend", "src", "away.js")).toContain("    if (left) for (const entry of [...secrets]) entry.drop();");
 });

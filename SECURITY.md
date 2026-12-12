@@ -1143,7 +1143,16 @@ endpoints actively reject credential-shaped fields.
   in to it, and tries again while the page lives). When the page did not
   survive in the browser's cache, though, that answer still sets the
   browser's session and no script is left to sign it out: it ends by itself
-  at its idle end.
+  at its idle end. A late yes whose screen a pasted account link had
+  replaced is signed out too, but a failed sign-out is then tried again
+  without being said; no try survives a load of the page (N2501, N2502). The
+  recovery codes a yes in time showed at a sign-in take their session with
+  them: when they are dropped at a return, it is signed out the same way,
+  with the same tries, and the cover says so when that fails (N2418). After a
+  leaving that led nowhere only "Start again" drops them, and it sends that
+  sign-out before the page loads afresh, without waiting for its answer; a
+  load by any other way sends none, and that session ends by itself at its
+  idle end.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
