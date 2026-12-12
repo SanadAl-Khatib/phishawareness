@@ -2,8 +2,8 @@
 
 *PhishAwareness: the operator console (`frontend/`) and the page of the
 Awareness & Remediation Portal (`portal/app/static/`). Written in Phase 8, on
-5 December 2026, from the project's own record of its tests, its reviews and
-its looks in a browser.*
+5 December 2026, and last brought up to date on 12 December 2026, from the
+project's own record of its tests, its reviews and its looks in a browser.*
 
 ## 1. The aim
 
@@ -74,11 +74,14 @@ request and every push to the main branch (`.github/workflows/ci.yml`).
 ### 2.2 In a real browser
 
 An audit measured both apps before Phase 8 changed anything (28 November 2026),
-and seven looks followed its rounds (28 November, twice on 29 November, twice
-on 5 December, and twice on 6 December). The audit and the first six looks used
-Google Chrome on Windows (version 158 in the audit, the fourth look and the
-fifth) through its developer tools, every person in a browser context of their
-own; the seventh used the desktop app's own browser pane (below):
+and eight looks followed its rounds (28 November, twice on 29 November, twice
+on 5 December, twice on 6 December, and 11-12 December). The audit and the
+first six looks used Google Chrome on Windows (version 158 in the audit, the
+fourth look and the fifth) through its developer tools, every person in a
+browser context of their own; the seventh used the desktop app's own browser
+pane, and the eighth Chrome 158 through its developer tools, Mozilla Firefox
+162 on Windows and the NVDA screen reader 2026.3 with Chrome (both below). The
+audit and the first seven looks checked:
 
 - the screens at 320, 360, 768, 1024 and 1440 px wide, and at the widths where
   the side menu folds and where it becomes a drawer, in both palettes - each
@@ -208,12 +211,78 @@ heading, and its sentence has a line of its own: at a return a screen reader is
 told that sentence once (the line is written again a moment after the page is
 back), and the heading as the dialog's name as it moves on in the cover - never
 anything of the page hidden under it.
+The eighth look (below) looked at the cover in Chrome and in Firefox, and with a
+screen reader in Chrome; section 4 says where the cover falls short.
+
+The eighth look (11-12 December) looked at the cover in real browsers, in four
+parts: the look itself, after the cover's first round of fixes, in the night of
+11 to 12 December; a re-look after the second round; an experiment with the
+screen reader, which put candidate cures into the running console by script and
+measured each against the console as it then was;
+and a confirm of the cure as built, with the
+screen reader (the last three on 12 December). It used Google Chrome 158 through
+its developer tools; Mozilla Firefox 162 on Windows, driven through its
+remote-control protocol and unpacked in a folder, not installed; and the NVDA
+screen reader 2026.3, a portable copy, not installed either, with Chrome. In
+Chrome and in Firefox it walked the cover of both apps on real returns from the
+back-forward cache: covered as the page came back, nothing of it shown before
+the server's answer, then the page as it was - its scroll and the focus, and in
+Chrome the phone's open menu and a dialog left open; with the server stopped the
+cover said so and offered "Try again"; a page left for good said its kind's
+sentence. In Firefox the console's pages came back from that cache only once the
+look had closed, in the page, the live-reload connection of the console's
+development server, which the looks used (section 3): Firefox keeps no page with
+that connection open, and a built console has none. In Firefox it walked other
+points too: three of the console's dialogs and five of the portal's opened by a
+real mouse click (2.3), the portal's Dismiss by mouse and by key, the tables'
+scroll boxes, and an organisation address refused twice in a row. The screen
+reader was used with Chrome only, and on these alone: in both apps the cover at
+a return and as it went, with no answer from the server and at "Try again", and
+the line left where a value shown once was; in the console also a page left for
+good, the code question above the cover and an organisation address refused
+twice. No screen of the apps was walked with it. NVDA ran with no voice: what it
+would have said was read from its log, which holds what it sent to speech, not
+what a real voice would have cut short. Its keys were sent by the browser's
+developer tools, so they reached the page and not NVDA's own keyboard handling:
+NVDA's own reading keys were not used, and what it said came from the focus and
+from the pages' live regions. The look itself found nine defects. One was of
+medium weight: at a return NVDA said the control that had the focus on the
+hidden page - a person's name - before the console's cover. The next round of
+fixes took all of them but a short noise (section 4). The re-look found them
+mended but that one, which the round had only moved: NVDA now said that control
+at the first key under the cover, from its own memory of the page. It found four
+small defects more, among them the console's checking cover showing a "Try
+again" it had marked hidden - a rule of the style sheet beat that mark, and
+jsdom applies no style rules, so every test had seen it hidden. Before the cover
+was changed again, the experiment measured seven candidate cures with NVDA's
+log: the four that put the focus inside a dialog cured that defect, the three
+that only took the page out of what a screen reader reads did not. The cure
+built from it is the console's cover as a dialog (above); in the confirm NVDA
+said nothing of the page at the first key under the cover, and "Try again" no
+longer shows while the cover checks. What is left is in section 4. The
+eighth look did not check: NVDA with Firefox, where the cover takes the focus
+only as the page comes back, so what a screen reader says there may differ; the
+screen readers JAWS, VoiceOver and TalkBack; Safari and Microsoft Edge; a
+phone - whether a phone's browser takes a page as left when a person only
+switches to their authenticator app (if one does, the set-up comes back as "This
+page was left", and "Start again" brings it back); a real F5 under the cover in
+Chrome (in Firefox it reloads the page); a tab truly in the background (only
+simulated); the code question on a really new network (checked on a staged one);
+a finger's tap on a table's control (the looks' tools send only a mouse press);
+the portal administrator's "Mark as reviewed?" opened by a mouse click in
+Firefox (nothing waited for review then); what a screen reader is told of the
+portal's cover under the code question and for a page left for good (only the
+console's was heard there); the cover as the last fixes left it, in Firefox (the
+experiment and the confirm used Chrome only); the question "Still there?", asked
+before an idle sign-in ends, above the cover; and the points its time did not
+reach (its record lists them).
 
 ### 2.3 By reading the code
 
 Accessibility reviews read the code of both apps against WCAG 2.2 after each
-round of Phase 8, from 29 November to 6 December 2026; each review's findings
-went into the next round of fixes. The re-review of 5 December found one point
+round of Phase 8 but its last two, from 29 November to 12 December 2026; each
+review's findings went into the next round of fixes. The re-review of
+5 December found one point
 of medium weight - in both apps, the notes that stay until dismissed could
 cover most of a very short window, such as a phone held sideways or a page
 zoomed to 400 % - and nine small ones. The medium point is fixed: in a window
@@ -223,7 +292,7 @@ the portal's last two among them: F8 to reach a note's Dismiss, and three
 failures said under the control pressed as well as at the top. The review of
 those fixes (also 5 December) found ten small points: seven, all in the
 console, are fixed, and three were sentences of this page, corrected here.
-The last review (6 December) found one point of medium weight - in the
+A later review (6 December) found one point of medium weight - in the
 console, a dialog opened by a click in Safari (on a Mac or an iPhone) or in
 Firefox on macOS gave the focus back to the view's name when it closed, not to
 the button clicked - and six small ones; among them, each Copy button of the
@@ -232,8 +301,13 @@ so. Each is now named for what it copies -
 "Copy webhook address", "Copy beacon address", "Copy Landing-page snippet",
 "Copy New service token", and "Copy" with its secret's name for a value shown
 once -, its word stays "Copy", and a line under it says what it did
-("Copied."). All seven points are fixed in the code; none was seen in Safari,
-Firefox or a screen reader (section 3).
+("Copied."). All seven points are fixed in the code. Only the medium one was
+seen in Firefox: in Firefox 162 on Windows the eighth look (2.2) opened three of
+the console's dialogs by a real mouse click, and each gave the focus back to the
+button clicked - but Firefox on Windows gives a clicked button the focus itself,
+so that look does not show the case the point was about (Safari, and Firefox on
+macOS). None of the seven was seen in Safari or with a screen reader
+(section 3).
 The confirming review of those fixes (also 6 December) found that the medium
 point's fix had worked only where the browser left the focus on the page body:
 Safari and Firefox on macOS put it on the clicked button's nearest focusable
@@ -243,20 +317,58 @@ both apps. It found three small points, fixed too: the portal's Dismiss now
 follows both of the console's rules - a screen reader's virtual pointer counts
 as the keyboard, and the focus never falls to the page body -, and in the
 console each wait for a view's name has its own five seconds, and a line
-already said is not said again. None was seen in Safari, Firefox or with a
-screen reader.
+already said is not said again. In Firefox 162 on Windows the eighth look opened
+five of the portal's dialogs by a real mouse click as well, and each gave the
+focus back to the button clicked - for the reason above, not the case of the
+medium point -, and a note's Dismiss in the portal, by mouse and by key, left
+the focus where it had been, never on the page body; a screen reader's press of
+it was not tried, nor were the console's waits for a view's name looked at. None
+of these points was seen in Safari or with a screen reader.
+
+The front ends' reviewer - React, the plain scripts and accessibility against
+WCAG 2.2, level AA - then read the round that built the cover, with the fixes of
+that confirming review (6 December, in the evening; it found nothing in those
+fixes), and the cover's first two rounds of fixes (11 and 12 December). In the
+cover's round it found one point of medium weight - in both apps the line put in
+the place of a value shown once was not heard after a return, and the focus that
+had been in what was dropped went to the view's name -, seven small ones, among
+them "Try again" making a screen reader read the cover's sentence twice and a
+finger's tap taken for the keyboard in a table's box, and a question for a phone
+that no look has answered (section 3). In the first round of fixes it found two
+of medium weight - in the portal that line was still not heard when the focus
+was where the screen itself had put it, and in the console a set-up's answer
+that came after its page had been left still signed the browser in -, six small
+ones, among them the focus left on a hidden control while the cover said the
+server did not answer, and a question that the eighth look answered: NVDA, in
+Chrome, reads a focused status line. In the second it found six small ones,
+among them a page left for good whose heading was written again at a return -
+which a screen reader may say again - and the focus falling to the page body as
+the code question closed. Each went into the next round of fixes. No review read
+the third and fourth rounds of fixes (12 December); the fourth was heard with
+the screen reader in the console as built instead - the eighth look's confirm
+(2.2).
 
 ## 3. What was not tested
 
-- **A screen reader in a person's hands.** No look used a screen reader - NVDA,
-  JAWS, VoiceOver or TalkBack - on either app; what a screen reader gets was
-  judged from the accessibility tree and the code.
+- **A screen reader in a person's hands.** No test or look put one in a person's
+  hands, on either app. Only the eighth look ran a screen reader - NVDA 2026.3,
+  with no voice, its keys sent by the browser's developer tools, in Chrome, on
+  the cover and a few other points (2.2); JAWS, VoiceOver and TalkBack were not
+  used, nor NVDA with Firefox. The rest of what a screen reader gets was judged
+  from the accessibility tree and the code.
 - **Speech input, voice control, switch access, a screen magnifier.** No look
   used them - such as Dragon, Windows Voice Access or Apple's Voice Control.
-- **Other browsers.** Only Chrome was used: not Firefox (not installed on the
-  computer the looks ran on), Safari or Microsoft Edge.
+- **Other browsers.** Chrome was used in the audit and in every look but the
+  seventh, which used the desktop app's own browser pane (Chromium); Firefox 162
+  on Windows in the eighth look only, for the cover and the other points it
+  names (2.2). Safari and Microsoft Edge were not used, nor any browser on
+  macOS.
 - **Real phones and tablets.** No real device was used; touch was emulated in
-  Chrome, in the walks through the console.
+  Chrome, in the walks through the console. So it is not known whether a phone's
+  browser takes a page as left when a person only switches to their
+  authenticator app - if one does, the set-up comes back as "This page was
+  left", and "Start again" brings it back -, and no finger's tap on a table's
+  control was tried: the looks' tools send only a mouse press.
 - **Zoom at 200 % and 400 %, and text spacing.** Not checked as such; the
   320 px width and windows 360 px and 228 px tall stand in for 400 % zoom only
   in part.
@@ -303,6 +415,39 @@ screen reader.
   result is drawn under the Submit button - on a narrow screen mostly below
   the window's foot - and nothing scrolls it into view; the focus stays on
   Submit, and a screen reader hears the result at once.
+- **The cover's heading at a return** (both apps). In Chrome, at a return the
+  NVDA screen reader says the cover's sentence but not its heading (the next two
+  limits differ; the portal's cover was not measured under the code question or
+  for a page left for good); in the console the heading comes as the dialog's
+  name when the person moves on to the cover's button.
+- **A page left for good, at its first return** (the console). There NVDA reads
+  the cover by itself: the eighth look heard the heading four times and the
+  first half of its sentence once, not the way on ("Start again to go on."); at
+  a later return, the sentence once.
+- **A return with the code question open** (the console). When the code question
+  was open as the page was left, its return is not announced: NVDA said nothing
+  until a key was pressed (the look watched 15 seconds of that silence).
+- **A right code under the cover** (the console). After the right code is typed
+  under the cover, the cover's sentence is not said - NVDA gets only a bare
+  "dialog" and "heading, level 1" - and the focus goes to the view's heading,
+  not back where it was before the question.
+- **A Tab while the cover checks** (the console). While it checks, the cover has
+  nothing a Tab can reach, so a Tab goes to the browser's own bar; when the page
+  comes back, NVDA then says nothing of it until the person comes back into the
+  page.
+- **Firefox and the cover's focus** (both apps). Firefox does not let a page
+  move its focus while it is being left: the page goes into the back-forward
+  cache with the focus on the control under the cover, and the cover takes it as
+  the page comes back. What a screen reader says there was not measured.
+- **The no-answer sentence heard twice** (the portal). After a return with no
+  answer, the first Tab makes NVDA say that sentence a second time, as the text
+  of the dialog the focus enters.
+- **What is left of a quick answer's noise** (both apps). A cover the server
+  answers at once goes before a screen reader has read it: at a return NVDA now
+  says nothing of it, but when "Try again" is answered at once it still says a
+  bare "heading, level 2" in the portal; and in the console it said a stray
+  "blank" as the page came back after "Try again" - once in the experiment, with
+  a candidate cure in the page, and once in the confirm.
 
 ## 5. Telling the project of a problem
 
@@ -318,12 +463,14 @@ one), zoom, a contrast theme.
 **Looked at:** Google Chrome on Windows - version 158 in the audit, the fourth
 look and the fifth - in the audit and the first six looks of section 2.2: at
 real widths, and in its emulation of a touch phone, a contrast theme, motion, a
-slow or missing network and short windows; and the desktop app's own browser
-pane (Chromium) in the seventh, at real widths.
+slow or missing network and short windows; the desktop app's own browser pane
+(Chromium) in the seventh, at real widths; and in the eighth, Chrome 158 and
+Mozilla Firefox 162 on Windows, for the cover and the other points it names -
+Chrome also with the NVDA screen reader.
 
-**Not looked at:** Firefox, Safari, Microsoft Edge, and any browser on a real
-phone or tablet. Nothing here says that they work or that they fail: no look
-used them.
+**Not looked at:** Safari, Microsoft Edge, any browser on macOS, and any browser
+on a real phone or tablet. Nothing here says that they work or that they fail:
+no look used them.
 
 **What the code relies on.** These features set the floor - a browser without
 one of them is not supported. They are named here without a version: check
