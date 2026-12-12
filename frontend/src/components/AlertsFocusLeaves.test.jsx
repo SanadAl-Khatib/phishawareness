@@ -4,13 +4,24 @@
 // at 760 px or less it hangs across the width from the foot of the actions' row (the row holds it), under every
 // control there - the bell first - where it covered them from a fixed 72 px. Only fetch is replaced; jsdom draws
 // nothing, so the place is read from the stylesheet.
+// F59b-5 (Phase 8, chat 59's third fix round): the cover a page gets as it is left (G1, away.js) is not outside it - the
+// cover's heading taking the focus closes nothing, and the entry that had the focus takes it back when the cover goes.
 import React from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
+import { installAway, isCovered } from "../away.js";
 import { declsOf, media, outside } from "../test/css.js";
 import { fakeServer, signIn } from "../test/server.js";
+
+installAway();
+// the page left, and given back from the browser's cache
+const page = (type) => {
+  const e = new Event(type);
+  Object.defineProperty(e, "persisted", { value: true });
+  return e;
+};
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
@@ -67,6 +78,22 @@ describe("Campaign alerts closes when the focus leaves it; it never covers a con
     await user.tab();
     await user.tab({ shift: true });
     expect(bell()).toHaveFocus();
+    expect(region()).not.toBeNull();
+  });
+
+  test("F59b-5: the cover taking the focus as the page is left is not outside it - it stays open under the cover, "
+    + "and its entry, which had the focus, takes it back when the cover goes", async () => {
+    const user = await openAlerts();
+    await user.tab();
+    await user.tab();
+    const entry = within(region()).getByRole("button", { name: /Payroll update/ });
+    expect(entry).toHaveFocus();
+    await act(async () => { window.dispatchEvent(page("pagehide")); });
+    expect(document.querySelector(".away-cover h1")).toHaveFocus();       // the cover has it (N2416) ...
+    expect(region()).not.toBeNull();                                     // ... the alerts stay open under it
+    await act(async () => { window.dispatchEvent(page("pageshow")); });   // back: asked at once, its 200 uncovers
+    await waitFor(() => expect(isCovered()).toBe(false));
+    expect(entry).toHaveFocus();
     expect(region()).not.toBeNull();
   });
 

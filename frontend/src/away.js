@@ -99,6 +99,9 @@ let unanswered = null;                   // the covered page's last question not
 const html = () => document.documentElement;
 export const awayNumber = () => number;
 export const isCovered = () => html().hasAttribute(AWAY);
+// a node of the cover - the page's own, above the page: no place of the page. What a control of the page holds open
+// stays open under it (F59b-5: the alerts bell, whose entry takes the focus back when the cover goes)
+export const inCover = (node) => Boolean(cover && node instanceof Node && cover.root.contains(node));
 // a sign-in not finished, or a link's page, was covered for good (G1b): never shown again - an answer that comes for it
 // now is one for a sign-in the page has left (N2408)
 export const isLeft = () => left;

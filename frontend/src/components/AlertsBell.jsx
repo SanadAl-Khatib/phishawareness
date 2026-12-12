@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { alertsReads, markCampaignsSeen, seenAfter } from "../api.js";
+import { inCover } from "../away.js";
 import Announce from "./Announce.jsx";
 import { Icon } from "./icons.jsx";
 
@@ -114,9 +115,11 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
       button.current?.focus();
     }
     // a press outside it - or the focus anywhere outside it: Tab past its last entry or back past its button, a focus
-    // the page moved - closes it, the focus left where it went (A-1: open, it hid what the focus had reached)
+    // the page moved - closes it, the focus left where it went (A-1: open, it hid what the focus had reached). The
+    // cover of a page left is no place outside it (Phase 8, F59b-5): it takes the focus as the page is left (N2416) -
+    // the alerts stay open under it, and the entry that had the focus takes it back when the cover goes (away.js)
     function outside(e) {
-      if (!wrap.current?.contains(e.target)) setOpen(false);
+      if (!wrap.current?.contains(e.target) && !inCover(e.target)) setOpen(false);
     }
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", outside);
