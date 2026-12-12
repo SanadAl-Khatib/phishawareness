@@ -37,6 +37,9 @@ function watchCover() {
   observer.observe(cover, { subtree: true, childList: true, characterData: true, attributes: true });
   return { seen, stop: () => observer.disconnect(), now: () => [text.textContent, button.hidden] };
 }
+// what the cover may say meanwhile: its checking sentence - or nothing, while a return's line is emptied for 100 ms
+// before it is written again (B8b-LN2-2) - and no button
+const checkingOnly = ([words, hidden]) => (words === COVER_ASKING || words === "") && hidden;
 
 test("another account's 409, heard after this tab has stopped for it: the cover's words and button never change "
   + "before that screen takes the page's place", async () => {
@@ -55,18 +58,18 @@ test("another account's 409, heard after this tab has stopped for it: the cover'
   server.on(SUMMARY, () => read.promise);
   const late = getSummary("t1").catch(() => {});
   const cover = watchCover();
-  expect(cover.now()).toEqual([COVER_ASKING, true]);
+  expect(cover.now()).toEqual(["", true]);      // the return's line, emptied (B8b-LN2-2)
   await act(async () => {
     read.resolve(ANOTHER);                      // this tab stops for the other account first ...
     await late;
     question.resolve(ANOTHER);                  // ... then the session question's own 409 comes
     await new Promise((resolve) => { setTimeout(resolve, 20); });
-    expect(cover.seen.every(([words, hidden]) => words === COVER_ASKING && hidden)).toBe(true);
+    expect(cover.seen.every(checkingOnly)).toBe(true);
   });
   expect(await screen.findByRole("heading", { name: "Signed in to another account" })).toBeInTheDocument();
   await waitFor(() => expect(isCovered()).toBe(false));
   cover.stop();
-  expect(cover.seen.every(([words, hidden]) => words === COVER_ASKING && hidden)).toBe(true);
+  expect(cover.seen.every(checkingOnly)).toBe(true);
 });
 
 test("an end's 401 at the return: nothing said on the cover before the signed-out screen", async () => {
@@ -83,6 +86,7 @@ test("an end's 401 at the return: nothing said on the cover before the signed-ou
   await act(async () => { window.dispatchEvent(page("pageshow")); });
   expect(await screen.findByRole("heading", { name: "You are signed out" })).toBeInTheDocument();
   cover.stop();
-  expect(cover.seen.every(([words, hidden]) => words === COVER_ASKING && hidden)).toBe(true);
+  expect(cover.seen.every(checkingOnly)).toBe(true);
+  expect(cover.seen.length).toBeGreaterThan(0);
   expect(isCovered()).toBe(false);
 });

@@ -5,10 +5,11 @@
 // each cover moves the page's number, and only the answer to a question sent under the number that holds now takes
 // the cover away. No answer: the cover says so, with "Try again". While covered, keys reach only the cover and the
 // code question. The module as main.jsx installs it, before the first draw.
+import { screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, LEFT_CODES, LEFT_LINK, LEFT_TEXT, LEFT_TITLE, asking,
-         awayNumber, holdSecret, installAway, isCovered, noAnswer, pageLoadedAfresh, questionClosed, screenReplaced,
-         setAsker, showingAccount, uncover } from "./away.js";
+import { COVER_ASKING, COVER_NO_ANSWER, COVER_TITLE, LEFT_CODES, LEFT_CODES_IN, LEFT_LINK, LEFT_TEXT, LEFT_TITLE,
+         asking, awayNumber, holdSecret, installAway, isCovered, leftSays, noAnswer, pageLoadedAfresh, questionClosed,
+         screenReplaced, setAsker, showingAccount, uncover } from "./away.js";
 
 installAway();
 const page = (type, persisted) => {
@@ -29,10 +30,29 @@ function aButton() {
 }
 // the page's visibility as the browser says it (jsdom's own: "visible")
 const seenAs = (state) => Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+// what is written into a node, write by write, since the last reading - "" where it was emptied (B8b-LN2-2)
+const observers = [];
+function writesOf(node) {
+  const watch = new MutationObserver(() => {});
+  watch.observe(node, { childList: true, characterData: true, subtree: true });
+  observers.push(watch);
+  return () => watch.takeRecords().map((r) => (r.type === "characterData" ? r.target.data
+    : [...r.addedNodes].map((n) => n.textContent).join("")));
+}
+// the code question, shown above the cover (ConfirmNetwork's dialog): its box and its field
+function codeQuestion() {
+  const box = document.createElement("div");
+  box.className = "over-cover";
+  const field = document.createElement("input");
+  box.append(field);
+  document.body.append(box);
+  return box;
+}
 afterEach(() => {
   vi.useRealTimers();
   setAsker(null);
   delete document.visibilityState;
+  observers.splice(0).forEach((watch) => watch.disconnect());
   document.body.querySelectorAll("button:not(.away-cover button), .over-cover").forEach((el) => el.remove());
 });
 
@@ -190,6 +210,7 @@ describe("uncovered only by the answer to a question of the number that holds no
 
 describe("no usable answer: the cover stays and says so (R6)", () => {
   test("the second sentence and Try again, which asks at once; the next return starts as checking", async () => {
+    vi.useFakeTimers();
     const ask = vi.fn();
     setAsker(ask);
     showingAccount(true);
@@ -204,78 +225,73 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     tryAgain().click();
     expect(ask).toHaveBeenCalledTimes(1);
     window.dispatchEvent(page("pageshow", true));
-    expect(said()).toBe(COVER_ASKING);
     expect(tryAgain().hidden).toBe(true);
+    vi.advanceTimersByTime(100);                                      // the return's line, written again (B8b-LN2-2)
+    expect(said()).toBe(COVER_ASKING);
     uncover(awayNumber());
   });
 
-  test("F58r-9: \"Try again\" - the sentence heard once: the heading takes the focus described by nothing and the status "
-    + "says it; at a return the heading's description says it and the status does not change", async () => {
+  test("F58r-9: \"Try again\" - the sentence heard once: the heading takes the focus and the status says it; at a return "
+    + "the status says it once too - emptied, then written again 100 ms later (B8b-LN2-2); the heading described by "
+    + "nothing", () => {
+    vi.useFakeTimers();
     setAsker(vi.fn());
     showingAccount(true);
     window.dispatchEvent(page("pagehide", true));
     noAnswer(awayNumber());
-    const status = cover().querySelector("[role=status]");
-    const changes = [];
-    const observer = new MutationObserver(() => changes.push(status.textContent));
-    observer.observe(status, { childList: true, characterData: true, subtree: true });
+    const written = writesOf(cover().querySelector("[role=status]"));
     tryAgain().click();
     expect(heading()).toHaveFocus();
     expect(heading()).toHaveAccessibleDescription("");
-    expect(said()).toBe(COVER_ASKING);
-    await Promise.resolve();
-    expect(changes).toEqual([COVER_ASKING]);                          // said once, by the status
+    expect(written()).toEqual([COVER_ASKING]);                        // said once, by the status
     window.dispatchEvent(page("pageshow", true));                    // away again, and back
     expect(heading()).toHaveFocus();
-    expect(heading()).toHaveAccessibleDescription(COVER_ASKING);     // said once, by the heading's description
-    await Promise.resolve();
-    observer.disconnect();
-    expect(changes).toEqual([COVER_ASKING]);
+    expect(heading()).toHaveAccessibleDescription("");
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual(["", COVER_ASKING]);                    // said once, by the status
     uncover(awayNumber());
   });
 
-  test("N2417 (B8-LN-3): at a return the heading and its sentence are said once (the heading described, the status "
-    + "unchanged); the change to \"no answer\" once - by the status alone, the heading's description taken away first",
-  async () => {
+  test("N2417 (B8-LN-3) with B8b-LN2-2: at a return the sentence is said once - the status emptied, written again 100 "
+    + "ms later; the change to \"no answer\" once - by the status alone; the heading never described, fresh or not",
+  () => {
+    vi.useFakeTimers();
     setAsker(vi.fn());
     showingAccount(true);
-    const status = cover().querySelector("[role=status]");
-    const changes = [];
-    const observer = new MutationObserver(() => changes.push(status.textContent));
-    observer.observe(status, { childList: true, characterData: true, subtree: true });
+    const written = writesOf(cover().querySelector("[role=status]"));
     window.dispatchEvent(page("pagehide", true));
+    expect(written()).toEqual([]);                                    // a leaving says nothing
     window.dispatchEvent(page("pageshow", true));
     expect(heading()).toHaveFocus();
-    expect(heading()).toHaveAccessibleDescription(COVER_ASKING);     // read with the heading as it takes the focus
-    await Promise.resolve();
-    expect(changes).toEqual([]);                                      // ... and not by the status
+    expect(heading()).toHaveAccessibleDescription("");
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual(["", COVER_ASKING]);                    // once, by the status
     noAnswer(awayNumber());
-    expect(heading()).toHaveAccessibleDescription("");               // not a second time by the description
     noAnswer(awayNumber());                                           // the same failure again: nothing new
-    await Promise.resolve();
-    expect(changes).toEqual([COVER_NO_ANSWER]);
+    expect(written()).toEqual([COVER_NO_ANSWER]);
+    expect(heading()).toHaveAccessibleDescription("");
     window.dispatchEvent(page("pagehide", true));                    // left again while it says so, and back:
     window.dispatchEvent(page("pageshow", true));
-    await Promise.resolve();
-    observer.disconnect();
-    expect(changes).toEqual([COVER_NO_ANSWER, COVER_ASKING]);         // the change said once, by the status ...
-    expect(heading()).toHaveAccessibleDescription("");               // ... not by the heading's description too
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual([COVER_ASKING, "", COVER_ASKING]);      // (the first two in the return's own task)
+    expect(heading()).toHaveAccessibleDescription("");
     uncover(awayNumber());
-    window.dispatchEvent(page("pagehide", true));                    // a fresh cover: described again
-    expect(heading()).toHaveAccessibleDescription(COVER_ASKING);
+    window.dispatchEvent(page("pagehide", true));                    // a fresh cover: described by nothing
+    expect(heading()).toHaveAccessibleDescription("");
     uncover(awayNumber());
-    showingAccount(false);                                            // a page left for good: its words set first,
-    const forget = holdSecret(() => {}, { unfinished: true });       // then its cover - described by them
+    showingAccount(false);                                            // a page left for good: the same
+    const forget = holdSecret(() => {}, { unfinished: true });
     window.dispatchEvent(page("pagehide", true));
-    expect(heading()).toHaveAccessibleDescription(LEFT_TEXT);
+    expect(heading()).toHaveAccessibleDescription("");
     window.dispatchEvent(page("pageshow", true));
-    expect(heading()).toHaveAccessibleDescription(LEFT_TEXT);
+    expect(heading()).toHaveAccessibleDescription("");
     forget();
     pageLoadedAfresh();
   });
 
   test("F59b-1: at a return nothing is written again on the focused heading - its words, its button's, its "
-    + "description - on a page left for good and on a checking cover alike (the portal's put())", () => {
+    + "attributes (it is described by nothing, B8b-LN2-1) - on a page left for good and on a checking cover alike (the "
+    + "portal's put())", () => {
     // what is written on the heading (its words, its attributes) and on the button's words while the page comes back
     const watching = () => {
       const watch = new MutationObserver(() => {});
@@ -296,7 +312,7 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     expect(written()).toEqual([]);                                    // the same words are not written again
     expect(heading()).toHaveTextContent(LEFT_TITLE);
     expect(tryAgain()).toHaveTextContent("Start again");
-    expect(heading()).toHaveAccessibleDescription(LEFT_TEXT);
+    expect(heading()).toHaveAccessibleDescription("");
     expect(heading()).toHaveFocus();
     forget();
     pageLoadedAfresh();
@@ -305,8 +321,8 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     window.dispatchEvent(page("pagehide", true));
     written = watching();
     window.dispatchEvent(page("pageshow", true));
-    expect(written()).toEqual([]);                                    // nor its description, unchanged
-    expect(heading()).toHaveAccessibleDescription(COVER_ASKING);
+    expect(written()).toEqual([]);                                    // nor any of its attributes
+    expect(heading()).toHaveAccessibleDescription("");
     uncover(awayNumber());
   });
 
@@ -556,14 +572,218 @@ describe("keys while covered (the review's change 6)", () => {
   });
 });
 
-test("the cover is no dialog and names itself by its heading (change 13, R7)", () => {
-  expect(cover().closest("[role=dialog]")).toBeNull();
-  expect(cover().querySelector("[role=dialog]")).toBeNull();
-  const region = cover().querySelector("section");
-  expect(region).toHaveAttribute("aria-labelledby", heading().id);
+// B8b-LN2-2 (LX-4's way b, the manager's N2421): at a real return from the cache NVDA is sent nothing of the cover by
+// itself - Chrome sends no focus event at a restore, and the heading has had the focus since the pagehide (N2416). So at
+// a return the status line is emptied at once and its sentence written again 100 ms later: heard once (LX runs 9, 12,
+// 13, 17). Not while the code question shows (said over it - run 14), not for a cover that went or was set again
+// meanwhile, and not at a return whose pagehide wrote the cover's words - the first return of a page left for good,
+// which NVDA reads by itself (runs 15, 18). Nothing else: no inert, no aria-hidden, no focus moved for it
+describe("the cover's sentence at a return, once (B8b-LN2-2 - LX-4's way b)", () => {
+  const status = () => cover().querySelector("[role=status]");
+
+  test("a checking cover: the status emptied at once, its sentence written again 100 ms later - once; the focus on the "
+    + "heading as before; asked at once", () => {
+    vi.useFakeTimers();
+    const ask = vi.fn();
+    setAsker(ask);
+    const button = aButton();
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    const written = writesOf(status());
+    window.dispatchEvent(page("pageshow", true));
+    expect(written()).toEqual([""]);
+    expect(heading()).toHaveFocus();
+    expect(ask).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(99);
+    expect(written()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(written()).toEqual([COVER_ASKING]);
+    vi.advanceTimersByTime(10_000);
+    expect(written()).toEqual([]);                                    // once
+    expect(heading()).toHaveFocus();
+    expect(uncover(awayNumber())).toBe(true);
+    expect(button).toHaveFocus();
+  });
+
+  test("an answer within the 100 ms has taken the cover away: nothing is written after it (LX run 10 - the hidden line "
+    + "holds the checking sentence again, written as the cover went)", () => {
+    vi.useFakeTimers();
+    setAsker(vi.fn());
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    const written = writesOf(status());
+    window.dispatchEvent(page("pageshow", true));
+    vi.advanceTimersByTime(60);
+    expect(uncover(awayNumber())).toBe(true);
+    expect(written()).toEqual(["", COVER_ASKING]);
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual([]);
+    expect(said()).toBe(COVER_ASKING);
+  });
+
+  test("no answer within the 100 ms: the failure's sentence once, by the status, and nothing written after it (LX runs "
+    + "12, 13); a page left for good whose sentence changes then (a sign-out's answer, N2418) - the same", () => {
+    vi.useFakeTimers();
+    setAsker(vi.fn());
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    const written = writesOf(status());
+    window.dispatchEvent(page("pageshow", true));
+    vi.advanceTimersByTime(30);
+    noAnswer(awayNumber());                                           // failed at once: the backend stopped
+    expect(written()).toEqual(["", COVER_NO_ANSWER]);
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual([]);
+    expect(said()).toBe(COVER_NO_ANSWER);
+    expect(tryAgain().hidden).toBe(false);
+    uncover(awayNumber());
+    showingAccount(false);
+    const forget = holdSecret(() => {}, { unfinished: true, left: LEFT_CODES });
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));                    // (its first return: nothing emptied)
+    window.dispatchEvent(page("pageshow", true));                    // a return with no pagehide: emptied
+    written();
+    vi.advanceTimersByTime(50);
+    leftSays(LEFT_CODES_IN);                                          // the codes' sign-out did not work
+    expect(written()).toEqual([LEFT_CODES_IN]);
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual([]);
+    expect(said()).toBe(LEFT_CODES_IN);
+    forget();
+    pageLoadedAfresh();
+  });
+
+  test("the code question shows at the return: nothing emptied; shows by the 100 ms: nothing written over it (LX run "
+    + "14) - when it is over, the sentence once, by the status", () => {
+    vi.useFakeTimers();
+    setAsker(vi.fn());
+    showingAccount(true);
+    let box = codeQuestion();
+    window.dispatchEvent(page("pagehide", true));
+    const written = writesOf(status());
+    window.dispatchEvent(page("pageshow", true));
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual([]);
+    expect(said()).toBe(COVER_ASKING);
+    box.remove();
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    expect(written()).toEqual([""]);
+    vi.advanceTimersByTime(50);
+    box = codeQuestion();                                             // the server asks for the code meanwhile
+    vi.advanceTimersByTime(50);
+    expect(written()).toEqual([]);
+    box.remove();
+    questionClosed();                                                 // answered: the cover's sentence, once
+    expect(written()).toEqual([COVER_ASKING]);
+    uncover(awayNumber());
+  });
+
+  test("... and when it is over where no watch runs to ask, the sentence it held back is written all the same", () => {
+    vi.useFakeTimers();
+    setAsker(null);
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    const written = writesOf(status());
+    window.dispatchEvent(page("pageshow", true));
+    const box = codeQuestion();
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual([""]);
+    box.remove();
+    questionClosed();
+    expect(written()).toEqual([COVER_ASKING]);
+    uncover(awayNumber());
+  });
+
+  test("left again within the 100 ms (a new number): that return writes nothing more - the next return its own", () => {
+    vi.useFakeTimers();
+    setAsker(vi.fn());
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));
+    const written = writesOf(status());
+    window.dispatchEvent(page("pageshow", true));
+    vi.advanceTimersByTime(50);
+    window.dispatchEvent(page("pagehide", true));
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual([""]);
+    window.dispatchEvent(page("pageshow", true));
+    expect(written()).toEqual([COVER_ASKING, ""]);                    // (in the return's own task: nothing heard)
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual([COVER_ASKING]);
+    uncover(awayNumber());
+  });
+
+  test("a page left for good: at the return whose pagehide wrote the cover's words - its first - nothing emptied, "
+    + "nothing written (NVDA reads that cover by itself: LX runs 15, 18); at a return whose pagehide wrote nothing - "
+    + "or with no pagehide - emptied, written again 100 ms later (run 16)", () => {
+    vi.useFakeTimers();
+    showingAccount(false);
+    const forget = holdSecret(() => {}, { unfinished: true, left: LEFT_LINK });
+    window.dispatchEvent(page("pagehide", true));                    // "This page was left" written here
+    const written = writesOf(status());
+    window.dispatchEvent(page("pageshow", true));
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual([]);
+    expect(said()).toBe(LEFT_LINK);
+    window.dispatchEvent(page("pageshow", true));                    // a return with no pagehide: its words kept
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual(["", LEFT_LINK]);
+    window.dispatchEvent(page("pagehide", true));                    // its screen still held: nothing written now
+    window.dispatchEvent(page("pageshow", true));
+    expect(written()).toEqual([""]);
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual([LEFT_LINK]);
+    forget();                                                         // its screen gone: the pagehide does nothing
+    const box = codeQuestion();                                       // not shown above this cover (F58r-2): no matter
+    window.dispatchEvent(page("pagehide", true));
+    window.dispatchEvent(page("pageshow", true));
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual(["", LEFT_LINK]);
+    expect(heading()).toHaveTextContent(LEFT_TITLE);
+    expect(heading()).toHaveFocus();
+    box.remove();
+    pageLoadedAfresh();
+    const forget2 = holdSecret(() => {}, { unfinished: true });
+    window.dispatchEvent(page("pagehide", true));                    // wrote the words - and led nowhere
+    forget2();                                                        // its screen went meanwhile
+    window.dispatchEvent(page("pagehide", true));                    // this leaving wrote nothing
+    written();
+    window.dispatchEvent(page("pageshow", true));
+    vi.advanceTimersByTime(100);
+    expect(written()).toEqual(["", LEFT_TEXT]);
+    pageLoadedAfresh();
+  });
+});
+
+// B8b-LN2-1 (the NVDA experiment's LX-4, the manager's N2421): NVDA keeps its copy of the page from before the leave and,
+// at the first key under a cover that only hides the page, said the control that had the focus then; a focus inside a
+// DIALOG is not taken for a return into that page. The cover's root is an alertdialog, modal, named by its heading and
+// described by nothing (NVDA gives a dialog's description at every entry: the sentence would come twice) - set once, as
+// it is built: it is hidden whenever the page is uncovered. It is no [role=dialog] - the history's refusal of moves
+// under a dialog and the palette's Ctrl+K never meet it (change 13)
+test("B8b-LN2-1: the cover is an alertdialog, modal, named by its heading, described by nothing; its section names "
+  + "nothing, its heading is described by nothing; no [role=dialog] (change 13, R7)", () => {
+  const root = cover();
+  expect(root).toHaveAttribute("role", "alertdialog");
+  expect(root).toHaveAttribute("aria-modal", "true");
+  expect(root).toHaveAttribute("aria-labelledby", heading().id);
+  expect(root).not.toHaveAttribute("aria-describedby");
+  expect(root.querySelector("section")).not.toHaveAttribute("aria-labelledby");
+  expect(heading()).not.toHaveAttribute("aria-describedby");
   expect(heading()).toHaveAttribute("tabindex", "-1");
-  expect(heading()).toHaveAttribute("aria-describedby", cover().querySelector("[role=status]").id);
-  expect(cover()).toHaveTextContent("Phishing Risk Console");
+  expect(root).toHaveTextContent("Phishing Risk Console");
+  expect(screen.queryByRole("alertdialog")).toBeNull();               // hidden while the page is not covered
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  showingAccount(true);
+  window.dispatchEvent(page("pagehide", true));
+  expect(screen.getByRole("alertdialog", { name: COVER_TITLE })).toBe(root);
+  expect(root).toHaveAccessibleDescription("");
+  expect(screen.queryByRole("dialog")).toBeNull();                    // App's `[role="dialog"]` checks: not this one
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(root.closest("[role=dialog]")).toBeNull();
+  uncover(awayNumber());
+  expect(root).toHaveAttribute("role", "alertdialog");                // set once: kept, hidden again
+  expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 
 // G1b - the one-time secrets (the review's changes 4 and 5, N2306, N2310): a value shown only once is never shown again
@@ -786,6 +1006,7 @@ describe("one-time secrets (G1b)", () => {
 
   test("N2402 (F58r-8): the sentence of a page left for good is its kind's - given with the hold; the set-up's by "
     + "default; kept when that screen has gone by the return", () => {
+    vi.useFakeTimers();
     showingAccount(false);
     const forget = holdSecret(() => {}, { unfinished: true, left: LEFT_LINK });
     window.dispatchEvent(page("pagehide", true));
@@ -802,6 +1023,7 @@ describe("one-time secrets (G1b)", () => {
     pageLoadedAfresh();
     const forget3 = holdSecret(() => {}, { unfinished: true, left: LEFT_CODES });
     window.dispatchEvent(page("pageshow", true));                    // a page whose pagehide did not run
+    vi.advanceTimersByTime(100);                                      // (its line written again - B8b-LN2-2)
     expect(said()).toBe(LEFT_CODES);
     forget3();
     pageLoadedAfresh();

@@ -75,7 +75,11 @@ describe("Back from the cache: covered until the server says this account is sti
     expect(isCovered()).toBe(true);
     expect(server.sent(SESSION)).toHaveLength(asked + 1);
     expect(within(cover()).getByRole("heading", { level: 1 })).toHaveFocus();
-    expect(said()).toBe(COVER_ASKING);
+    // B8b-LN2-1, B8b-LN2-2: the cover is the page's one alertdialog, named by its heading; its line emptied at the
+    // return and written again 100 ms later
+    expect(screen.getByRole("alertdialog", { name: "Checking your sign-in" })).toBe(cover());
+    expect(said()).toBe("");
+    await waitFor(() => expect(said()).toBe(COVER_ASKING));
     await act(async () => { held.resolve(lasting()); });
     await waitFor(() => expect(isCovered()).toBe(false));
     expect(search).toHaveFocus();

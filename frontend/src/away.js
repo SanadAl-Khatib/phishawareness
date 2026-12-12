@@ -26,8 +26,9 @@ import { PRODUCT } from "./product.js";
 //   only asks.
 // * No usable answer (R6): the cover says so and offers "Try again" (`noAnswer`); under Block the server's own
 //   sentence stands in its place. A question with no answer at all for 10 seconds is said the same way (`asking`,
-//   N2403) - said only: its late 200 still uncovers. Each sentence is heard once (N2417): at a return the focused heading
-//   reads it as its description; a change is said by the cover's status line alone (`sayChanged`). Another screen in the
+//   N2403) - said only: its late 200 still uncovers. Each sentence is heard once (N2417), by the cover's status line
+//   alone - the heading is described by nothing (B8b-LN2-1); at a return, where a screen reader is told nothing by
+//   itself, that line is emptied and written again 100 ms later (`sayAgain`, B8b-LN2-2). Another screen in the
 //   account's place - signed out, another account (R4) - takes
 //   the cover away once it is drawn (`screenReplaced`, change 10).
 // * NOT CONFIRMED (the security review's S58-1): from the moment the cover is set until that 200 takes it away, the
@@ -41,7 +42,11 @@ import { PRODUCT } from "./product.js";
 // * While covered, keys reach only the code question (change 6, N2404): a hidden dialog's Tab trap, Escape, Ctrl+K, F8
 //   hear nothing, at keydown, keyup and keypress; a hidden control that kept the focus is never pressed, typed into
 //   or changed (its key's default cancelled); Tab, the body's keys (F5 reloads) and the cover's own keep theirs.
-// * The cover is no dialog (change 13: the history refuses moves under a dialog) and writes no address.
+// * The cover is an alertdialog, modal, named by its heading and described by nothing (B8b-LN2-1 - the NVDA
+//   experiment's LX-4, the manager's N2421): a screen reader keeps its copy of the page from before the leave, and the
+//   first key under a cover that only hid the page read the control that had the focus then; a focus inside a dialog
+//   is not taken for a return into that page. It is no `[role="dialog"]` - the history's refusal of moves under a
+//   dialog (change 13) and the palette's Ctrl+K never meet it - and it writes no address.
 // * G1b - a value shown only once (the review's changes 4 and 5, N2306, N2310): a screen that shows one says so while
 //   it does (`holdSecret`). At the RETURN - in the `pageshow` handler, covered, before anything can uncover - each one
 //   is dropped from the page and from memory, whatever the server answers then: never shown again; never at
@@ -80,6 +85,7 @@ const START_AGAIN = "Start again";
 export const SHOWN_ONCE = "This was shown once and is not shown again after the page was left.";
 const LED_NOWHERE_MS = 500;              // N2308
 const NO_ANSWER_MS = 10_000;             // N2403: a covered page's question this long unanswered is said to be
+const SAY_AGAIN_MS = 100;                // B8b-LN2-2: a return's sentence, written again this long after it is emptied
 const SHOWN_OVER = ".over-cover";        // the code question (ConfirmNetwork's dialog): shown above the cover (R5)
 
 let installed = false;
@@ -95,6 +101,10 @@ let leftSaid = LEFT_TEXT;                // ... and its cover's sentence, taken 
 let unconfirmed = false;                 // covered since the server last confirmed the sign-in (S58-1)
 let lines = [];                          // where the values dropped at the return stand now (F58r-1)
 let unanswered = null;                   // the covered page's last question not answered yet: {at, timer} (N2403)
+let saying = COVER_ASKING;               // the sentence the cover says now - its status line's, but while a return's
+                                         // line is emptied (B8b-LN2-2)
+let wroteAtLeave = false;                // this leaving's pagehide wrote the cover's words (a page left for good)
+let again = null;                        // the return's sentence, written again 100 ms later (B8b-LN2-2)
 
 const html = () => document.documentElement;
 export const awayNumber = () => number;
@@ -161,82 +171,89 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-// R7: a screen of its own - the mark and the product's name, one heading, one sentence, at most one button; the
-// sentence is a live region that describes the heading (the heading takes the focus at the return)
+// R7: a screen of its own - the mark and the product's name, one heading, one sentence, at most one button. B8b-LN2-1
+// (LX-4, N2421): its root is an alertdialog, modal, named by its heading and described by nothing - a screen reader
+// gives a dialog's description at every entry, and the sentence would come twice - set here once: the root is hidden
+// whenever the page is not covered, so nothing of it is exposed then. The section names nothing, the heading is
+// described by nothing: every sentence is said by the status line alone
 function build() {
-  const heading = el("h1", { class: "login-title", id: "away-title", tabindex: "-1", "aria-describedby": "away-text",
-                            text: COVER_TITLE });
+  const heading = el("h1", { class: "login-title", id: "away-title", tabindex: "-1", text: COVER_TITLE });
   const text = el("p", { class: "login-sub", id: "away-text", role: "status", text: COVER_ASKING });
   const button = el("button", { type: "button", class: "primary-btn", text: TRY_AGAIN });
   button.hidden = true;
   button.addEventListener("click", tryAgain);
   const brand = el("div", { class: "brandmark" }, mark(), el("div", {}, el("div", { class: "title", text: PRODUCT })));
-  const box = el("section", { class: "login-card panel", "aria-labelledby": "away-title" },
+  const box = el("section", { class: "login-card panel" },
                  el("div", { class: "panel-body" }, brand, el("div", { class: "login-divider", "aria-hidden": "true" }),
                     heading, text, button));
-  const root = el("div", { class: "away-cover" }, box);
+  const root = el("div", { class: "away-cover", role: "alertdialog", "aria-modal": "true",
+                           "aria-labelledby": "away-title" }, box);
   root.hidden = true;
   return { root, heading, text, button };
 }
 
+// The cover's sentence, by its status line alone - a sentence that changes on a cover that shows is said once
+// (N2417 - the eighth look's B8-LN-3): nothing else on the cover says it (the heading is described by nothing)
 function say(sentence, offer) {
   if (!cover) return;
-  if (cover.text.textContent !== sentence) cover.text.textContent = sentence;
+  saying = sentence;
+  put(cover.text, sentence);
   cover.button.hidden = !offer;
-}
-// A sentence that CHANGES on a cover that shows is said once (N2417 - the eighth look's B8-LN-3): by the cover's own
-// status line alone - the heading's description (that same line) is taken away first, so a focused heading's changed
-// description does not say it a second time; the next cover gives it back (coverNow, leave)
-function sayChanged(sentence, offer) {
-  if (!cover) return;
-  if (cover.text.textContent !== sentence) cover.heading.removeAttribute("aria-describedby");
-  say(sentence, offer);
-}
-// ... and the sentence a cover shows as it is set (a return): changed - said by the status alone, as above; unchanged -
-// the heading described by it again, so the heading's focus reads it (after "Try again" took that away - F58r-9) -
-// unless it is already (F59b-1: nothing written again on the focused heading)
-function coverSays(sentence, offer) {
-  if (cover && cover.text.textContent === sentence
-      && cover.heading.getAttribute("aria-describedby") !== cover.text.id) {
-    cover.heading.setAttribute("aria-describedby", cover.text.id);
-  }
-  sayChanged(sentence, offer);
 }
 // words written only when they change (F59b-1 - the portal's put(), N2417): the heading holds the focus from the
 // pagehide on (N2416), and the same words written again at the return are a name change of the focused heading, which a
-// screen reader says again
+// screen reader says again. What it returns: it wrote
 function put(node, text) {
-  if (node.textContent !== text) node.textContent = text;
+  if (node.textContent === text) return false;
+  node.textContent = text;
+  return true;
 }
-// the cover's words for a page that is never shown again (G1b) - set before the cover is (pagehide) or kept (pageshow)
+// the cover's words for a page that is never shown again (G1b) - set before the cover is (pagehide) or kept (pageshow).
+// What it returns: the heading's or the button's words were written (B8b-LN2-2)
 function sayLeft() {
-  if (!cover) return;
-  put(cover.heading, LEFT_TITLE);
-  put(cover.button, START_AGAIN);
-  coverSays(leftSaid, true);
+  if (!cover) return false;
+  const heading = put(cover.heading, LEFT_TITLE);
+  const button = put(cover.button, START_AGAIN);
+  say(leftSaid, true);
+  return heading || button;
 }
 // N2412 (the security review's S59-2): a page left for good whose set-up's late yes was signed out (N2408) - its cover
 // says what is true now, heard once; kept at a later return (its sign-in's screen has gone). Nothing on a page not left
 export function leftSays(sentence) {
   if (!left || leftSaid === sentence) return;
   leftSaid = sentence;
-  sayChanged(sentence, true);
+  say(sentence, true);
+}
+
+// B8b-LN2-2 (LX-4's way b, N2421): at a real return from the cache a screen reader is told nothing of the cover by
+// itself - the browser sends no focus event at a restore, and the heading has had the focus since the pagehide
+// (N2416). So the status line is emptied at once and its sentence written again 100 ms later: heard once. Not while the
+// code question shows (it would be said over it), and written only if the page is still covered under this return's
+// number and the code question has not come meanwhile - an answer that uncovered first has put the checking sentence
+// back into the hidden line (leave), unheard
+function sayAgain() {
+  clearTimeout(again);
+  if (!cover || questionShows()) return;
+  const at = number;
+  cover.text.textContent = "";
+  again = setTimeout(() => {
+    again = null;
+    if (isCovered() && number === at && !questionShows()) put(cover.text, saying);
+  }, SAY_AGAIN_MS);
+}
+// the code question shows above the cover - above a CHECKING cover only (F58r-2: never above a page left for good)
+function questionShows() {
+  return !left && Boolean(document.querySelector(SHOWN_OVER));
 }
 
 // the attribute's value: "left" for a page left for good - the sheet then shows no code question above the cover
 // (F58r-2: only "Start again" leads on there)
-// N2417: a FRESH cover's heading is described by its sentence - read once with the heading as it takes the focus (F58r-9:
-// see tryAgain()); a cover set again over one that shows keeps what its words made of it (coverSays, at a return)
 function coverNow() {
-  const fresh = !isCovered();
   html().setAttribute(AWAY, left ? "left" : "");
   number += 1;
   unconfirmed = true;
   stopWaiting();
-  if (cover) {
-    cover.root.hidden = false;
-    if (fresh) cover.heading.setAttribute("aria-describedby", cover.text.id);
-  }
+  if (cover) cover.root.hidden = false;
 }
 
 // S58-1: the account's screens drawn again from memory while the page is not confirmed - after a screen took their
@@ -258,7 +275,6 @@ function leave() {
   if (cover) {
     cover.root.hidden = true;
     cover.heading.textContent = COVER_TITLE;
-    cover.heading.setAttribute("aria-describedby", cover.text.id);
     cover.button.textContent = TRY_AGAIN;
     say(COVER_ASKING, false);
   }
@@ -275,13 +291,14 @@ function takeFocus() {
 }
 
 function onPageHide() {
+  wroteAtLeave = false;                                       // (B8b-LN2-2: this leaving's)
   const unfinished = unfinishedShown();
   if (!showing && !unfinished) return;
   if (!isCovered()) focusBefore = document.activeElement;     // first: where the focus was (change 8) ...
   if (unfinished) {                                           // G1b: covered for good - its words before it shows
     left = true;
     leftSaid = unfinished.said;
-    sayLeft();
+    wroteAtLeave = sayLeft();
   }
   coverNow();
   takeFocus();                                                // ... then the cover has it (N2416)
@@ -299,13 +316,17 @@ function onPageShow(e) {
     leftSaid = unfinished.said;
   }
   if (left) sayLeft();
-  else coverSays(COVER_ASKING, false);
+  else say(COVER_ASKING, false);
   coverNow();
   lines = [];
   for (const entry of [...secrets]) {                         // G1b (N2310): at the return, before any answer
     lines.push(...[entry.drop()].flat().filter((line) => line instanceof Element));
   }
   (left ? cover?.heading : document.querySelector(`${SHOWN_OVER} input`) || cover?.heading)?.focus();
+  // B8b-LN2-2: the cover's sentence heard once - unless this leaving's pagehide wrote the cover's words (the first
+  // return of a page left for good, which a screen reader reads by itself: said twice then - LX runs 15, 18)
+  if (!wroteAtLeave) sayAgain();
+  wroteAtLeave = false;
   if (!left) asker?.();
 }
 
@@ -313,9 +334,8 @@ function onPageShow(e) {
 // that is never shown again (G1b) - the page is loaded fresh, the cover kept until the page itself is replaced:
 // nothing but the server's 200 or a screen in the account's place uncovers (the manager's F58-2 - taken off here, the
 // page under it showed while the load took, for good if it failed)
-// F58r-9: the sentence is heard ONCE - at a return the heading takes the focus and its description (the sentence, which
-// does not change there) is read with it; here the sentence changes and its status region says it, so the heading
-// takes the focus described by nothing (until the cover is set again)
+// F58r-9: the sentence is heard ONCE - it changes here and the status line says it; the heading takes the focus
+// described by nothing (B8b-LN2-1: it never is)
 // N2418: on a page left for good, what is still held there goes first (after a pagehide that led nowhere it is - the
 // portal's startAgain does the same): the recovery codes of a sign-in sign their session out, the request sent before
 // the load (its answer is not waited for)
@@ -325,7 +345,6 @@ function tryAgain() {
     window.location.reload();
     return;
   }
-  cover.heading.removeAttribute("aria-describedby");
   cover.heading.focus();                 // the button goes while it asks: the focus is not dropped
   say(COVER_ASKING, false);
   asker();
@@ -396,7 +415,7 @@ function stopWaiting() {
 // and offers nothing - the server has answered there: it asks for the code (the ten seconds, a failure, Block's)
 export function noAnswer(at, sentence = "") {
   if (left || at !== number || !isCovered() || document.querySelector(SHOWN_OVER)) return;
-  sayChanged(sentence || COVER_NO_ANSWER, true);       // N2417: heard once - the status alone (B8-LN-3)
+  say(sentence || COVER_NO_ANSWER, true);              // N2417: heard once - the status alone (B8-LN-3)
   regainCover();
 }
 
@@ -420,14 +439,16 @@ function regainCover() {
 // App: the code question is over (answered, here or in another tab) - while the page is still covered (N2413, N2410):
 // the cover says its checking sentence again (heard once), the focus goes to it, and the question that now goes to the
 // server - the one paused for the code, sent again - has its own 10 seconds; none on its way: one is asked, as "Try
-// again" would
+// again" would. With no watch to ask, the cover keeps what it says - and a return's sentence the code question held
+// back is written now (B8b-LN2-2)
 export function questionClosed() {
   if (!cover || left || !isCovered()) return;
   if (!unanswered && !asker) {
+    put(cover.text, saying);
     regainCover();
     return;
   }
-  sayChanged(COVER_ASKING, false);
+  say(COVER_ASKING, false);
   regainCover();
   if (unanswered) wait(unanswered);
   else asker();
@@ -464,6 +485,8 @@ function onKey(e) {
 export function pageLoadedAfresh() {
   left = false;
   unconfirmed = false;
+  wroteAtLeave = false;
+  clearTimeout(again);
   leave();
   focusBefore = null;
   showing = false;
