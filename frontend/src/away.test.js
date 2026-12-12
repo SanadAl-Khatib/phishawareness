@@ -459,6 +459,22 @@ describe("no usable answer: the cover stays and says so (R6)", () => {
     uncover(awayNumber());
   });
 
+  test("F59b-2: the code question over while the focus is on \"Try again\" (its dialog gave it back there) - the "
+    + "button goes, so the focus goes to the heading; the place kept from before is the page's, given back at the "
+    + "uncover (the portal's awayFocus)", () => {
+    const button = aButton();
+    setAsker(vi.fn());
+    showingAccount(true);
+    window.dispatchEvent(page("pagehide", true));                    // led nowhere: the page still runs
+    noAnswer(awayNumber());                                            // "The server did not answer ..." - Try again
+    tryAgain().focus();                                               // on it, then the code question's dialog,
+    questionClosed();                                                 // ... answered: the button goes
+    expect(tryAgain().hidden).toBe(true);
+    expect(heading()).toHaveFocus();                                  // not a hidden button (a browser: the body)
+    expect(uncover(awayNumber())).toBe(true);
+    expect(button).toHaveFocus();                                     // the place read at the pagehide
+  });
+
   test("a refusal under Block: the server's own sentence in its place", () => {
     setAsker(vi.fn());
     showingAccount(true);

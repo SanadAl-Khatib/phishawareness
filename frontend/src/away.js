@@ -402,12 +402,16 @@ export function noAnswer(at, sentence = "") {
 // seconds too), and when the code question closes while the page is still covered (its dialog gives the focus back to
 // its opener, hidden under the cover: a browser drops it to the body). A hidden control then holds no focus - nothing
 // is typed into it by a soft keyboard, an input method or a paste - and a screen reader is on the cover. The place it
-// had (a control of the page - jsdom's way; the body is none) is kept and given back at the uncover, as after a return
+// had (a control of the page - jsdom's way; the body is none) is kept and given back at the uncover, as after a return.
+// F59b-2 (the portal's awayFocus): a HIDDEN "Try again" is no place on the cover - the code question's dialog gives the
+// focus back to it when it was shown, then questionClosed hides it, and a browser drops that focus to the body - nor is
+// it a place to give back
 function regainCover() {
   if (!cover || !isCovered()) return;
   const now = document.activeElement;
-  if (now && (cover.root.contains(now) || (!left && now.closest(SHOWN_OVER)))) return;
-  if (now && now !== document.body && now !== html()) focusBefore = now;
+  const onCover = Boolean(now && cover.root.contains(now) && !(now === cover.button && cover.button.hidden));
+  if (onCover || (now && !left && now.closest(SHOWN_OVER))) return;
+  if (now && now !== document.body && now !== html() && !cover.root.contains(now)) focusBefore = now;
   cover.heading.focus();
 }
 // App: the code question is over (answered, here or in another tab) - while the page is still covered (N2413, N2410):
