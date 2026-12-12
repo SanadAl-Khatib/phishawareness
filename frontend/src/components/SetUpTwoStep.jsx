@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { cancelSignIn, confirmTwoStep, sessionProof, signOutLeft, startTwoStep } from "../api.js";
+import { cancelSignIn, confirmTwoStep, sessionProof, signOutLeftYes, startTwoStep } from "../api.js";
 import { LEFT_SET_UP_IN, LEFT_SET_UP_OUT, isLeft, leftSays } from "../away.js";
 import { focusIsStill, useLatest } from "../hooks.js";
 import { KEY_CHANGED, finishBy, refusalText, signInOver } from "../twoStep.js";
@@ -23,17 +23,9 @@ import TwoStepKey from "./TwoStepKey.jsx";
 // is true (N2412). Refused or unanswered, it says the browser is still signed in to it, and the sign-out is tried again
 // - 10 s, 1 minute, 5 minutes, then just past the idle end (the portal's leftSignedIn) - each only while the browser's
 // session is still the one that answer set (another sign-in since: not this browser's any more, nothing is sent).
-const AGAIN_MS = [10_000, 60_000, 300_000, 31 * 60_000];
-function signOutLeftYes(email) {
-  const proof = sessionProof();         // as that answer set it
-  let tries = 0;
-  async function attempt() {
-    const gone = !proof || sessionProof() !== proof || await signOutLeft(email, proof);
-    leftSays(gone ? LEFT_SET_UP_OUT : LEFT_SET_UP_IN);
-    if (!gone && tries < AGAIN_MS.length) setTimeout(attempt, AGAIN_MS[tries++]);
-  }
-  attempt();
-}
+// The tries are api.js's (signOutLeftYes - Entrance's left recovery codes use them too, N2418)
+const signOutLate = (email) => signOutLeftYes(email, sessionProof(),     // the proof as that answer set it
+  (gone) => leftSays(gone ? LEFT_SET_UP_OUT : LEFT_SET_UP_IN));
 
 export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) {
   const [key, setKey] = useState(null);           // {secret, qr}: what the app needs
@@ -74,7 +66,7 @@ export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) 
       const { profile, recoveryCodes } = await confirmTwoStep(code);
       if (!current() || isLeft()) {             // N2408: never taken - nothing drawn, signed out as that account
         if (current()) over.current("");        // the key on screen is the account's now: it goes too
-        signOutLeftYes(profile.email);
+        signOutLate(profile.email);
         return;
       }
       onSetUp(profile, recoveryCodes);

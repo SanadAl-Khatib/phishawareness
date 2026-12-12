@@ -62,6 +62,12 @@ export const LEFT_TEXT = "It is not shown again after you have left it. Start ag
 export const LEFT_LINK = "It is not shown again after you have left it. To go on, open the link in your e-mail again.";
 export const LEFT_CODES = "It is not shown again after you have left it. If you did not save your recovery codes, "
   + "start again and make new ones under Account.";
+// ... the codes' session (the one their set-up's yes set) signed out when they are dropped at the return (N2418 - the
+// security review's S59b-1): LEFT_CODES stays when that worked; refused or unanswered - the browser still signed in to
+// it (C20's N2600, N2500's form)
+export const LEFT_CODES_IN = "It is not shown again after you have left it. Signing that account out did not work: "
+  + "this browser is still signed in to it. Sign in again, make new recovery codes under Account if you did not save "
+  + "yours, then sign out.";
 // ... and a set-up's yes that came after its page was left, signed out at once (N2408): what is true then (N2412 - the
 // manager's words); its sign-out refused or unanswered - the browser still signed in to it (N2500)
 export const LEFT_SET_UP_OUT = "It is not shown again after you have left it. Two-step sign-in was set up, but its "
@@ -297,8 +303,12 @@ function onPageShow(e) {
 // F58r-9: the sentence is heard ONCE - at a return the heading takes the focus and its description (the sentence, which
 // does not change there) is read with it; here the sentence changes and its status region says it, so the heading
 // takes the focus described by nothing (until the cover is set again)
+// N2418: on a page left for good, what is still held there goes first (after a pagehide that led nowhere it is - the
+// portal's startAgain does the same): the recovery codes of a sign-in sign their session out, the request sent before
+// the load (its answer is not waited for)
 function tryAgain() {
   if (left || !asker) {
+    if (left) for (const entry of [...secrets]) entry.drop();
     window.location.reload();
     return;
   }

@@ -910,6 +910,22 @@ export async function signOutLeft(email, proof) {
 // The CSRF value of the browser's session now - one per session (the server's HMAC of its id): what tells a session
 // apart without asking (a late yes's sign-out is tried again only while the browser's session is still that one)
 export const sessionProof = () => csrfCookie(SESSION_CSRF);
+// The session a set-up's yes set, on a page that has left it - a late yes (N2408: SetUpTwoStep), or the recovery codes a
+// timely one showed at a sign-in, dropped at a return (N2418, the security review's S59b-1: Entrance) - signed out as
+// that account (signOutLeft); `proof`: the CSRF value that answer set. `told(gone)` after each try - the screen's words
+// are the caller's. Refused or unanswered, it is tried again at 10 s, 1 minute, 5 minutes, then just past the idle end
+// (the portal's leftSignedIn), each only while the browser's session is still that one (another sign-in since: not this
+// browser's any more - nothing is sent, told as gone). Within this page only: no try survives a load (N2502).
+const LEFT_AGAIN_MS = [10_000, 60_000, 300_000, 31 * 60_000];
+export function signOutLeftYes(email, proof, told) {
+  let tries = 0;
+  async function attempt() {
+    const gone = !proof || sessionProof() !== proof || await signOutLeft(email, proof);
+    told(gone);
+    if (!gone && tries < LEFT_AGAIN_MS.length) setTimeout(attempt, LEFT_AGAIN_MS[tries++]);
+  }
+  attempt();
+}
 
 // Gives this browser's unfinished sign-in up ("Use another account"). Never
 // throws, asks once and gives up after LOGOUT_WAIT_MS: a sign-in the server

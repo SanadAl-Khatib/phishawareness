@@ -64,7 +64,9 @@ test("(d) SECURITY.md: a sign-in not finished is not given up at a page left for
   expect(words("SECURITY.md")).toContain("A sign-in not finished is not given up there, though: until its time ends "
     + "(30 minutes while two-step sign-in is being set up) it can be taken up again at that browser, by \"Start again\" "
     + "or by loading the app, and its set-up shows the same key (N2411).");
-  expect(read("frontend", "src", "away.js")).toMatch(/if \(left \|\| !asker\) \{\n {4}window\.location\.reload\(\);/);
+  // (what is still held goes first - N2418: Entrance's set-up drops its screen, never the sign-in)
+  expect(read("frontend", "src", "away.js")).toContain("if (left || !asker) {\n"
+    + "    if (left) for (const entry of [...secrets]) entry.drop();\n    window.location.reload();");
   const entrance = read("frontend", "src", "components", "Entrance.jsx");
   expect(entrance).toMatch(/if \(!hasUnfinishedSignIn\(\)\) return \{ mode: "signin" \};/);
   expect(entrance).toMatch(/return signInState\(\)\.then\(/);
@@ -80,7 +82,8 @@ test("(e) SECURITY.md: a set-up's late yes is signed out as its own account - an
     + "ends by itself at its idle end.");
   const setUp = read("frontend", "src", "components", "SetUpTwoStep.jsx");
   expect(setUp).toMatch(/if \(!current\(\) \|\| isLeft\(\)\) \{/);
-  expect(setUp).toMatch(/signOutLeftYes\(profile\.email\);/);
+  expect(setUp).toMatch(/signOutLate\(profile\.email\);/);
+  expect(setUp).toMatch(/const signOutLate = \(email\) => signOutLeftYes\(email, sessionProof\(\),/);
   expect(read("frontend", "src", "api.js")).toMatch(/\[AS_HEADER\]: encodeURIComponent\(email\)/);
   expect(LEFT_SET_UP_OUT).toBe("It is not shown again after you have left it. Two-step sign-in was set up, but its "
     + "recovery codes were never shown: sign in again and make new ones under Account.");

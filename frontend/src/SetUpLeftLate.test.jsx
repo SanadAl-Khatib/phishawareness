@@ -4,6 +4,11 @@
 // account is signed out at once, quietly, AS THAT ACCOUNT (the set-up's own address - never another tab's stored
 // profile, which stays), and the cover says what is true. Refused or unanswered: the cover says the browser is still
 // signed in to it, and the sign-out is tried again - only while the browser's session is still the one that answer set.
+// N2418 (the security review's S59b-1): the same for the codes a TIMELY yes showed at a sign-in ("Save your recovery
+// codes"), left for good: when they are dropped at the return, the session that yes set is signed out at once, quietly,
+// as that account, with the same tries; refused or unanswered, the cover says so in its own words (C20's N2600). A
+// pagehide that led nowhere drops nothing and signs nothing out; "Start again" there drops them first - the sign-out
+// goes before the page loads afresh.
 import React from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,6 +33,12 @@ const SIGNED_OUT = "It is not shown again after you have left it. Two-step sign-
 const STILL_IN = "It is not shown again after you have left it. Two-step sign-in was set up, but its recovery codes "
   + "were never shown, and signing it out again did not work: this browser is still signed in to that account. Sign "
   + "in again, make new ones under Account, then sign out.";
+// the codes at a sign-in, left (N2402's words) - and their sign-out refused or unanswered (C20's N2600)
+const CODES_LEFT = "It is not shown again after you have left it. If you did not save your recovery codes, start "
+  + "again and make new ones under Account.";
+const CODES_STILL_IN = "It is not shown again after you have left it. Signing that account out did not work: this "
+  + "browser is still signed in to it. Sign in again, make new recovery codes under Account if you did not save yours, "
+  + "then sign out.";
 const page = (type) => {
   const e = new Event(type);
   Object.defineProperty(e, "persisted", { value: true });
@@ -177,5 +188,91 @@ describe("a set-up's yes after its page was left for good: never taken - signed 
     expect(document.body.textContent).not.toContain(CODES[0]);
     expect(localStorage.getItem("phish_session")).toBeNull();
     expect(within(document.body).queryByText("Save your recovery codes")).toBeNull();
+  });
+});
+
+describe("the codes a timely yes showed at a sign-in, left for good: the session that yes set is signed out when they "
+  + "are dropped at the return (N2418)", () => {
+  // a yes in time: the codes are shown - its answer sets the browser's session (its CSRF value) as it comes
+  const inTime = (value = "set-up-session") => () => {
+    sessionSet(value);
+    return yes();
+  };
+  const status = () => cover().querySelector("[role=status]");
+
+  test("a real return: the codes dropped, and signed out at once as that account with that answer's proof - another "
+    + "tab's stored profile stays; the cover keeps its sentence", async () => {
+    const { server } = await finishing({ [CONFIRM]: inTime() });
+    await screen.findByText(CODES[0]);
+    localStorage.setItem("phish_session", JSON.stringify(OTHER));    // another tab's account, stored meanwhile
+    await leave();
+    expect(coverSays()).toEqual([LEFT_TITLE, CODES_LEFT]);
+    expect(server.sent(LOGOUT)).toHaveLength(0);                     // a pagehide signs nothing out
+    await comeBack();
+    await waitFor(() => expect(server.sent(LOGOUT)).toHaveLength(1));
+    signedOutAs(server.sent(LOGOUT)[0]);
+    expect(screen.queryByText(CODES[0])).toBeNull();
+    expect(coverSays()).toEqual([LEFT_TITLE, CODES_LEFT]);
+    expect(onSession).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem("phish_session")).email).toBe(OTHER.email);
+    expect(isCovered()).toBe(true);
+    localStorage.clear();
+  });
+
+  test("its sign-out refused: the cover says the browser is still signed in to that account, heard once - tried "
+    + "again 10 s later, as that account; through, the cover's sentence is the codes' again", async () => {
+    const { server } = await finishing({ [CONFIRM]: inTime(), [LOGOUT]: [{ status: 503, body: { detail: "Busy" },
+      headers: { "Retry-After": "1" } }, { status: 204 }] });
+    await screen.findByText(CODES[0]);
+    await leave();
+    const changes = [];
+    const observer = new MutationObserver(() => changes.push(status().textContent));
+    observer.observe(status(), { childList: true, characterData: true, subtree: true });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await comeBack();
+    await vi.waitFor(() => expect(coverSays()).toEqual([LEFT_TITLE, CODES_STILL_IN]));
+    expect(cover().querySelector("h1")).toHaveAccessibleDescription("");
+    expect(server.sent(LOGOUT)).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(9_000); });
+    expect(server.sent(LOGOUT)).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(1_000); });
+    await vi.waitFor(() => expect(coverSays()).toEqual([LEFT_TITLE, CODES_LEFT]));
+    observer.disconnect();
+    expect(changes).toEqual([CODES_STILL_IN, CODES_LEFT]);
+    expect(server.sent(LOGOUT)).toHaveLength(2);
+    signedOutAs(server.sent(LOGOUT)[1]);
+    expect(document.body.textContent).not.toContain(CODES[0]);
+  });
+
+  test("the browser's session is another one by the return (a sign-in since): nothing is sent - none of that answer's "
+    + "stands here; the sentence stays", async () => {
+    const { server } = await finishing({ [CONFIRM]: inTime() });
+    await screen.findByText(CODES[0]);
+    await leave();
+    sessionSet("a-newer-session");
+    await comeBack();
+    await waitFor(() => expect(screen.queryByText(CODES[0])).toBeNull());
+    await act(async () => { await Promise.resolve(); });
+    expect(server.sent(LOGOUT)).toHaveLength(0);
+    expect(coverSays()).toEqual([LEFT_TITLE, CODES_LEFT]);
+  });
+
+  test("a pagehide that led nowhere drops nothing and signs nothing out; \"Start again\" there drops the codes first - "
+    + "their sign-out is sent before the page loads afresh", async () => {
+    const { server } = await finishing({ [CONFIRM]: inTime() });
+    await screen.findByText(CODES[0]);
+    await leave();                                                    // no pageshow: the page still runs
+    await act(async () => { await Promise.resolve(); });
+    expect(server.sent(LOGOUT)).toHaveLength(0);
+    expect(screen.getByText(CODES[0])).toBeInTheDocument();          // (hidden under the cover)
+    let sentAtLoad = null;
+    const reload = vi.fn(() => { sentAtLoad = server.sent(LOGOUT).length; });
+    vi.stubGlobal("location", { ...window.location, reload });
+    await act(async () => { within(cover()).getByRole("button", { name: "Start again" }).click(); });
+    vi.unstubAllGlobals();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(sentAtLoad).toBe(1);                                       // sent before the load
+    signedOutAs(server.sent(LOGOUT)[0]);
+    expect(isCovered()).toBe(true);
   });
 });
