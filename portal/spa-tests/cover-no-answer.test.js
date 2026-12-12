@@ -3,7 +3,7 @@
 // with no button until the browser gave the request up. Now a covered page's question with no answer for 10 seconds
 // makes the cover say what it says for no answer - the same sentence, with "Try again" - and nothing else changes: the
 // question stays on its way and its 200 still shows the page; "Try again" asks a new one. The timer only says.
-import { deferred, employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { NETWORK, deferred, employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
 
 const SESSION = "GET /api/portal/auth/session";
 const ASKING = "This page is hidden until the server confirms that you are still signed in.";
@@ -142,6 +142,47 @@ test("... the right code after 15 seconds: the question closes, the cover says i
   for (const d of waiting) d.resolve(ok());
   await wait(10);
   expect(covered()).toBe(false);
+});
+
+// F59b-3 (the fronts' review of the second fix round): N2413's rule holds WHATEVER THE REASON - the cover does not stop
+// the watch's own timer, so a session question can be sent, and fail, while the code question shows: answered 503, not
+// answered at all, refused by Block. The cover says nothing new then either (the server has answered with that very
+// question); once the right code closes it, still covered, the checking sentence comes back once, and a failure of the
+// question sent then is said again.
+const BLOCKED = "Sign-ins from this country are blocked.";
+test.each([
+  ["answered 503", { status: 503, body: { detail: "Busy." } }],
+  ["not answered at all (no connection)", NETWORK],
+  ["refused by Block", { status: 401, body: { detail: BLOCKED, code: "outside_country" } }],
+])("the code question above the cover, the watch's own question %s meanwhile: the cover says nothing new and offers "
+  + "no Try again, the code field keeps the focus; after the right code the checking sentence once, and the failure of "
+  + "the question sent then is said (F59b-3)", async (_, failure) => {
+  await backToTheCode();
+  const said = changes($("away-p"));
+  const asked = server.sent(SESSION).length;
+  server.on(SESSION, failure);
+  await wait(61_000);                                          // the watch's own minute: it asks, and that fails
+  expect(server.sent(SESSION).length).toBeGreaterThan(asked);
+  await wait(31_000);                                          // ... and asks again 30 seconds later
+  expect($("confirm-dlg").open).toBe(true);
+  expect($("away-p").textContent).toBe(ASKING);
+  expect($("away-p").textContent).not.toContain(BLOCKED);
+  expect(shown($("awayAgain"))).toBe(false);
+  expect(said).toEqual([]);
+  expect(document.activeElement).toBe($("cc"));
+  const waiting = [];
+  server.on(SESSION, () => { const d = deferred(); waiting.push(d); return d.promise; });
+  $("cc").value = "123456";
+  $("cc").form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+  await wait(150);
+  expect($("confirm-dlg").open).toBe(false);
+  expect(covered()).toBe(true);
+  expect(document.activeElement).toBe($("away-h"));
+  expect(said.filter((t) => t)).toEqual([ASKING]);              // the checking sentence once - nothing else
+  for (const d of waiting) d.resolve({ status: 503, body: { detail: "Busy." } });
+  await wait(150);
+  expect($("away-p").textContent).toBe(NO_ANSWER);             // the question is over: its failure is said
+  expect(shown($("awayAgain"))).toBe(true);
 });
 
 // N2410 (the reviews' F59r-6 with S59-3): a covered page still running puts the focus on the cover when it is neither

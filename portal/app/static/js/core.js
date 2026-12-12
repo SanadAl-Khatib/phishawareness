@@ -1511,9 +1511,12 @@ const App = (() => {
     $('awayAgain').classList.toggle('hidden', !again);
   }
   function put(el, text){ if(el.textContent!==text) el.textContent=text; }
-  // No usable answer (R6): the cover stays and says why, with "Try again" - said once, not again at each question
+  // No usable answer (R6): the cover stays and says why, with "Try again" - said once, not again at each question.
+  // Nothing while the code question shows, whatever the reason (N2413 - the fronts' F59b-3): the server has answered
+  // with that question, and the watch's own timer may still ask meanwhile - the failure of a question sent then (503,
+  // no answer, Block's refusal) is no news under it; when it is over, pauseOver says the checking words and asks again
   function awayFailed(text){
-    if(!away || ($('away-p').textContent===text && !$('awayAgain').classList.contains('hidden'))) return;
+    if(!away || pause || ($('away-p').textContent===text && !$('awayAgain').classList.contains('hidden'))) return;
     raise();
     awayWords(text, true);
   }
