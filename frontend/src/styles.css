@@ -200,6 +200,11 @@
 
 html, body, #root { height: 100%; }
 
+/* An element with the `hidden` attribute is never shown, whatever its class sets: the browser's own [hidden] rule is
+   beaten by any rule here that sets `display` - `.primary-btn` showed the checking cover's hidden "Try again" (the
+   re-look's B8b-LN2-4). Nothing in this sheet sets `display` !important but to none, so no class can beat this */
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   font-family: var(--sans);
