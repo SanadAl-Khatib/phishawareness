@@ -10,14 +10,15 @@ the organisation's other active administrators and the active super administrato
 record first, the emails after the commit. The body is closed: the organisation (an
 organisation administrator's own), the employee's address, the scope and its codes,
 the last day, the countries the sign-in was stopped from. Only the mail transport is
-replaced."""
+replaced; the `admin` fixture holds the app's clock at the moment its test runs."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, timedelta
 
 import pytest
 
 import app.db.base as base
+from app.accounts import sessions
 from app.api import routes_auth, routes_portal
 from app.db import models as m
 from app.mail import mailer
@@ -30,22 +31,53 @@ portal, acme = step_up.portal, step_up.tid               # their fixtures
 ALLOWED = "/api/v1/auth/portal-session/allowed"
 ALERT = "PhishAwareness security alert: "
 ANN = "ann@acme.test"
-UNTIL = datetime.now(timezone.utc).date() + timedelta(days=7)
-DAY = f"{UNTIL.day} {UNTIL.strftime('%B %Y')}"
 WHAT_TO_DO = ("What to do: if it should not be, remove it: on the portal's admin pages, open Activity, then "
               "Allowed - it is on the employee's stopped sign-in.\n")
 
 
+# No date here is read at import (chat 59: a run collected before a midnight UTC and called after it sent
+# yesterday's "past today + 31" - by then today + 31, taken): each is the app's today when it is asked.
+def _today() -> date:
+    """The app's today - UTC, by the clock the endpoint reads (`sessions._now`) - when it is asked."""
+    return sessions._now().date()
+
+
+def _until(days: int = 7) -> date:
+    """The last day `days` on from the app's today (before it, if negative)."""
+    return _today() + timedelta(days=days)
+
+
+def _on(days: int):
+    """An `until` for a parametrize list: `days` on from the app's today, read by `_body` at the request -
+    never when the list is made, at collection."""
+    return lambda: _until(days).isoformat()
+
+
+def _day(until: date) -> str:
+    """A last day as the alert writes it."""
+    return f"{until.day} {until.strftime('%B %Y')}"
+
+
 @pytest.fixture
-def admin(portal, acme, dev_mail):
-    """An org admin of Acme signed in to the portal, through the portal: (the admin, the Bearer header)."""
+def admin(portal, acme, dev_mail, monkeypatch):
+    """An org admin of Acme signed in to the portal, through the portal: (the admin, the Bearer header).
+    The app's clock is held for the test from the moment it runs (as test_allow_until's `org`): the test's
+    dates and the endpoint's today are one day, whatever midnight passes meanwhile, and a repeated telling
+    is the same widening."""
+    now = sessions._now()
+    monkeypatch.setattr(sessions, "_now", lambda: now)
     user = make_user(acme, "org_admin")
     return user, _signed_in(portal, user, acme)
 
 
 def _body(acme, **change) -> dict:
-    return {"organisation": acme, "employee": ANN, "scope": "listed", "countries": ["US", "JP"],
-            "until": UNTIL.isoformat(), "stopped_from": ["US"], **change}
+    """The portal's telling; its last day the app's today + 7 unless `change` names one (an `_on` is read
+    here, at the request)."""
+    body = {"organisation": acme, "employee": ANN, "scope": "listed", "countries": ["US", "JP"],
+            "until": _until().isoformat(), "stopped_from": ["US"], **change}
+    if callable(body["until"]):
+        body["until"] = body["until"]()
+    return body
 
 
 def _tell(portal, h, acme, **change):
@@ -92,12 +124,13 @@ def test_the_other_administrators_hear_who_allowed_whom_from_where(portal, acme,
         assert subject == ALERT + routes_auth.PORTAL_WIDER
         for line in ("Employee: ann@acme[.]test\n", "Organisation: Acme\n",
                      f"Allowed by: {_defanged(boss['email'])}\n",
-                     "Allowed from: United States (US) and Japan (JP)\n", f"Until: the end of {DAY}\n",
-                     "Stopped from: United States (US)\n", WHAT_TO_DO):
+                     "Allowed from: United States (US) and Japan (JP)\n",
+                     f"Until: the end of {_day(_until())}\n", "Stopped from: United States (US)\n",
+                     WHAT_TO_DO):
             assert line in body, (line, body)
     assert _alerts(boss["email"]) == []                                       # never the giver
     assert _records() == [(acme, boss["email"], {
-        "employee": ANN, "scope": "listed", "countries": ["US", "JP"], "until": UNTIL.isoformat(),
+        "employee": ANN, "scope": "listed", "countries": ["US", "JP"], "until": _until().isoformat(),
         "stopped_from": ["US"], "admins": 2})]
 
 
@@ -175,8 +208,8 @@ THIRTY_ONE = ["AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", 
     {"employee": "ann"}, {"employee": "ann@acme.test, bob@acme.test"},
     {"employee": "ann@acme.test\nBcc: x@y.z"},
     {"scope": "everywhere", "countries": None},
-    {"until": (UNTIL + timedelta(days=25)).isoformat()},     # past today + 31
-    {"until": (UNTIL - timedelta(days=9)).isoformat()},      # before yesterday
+    {"until": _on(32)},                                      # past today + 31
+    {"until": _on(-2)},                                      # before yesterday
     {"organisation": ""},
 ], ids=["within", "within-two", "any-with-a-list", "no-list", "empty", "neither-listed-nor-the-entrys",
         "lower-case", "unknown",
@@ -189,6 +222,18 @@ def test_what_is_not_the_portals_word_is_refused(portal, acme, admin, change):
     make_user(acme, "org_admin", email="boss2@acme.test")
     assert _tell(portal, h, acme, **change).status_code == 422
     assert _records() == [] and _alerts("boss2@acme.test") == []
+
+
+@pytest.mark.parametrize("days", [-1, 31], ids=["yesterday", "thirty-one-on"])
+def test_the_first_and_the_last_day_the_portal_may_name_are_taken(portal, acme, admin, days):
+    """The bounds' inner side (chat 59; `[too-early]` and `[too-late]` are their outer side): an
+    organisation's today is within a day of UTC's, so the app's yesterday and its today + 31 are still the
+    portal's word."""
+    _, h = admin
+    make_user(acme, "org_admin", email="boss2@acme.test")
+    assert _tell(portal, h, acme, until=_on(days)).json() == {"status": "ok"}
+    [(_, body)] = _alerts("boss2@acme.test")
+    assert f"Until: the end of {_day(_until(days))}\n" in body
 
 
 # --- bounded as N12 is (FX1 - the late security review's S1 and the silent-failure review's F2; N422) -------
@@ -218,7 +263,7 @@ def test_the_same_widening_within_the_hour_is_throttled_and_the_portal_keeps_it(
         r = _tell(portal, h, acme, **change)
         assert (r.status_code, r.json()) == (200, {"status": "throttled"})
     assert len(_records()) == 1 and len(_alerts("boss2@acme.test")) == 1          # not told again
-    for change in ({"countries": ["US", "CA"]}, {"until": (UNTIL + timedelta(days=1)).isoformat()},
+    for change in ({"countries": ["US", "CA"]}, {"until": _until(8).isoformat()},
                    {"employee": "bob@acme.test"}, {"scope": "any", "countries": None}):
         assert _tell(portal, h, acme, **change).json() == {"status": "ok"}       # another widening: told
     _aged(minutes=61)
@@ -292,9 +337,11 @@ def widenings_at_once(tid, h, monkeypatch, n=2, seconds=0.4) -> list[str]:
         time.sleep(seconds)
         return found
     monkeypatch.setattr(routes_auth, "_widened", slow)
+    until = _until().isoformat()            # read once: every telling names one last day - one widening
     clients = [TestClient(app, raise_server_exceptions=False) for _ in range(n)]
     with ThreadPoolExecutor(max_workers=n) as pool:
-        return sorted(pool.map(lambda client: _tell(client, h, tid).json().get("status"), clients))
+        return sorted(pool.map(lambda client: _tell(client, h, tid, until=until).json().get("status"),
+                               clients))
 
 
 def test_two_tells_of_one_widening_at_once_tell_it_once(portal, acme, admin, monkeypatch):
