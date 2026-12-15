@@ -77,10 +77,72 @@ python -m pytest app/tests/test_eval.py app/tests/test_scoring.py -q
 Property tests confirm the model is *self-consistent and sensible*, not that
 its absolute numbers match real-world compromise probability. Calibration
 against real outcomes (below) is future work. Two modelling choices worth
-noting in the report, both consequences of HRS being a decay-weighted
-average: the distribution skews Low (a single severe failure is diluted by
-ignored campaigns), and a lone campaign does not decay over time. Both are
-faithful to the agreed formula and are tunable in `constants.py`.
+noting in the report. The distribution skews Low: by default the headline
+HRS is the blend (`HRS_AGGREGATION=blend`, alpha 0.5), and half of it is
+the decay-weighted average, which spreads a single severe failure over all
+of the person's scored campaigns (each campaign with an event of theirs, an
+open or a report too); the other half, the worst decayed campaign (the
+peak), keeps a recent one in view. And a lone campaign fades too: the
+evidence floor takes the total weight as at least 1, so a person's only
+campaign scores its risk times its weight, which halves every 180 days (a
+weighted mean alone would cancel the weight). Both are faithful to the
+agreed formula; the half-life, the floor and the points are tunable in
+`constants.py`, the aggregation by `HRS_AGGREGATION` and `HRS_BLEND_ALPHA`
+or, for one organisation, in the console's Settings.
+
+### The study of the weights (December 2026)
+**What was tested.** The team's study by Saad Thibian asked whether learned
+models, or a retuned formula, rank people better than ours. It ran on a
+synthetic sample - one simulated company of 12,000 people from our own
+simulator, not real staff - with two questions: who engages next (A: a
+click or deeper) and who gives a secret (B: the form submitted or the
+chatbot told), ranked within each campaign; weights were chosen on the
+campaigns of January-April 2026 and judged on May-October. In Phase 9b we
+checked it:
+
+- **His scripts, re-run:** 445 of his 502 result fields agree to four
+  decimals; the other 57 are all one model's (gradient boosting).
+- **The hidden truth he could not use** - the simulator's own "how easily
+  fooled" level of each person: on the test campaigns its correlation is
+  0.505 with our HRS, 0.553 with our Susceptibility Index and 0.628 with his
+  retuned formula, the best of his approaches.
+- **His search, reproduced and widened:** our code lands on his weights, but
+  the best lies on a plateau - equally good sets put 0.9 %, 4.4 % or 0.1 %
+  of the test rows in High or Critical (today 0.7 %): "a choice about the
+  bands, not about accuracy".
+- **The bands people see** under each change: of the 11,670 active people,
+  461 are flagged (High or Critical) today, 14 under his four changes
+  together.
+
+**What was kept, and why.**
+
+- **The half-life, 90 -> 180 days** (he proposed 365). Its gain on test
+  holds for A (+0.0044 in ranking); 365 adds nothing over it on test (on
+  validation it is slightly better) and follows a person's change later:
+  147 people stay flagged for 30 days, to the portal's in-person step,
+  against 109 at 180 and 71 at 90; 481 are flagged at 180. One half-life
+  serves both scores: the Susceptibility Index's correlation with the truth
+  rises from 0.553 to 0.591.
+- **The blend, not the average only.** The average alone ranks worse; with
+  the reporting credit dropped too it ranks a little better, but the
+  flagged group shrinks - 141 people instead of 461 under the average
+  alone, 14 under his four changes; of the 721 who gave a password or a
+  secret in the last month, 418 are flagged today and 14 would be. The peak
+  keeps a recent dangerous failure in view.
+- **The -10 reporting credit:** dropping it alone changes nothing that
+  holds, and his own logistic regression finds reporting protective.
+- **Today's points and tiers:** his search's seven other numbers carry
+  little, and his reversed tiers would make the HRS the Susceptibility
+  Index.
+
+**For Phase 9c:** a campaign the person ignored, counted as zero risk - for
+the Susceptibility Index only, once the product records who was sent an
+email (today a target means "listed", not "sent"); for the HRS it would
+dilute a recent dangerous failure.
+
+The data is synthetic - one simulated company, one simulator: how real
+staff forget, improve or decline is unknown, and the half-life is the most
+exposed to it.
 
 ## 3. E2 - Tracking accuracy
 
