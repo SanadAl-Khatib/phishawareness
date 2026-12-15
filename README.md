@@ -172,7 +172,7 @@ Three layers plus two secondary metrics and an org overlay. Every constant lives
    weighting (Tier-3 hardest lure = 1.6, most dangerous to fall for). The secondary
    **Susceptibility Index** re-weights the same events *inverted* (Tier-1 easiest
    lure = 1.4) - "how easily fooled" - surfacing a different population.
-3. **Decayed aggregate** - a 90-day half-life, normalised to 0-100 and banded
+3. **Decayed aggregate** - a 180-day half-life, normalised to 0-100 and banded
    (Low / Moderate / High / Critical). A per-employee `risk_floor` set by the portal
    can raise - never lower - the score for freshly-onboarded staff.
 

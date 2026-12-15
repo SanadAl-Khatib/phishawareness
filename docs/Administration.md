@@ -539,12 +539,12 @@ their department.
 The headline HRS can combine a person's campaigns three ways, set via env
 (`HRS_AGGREGATION`), addressing the "distribution skews Low" question:
 
-- **`average`** (default) - decay-weighted mean, `sum(r-w)/sum(w)`. Faithful to
+- **`average`** - decay-weighted mean, `sum(r x w)/sum(w)`. Faithful to
   the original spec; a single severe failure is diluted by ignored campaigns.
 - **`peak`** - the single worst campaign, so one bad failure always stands
   out and never hides behind good behaviour.
-- **`blend`** - `HRS_BLEND_ALPHA-peak + (1-alpha)-average` (alpha default
-  0.5); a tunable middle ground.
+- **`blend`** (default) - `HRS_BLEND_ALPHA x peak + (1-alpha) x average`
+  (alpha default 0.5); a tunable middle ground.
 
 The susceptibility index always uses the weighted mean. Change the mode in
 `.env` (or the environment) and run **Recompute**. Nothing else hard-codes

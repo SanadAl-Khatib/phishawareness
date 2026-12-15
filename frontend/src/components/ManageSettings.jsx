@@ -4,13 +4,15 @@ import { focusIsStill, useLatest } from "../hooks.js";
 import { Icon } from "./icons.jsx";
 import SignInCountries from "./SignInCountries.jsx";
 
+// the blend's formula as docs/Administration.md writes it, each product with an x (Phase 9b, its Gate 1's 6.2: the
+// typography commit e7c3411 had made each one a minus sign, so the formula read as a difference)
 const MODES = [
   { key: "average", label: "Average",
     desc: "Decayed mean of all campaign residuals. Steady; one lapse fades over time." },
   { key: "peak", label: "Peak",
     desc: "Worst decayed residual only. Unforgiving; a single deep compromise dominates." },
   { key: "blend", label: "Blend",
-    desc: "alpha-peak + (1-alpha)-average. Balances the worst event against the overall pattern." },
+    desc: "alpha x peak + (1-alpha) x average. Balances the worst event against the overall pattern." },
 ];
 
 export default function ManageSettings({ tenantId, role }) {
