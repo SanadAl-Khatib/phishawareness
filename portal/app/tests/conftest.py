@@ -93,10 +93,12 @@ class FakePA:
         return {"reported_at": self.reported[email], "now": now, **self.told_as}
 
     def _new(self, email, full_name, department, job_title):
+        # campaigns_engaged: of them, those engaged with - clicked or deeper (Phase 9b, N2920); a test of
+        # an older PhishAwareness takes the field away
         return {"employee_id": "pa-" + email, "email": email,
                 "full_name": full_name, "department": department,
                 "job_title": job_title, "hrs": 0.0, "hrs_band": "Low",
-                "campaigns_scored": 0, "susceptibility_index": 0.0,
+                "campaigns_scored": 0, "campaigns_engaged": 0, "susceptibility_index": 0.0,
                 "org_risk": 0.0, "risk_floor": None,
                 "needs_inperson_awareness": False, "inperson_reason": None,
                 "inperson_since": None, "active": True,
@@ -205,12 +207,17 @@ class FakePA:
         self.ended[token] = (why or "signed_out", None)
 
     # test-only mutation
-    def set_state(self, email, hrs, band=None, campaigns=None):
+    def set_state(self, email, hrs, band=None, campaigns=None, engaged=None):
+        """What PhishAwareness says of them now: the score and band; `campaigns` scored - on any event, a
+        report or an open too; `engaged` - of those, the campaigns with a click or deeper: a test that
+        models a phishing failure raises it (Phase 9b, N2920 - a scored one alone is no failure)."""
         e = self.emps[email]
         e["hrs"] = float(hrs)
         e["hrs_band"] = band or _band(float(hrs))
         if campaigns is not None:
             e["campaigns_scored"] = campaigns
+        if engaged is not None:
+            e["campaigns_engaged"] = engaged
 
 
 @pytest.fixture(autouse=True)

@@ -109,10 +109,20 @@ def unacked_policies(db, user) -> list[m.Policy]:
             if p.id not in acked]
 
 
+def _count(value) -> int | None:
+    """A count as PhishAwareness sends it: a whole number, 0 or more. Anything
+    else - none sent, null, a text, a fraction, true or false - is no count:
+    None (N2921, N2943)."""
+    return value if type(value) is int and value >= 0 else None
+
+
 def _apply_snapshot(user, sig: dict) -> None:
     user.last_hrs = float(sig.get("hrs") or 0.0)
     user.last_band = sig.get("hrs_band") or "Low"
     user.last_campaigns_scored = int(sig.get("campaigns_scored") or 0)
+    # None (NULL) when PhishAwareness sends no count of them - one from before
+    # Phase 9b: sync_user then goes by the scored campaigns (N2921)
+    user.last_campaigns_engaged = _count(sig.get("campaigns_engaged"))
     if sig.get("employee_id"):
         user.pa_employee_id = sig["employee_id"]
 
@@ -296,6 +306,26 @@ def _save_before_calling_out(db) -> None:
 
 
 # --- the sync: pull PA signal, apply the whole policy --------------------
+def _failed_again(engaged_before: int | None, engaged_now: int | None,
+                  scored_before: int, scored_now: int) -> bool:
+    """A new phishing failure since the last sync: more of the person's
+    campaigns ENGAGED with - a click or deeper, as PhishAwareness counts them
+    (Phase 9b, the user's answer 6, N2920). A report or an open alone engages
+    nothing: the count of SCORED campaigns the sync went by before rises for
+    those too, and an elevated person who reported a new simulation was given
+    a module "after a phishing failure" (GATE1_PHASE9B.md 6.1).
+
+    Not known on one side - an account from before Phase 9b at its first sync
+    (NULL kept), a PhishAwareness that sends no count (an older one) - the old
+    rule for that sync, a new campaign scored (N2921): a failure that rule
+    sees is not passed over for want of the count, at the cost of a module
+    after a report or an open, as every sync gave before. The count is kept
+    from then on."""
+    if engaged_before is None or engaged_now is None:
+        return scored_now > scored_before
+    return engaged_now > engaged_before
+
+
 def sync_user(db, user, now: datetime | None = None) -> dict:
     now = now or _now()
     res = {"email": user.email, "actions": []}
@@ -334,16 +364,18 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
         res["actions"].append("returned")
 
     prev_camps = user.last_campaigns_scored
+    prev_engaged = user.last_campaigns_engaged
     prev_band = user.last_band
     _apply_snapshot(user, sig)           # also (re)maps pa_employee_id (audit M1)
     _follow_roster(user, sig)
     band = user.last_band
     elevated = band in ("High", "Critical")
-    new_activity = user.last_campaigns_scored > prev_camps
+    failed = _failed_again(prev_engaged, user.last_campaigns_engaged,
+                           prev_camps, user.last_campaigns_scored)
     worsened = _band_rank(band) > _band_rank(prev_band)
 
-    # a fresh failure (new scored campaign, or band climbed) while elevated
-    if elevated and (new_activity or worsened):
+    # a fresh failure (a new campaign engaged with, or band climbed) while elevated
+    if elevated and (failed or worsened):
         mod = _next_remediation_module(db, user)
         if mod:
             assign(db, user, mod, m.REASON_FAILURE)

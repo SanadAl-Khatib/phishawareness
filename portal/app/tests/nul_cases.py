@@ -350,7 +350,7 @@ def a_name_kept_from_before_is_noted_in_the_tickets_row():
     fp.emps["ann@acme.test"]["full_name"] = "Ann\x00 A"
     kept_from_before("portal_users", "full_name", "Ann\x00 A", uid)
     set_setting(inperson_after_days=0)
-    fp.set_state("ann@acme.test", hrs=92, band="Critical", campaigns=1)
+    fp.set_state("ann@acme.test", hrs=92, band="Critical", campaigns=1, engaged=1)
     headers = _admin(client)
     _ticketing(client, headers)
     sent = []

@@ -85,6 +85,10 @@ class PortalUser(Base):
     last_hrs: Mapped[float] = mapped_column(Float, default=0.0)
     last_band: Mapped[str] = mapped_column(String(20), default="Low")
     last_campaigns_scored: Mapped[int] = mapped_column(Integer, default=0)
+    # ... and of them, those PhishAwareness says the person ENGAGED with - clicked or deeper: a rise
+    # while High / Critical is a fresh failure (Phase 9b, N2920). NULL: not known - an account from
+    # before it (db._patch_schema), or a PhishAwareness that sends none (remediation.sync_user, N2921)
+    last_campaigns_engaged: Mapped[int | None] = mapped_column(Integer, nullable=True)
     elevated_since: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     inperson_escalated: Mapped[bool] = mapped_column(Boolean, default=False)
     # set while an in-person escalation is waiting to be retried (M2)

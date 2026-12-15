@@ -295,6 +295,11 @@ def _patch_schema() -> None:
         # its case (init_db refused case duplicates before this point)
         if ucols and "confirmed_at" not in ucols:
             conn.exec_driver_sql("ALTER TABLE portal_users ADD COLUMN confirmed_at DATETIME")
+        # Phase 9b (N2920): how many campaigns PhishAwareness says the person engaged with - a
+        # portal_users table made before it has no such column (NULL: not known - the account's
+        # first sync goes by the old rule, remediation.sync_user)
+        if ucols and "last_campaigns_engaged" not in ucols:
+            conn.exec_driver_sql("ALTER TABLE portal_users ADD COLUMN last_campaigns_engaged INTEGER")
         if ucols:
             conn.exec_driver_sql(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_portal_users_email_lower "

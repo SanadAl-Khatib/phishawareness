@@ -105,7 +105,9 @@ def test_new_policy_assigns_remediation_and_ack(client, fake_pa):
 def test_sync_failure_assigns_remediation(client, fake_pa):
     tok = _onboard(client, fake_pa)
     set_setting(inperson_after_days=30)  # don't escalate to in-person yet
-    fake_pa.set_state("alice@acme.test", hrs=60, band="High", campaigns=1)
+    # a failure (Phase 9b, N2920): a click - engaged 0 -> 1 - takes her from the floor's Moderate to
+    # High; elevated, a new campaign engaged with (and the band worsened): a remediation module
+    fake_pa.set_state("alice@acme.test", hrs=60, band="High", campaigns=1, engaged=1)
     atok = _admin_token(client)
     res = client.post("/api/portal/admin/sync", headers=auth(atok)).json()
     assert res["synced"] >= 1
@@ -140,7 +142,7 @@ def test_stuck_elevated_escalates_inperson_and_tickets(client, fake_pa, monkeypa
                json={"enabled": True, "webhook_url": "https://tickets.local/hook",
                      "system_label": "Jira"})
 
-    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1, engaged=1)
     res = client.post("/api/portal/admin/sync", headers=auth(atok)).json()
     assert res["changed"] >= 1
     # PhishAwareness got the in-person mark
@@ -199,7 +201,7 @@ def test_escalation_waits_until_phishawareness_takes_the_flag(client, fake_pa, m
     def refuse(db, pid, on, reason=None):
         raise pa.PAError("PhishAwareness unavailable")
     monkeypatch.setattr(pa, "set_inperson_flag", refuse)
-    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1, engaged=1)
     client.post("/api/portal/admin/sync", headers=auth(atok))
     assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is False
     assert sent == []                                  # no ticket for a half-done escalation
@@ -219,7 +221,7 @@ def test_a_failed_ticket_is_retried_not_forgotten(client, fake_pa, monkeypatch):
     atok = _admin_token(client)
     status = {"code": 500}
     sent = _ticketing(client, atok, monkeypatch, status)
-    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1, engaged=1)
     client.post("/api/portal/admin/sync", headers=auth(atok))
     assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is False
     status["code"] = 201
@@ -234,7 +236,7 @@ def test_clearing_waits_until_phishawareness_clears_the_flag(client, fake_pa, mo
     set_setting(inperson_after_days=0)
     atok = _admin_token(client)
     _ticketing(client, atok, monkeypatch, {"code": 201})
-    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1, engaged=1)
     client.post("/api/portal/admin/sync", headers=auth(atok))
     real = pa.set_inperson_flag
     monkeypatch.setattr(pa, "set_inperson_flag",
@@ -254,7 +256,7 @@ def test_a_departed_person_is_closed_in_the_portal(client, fake_pa, monkeypatch)
     set_setting(inperson_after_days=0)
     atok = _admin_token(client)
     fake_pa.emps["alice@acme.test"]["active"] = False
-    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=2)
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=2, engaged=2)
     res = client.post("/api/portal/admin/sync", headers=auth(atok)).json()
     mine = next(r for r in res["results"] if r["email"] == "alice@acme.test")
     assert "departed" in mine["actions"] and not any(
@@ -284,7 +286,7 @@ def test_phishawareness_is_unflagged_once_the_risk_drops_even_after_a_failed_tic
     set_setting(inperson_after_days=0)
     atok = _admin_token(client)
     _ticketing(client, atok, monkeypatch, {"code": 500})
-    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1, engaged=1)
     client.post("/api/portal/admin/sync", headers=auth(atok))     # PA flagged, ticket failed
     assert fake_pa.emps["alice@acme.test"]["needs_inperson_awareness"] is True
     fake_pa.set_state("alice@acme.test", hrs=10, band="Low")
@@ -303,7 +305,7 @@ def test_a_pending_escalation_is_retried_hourly_and_shown(client, fake_pa, monke
     real = pa.set_inperson_flag
     monkeypatch.setattr(pa, "set_inperson_flag",
                         lambda db, pid, on, reason=None: flags.append(on) or real(db, pid, on, reason))
-    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1, engaged=1)
     for _ in range(5):
         client.post("/api/portal/admin/sync", headers=auth(atok))
     assert len(sent) == 1 and flags == [True]               # no retry storm
