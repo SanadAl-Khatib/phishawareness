@@ -224,15 +224,24 @@ def test_recompute_locks_the_tenant_without_blocking_its_writers(client, monkeyp
     # FOR UPDATE on the tenant row would block every insert that checks a
     # foreign key to it (webhooks, beacons, syncs) and could deadlock with
     # directory sync on Postgres; FOR NO KEY UPDATE only serialises writers
-    # of the tenant row itself.
+    # of the tenant row itself. Since F1 the row is locked by its id alone - a
+    # select of the id, not a query of the whole row: both kinds are watched,
+    # during the recompute's own request.
     from sqlalchemy.orm import Query
+    from sqlalchemy.sql.selectable import GenerativeSelect
     seen = []
-    real = Query.with_for_update
-    monkeypatch.setattr(Query, "with_for_update",
-                        lambda self, **kw: seen.append(kw) or real(self, **kw))
+
+    def watched(real):
+        def lock(self, **kw):
+            seen.append(({d.get("entity") for d in self.column_descriptions}, kw))
+            return real(self, **kw)
+        return lock
     tid, h = _org(client, seed=14)
+    monkeypatch.setattr(Query, "with_for_update", watched(Query.with_for_update))
+    monkeypatch.setattr(GenerativeSelect, "with_for_update", watched(GenerativeSelect.with_for_update))
     assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=h).status_code == 200
-    assert seen and all(kw.get("key_share") is True for kw in seen)
+    assert any(m.Tenant in entities for entities, _ in seen), seen
+    assert all(kw.get("key_share") is True for _, kw in seen), seen
 
 
 def test_startup_ddl_on_postgres_gets_its_own_time_limits():

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlalchemy import select
+
 from app.db.models import CampaignScoreRow, EmployeeScoreRow, Tenant
 
 
@@ -13,10 +15,15 @@ def persist_scores(session, tenant_id: str, employee_scores, campaign_scores):
     rows it can see and both insert (audit H14). FOR NO KEY UPDATE, not FOR
     UPDATE: every insert that checks a foreign key to the tenant (webhooks,
     beacons, syncs) takes a KEY SHARE lock on that row and must not wait.
-    Any failure rolls the whole replacement back, so the previous scores
-    stay in place (L7)."""
+    The row is locked by its id alone, never loaded (F1, as FX60's
+    upkeep._lock_organisation): loading it decrypts its secret columns, and
+    one this server cannot read (another ENCRYPTION_KEY) kept the
+    organisation's scores from being stored at all. No such tenant: raises
+    (NoResultFound), as before. Any failure rolls the whole replacement back,
+    so the previous scores stay in place (L7)."""
     try:
-        session.query(Tenant).filter_by(id=tenant_id).with_for_update(key_share=True).one()
+        session.execute(select(Tenant.id).where(Tenant.id == tenant_id)
+                        .with_for_update(key_share=True)).scalar_one()
         session.query(CampaignScoreRow).filter_by(tenant_id=tenant_id).delete()
         session.query(EmployeeScoreRow).filter_by(tenant_id=tenant_id).delete()
 

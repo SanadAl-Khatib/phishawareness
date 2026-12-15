@@ -55,7 +55,8 @@ def resolve_scoring_settings(tenant=None) -> tuple[str, float]:
     A tenant may override the server default from Manage -> Settings; a NULL
     column means "inherit the env default". Invalid stored values fall back
     to the default rather than raising, so scoring can never be wedged by a
-    bad setting.
+    bad setting. `tenant` is anything with the two attributes - the row, or
+    the two columns alone as load_tenant_inputs reads them (F1).
     """
     agg, alpha = _agg(), _alpha()
     if tenant is not None:
@@ -217,8 +218,12 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
     )
     from app.integrations.recipients import concrete_vector, effective_tier, is_mixed
 
-    tenant = session.query(Tenant).filter_by(id=tenant_id).first()
-    agg, alpha = resolve_scoring_settings(tenant)
+    # Its two scoring settings only (None: no such organisation), never the whole row: loading it decrypts
+    # its secret columns, and one this server cannot read (another ENCRYPTION_KEY) kept the organisation
+    # from being scored at all - by Recompute and by the nightly step (F1; FX60's rule for the summary).
+    settings_of = (session.query(Tenant.hrs_aggregation, Tenant.hrs_blend_alpha)
+                   .filter(Tenant.id == tenant_id).first())
+    agg, alpha = resolve_scoring_settings(settings_of)
 
     campaigns = {c.id: c for c in
                  session.query(Campaign).filter_by(tenant_id=tenant_id).all()}
