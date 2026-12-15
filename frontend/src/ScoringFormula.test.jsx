@@ -151,9 +151,9 @@ describe("the evaluation's threats to validity, and its record of the weight stu
       + "formula; the half-life, the floor and the points are tunable in `constants.py`, the aggregation by "
       + "`HRS_AGGREGATION` and `HRS_BLEND_ALPHA` or, for one organisation, in the console's Settings. ");
     expect(read("docs", "Evaluation.md")).not.toMatch(/does not decay|consequences of HRS being a decay-weighted/);
-    // section 8 still points at the two choices
+    // section 8 still points at the two choices (the document's section sign escaped: this file stays ASCII)
     expect(read("docs", "Evaluation.md").replace(/\s+/g, " ")).toContain("inherits the two modelling choices noted "
-      + "in §2");
+      + "in \u00a72");
     // as the code has it: a campaign is scored only with an event of the person's; the weights' sum floored at 1
     const service = read("backend", "app", "scoring", "service.py");
     expect(service).toContain("\n        if not n:\n            return None\n");
