@@ -179,8 +179,8 @@ Two orthogonal outputs from the **same** event data: **HRS** (how dangerous a pe
 **Campaign risk:** `r = CD x T`.
 
 ### Layer 3 - decaying aggregate -> 0-100 -> band
-Campaign risk `r = CD x T` is **capped at 100** - it lands directly on the band scale (a full compromise is Critical on *any* tier; the coefficient accelerates mid-range failures toward the cap). Each campaign's decayed residual is `r - w`, `w = 0.5^(age_days / 90)` (90-day half-life). Recency-weighted so improvement lowers the score:
-`HRS_average = sum(r - w) / max(sumw, 1)` (the evidence floor makes a lone stale failure fade in absolute terms) and `HRS_peak = max(r - w)` (worst residual today). Default headline: `HRS = 0.5-peak + 0.5-average` (**blend**; `HRS_AGGREGATION` = `average` | `peak` | `blend`, `HRS_BLEND_ALPHA` tunable) - one credential submit neither hides behind ignored emails nor permanently defines a person.
+Campaign risk `r = CD x T` is **capped at 100** - it lands directly on the band scale (a full compromise is Critical on *any* tier; the coefficient accelerates mid-range failures toward the cap). Each campaign's decayed residual is `r x w`, `w = 0.5^(age_days / 180)` (180-day half-life; 90 days until Phase 9b tuned it on the team's study of the weights, which `docs/Evaluation.md` records). Recency-weighted so improvement lowers the score:
+`HRS_average = sum(r x w) / max(sumw, 1)` (the evidence floor makes a lone stale failure fade in absolute terms) and `HRS_peak = max(r x w)` (worst residual today). Default headline: `HRS = 0.5 x peak + 0.5 x average` (**blend**; `HRS_AGGREGATION` = `average` | `peak` | `blend`, `HRS_BLEND_ALPHA` tunable) - one credential submit neither hides behind ignored emails nor permanently defines a person.
 
 | Band | Range |
 |---|---|
@@ -242,7 +242,7 @@ Instrument for all three from day one.
 - **Frontend:** React.
 - **Scheduler:** background job runner for batched, jittered campaign sends.
 - **Adapters:** LLM provider adapter, email/SMTP adapter, landing-page cloner (Playwright).
-- **Packaging:** Docker - `docker compose up` runs the whole stack locally; the same containers run on our domain or a cloud VM.
+- **Packaging:** Docker - `docker compose up` starts PostgreSQL and the backend API only (`docker-compose.yml`), and the same containers run on our domain or a cloud VM. The console (`npm run dev` in `frontend/`, or `run_web.bat`) and the Awareness & Remediation Portal (`uvicorn app.main:app --port 8100` in `portal/`, or `run_portal.bat`) run outside Docker; on Windows, `Start-PhishAwareness.bat` starts the backend, the console and the portal without Docker, on SQLite by default.
 - **Prior art to study:** GoPhish (open-source phishing framework) - reuse its patterns for the boring plumbing (campaigns, tracking, landing pages); spend real effort on the novel parts (LLM personalization, deep tracking, scoring).
 
 ---
