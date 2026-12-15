@@ -267,16 +267,39 @@ def test_band_for_has_no_gaps(score, band):
 
 # --- summary (audit M5) --------------------------------------------------
 def test_summary_names_the_campaign_driving_todays_score():
-    # A 300-day-old Tier-3 submission barely counts today; a click two days
+    # A 600-day-old Tier-3 submission barely counts today; a click two days
     # ago drives the score. The summary used to name the old one because it
     # compared raw, undecayed severity.
+    # Phase 9b (the 180-day half-life): the old one was 300 days old, which
+    # holds only below a half-life of 131.7 days - its residual
+    # 72 x 0.5^(300/h) meets the click's 15 x 0.5^(2/h) at
+    # h = 298 / log2(72/15) = 298 / 2.263 = 131.7. 600 days are 3.33
+    # half-lives at 180, as 300 days were at 90.
     old = score_campaign([Event("clicked"), Event("submitted")],
-                         ctx(3, "credential_harvest", days_ago=300, cid="old"))
+                         ctx(3, "credential_harvest", days_ago=600, cid="old"))
     recent = score_campaign([Event("clicked")],
                             ctx(1, "credential_harvest", days_ago=2, cid="recent"))
-    emp = score_employee([old, recent], "Staff", as_of=NOW)
-    assert "Tier-1" in emp.summary
-    assert "Tier-3" not in emp.summary
+    # ... and an email opened today: the newest campaign, but lighter today
+    # than the click - the most recent is not the most damaging either.
+    newest = score_campaign([Event("opened")],
+                            ctx(2, "link_only", days_ago=0, cid="newest"))
+    # The premise, so the test cannot pass for a wrong reason: the old one's
+    # RAW risk is the highest - (15 + 30) x 1.6 = 72, the click's 15 x 1.0 =
+    # 15, the open's 2 x 1.3 = 2.6 ...
+    assert (old.campaign_risk_severity, recent.campaign_risk_severity,
+            newest.campaign_risk_severity) == (72.0, 15.0, 2.6)
+
+    # ... but its residual TODAY (a lone campaign's peak) is below the
+    # click's: 72 x 0.5^(600/180) = 72 x 0.09921 = 7.14 against
+    # 15 x 0.5^(2/180) = 15 x 0.99233 = 14.88; the open's 2.6 x 1 = 2.6.
+    def today(cs):
+        return score_employee([cs], "Staff", as_of=NOW, aggregation="peak").hrs
+    assert (today(old), today(recent), today(newest)) == (7.1, 14.9, 2.6)
+
+    # in either order, so neither the first nor the last campaign is named
+    for order in ([old, recent, newest], [newest, recent, old]):
+        emp = score_employee(order, "Staff", as_of=NOW)
+        assert "Most damaging: Tier-1 credential_harvest (depth 15)." in emp.summary, order
 
 
 def test_employee_band_matches_its_displayed_score():
@@ -290,6 +313,54 @@ def test_employee_band_matches_its_displayed_score():
                     [score_campaign(events, ctx(tier, "credential_harvest", days))],
                     "Staff", as_of=NOW)
                 assert emp.hrs_band == band_for(emp.hrs), (tier, events, days, emp.hrs)
+
+
+# --- the product's own aggregation at the 180-day half-life (Phase 9b) ------
+# The service scores with the blend - HRS_AGGREGATION "blend", HRS_BLEND_ALPHA
+# 0.5 (config.py; service.resolve_scoring_settings) - but score_employee's own
+# default is the average: the tests above (one with the peak) and the nine
+# evaluation scenarios score with it, and nothing checked the blend
+# (GATE1_PHASE9B.md 4.6). Since Phase 9b (the user's answer 1) a campaign
+# weighs w = 0.5^(age_days / 180).
+BLEND = {"aggregation": "blend", "blend_alpha": 0.5}
+
+
+@pytest.mark.parametrize("days, hrs, band, si", [
+    # One campaign: its w is at most 1, so the evidence floor makes the
+    # denominator 1 - average = peak = r x w, and so is the blend of the two.
+    # A Tier-3 click + submit: r = (15 + 30) x 1.6 = 72 for the HRS and
+    # (15 + 30) x 1.0 = 45 for the Susceptibility Index (Tier 3 weighs 1.0).
+    (94, 50.1, "High", 31.3),         # w = 0.5^(94/180) = 0.69630: 50.13; 31.33
+    (95, 49.9, "Moderate", 31.2),     # w = 0.5^(95/180) = 0.69362: 49.94; 31.21
+    (180, 36.0, "Moderate", 22.5),    # one half-life, w = 0.5: 72 / 2; 45 / 2
+])
+def test_a_lone_failure_stays_high_for_95_days(days, hrs, band, si):
+    # High while 72 x w is shown as 50.0 or more: 72 x 0.5^(d/180) >= 49.95
+    # for d <= 180 x log2(72/49.95) = 94.95 - days 0 to 94. At the 90-day
+    # half-life it left High after day 47 (90 x log2(72/49.95) = 47.48).
+    cs = score_campaign([Event("clicked"), Event("submitted")],
+                        ctx(3, "credential_harvest", days_ago=days))
+    emp = score_employee([cs], "Staff", as_of=NOW, **BLEND)
+    assert (emp.hrs, emp.hrs_band, emp.susceptibility_index) == (hrs, band, si)
+
+
+def test_the_blend_of_an_old_failure_and_a_click_today():
+    # A Tier-3 click + submit one half-life ago (w = 0.5: residual 72 x 0.5 =
+    # 36) and a Tier-1 click today (w = 1: residual 15 x 1.0 = 15). The weights
+    # add to 1.5, above the floor: average = (36 + 15) / 1.5 = 34.0; peak = the
+    # worst residual, 36.0; blend = 0.5 x 36 + 0.5 x 34 = 35.0 - Moderate. (At
+    # 90 days the old one would weigh 0.25: average 33 / 1.25 = 26.4, peak 18,
+    # blend 22.2 - Low.) The Index weighs the old one 45 x 1.0 and the Tier-1
+    # click 15 x 1.4 = 21: (45 x 0.5 + 21 x 1) / 1.5 = 43.5 / 1.5 = 29.0.
+    both = [score_campaign([Event("clicked"), Event("submitted")],
+                           ctx(3, "credential_harvest", days_ago=180, cid="old")),
+            score_campaign([Event("clicked")],
+                           ctx(1, "credential_harvest", days_ago=0, cid="today"))]
+    emp = score_employee(both, "Staff", as_of=NOW, **BLEND)
+    assert (emp.hrs, emp.hrs_band, emp.susceptibility_index) == (35.0, "Moderate", 29.0)
+    # the blend's two halves, each on its own
+    assert score_employee(both, "Staff", as_of=NOW, aggregation="average").hrs == 34.0
+    assert score_employee(both, "Staff", as_of=NOW, aggregation="peak").hrs == 36.0
 
 
 # --- the server default scoring settings (audit L4) -------------------------

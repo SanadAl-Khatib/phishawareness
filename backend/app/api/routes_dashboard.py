@@ -388,7 +388,7 @@ def employee_detail(tenant_id: str, employee_id: str,
 # --- Trends: HRS over time -----------------------------------------------
 # The engine is deterministic and takes an `as_of`, so a trend is just the
 # same scoring evaluated at several past dates, each counting only the events
-# that had happened by then (N4). Decay (90-day half-life) means older
+# that had happened by then (N4). Decay (180-day half-life) means older
 # failures weigh less at each point, which is exactly the "improvement lowers
 # the score" behaviour we want to show - no historical snapshot table
 # required. The people are today's active roster, with today's baseline

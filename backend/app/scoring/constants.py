@@ -3,7 +3,8 @@ Central, tunable scoring parameters.
 
 Every number the scoring engine uses lives here so the model can be
 re-calibrated without touching logic. Values match the locked Capstone 2
-specification (severity tier weighting; 90-day decay half-life).
+specification (severity tier weighting; 180-day decay half-life - 90 days
+until Phase 9b tuned it on the team's weight study, docs/Evaluation.md).
 
 NOTE ON SAFETY SCOPE
 --------------------
@@ -66,7 +67,11 @@ TIER_SEVERITY = {1: 1.0, 2: 1.3, 3: 1.6}
 TIER_SUSCEPTIBILITY = {1: 1.4, 2: 1.2, 3: 1.0}
 
 # --- Layer 3: decay + normalisation --------------------------------------
-DECAY_HALF_LIFE_DAYS = 90        # w = 0.5 ** (age_days / half_life)
+# 180 days since Phase 9b (the user's answer 1 at its Gate 1, on the team's
+# weight study - GATE1_PHASE9B.md 4.1): a score rests on more evidence than at
+# 90 days, and it still follows a change in a person sooner than the study's
+# proposal of 365. One half-life serves the HRS and the Susceptibility Index.
+DECAY_HALF_LIFE_DAYS = 180       # w = 0.5 ** (age_days / half_life)
 
 # Normalisation: campaign risk r = CD * tier lands directly on the 0-100
 # band scale, capped at the scale itself. The tier coefficient accelerates
