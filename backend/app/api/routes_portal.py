@@ -10,7 +10,8 @@ console uses. Previously the portal held a real operator/admin login and
 authenticated the same way a human does, which meant a leaked portal
 credential carried the full operator blast radius (campaign launch, roster,
 user management), not just this narrow signal surface. It then:
-  * pulls each employee's current HRS / band (to decide remediation),
+  * pulls each employee's current HRS / band and how many campaigns they
+    engaged with - clicked or deeper (to decide remediation),
   * pushes a baseline risk FLOOR after onboarding (new hire -> Moderate),
   * raises / clears the "needs in-person awareness" mark when a user is
     stuck High/Critical for too long (which the org's ticketing system
@@ -43,7 +44,7 @@ from typing import Literal, get_args
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, distinct, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -54,6 +55,7 @@ from app.db.base import get_db
 from app.db.maintenance import normalise_email
 from app.logging_config import get_logger
 from app.mail import mailer, templates
+from app.scoring.constants import ENGAGEMENT_EVENTS
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
 from app.tenancy import lock_roster
@@ -98,13 +100,46 @@ def _sl(e):
     return v.value if hasattr(v, "value") else v
 
 
-def _signal(db, tenant_id: str, e) -> dict:
+# The event types that ENGAGE with a lure - a click or deeper: the engine's own definition, the one that
+# decides the protective credit (scoring/engine.py) - as the events table stores them. A value that is no
+# EventType fails here, at import, never in a request.
+_ENGAGED = tuple(m.EventType(kind) for kind in sorted(ENGAGEMENT_EVENTS))
+
+
+def _engaged_counts(db, tenant_id: str, employee_id: str | None = None) -> dict[str, int]:
+    """How many of the organisation's campaigns each person engaged with - at least one event of
+    ENGAGEMENT_EVENTS: a report after engaging still counts, a report or an open alone does not - for
+    everyone at once (one grouped statement: the list) or for one person; someone with none is not in the
+    answer. Counted from the stored events now, not from the stored scores (Phase 9b, the user's answer 6,
+    N2920): those cannot tell an engaged campaign from an opened-only one, and are only as new as the last
+    recompute - so the portal's next sync sees a fresh failure.
+
+    By the CAMPAIGN's organisation, an inner join: only this organisation's campaigns count, and one that
+    no longer exists counts nothing (its deletion takes its events, manage/campaigns.py). Not by the
+    event's own tenant_id as well - every ingestion path stamps an event with the organisation its campaign
+    was found in, and that second condition made SQLite (no statistics: nothing runs ANALYZE) read one
+    person's events through the organisation's index - all of its events, at every by-email answer, once
+    per account per sync (N2940; the plans are pinned in test_portal_campaigns_engaged.py)."""
+    ev, c = m.InteractionEvent, m.Campaign
+    q = (select(ev.employee_id, func.count(distinct(ev.campaign_id)))
+         .join(c, c.id == ev.campaign_id)
+         .where(c.tenant_id == tenant_id, ev.event_type.in_(_ENGAGED)))
+    if employee_id is not None:
+        q = q.where(ev.employee_id == employee_id)
+    return dict(db.execute(q.group_by(ev.employee_id)).all())
+
+
+def _signal(db, tenant_id: str, e, engaged: int | None = None) -> dict:
     """The single employee 'signal' object the portal reads back: current
     score plus the two portal-written marks. HRS/band come from the cached
-    score row (0 / Low before the first campaign is scored)."""
+    score row (0 / Low before the first campaign is scored); the campaigns
+    engaged with are counted from the events now - `engaged` when the
+    caller counted everyone at once (the list), else here for this person."""
     row = (db.query(m.EmployeeScoreRow)
            .filter_by(tenant_id=tenant_id, employee_id=e.id).first())
     tenant = db.get(m.Tenant, tenant_id)      # the session's identity map: one query a list
+    if engaged is None:
+        engaged = _engaged_counts(db, tenant_id, e.id).get(e.id, 0)
     return {
         "employee_id": e.id,
         "email": e.email,
@@ -119,6 +154,9 @@ def _signal(db, tenant_id: str, e) -> dict:
         "susceptibility_index": row.susceptibility_index if row else 0.0,
         "org_risk": row.org_risk if row else 0.0,
         "campaigns_scored": row.campaigns_scored if row else 0,
+        # clicked or deeper: a rise while High / Critical is the portal's fresh failure - a report or
+        # an open alone is none, though campaigns_scored counts it (N2920; GATE1_PHASE9B.md 6.1)
+        "campaigns_engaged": engaged,
         "risk_floor": e.risk_floor,
         "needs_inperson_awareness": bool(e.needs_inperson_awareness),
         # False once the person left (M6): their score is no longer kept, so
@@ -152,7 +190,8 @@ def portal_list_employees(tenant_id: str, db: Session = Depends(get_db),
     """Every employee's current score + portal marks. The portal's periodic
     pull to decide who needs remediation."""
     emps = db.query(m.Employee).filter_by(tenant_id=tenant_id, active=True).all()   # M6
-    return [_signal(db, tenant_id, e) for e in emps]
+    engaged = _engaged_counts(db, tenant_id)     # everyone's at once: one grouped statement (N2920)
+    return [_signal(db, tenant_id, e, engaged.get(e.id, 0)) for e in emps]
 
 
 @router.get("/employees/by-email")
