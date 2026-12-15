@@ -99,6 +99,14 @@ def test_the_trusted_countries_settings_come_from_env():
     assert "DEV_LOOPBACK_COUNTRY" not in env                     # development only
 
 
+def test_the_nightly_recompute_settings_come_from_env():
+    """Phase 9b (N2968): the nightly recompute's switch and its time of day are set in .env - compose
+    passes the backend only what it lists, each with the app's own default."""
+    env = _services()["backend"]["environment"]
+    assert env["NIGHTLY_RECOMPUTE"] == "${NIGHTLY_RECOMPUTE:-1}"
+    assert env["NIGHTLY_RECOMPUTE_AT"] == "${NIGHTLY_RECOMPUTE_AT:-02:00}"
+
+
 def test_the_country_data_outlives_the_container():
     """The registries' file (about 55 MB, fetched once a day) lives on a
     volume: a new container keeps the last good copy instead of checking
