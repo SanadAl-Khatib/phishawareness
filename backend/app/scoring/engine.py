@@ -70,6 +70,9 @@ class CampaignScore:
     tier_coefficient_susceptibility: float
     campaign_risk_susceptibility: float    # r = CD * T (inverted)
     penetration_ratio: float               # 0..1
+    # any step past opening the email (ENGAGEMENT_EVENTS) - the test that decides the protective credit;
+    # what the portal counts as a phishing failure (EmployeeScore.campaigns_engaged; Phase 9b, N2926)
+    engaged: bool
     reported: bool
     reported_without_engagement: bool      # reported, and engaged with nothing
     breached: bool
@@ -87,6 +90,10 @@ class EmployeeScore:
     campaigns_scored: int
     campaign_scores: list[CampaignScore] = field(default_factory=list)
     summary: str = ""
+    # of campaigns_scored, those engaged with (CampaignScore.engaged): stored with the scores at each
+    # recompute, so the portal's sync compares counts of one moment - its fresh failure is a rise in this
+    # count, never a report or an open alone (Phase 9b, the user's answer 6; the manager's N2926)
+    campaigns_engaged: int = 0
 
 
 # --------------------------------------------------------------------------
@@ -207,6 +214,7 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
         tier_coefficient_susceptibility=t_sus,
         campaign_risk_susceptibility=round(r_sus, 2),
         penetration_ratio=round(penetration, 3),
+        engaged=engaged,
         reported=reported,
         reported_without_engagement=reported_without_engagement,
         breached=breached,
@@ -256,7 +264,7 @@ def score_employee(
             hrs=0.0, hrs_band=band_for(0.0), susceptibility_index=0.0,
             org_risk=0.0, role_sensitivity=role_sensitivity,
             campaigns_scored=0, campaign_scores=[],
-            summary="No campaigns scored yet.",
+            summary="No campaigns scored yet.", campaigns_engaged=0,
         )
 
     num = num_sus = den = 0.0
@@ -316,4 +324,5 @@ def score_employee(
         campaigns_scored=len(campaign_scores),
         campaign_scores=list(campaign_scores),
         summary=summary,
+        campaigns_engaged=sum(1 for cs in campaign_scores if cs.engaged),
     )

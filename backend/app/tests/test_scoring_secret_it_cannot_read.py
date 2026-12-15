@@ -45,10 +45,10 @@ ANN, BO = "ann@shared.test", "bo@shared.test"          # the same addresses in b
 #   clicked Spring and submitted: depth 15 + 30 = 45 - risk 45.0 and 63.0. Average (15 + 45) / 2 = 30.0, peak
 #   45.0; the organisation's blend 0.2 x 45.0 + 0.8 x 30.0 = 33.0 - Moderate (25 to 49) - where the server's
 #   average would give 30.0 and a blend of 0.5 37.5. Susceptibility (21 + 63) / 2 = 42.0; org risk 33.0 x
-#   1.0 (no seniority); 2 campaigns scored.
+#   1.0 (no seniority); 2 campaigns scored, both engaged with (a click in each - N2926).
 # * Bo only reported Winter: the protective credit, risk -10.0 on 1 of weight - clamped at 0: 0.0, Low;
-#   susceptibility 0.0; 1 campaign scored.
-EXPECTED = {ANN: (33.0, "Moderate", 42.0, 33.0, 2), BO: (0.0, "Low", 0.0, 0.0, 1)}
+#   susceptibility 0.0; 1 campaign scored, none engaged with (a report alone).
+EXPECTED = {ANN: (33.0, "Moderate", 42.0, 33.0, 2, 2), BO: (0.0, "Low", 0.0, 0.0, 1, 0)}
 
 
 @pytest.fixture
@@ -98,12 +98,13 @@ def _saved_under_another_key(tid: str) -> None:
 
 
 def _figures(employee_scores: dict) -> dict:
-    """{address: (hrs, band, susceptibility, org risk, campaigns scored)} of score_tenant_from_db's answer."""
+    """{address: (hrs, band, susceptibility, org risk, campaigns scored, campaigns engaged)} - of
+    score_tenant_from_db's answer."""
     with base.SessionLocal() as s:
         address = dict(s.execute(select(m.Employee.id, m.Employee.email)
                                  .where(m.Employee.id.in_(list(employee_scores)))).all())
-    return {address[eid]: (es.hrs, es.hrs_band, es.susceptibility_index, es.org_risk, es.campaigns_scored)
-            for eid, es in employee_scores.items()}
+    return {address[eid]: (es.hrs, es.hrs_band, es.susceptibility_index, es.org_risk, es.campaigns_scored,
+                           es.campaigns_engaged) for eid, es in employee_scores.items()}
 
 
 def _stored(tid: str) -> dict:
@@ -112,7 +113,7 @@ def _stored(tid: str) -> dict:
     e, c, p, k = m.EmployeeScoreRow, m.CampaignScoreRow, m.Employee, m.Campaign
     with base.SessionLocal() as s:
         people = {email: (r.hrs, r.hrs_band, r.susceptibility_index, r.org_risk, r.campaigns_scored,
-                          r.summary)
+                          r.campaigns_engaged, r.summary)
                   for r, email in s.execute(select(e, p.email).join(p, p.id == e.employee_id)
                                             .where(e.tenant_id == tid))}
         campaigns = {(name, email): (r.compromise_depth, r.campaign_risk_severity,
@@ -126,7 +127,7 @@ def _stored(tid: str) -> dict:
 
 
 def _as_expected(stored: dict) -> dict:
-    return {email: row[:5] for email, row in stored["people"].items()}
+    return {email: row[:6] for email, row in stored["people"].items()}
 
 
 def test_the_six_are_every_secret_column_of_an_organisation():

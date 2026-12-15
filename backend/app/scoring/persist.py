@@ -42,6 +42,7 @@ def persist_scores(session, tenant_id: str, employee_scores, campaign_scores):
                 tenant_id=tenant_id, employee_id=emp_id, hrs=es.hrs,
                 hrs_band=es.hrs_band, susceptibility_index=es.susceptibility_index,
                 org_risk=es.org_risk, campaigns_scored=es.campaigns_scored,
+                campaigns_engaged=es.campaigns_engaged,      # of the same moment (N2926)
                 summary=es.summary,
             ))
         session.commit()

@@ -194,7 +194,8 @@ def _stored(tid: str) -> dict:
     e, c = m.EmployeeScoreRow, m.CampaignScoreRow
     with base.SessionLocal() as s:
         people = {r.employee_id: (r.hrs, r.hrs_band, r.susceptibility_index, r.org_risk, r.campaigns_scored,
-                                  r.summary) for r in s.scalars(select(e).where(e.tenant_id == tid))}
+                                  r.summary, r.campaigns_engaged)
+                  for r in s.scalars(select(e).where(e.tenant_id == tid))}
         campaigns = {(r.campaign_id, r.employee_id): (r.compromise_depth, r.campaign_risk_severity,
                                                        r.campaign_risk_susceptibility, r.penetration_ratio,
                                                        r.reported, r.breached, r.reasons)
@@ -636,10 +637,13 @@ def test_it_stores_what_recompute_stores_for_the_same_events_at_the_same_moment(
     assert _stored(a["tid"]) == stored
     # not an empty likeness - by hand: the three active people (not the one who left), and their campaigns
     # with events: one has Winter, two Winter and Spring, the new hire none - held at 45.0 by the floor:
-    # Moderate (25 to 49), org risk 45.0 x 1.0 (no seniority), nothing scored
+    # Moderate (25 to 49), org risk 45.0 x 1.0 (no seniority), nothing scored. Each campaign with events was
+    # engaged with (N2926): one's Winter (a click, a submission), two's Winter (a click before the report)
+    # and Spring (a stay of 40 s) - as many engaged as scored
     people = stored["people"]
     assert {person: row[4] for person, row in people.items()} == {one: 1, two: 2, floored.id: 0}
-    assert people[floored.id] == (45.0, "Moderate", 0.0, 45.0, 0, "No campaigns scored yet.")
+    assert {person: row[6] for person, row in people.items()} == {one: 1, two: 2, floored.id: 0}
+    assert people[floored.id] == (45.0, "Moderate", 0.0, 45.0, 0, "No campaigns scored yet.", 0)
     assert len(stored["campaigns"]) == 3 and people[one][0] > 0
     # ... and the moment is the run's: the same events 60 days later score lower (each campaign decays)
     with base.SessionLocal() as s:

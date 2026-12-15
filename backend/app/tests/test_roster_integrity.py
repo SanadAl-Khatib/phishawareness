@@ -191,12 +191,15 @@ def _old_schema_db_with_duplicates(tmp_path, monkeypatch):
                 {"i": emp_id, "t": tenant.id, "n": name, "e": email, "d": dept,
                  "j": title, "c": created.strftime("%Y-%m-%d %H:%M:%S.%f")})
         oldest, newer = "emp-oldest", "emp-newer"
-        s.add_all([
-            m.InteractionEvent(tenant_id=tenant.id, campaign_id=camp.id,
-                               employee_id=newer, event_type=m.EventType.clicked),
-            m.EmployeeScoreRow(tenant_id=tenant.id, employee_id=newer, hrs=15.0,
-                               hrs_band="Low", susceptibility_index=21.0, org_risk=15.0),
-        ])
+        s.add(m.InteractionEvent(tenant_id=tenant.id, campaign_id=camp.id,
+                                 employee_id=newer, event_type=m.EventType.clicked))
+        # a cached score as the older schema holds it (no campaigns_engaged yet -
+        # Phase 9b, N2926)
+        s.execute(text(
+            "INSERT INTO employee_scores (id, tenant_id, employee_id, hrs, hrs_band, "
+            "susceptibility_index, org_risk, campaigns_scored, computed_at) "
+            "VALUES ('score-newer', :t, :e, 15.0, 'Low', 21.0, 15.0, 1, :c)"),
+            {"t": tenant.id, "e": newer, "c": t0.strftime("%Y-%m-%d %H:%M:%S.%f")})
         # campaign_targets as the older schema holds them (no gophish_rid yet)
         for n, emp_id in enumerate((oldest, newer)):
             s.execute(text(
@@ -219,7 +222,10 @@ def _assert_merged_into_oldest(eng, ids):
         targets = s.execute(text("SELECT employee_id FROM campaign_targets "
                                  "WHERE tenant_id = :t"), {"t": ids["tenant"]}).scalars().all()
         assert targets == [ids["oldest"]]
-        assert s.query(m.EmployeeScoreRow).filter_by(employee_id=ids["newer"]).count() == 0
+        # read as stored: create_all adds no column to the startup-without-Alembic
+        # database's employee_scores, today's EmployeeScoreRow has more (N2926)
+        assert s.execute(text("SELECT COUNT(*) FROM employee_scores WHERE employee_id = :e"),
+                         {"e": ids["newer"]}).scalar() == 0
         # read as stored: the startup-without-Alembic database keeps its old
         # audit_log (create_all adds no column), today's AuditLog model has more
         merged = s.execute(text("SELECT detail FROM audit_log WHERE tenant_id = :t AND "

@@ -363,6 +363,63 @@ def test_the_blend_of_an_old_failure_and_a_click_today():
     assert score_employee(both, "Staff", as_of=NOW, aggregation="peak").hrs == 36.0
 
 
+# --- the campaigns engaged with (Phase 9b's fix pass, the manager's N2926) ----
+# A campaign is ENGAGED with when any of its events is a step past opening the
+# email - the engine's own test, the one that decides the protective credit.
+# The portal's sync takes a rise in a person's count of them as a phishing
+# failure; it is stored with the scores at each recompute (persist_scores).
+# By hand: every step but opening the email and reporting it.
+ENGAGING = ("clicked", "dwell", "field_focus", "typed_no_submit", "submitted",
+            "download", "chatbot_turn", "chatbot_disclosure")
+
+
+def _events(*kinds):
+    """The events, a stay lasting 4 s - not over 10 s: no depth of its own."""
+    return [Event(kind, value=4.0 if kind == "dwell" else None) for kind in kinds]
+
+
+@pytest.mark.parametrize("kinds,engaged", [
+    ((), False),                              # nothing recorded
+    (("opened",), False),                     # an open alone
+    (("reported",), False),                   # a report alone: the protective credit
+    (("opened", "reported"), False),          # opened, then reported: still nothing engaged
+    (("opened", "clicked"), True),            # a click
+    (("clicked", "reported"), True),          # a report after a click: partial credit only
+    *[((kind,), True) for kind in ENGAGING],  # each step past opening, alone - a 4 s stay too
+])
+def test_a_campaign_is_engaged_by_any_step_past_opening_the_email(kinds, engaged):
+    assert C.ENGAGEMENT_EVENTS == frozenset(ENGAGING)       # the list above is the engine's
+    cs = score_campaign(_events(*kinds), ctx(1, "credential_harvest"))
+    assert cs.engaged is engaged
+    # a report earns the protective credit exactly when nothing was engaged
+    assert cs.reported_without_engagement is ("reported" in kinds and not engaged)
+
+
+def test_a_short_stay_engages_though_it_earns_no_depth():
+    # a stay of 10 s - not over DWELL_THRESHOLD_SECONDS - earns no depth, yet it
+    # is a step past opening the email: engaged; a report after it is no
+    # protective credit (depth 0 x 0.4 = 0, risk 0 - not -10)
+    cs = score_campaign([Event("dwell", value=10), Event("reported")], ctx(1, "credential_harvest"))
+    assert (cs.engaged, cs.compromise_depth, cs.reported_without_engagement,
+            cs.campaign_risk_severity) == (True, 0, False, 0)
+
+
+def test_campaigns_engaged_counts_the_engaged_campaigns_among_those_scored():
+    # by hand: five campaigns - opened only, reported only, a click, a click and
+    # then a report, a 4 s stay alone: 5 scored, 3 engaged (the last three)
+    kinds = [("opened",), ("reported",), ("clicked",), ("clicked", "reported"), ("dwell",)]
+    scores = [score_campaign(_events(*ks), ctx(1, "credential_harvest", cid=f"c{i}"))
+              for i, ks in enumerate(kinds)]
+    emp = score_employee(scores, as_of=NOW)
+    assert (emp.campaigns_scored, emp.campaigns_engaged) == (5, 3)
+    # the engaged ones alone: 3 of 3; the other two alone: 0 of 2; none scored: 0 of 0
+    engaged = score_employee(scores[2:], as_of=NOW)
+    not_engaged = score_employee(scores[:2], as_of=NOW)
+    nothing = score_employee([], as_of=NOW)
+    assert [(e.campaigns_scored, e.campaigns_engaged) for e in (engaged, not_engaged, nothing)] == [
+        (3, 3), (2, 0), (0, 0)]
+
+
 # --- the server default scoring settings (audit L4) -------------------------
 def test_a_bad_server_aggregation_is_reported_not_swallowed(monkeypatch):
     from app.config import settings

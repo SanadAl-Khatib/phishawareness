@@ -28,6 +28,8 @@ NEW_DEVICES = "d2e3f4a5b6c7"
 LIST_INDEXES = "e3f4a5b6c7d8"
 COUNTRY_LOOKUP_DAYS = "a5b6c7d8e9f0"
 PORTAL_READS = "b6c7d8e9f0a1"
+CAMPAIGN_ALERTS_SEEN = "c7d8e9f0a1b2"
+SCORES_ENGAGED = "d8e9f0a1b2c3"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -707,3 +709,37 @@ def the_portal_reads_downgrade_drops_only_them(eng):
     with eng.connect() as c:
         assert c.execute(text("SELECT portal_read_at FROM sign_in_countries")).scalar() is None
         assert "ix_sign_in_allowances_user_id" in _index_names(c, "sign_in_allowances")
+
+
+# --- Phase 9b's fix pass (the manager's N2926) -----------------------------------------------------
+def the_count_of_campaigns_engaged_starts_unknown_and_its_downgrade_drops_only_it(eng):
+    """Phase 9b's fix pass (N2926 - the manager's F2): employee_scores.campaigns_engaged - of the person's
+    scored campaigns, those engaged with, stored with the scores at each recompute. NULL - not known - in
+    every row the upgrade finds: the portal's sync then goes by campaigns_scored until the organisation's
+    next recompute (N2921). downgrade(): the column goes; every stored score stays, and so does the one
+    row a person (its unique index) - and it upgrades again, the count unknown."""
+    _upgrade(eng, CAMPAIGN_ALERTS_SEEN)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _insert(c, "employees", {"id": "e1", "tenant_id": "t1", "full_name": "Ann", "email": "ann@acme.test",
+                                 "department": "Finance", "job_title": "Clerk", "created_at": _NOW})
+        _insert(c, "employee_scores", {"id": "s1", "tenant_id": "t1", "employee_id": "e1", "hrs": 60.0,
+                                       "hrs_band": "High", "susceptibility_index": 40.0, "org_risk": 60.0,
+                                       "campaigns_scored": 3, "summary": "kept", "computed_at": _NOW})
+    _upgrade(eng, SCORES_ENGAGED)
+    with eng.connect() as c:
+        found = c.execute(text("SELECT campaigns_scored, campaigns_engaged FROM employee_scores")).one()
+        assert tuple(found) == (3, None)
+    with eng.begin() as c:
+        c.execute(text("UPDATE employee_scores SET campaigns_engaged = 2"))
+    _downgrade(eng, CAMPAIGN_ALERTS_SEEN)
+    with eng.connect() as c:
+        assert "campaigns_engaged" not in _columns(c, "employee_scores")
+        kept = c.execute(text("SELECT id, employee_id, hrs, hrs_band, campaigns_scored, summary "
+                              "FROM employee_scores")).one()
+        assert tuple(kept) == ("s1", "e1", 60.0, "High", 3, "kept")
+        assert "uq_employee_scores_tenant_employee" in _index_names(c, "employee_scores")
+    _upgrade(eng, SCORES_ENGAGED)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT campaigns_engaged FROM employee_scores")).scalar() is None
+        assert "uq_employee_scores_tenant_employee" in _index_names(c, "employee_scores")

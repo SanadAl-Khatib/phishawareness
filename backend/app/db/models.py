@@ -402,6 +402,11 @@ class EmployeeScoreRow(Base):
     susceptibility_index: Mapped[float] = mapped_column(Float, nullable=False)
     org_risk: Mapped[float] = mapped_column(Float, nullable=False)
     campaigns_scored: Mapped[int] = mapped_column(Integer, default=0)
+    # Of them, those engaged with - a click or deeper (engine.CampaignScore.engaged): counted with the
+    # scores at each recompute, so the portal's sync compares counts of one moment (Phase 9b, N2926). NULL
+    # - not known - in a row stored before the column was added, until the organisation's next recompute:
+    # the portal then goes by campaigns_scored (N2921). Migration d8e9f0a1b2c3.
+    campaigns_engaged: Mapped[int | None] = mapped_column(Integer, nullable=True)
     summary: Mapped[str | None] = mapped_column(Text)
     computed_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
