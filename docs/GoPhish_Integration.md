@@ -162,7 +162,10 @@ curl -X POST https://<host>/api/v1/tenants/<TID>/recompute \
 ```
 
 Run it after a campaign completes, or on a schedule (e.g. a cron / task
-that calls `recompute` every few minutes during an active campaign).
+that calls `recompute` every few minutes during an active campaign). The
+backend itself recomputes every organisation once a night
+(`NIGHTLY_RECOMPUTE`, at `NIGHTLY_RECOMPUTE_AT` - 02:00 by default), so a
+schedule is only for fresher scores while a campaign runs.
 
 ## 8. Verifying the connection
 

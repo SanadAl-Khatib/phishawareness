@@ -160,6 +160,16 @@ and each says when those were computed ("Scores as of ..."). Its trend is worked
 read ("Trend as of today"), so the two can differ until the next Recompute. When the saved scores are more than
 three days old, a note at the top suggests a Recompute - or, to a department viewer, asking an administrator.
 
+The backend also recomputes every organisation's scores by itself, once a night, as Recompute does: at 02:00 by the
+server's own clock (`NIGHTLY_RECOMPUTE_AT` in `backend/.env`, HH:MM on a 24-hour clock; a Docker container's clock is
+UTC unless it is given another zone), or at its first run after that when the server was off then. So, while the
+server runs, the saved scores are a day old at most - unless a recompute fails. Each organisation is recomputed on
+its own and leaves a `nightly_recompute` line in its audit log (how many people and campaign scores, and how long
+the scoring took); one whose recompute fails is tried again an hour later, the others are not held up, and the
+server log says why. On SQLite, other writes wait while an organisation's new scores are written (measured: about
+15 s for 12,000 people), so choose a quiet hour. `NIGHTLY_RECOMPUTE=0` turns it off - for example where a scheduled
+task already calls Recompute.
+
 ## Two-step sign-in
 
 Every console account signs in with its password **and** a 6-digit code from

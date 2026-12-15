@@ -700,3 +700,29 @@ def test_when_the_organisations_cannot_be_read_the_run_goes_on_and_the_next_trie
     assert level == "ERROR" and line.endswith("failed (SQLITE_READONLY) - the next run tries again")
     job.run_once(NIGHT + timedelta(minutes=5))    # not an hour later: nothing was scored
     assert scored == [a["tid"]] and len(_rows(a["tid"])) == 1
+
+
+# --- the documents: held to the code ---------------------------------------------------------------------
+def _text(*path: str) -> str:
+    """A document of the repository, its lines joined - its wrapping is not what is held."""
+    return " ".join(BACKEND.parent.joinpath(*path).read_text(encoding="utf-8").split())
+
+
+def test_the_documents_say_what_the_step_does():
+    """The administrators' guide (at the end of "The Overview's dates"), the GoPhish guide's section 7 and
+    SECURITY.md's two lists of the upkeep job's work say the step with the code's own values: a change of
+    its time, its retry or its audit row's name fails here until they follow."""
+    guide = _text("docs", "Administration.md")
+    dates = guide[guide.index("### The Overview's dates"):guide.index("## Two-step sign-in")]
+    at = upkeep.NIGHTLY_AT.strftime("%H:%M")
+    assert f"at {at} by the server's own clock (`NIGHTLY_RECOMPUTE_AT` in `backend/.env`" in dates
+    assert f"leaves a `{upkeep.NIGHTLY}` line in its audit log" in dates
+    assert f"is tried again {upkeep.NIGHTLY_AGAIN_SAID} later" in dates
+    assert "`NIGHTLY_RECOMPUTE=0` turns it off" in dates
+    gophish = _text("docs", "GoPhish_Integration.md")
+    section = gophish[gophish.index("## 7. Recompute scores"):gophish.index("## 8.")]
+    assert f"once a night (`NIGHTLY_RECOMPUTE`, at `NIGHTLY_RECOMPUTE_AT` - {at} by default)" in section
+    security = _text("SECURITY.md")
+    assert "the backend's also recomputes every organisation's scores once a night (`NIGHTLY_RECOMPUTE`" \
+        in security
+    assert "no organisation's scores are recomputed at night" in security

@@ -367,7 +367,9 @@ endpoints actively reject credential-shaped fields.
   once a day deletes, in batches of 500, the sign-in records older than 90
   days (events, devices, sessions that ended, used / revoked / expired account
   links) - never the audit logs, the two-step tables or accounts; the
-  backend's, on SQLite, also empties the `-wal` at every run, last (B1b -
+  backend's also recomputes every organisation's scores once a night
+  (`NIGHTLY_RECOMPUTE`; each organisation's audit log says so), and on SQLite
+  empties the `-wal` at every run, last (B1b -
   "Deleted data in the SQLite files", sections 3 and 5). Every email
   and outbox row is claimed by an UPDATE first, so two processes send it once.
   Each step of a run stands on its own: a busy database is logged (by name, never
@@ -1182,8 +1184,9 @@ endpoints actively reject credential-shaped fields.
 - [ ] Keep the **upkeep jobs** on (`UPKEEP`, `PORTAL_UPKEEP` - on unless 0 /
       false / no; off only in the tests): without them no delayed email, no
       portal alert reaches the administrators, no wrong password is written,
-      no daily summary is sent, nothing older than 90 days is deleted and the
-      backend's `-wal` is not emptied (a deleted row's bytes can stand in it).
+      no daily summary is sent, nothing older than 90 days is deleted, no
+      organisation's scores are recomputed at night and the backend's `-wal`
+      is not emptied (a deleted row's bytes can stand in it).
 - [ ] Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy's
       address for both apps, so the sign-in watch sees the client's network -
       never `*` (any client could then choose its address: the network and
