@@ -212,17 +212,25 @@ cannot be stored or used - the server log says where.").
 |---|---|---|
 | **Sign-up** | New account created | Ensure a PhishAwareness employee exists; assign onboarding module(s); status -> ONBOARDING |
 | **Onboarding complete** | All onboarding assignments passed | Push **Moderate floor** (default HRS 35) to PhishAwareness; status -> ACTIVE |
-| **Phishing failure** | On sync, band is High/Critical AND (a new campaign was engaged with - a click or deeper: PhishAwareness's `campaigns_engaged` rose - OR the band worsened). Reporting a simulation, or only opening it, is no failure | Assign the next remediation module on the ladder; status -> REMEDIATION |
+| **Phishing failure** | On sync, band is High/Critical AND (a new campaign was engaged with - a click or deeper: PhishAwareness's `campaigns_engaged`, counted at its last recompute with the scores, rose - OR the band worsened). Reporting a simulation, or only opening it, is no failure | Assign the next remediation module on the ladder; status -> REMEDIATION |
 | **New/updated policy** | Admin publishes a policy with *trigger remediation* on | Assign a remediation module to everyone; require acknowledgement; status -> REMEDIATION |
 | **Stuck elevated** | Band stays High/Critical >= `inperson_after_days` | Set **needs-in-person-awareness** in PhishAwareness; raise a **ticket**; status -> FLAGGED |
 | **Recovery** | Band drops to Low/Moderate | Clear the in-person mark; status -> ACTIVE |
 
+**The count comes with the scores.** PhishAwareness counts the campaigns
+engaged with when it recomputes the scores - Recompute, the portal's floor
+write, or its own step once a night - together with the HRS, the band and the
+campaigns scored: a click shows at the first sync after that recompute, as the
+band does.
+
 **When the count of campaigns engaged with is not known** - at an account's
-first sync after the portal's Phase 9b upgrade, or with a PhishAwareness from
-before it, which does not send the count - the sync takes a new campaign
-*scored* (one with any event, a report or an open too) as a failure, as the
-portal did before. Once PhishAwareness sends the count, the portal keeps it and
-goes by it from the next sync. Upgrade the portal together with PhishAwareness.
+first sync after the portal's Phase 9b upgrade, for a person whose scores
+PhishAwareness stored before its own upgrade (it sends no count for them until
+its next recompute), or with a PhishAwareness from before it, which does not
+send the count - the sync takes a new campaign *scored* (one with any event, a
+report or an open too) as a failure, as the portal did before. Once
+PhishAwareness sends the count, the portal keeps it and goes by it from the next
+sync. Upgrade the portal together with PhishAwareness.
 
 **The remediation ladder.** Remediation modules carry a `level`. A first failure
 assigns level 1 (e.g. *Spotting Phishing Emails*); a repeat failure, once level 1
