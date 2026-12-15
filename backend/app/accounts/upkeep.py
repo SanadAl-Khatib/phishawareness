@@ -38,6 +38,19 @@ from starting (the tests turn it off).
   saved table read when another writer changed it; once a day - an hour later
   after a failure - the registries' file checked and, when it changed,
   downloaded in a thread of its own.
+* The nightly recompute (Phase 9b - the user's answer 7; N2922-N2925), on
+  unless NIGHTLY_RECOMPUTE says off: once a night - the first run at or after
+  NIGHTLY_RECOMPUTE_AT on the server's local clock (night_boundary), or, when
+  the server was off then, its first run after, once - every organisation's
+  scores recomputed as Recompute stores them, each organisation on its own:
+  scored first (a read, no lock); then, under its lock, its audit row of the
+  night (NIGHTLY) and its new scores in ONE transaction. The row is the
+  claim: of several processes exactly one stores them, and the row is there
+  only if they are; an organisation whose row of the night is there is not
+  scored at all. One that fails is said as a step's failure is, keyed by the
+  organisation, and tried again NIGHTLY_AGAIN later - the others go on.
+  After the summary, so that nothing waits for its long write, and before
+  the checkpoint, which empties what that write leaves in the -wal.
 * The -wal emptied (Phase 7b's Gate 2, B1b - N653), at every run, its last
   step (checkpoint): on SQLite in WAL mode `PRAGMA wal_checkpoint(TRUNCATE)` -
   the pages of the deletes committed so far, zeros where the rows were (B1),
@@ -65,10 +78,12 @@ from starting (the tests turn it off).
 from __future__ import annotations
 
 import contextvars
+import re
 import threading
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone, tzinfo
+from time import monotonic
 
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
@@ -81,6 +96,8 @@ from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
 from app.mail import mailer, templates
+from app.scoring.persist import persist_scores
+from app.scoring.service import load_tenant_inputs
 from app.timeutil import as_utc
 
 log = get_logger(__name__)
@@ -563,12 +580,13 @@ _failures: dict[str, list] = {}          # the step that failed -> [when it was 
 
 
 def _failed(what: str, now: datetime, name: str, error: Exception | None = None,
-            key: str | None = None) -> None:
+            key: str | None = None, then: str = "the next run tries again") -> None:
     """Log that the step `what` failed (`name`: what failed) - with the
     traceback of `error` when given - at most once a FAILURE_LOG_EVERY per
     `key` (the step's name unless said), saying how many such failures were
     left out since its last line: one that comes back at every run would be
-    logged every EVERY."""
+    logged every EVERY. `then`: when it is tried again (Phase 9b: an
+    organisation's nightly recompute is tried again an hour later)."""
     key = key or what
     with _log_lock:
         seen = _failures.get(key)
@@ -578,7 +596,7 @@ def _failed(what: str, now: datetime, name: str, error: Exception | None = None,
         left_out = seen[1] if seen is not None else 0
         _failures[key] = [now, 0]
     more = f" - {left_out} more such failures since the last such line" if left_out else ""
-    log.error("upkeep: %s failed (%s) - the next run tries again%s", what, name, more, exc_info=error)
+    log.error("upkeep: %s failed (%s) - %s%s", what, name, then, more, exc_info=error)
 
 
 def _worked(what: str) -> None:
@@ -684,6 +702,122 @@ def checkpoint(now: datetime) -> bool | None:
     return busy == 0
 
 
+# --- the nightly recompute (Phase 9b - the user's answer 7; N2922-N2925) ---------------------------
+NIGHTLY = "nightly_recompute"            # an organisation's audit row of its night's recompute: the claim
+NIGHTLY_AT = time(2, 0)                  # NIGHTLY_RECOMPUTE_AT's default: 02:00 on the server's clock
+# An organisation whose recompute failed is tried again this long after (N2962) - not at the next run: a
+# large organisation is read and scored for seconds (8 s for 11,670 people, measured) and written for
+# more, and one that keeps failing would be every 5 minutes; nor only the next night, a day late.
+NIGHTLY_AGAIN, NIGHTLY_AGAIN_SAID = timedelta(hours=1), "an hour"
+_CLOCK = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")      # HH:MM on a 24-hour clock - the hour's 0 may go
+
+
+def nightly_at() -> time:
+    """NIGHTLY_RECOMPUTE_AT as a time of day (N2924); empty: the default.
+    Anything but HH:MM on a 24-hour clock is said - a WARNING naming it -
+    and the default used, as service._agg does for HRS_AGGREGATION."""
+    value = (settings.NIGHTLY_RECOMPUTE_AT or "").strip()
+    if not value:
+        return NIGHTLY_AT
+    clock = _CLOCK.fullmatch(value)
+    if clock is None:
+        log.warning("upkeep: NIGHTLY_RECOMPUTE_AT=%r is not a time of day as HH:MM (24-hour); using %s",
+                    settings.NIGHTLY_RECOMPUTE_AT, NIGHTLY_AT.strftime("%H:%M"))
+        return NIGHTLY_AT
+    return time(int(clock.group(1)), int(clock.group(2)))
+
+
+def night_boundary(now: datetime, at: time, zone: tzinfo | None = None) -> datetime:
+    """The night's boundary at `now` (N2922): the latest moment at or before
+    `now` at which the clock of `zone` read `at` - in UTC. No zone: the
+    server's local time as the operating system keeps it, its summer time
+    included - what the job runs on (the tests give zones of their own). A
+    time the clock skips that day (summer time begins) is read on the
+    offset before the change - the moment the clock jumps; one it reads
+    twice (summer time ends), the first time."""
+    now = as_utc(now)
+    day = now.astimezone(zone).date()
+    moment = datetime.combine(day, at, tzinfo=zone).astimezone(timezone.utc)
+    if moment > now:                     # not yet that day on that clock: the day before's
+        moment = datetime.combine(day - timedelta(days=1), at, tzinfo=zone).astimezone(timezone.utc)
+    return moment
+
+
+def _organisations() -> list[str]:
+    """Every organisation's id, in one order: by id - the ids only, so no
+    secret column is read (FX60)."""
+    with base.SessionLocal() as db:
+        return list(db.execute(select(m.Tenant.id).order_by(m.Tenant.id)).scalars())
+
+
+def _recomputed(db, tenant_id: str, night: datetime) -> bool:
+    """Are the organisation's scores of the night stored - its audit row of
+    a nightly recompute written at or after the night's boundary?"""
+    a = m.AuditLog
+    return db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == NIGHTLY,
+                                         a.created_at >= night).limit(1)).first() is not None
+
+
+def recompute_organisation(tenant_id: str, night: datetime, now: datetime) -> bool:
+    """The organisation's scores recomputed as of `now`, as Recompute stores
+    them (score_tenant_from_db's read and scoring, persist_scores), with its
+    audit row of the night (N2923). One whose row of the night is there is
+    not scored at all. Else the scores are worked out first - a read, no
+    lock, no connection held while they are computed; then, under the
+    organisation's lock (_lock_organisation), the claim: should another
+    process have written the row meanwhile, nothing is written; else the row
+    is added and persist_scores deletes the old scores, inserts the new and
+    commits the whole transaction - the row is there only if the new scores
+    are, and a write that fails leaves the old ones (L7). True when this
+    process stored them."""
+    began = monotonic()
+    with base.SessionLocal() as db:
+        if _recomputed(db, tenant_id, night):        # another process's - or this one's before a restart
+            return False
+        inputs = load_tenant_inputs(db, tenant_id)
+    employee_scores, campaign_scores = inputs.score(now)
+    scoring = monotonic() - began
+    writing = monotonic()
+    with base.SessionLocal() as db:
+        _lock_organisation(db, tenant_id)
+        if _recomputed(db, tenant_id, night):        # stored meanwhile: the session's close rolls back
+            return False
+        db.add(m.AuditLog(tenant_id=tenant_id, actor="upkeep", action=NIGHTLY, created_at=now,
+                          detail={"employees_scored": len(employee_scores),
+                                  "campaign_scores": len(campaign_scores),
+                                  "scoring_seconds": round(scoring, 1)}))
+        persist_scores(db, tenant_id, employee_scores, campaign_scores)
+    log.info("upkeep: the nightly recompute stored the scores of organisation %s: %d people, %d campaign "
+             "scores - %.1f s to score, %.1f s to write (its wait for the database included)", tenant_id,
+             len(employee_scores), len(campaign_scores), scoring, monotonic() - writing)
+    return True
+
+
+def _nightly_of(tenant_id: str) -> str:
+    """An organisation's part of the step, as its failures are said and
+    kept (_failed) - under a key of its own: not one of the step's own ("the
+    nightly recompute:..."), which every run of the step that goes through
+    clears (_worked)."""
+    return f"the nightly recompute of organisation {tenant_id}"
+
+
+def _nightly_failed(tenant_id: str, exc: Exception, now: datetime) -> None:
+    """An organisation's recompute failed: said as a step's failure is
+    (_step), keyed by the organisation - a busy database a WARNING each
+    time; another error the database named an ERROR naming it, without its
+    text; anything else an ERROR with its traceback - both at most once a
+    FAILURE_LOG_EVERY."""
+    what, then = _nightly_of(tenant_id), f"it is tried again in {NIGHTLY_AGAIN_SAID}"
+    if _named_by_database(exc):
+        held, name = _database(exc)
+        if held:
+            log.warning("upkeep: %s waits - the database was busy (%s); %s", what, name, then)
+        else:
+            _failed(what, now, name, key=f"{what}:{name}", then=then)
+    else:
+        _failed(what, now, type(exc).__name__, error=exc, then=then)
+
+
 # --- one process's job -----------------------------------------------------------------
 @dataclass
 class Job:
@@ -693,6 +827,11 @@ class Job:
     summarised: datetime | None = None
     wal_emptied: datetime | None = None      # B1b: when this job's checkpoint last emptied the -wal
     wal_said: datetime | None = None         # ... when it last said that no run could, for WAL_STUCK
+    # Phase 9b, the nightly recompute (N2922-N2925):
+    zone: tzinfo | None = None               # the clock its time is read on - None: the server's local time
+    at: time | None = None                   # NIGHTLY_RECOMPUTE_AT, read at its first run (said once if bad)
+    night: datetime | None = None            # the night (its boundary) this job has gone through
+    night_again: dict[str, datetime] = field(default_factory=dict)   # an organisation that failed: next try
 
     def _due(self, last: datetime | None, every: timedelta) -> datetime:
         return self.started + FIRST_DAILY if last is None else last + every
@@ -717,6 +856,10 @@ class Job:
             if _step("the administrators' summary", "the administrators' summary waits for the next run - "
                      "the database was busy (%s)", self._summarise, now) is not None and not _owing():
                 self.summarised = now
+        # Phase 9b (N2922-N2925): after the others, none of which waits for its long write - and before the
+        # checkpoint, which empties what that write leaves in the -wal
+        _step("the nightly recompute", "the nightly recompute waits for the next run - the database was busy "
+              "(%s)", self._nightly, now)
         # last: what this run deleted reaches the database file too (B1b, N653)
         _step("the -wal's checkpoint", "the -wal waits for the next run - the database was busy (%s)",
               self._checkpoint, now)
@@ -745,6 +888,37 @@ class Job:
             return summarise(now)
         finally:
             _started.reset(began)
+
+    def _nightly(self, now: datetime) -> int | None:
+        """The nightly recompute's part of a run (N2922-N2925): once the
+        night's boundary has come - NIGHTLY_RECOMPUTE_AT on the job's clock -
+        every organisation, in the order of their ids, each on its own
+        (recompute_organisation: one whose scores of the night are stored is
+        not scored); then, until the next night, only the ones that failed,
+        each NIGHTLY_AGAIN after its failure - nothing else is asked of the
+        database. How many organisations this run stored; None while
+        NIGHTLY_RECOMPUTE is off."""
+        if not settings.NIGHTLY_RECOMPUTE:
+            return None
+        if self.at is None:
+            self.at = nightly_at()
+        night = night_boundary(now, self.at, self.zone)
+        if night != self.night:              # a new night - or this process's first run of one
+            todo = _organisations()          # failing, the step fails: the next run lists them again
+            self.night, self.night_again = night, {}
+        else:
+            todo = sorted(tid for tid, again in self.night_again.items() if again <= now)
+        stored = 0
+        for tenant_id in todo:
+            try:
+                stored += recompute_organisation(tenant_id, night, now)
+            except Exception as exc:     # deliberate: one organisation's failure must not stop the others
+                self.night_again[tenant_id] = now + NIGHTLY_AGAIN
+                _nightly_failed(tenant_id, exc, now)
+            else:
+                self.night_again.pop(tenant_id, None)
+                _worked(_nightly_of(tenant_id))
+        return stored
 
 
 # --- the thread ----------------------------------------------------------------------------

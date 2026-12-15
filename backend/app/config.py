@@ -150,10 +150,18 @@ class Settings:
     # The outbox viewer (/dev/outbox) is off unless switched on here, and
     # even then answers only in development, to a browser on this machine.
     DEV_OUTBOX_VIEWER: bool = os.getenv("DEV_OUTBOX_VIEWER", "").lower() in ("1", "true", "yes")
-    # The upkeep job (app/accounts/upkeep.py): the 90-day cleanup of sign-in
-    # records, in the app's own background thread. Off only where something
-    # else must not run it - the tests.
+    # The upkeep job (app/accounts/upkeep.py), in the app's own background
+    # thread: the sign-in records' emails and their 90-day cleanup, the
+    # administrators' summary and, once a night, every organisation's scores
+    # recomputed. Off only where something else must not run it - the tests.
     UPKEEP: bool = os.getenv("UPKEEP", "1").lower() not in ("0", "false", "no")
+    # Its nightly recompute (Phase 9b, N2922-N2924): every organisation's
+    # scores, as Recompute stores them, once a night at NIGHTLY_RECOMPUTE_AT -
+    # HH:MM, 24-hour, the server's local time (a bad value is said, and 02:00
+    # used) - or at the job's first run after it, when the server was off
+    # then. On unless 0 / false / no; off with UPKEEP too.
+    NIGHTLY_RECOMPUTE: bool = os.getenv("NIGHTLY_RECOMPUTE", "1").strip().lower() not in ("0", "false", "no")
+    NIGHTLY_RECOMPUTE_AT: str = os.getenv("NIGHTLY_RECOMPUTE_AT", "02:00")
 
     # --- trusted countries (Phase 7b, app/countries) ---
     # The regional registries' daily file of address blocks by country: the

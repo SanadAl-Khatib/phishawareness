@@ -27,6 +27,10 @@ os.environ.setdefault("PASSWORD_BREACH_CHECK", "local")
 # No upkeep thread cleaning up behind a test's back: test_upkeep.py runs the
 # job itself, with its own clock.
 os.environ["UPKEEP"] = "0"
+# Nor its nightly recompute (Phase 9b) in the tests that run the job: its night
+# is read on the server's clock, so whether a run is due would hang on the
+# machine's zone; test_nightly_recompute.py turns it on, with zones of its own.
+os.environ["NIGHTLY_RECOMPUTE"] = "0"
 # Nor the registries' file (Phase 7b): test_country_refresh.py fakes its server;
 # the country data lives in a folder of the run's own, empty at the start.
 os.environ["COUNTRY_DOWNLOAD"] = "0"
