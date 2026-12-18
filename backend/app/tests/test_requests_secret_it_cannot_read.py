@@ -226,33 +226,39 @@ def test_the_portal_serves_it(portal_orgs, monkeypatch):
     though its other five secrets cannot be read. What each reads of the organisation: the two lists and the
     two writes its name (_signal: the session's identity map holds the dependency's row), the risk floor
     its two scoring settings too (F1), the alert and the summary its name - under its lock, by its id now
-    (N2985) - and the countries' setting its id.
+    (N2985) - and the countries' setting its id. The alert and the summary sent again answer throttled, as
+    for any organisation (the second review's R3): those two answers come after a rollback, which expires the
+    dependency's row - a read of it there would load it whole, every secret decrypted - and nothing reads it.
 
     By hand: nobody scored yet - 0.0, Low, 0 campaigns (no score row); Bo's floor of 35 re-folds the scores,
     at T (the scoring service's clock, as F1's Recompute test sets it): his own 0.0 (a report alone: -10,
     clamped) is raised to 35.0 - Moderate (25 to 49) - with his one campaign scored, none engaged with;
     Ann's as F1's EXPECTED derives them - 33.0, Moderate, 2 campaigns scored, both engaged with - marked
     for in-person awareness, the reason kept, the time stamped; the alert and the summary sent to the one
-    administrator; the countries' setting Off - none saved."""
+    administrator; the countries' setting Off - none saved. Again, at once: the alert about the same employee
+    and kind within the hour - throttled, why "hour", no administrator told; the summary within its day -
+    throttled, none told."""
     names = {portal_orgs[0]: "Readable", portal_orgs[1]: "Unreadable"}
     monkeypatch.setattr(service, "datetime", f1._AtT)
     _under_another_key(portal_orgs[1], OTHER)
     client = TestClient(app)
     said = {}
     for tid in portal_orgs:
+        calls = _portal_calls(tid)
         rs = [client.request(method, path, headers={"X-Portal-Token": TOKEN}, **kw)
-              for method, path, kw in _portal_calls(tid)]
-        assert [r.status_code for r in rs] == [200] * 7, [r.text for r in rs]
-        listed, ann, floor, inperson, alert, summary, countries = (r.json() for r in rs)
+              for method, path, kw in calls + calls[4:6]]           # the alert and the summary twice
+        assert [r.status_code for r in rs] == [200] * 9, [r.text for r in rs]
+        listed, ann, floor, inperson, *rest = (r.json() for r in rs)
         said[tid] = (sorted(_signal(one, names[tid]) for one in listed), _signal(ann, names[tid]),
-                     _signal(floor, names[tid]), _signal(inperson, names[tid]), alert, summary, countries)
+                     _signal(floor, names[tid]), _signal(inperson, names[tid]), *rest)
     nobody = (True, 0.0, "Low", 0, 0, None, False, None, False, True)
     assert said[portal_orgs[1]] == said[portal_orgs[0]] == (
         [(ANN, *nobody), (BO, *nobody)], (ANN, *nobody),
         (BO, True, 35.0, "Moderate", 1, 0, 35.0, False, None, False, True),
         (ANN, True, *(EXPECTED[ANN][i] for i in (0, 1, 4, 5)), None, True, "stuck", True, True),
         {"status": "sent", "admins": 1}, {"status": "sent", "admins": 1},
-        {"mode": "off", "countries": [], "time_zone": None, "second_source": False})
+        {"mode": "off", "countries": [], "time_zone": None, "second_source": False},
+        {"status": "throttled", "admins": 0, "why": "hour"}, {"status": "throttled", "admins": 0})
 
 
 def _said(caplog) -> list:
