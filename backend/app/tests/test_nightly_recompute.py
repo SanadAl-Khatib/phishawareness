@@ -3,9 +3,12 @@ and 14; the manager's calls N2922-N2925): the upkeep job recomputes every organi
 night by itself - today they are recomputed only by hand, and the scores shown fall behind meanwhile.
 
 * The clock (N2922): once a night at NIGHTLY_RECOMPUTE_AT (HH:MM, 24-hour, the server's local time;
-  default 02:00) - the first run at or after that moment; a server that was off then does it at its first
-  run after, once. The night's boundary is a pure function of the moment, the clock time and a zone: these
-  tests pass their own zones (UTC+3, UTC, Europe/Paris), never the machine's.
+  default 02:00) - the first run at or after that moment; a server that was off then does it once, at the
+  job's first run a minute or more (FIRST_DAILY) after its start - in production its second run, about 5
+  minutes after the start; nothing in the job's first minute (N3003: test_nightly_catch_up_waits.py; the
+  jobs here start a day before the night before, _job). The night's boundary is a pure function of the
+  moment, the clock time and a zone: these tests pass their own zones (UTC+3, UTC, Europe/Paris), never the
+  machine's.
 * The claim and the audit row (N2923): each organisation on its own - scored first (a read, no lock),
   then under its lock (upkeep._lock_organisation) its audit row of the night ("nightly_recompute") and its
   new scores in ONE transaction, unless another process wrote that row meanwhile: of several processes
@@ -13,8 +16,10 @@ night by itself - today they are recomputed only by hand, and the scores shown f
 * One organisation's failure stops no other: it is said as a step's failure is (a busy database a WARNING
   each time; anything else an ERROR about once a day, keyed by the organisation) and tried again an hour
   later - not at every run, which would score a large organisation every 5 minutes while it fails.
-* The switch (N2924): NIGHTLY_RECOMPUTE, on unless 0 / false / no; a bad NIGHTLY_RECOMPUTE_AT is said and
-  02:00 used. The suite has it off (conftest); these tests turn it on.
+* The switch (N2924, N3004): NIGHTLY_RECOMPUTE, on unless 0 / false / no / off - any case, spaces round
+  them; a value that is neither an on nor an off word is on, and said when the upkeep job starts
+  (test_upkeep_switch_words.py); a bad NIGHTLY_RECOMPUTE_AT is said and 02:00 used. The suite has it off
+  (conftest); these tests turn it on.
 * What it stores is what Recompute stores for the same events at the same moment.
 Only the clock (each run's `now`, the job's zone) and, where a failure is the case, the database driver's
 answer are replaced; a wrapper that holds a window open calls the real code inside it."""
