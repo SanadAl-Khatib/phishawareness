@@ -496,6 +496,64 @@ def test_the_band_the_onboarding_floor_sets_is_no_failure(client, fake_pa, floor
     assert (out["failures"], out["snapshot"]) == (0, (held, band, 0, 0))
 
 
+# --- onboarding ends in REMEDIATION while a remediation module is open (the Python review's S4) ---------
+def _given_during_onboarding(fake_pa, how: str) -> str:
+    """A module given to Ann while she is still onboarding - each way changes the status of an ACTIVE account
+    only, so hers stays ONBOARDING: after a phishing failure a sync saw (PhishAwareness's stored row since her
+    activation's 0, Low, 0 and 0: a click, 60, High, 1 and 1), for a new policy published, or by an
+    administrator as an escalation, or as a manual one. The module's key."""
+    if how == "failure":
+        fake_pa.set_state(ANN, 60.0, band="High", campaigns=1, engaged=1)
+        out = _synced()
+        assert LEVEL_1 in out["actions"] and out["status"] == m.STATUS_ONBOARDING
+        return "remediation-spotting-phishing"
+    with dbm.SessionLocal() as db:
+        if how == "policy":
+            policy = m.Policy(title="Acceptable use", version="2.0", triggers_remediation=True)
+            db.add(policy)
+            db.flush()
+            assert rem.on_policy_created(db, policy) == 1
+            key = "policy-acceptable-use"
+        else:
+            user = db.query(m.PortalUser).filter_by(email=ANN).one()
+            module = db.query(m.Module).filter_by(key="remediation-targeted-extended").one()
+            rem.assign(db, user, module, {"escalation": m.REASON_ESCALATION, "manual": m.REASON_MANUAL}[how])
+            db.commit()
+            key = module.key
+        assert db.query(m.PortalUser).filter_by(email=ANN).one().status == m.STATUS_ONBOARDING
+    return key
+
+
+@pytest.mark.parametrize("how,status", [
+    ("failure", m.STATUS_REMEDIATION), ("policy", m.STATUS_REMEDIATION), ("escalation", m.STATUS_REMEDIATION),
+    ("manual", m.STATUS_ACTIVE),             # no remediation (remediation._return's rule: nor when back)
+])
+def test_onboarding_ends_in_remediation_while_a_remediation_module_is_open(client, fake_pa, monkeypatch, how,
+                                                                           status):
+    """The Python review's S4: Ann is given a module while still onboarding (after a phishing failure, for a
+    new policy, as an escalation) - then passes her onboarding. The account is onboarded with remediation
+    open: REMEDIATION, as for anyone back with remediation open (remediation._return) - it was ACTIVE, and
+    nothing set it REMEDIATION again (only a clear of REMEDIATION follows a module done). A manual module is
+    no remediation there either: ACTIVE. That status is the one saved before the floor write - what every
+    other request reads while PhishAwareness answers. The module is still hers; once it is done she is
+    ACTIVE."""
+    tok = _new_hire(client, fake_pa)
+    key = _given_during_onboarding(fake_pa, how)
+    saved, write = [], fake_pa.set_risk_floor
+
+    def floor_write(db, pid, value):
+        with dbm.SessionLocal() as other:        # another request, while PhishAwareness is asked
+            saved.append(other.query(m.PortalUser).filter_by(email=ANN).one().status)
+        return write(db, pid, value)
+    monkeypatch.setattr("app.pa_client.set_risk_floor", floor_write)
+    assert _pass_onboarding(client, tok)["user"]["status"] == status
+    assert (saved, _kept()["status"]) == ([status], status)
+    [a] = [x for x in client.get("/api/portal/assignments", headers=auth(tok)).json()
+           if x["module"]["key"] == key]
+    r = complete_assignment(client, tok, a["id"], key, a["module"]["min_seconds"])
+    assert r.status_code == 200 and r.json()["user"]["status"] == m.STATUS_ACTIVE, r.text
+
+
 # --- the look where the count first arrives: a band climb there is no failure (N3000, P1 = M1) --------
 # PhishAwareness's first recompute under the version that stores the count applies its 180-day half-life
 # too, which alone lifts people a band with nothing new done - a lone Tier-3 click and submission 60 days
@@ -605,14 +663,18 @@ def test_the_portal_guides_onboarding_row_says_both_ends():
     """N3001's other place (the portal builder's found item): the table's "Onboarding complete" row said
     "status -> ACTIVE" only - since N3001 the end of onboarding judges the floor write's answer, and a
     failure in it gives the next module and REMEDIATION (test_a_failure_in_the_onboarding_floors_answer_is_
-    not_lost; ACTIVE otherwise: test_the_band_the_onboarding_floor_sets_is_no_failure). The row says both,
-    with the portal's default floor as the code has it."""
+    not_lost; ACTIVE otherwise: test_the_band_the_onboarding_floor_sets_is_no_failure); and since the Python
+    review's S4 a remediation module given during onboarding and still open makes it REMEDIATION too
+    (test_onboarding_ends_in_remediation_while_a_remediation_module_is_open). The row says all of it, with
+    the portal's default floor as the code has it."""
     rule = _guide_rule()
     assert ("| **Onboarding complete** | All onboarding assignments passed | Push **Moderate floor** "
             f"(default HRS {settings.ONBOARDING_FLOOR:g}) to PhishAwareness; status -> ACTIVE - or, when the "
             "floor write's answer shows a phishing failure (the next row's rule), the next remediation "
-            "module and status -> REMEDIATION |") in rule
+            "module and status -> REMEDIATION; REMEDIATION too while a module given during onboarding (after "
+            "a phishing failure, for a new policy, or as an escalation) is still open |") in rule
     assert "PhishAwareness; status -> ACTIVE |" not in rule
+    assert "the next remediation module and status -> REMEDIATION |" not in rule     # N3059's row, before S4
 
 
 def test_the_portal_guide_says_where_the_count_first_arrives_and_the_upgrade_order():

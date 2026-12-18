@@ -103,6 +103,19 @@ def outstanding_assignments(db, user) -> list[m.Assignment]:
                     m.Assignment.status != "completed").all())
 
 
+# the modules that keep an onboarded account in REMEDIATION while open: given
+# after a phishing failure, for a new policy, or as an escalation
+_REMEDIATION_REASONS = (m.REASON_FAILURE, m.REASON_POLICY, m.REASON_ESCALATION)
+
+
+def _remediation_open(db, user) -> bool:
+    """Has the account such a module open? Its status then is REMEDIATION
+    once it is onboarded - when it comes back (_return), when a module is done
+    (_maybe_clear_remediation) and when its onboarding ends
+    (_complete_onboarding: the Python review's S4)."""
+    return any(a.reason in _REMEDIATION_REASONS for a in outstanding_assignments(db, user))
+
+
 def unacked_policies(db, user) -> list[m.Policy]:
     acked = {a.policy_id for a in
              db.query(m.PolicyAck).filter_by(user_id=user.id).all()}
@@ -171,7 +184,10 @@ def _all_onboarding_done(db, user) -> bool:
 def _complete_onboarding(db, user) -> None:
     user.onboarded_at = _now()
     if user.status == m.STATUS_ONBOARDING:
-        user.status = m.STATUS_ACTIVE
+        # a module given during onboarding - after a failure a sync saw, for a
+        # new policy, as an escalation - changed no status then: open, it makes
+        # her REMEDIATION now, as when someone comes back (_return; S4)
+        user.status = m.STATUS_REMEDIATION if _remediation_open(db, user) else m.STATUS_ACTIVE
     # saved first: whatever PhishAwareness answers next, the finished onboarding
     # stays (the sync pushes a floor that did not arrive) - review SF-1
     db.commit()
@@ -194,9 +210,7 @@ def _complete_onboarding(db, user) -> None:
 
 
 def _maybe_clear_remediation(db, user) -> None:
-    rem = [a for a in outstanding_assignments(db, user)
-           if a.reason in (m.REASON_FAILURE, m.REASON_POLICY, m.REASON_ESCALATION)]
-    if not rem and user.status == m.STATUS_REMEDIATION:
+    if not _remediation_open(db, user) and user.status == m.STATUS_REMEDIATION:
         user.status = m.STATUS_ACTIVE
         db.commit()
 
@@ -549,8 +563,7 @@ def _return(db, user) -> None:
         mod = _policy_module(db, policy) if policy.id not in acked else None
         if mod:
             assign(db, user, mod, m.REASON_POLICY)
-    open_rem = [a for a in outstanding_assignments(db, user)
-                if a.reason in (m.REASON_FAILURE, m.REASON_POLICY, m.REASON_ESCALATION)]
+    open_rem = _remediation_open(db, user)
     if not user.onboarded_at:
         user.status = m.STATUS_ONBOARDING
     else:
