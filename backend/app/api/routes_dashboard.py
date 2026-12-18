@@ -136,10 +136,12 @@ def visible_figures(db: Session, tenant_id: str, user: CurrentUser,
     such an event in it: the campaigns read's figures, and the figure a mark
     of Campaign alerts is held to - one count, one place (N1503). Counted in
     the database, one query however many campaigns and events there are
-    (audit M7); `campaign_ids`: only those campaigns."""
+    (audit M7); `campaign_ids`: only those campaigns. Only the kinds this
+    version knows (M3, N3010): another kind's row counts nowhere."""
     ev = m.InteractionEvent
     query = (db.query(ev.campaign_id, ev.event_type, func.count(distinct(ev.employee_id)))
-             .filter(ev.tenant_id == tenant_id, ev.employee_id.in_(visible_employee_ids(tenant_id, user))))
+             .filter(ev.tenant_id == tenant_id, m.known_event_kinds(),
+                     ev.employee_id.in_(visible_employee_ids(tenant_id, user))))
     if campaign_ids is not None:
         query = query.filter(ev.campaign_id.in_(campaign_ids))
     people = defaultdict(dict)

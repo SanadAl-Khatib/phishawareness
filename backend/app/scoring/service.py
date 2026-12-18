@@ -5,14 +5,17 @@ calling the pure engine. Keeps the engine free of I/O concerns.
 
 from __future__ import annotations
 
-import logging
+import threading
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from sqlalchemy import String, func, select, type_coerce
+
 from app.config import settings
+from app.logging_config import get_logger, one_line
 from app.scoring.engine import (
     CampaignContext,
     CampaignScore,
@@ -23,9 +26,15 @@ from app.scoring.engine import (
 )
 from app.timeutil import as_utc
 
-log = logging.getLogger(__name__)
+# the backend's log stream (review S56c-5's rule) - not Python's last-resort handler (N3013)
+log = get_logger(__name__)
 
 VALID_AGGREGATIONS = ("average", "peak", "blend")
+
+# An organisation whose events hold kinds this version does not know (M3, N3012): said at most this often.
+UNKNOWN_SAID_EVERY = timedelta(days=1)
+_unknown_lock = threading.Lock()
+_unknown_said: dict[str, datetime] = {}      # organisation -> when its unknown kinds were last said
 
 
 def _agg() -> str:
@@ -204,7 +213,9 @@ def score_tenant_from_db(session, tenant_id: str,
 
 def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScoringInputs:
     """Read what scoring needs for one tenant (five queries, whatever the
-    number of dates it is then scored at).
+    number of dates it is then scored at - and for the whole organisation
+    a sixth that looks for kinds of events this version does not know,
+    until they are said: _say_unknown_kinds, N3012).
 
     `employee_ids` (a list of ids, or a SELECT of them) loads only those
     people: each person is scored on their own, and a trend shows one
@@ -215,6 +226,7 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
         Employee,
         InteractionEvent,
         Tenant,
+        known_event_kinds,
     )
     from app.integrations.recipients import concrete_vector, effective_tier, is_mixed
 
@@ -240,11 +252,15 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
     employees_by_id = {e.id: e for e in employees}
 
     grouped: dict[tuple[str, str], list[Event]] = defaultdict(list)
-    # only the columns scoring reads - not whole rows with their metadata
+    # only the columns scoring reads - not whole rows with their metadata; only the kinds this version
+    # knows (M3, N3010): another kind's row scores nothing - it makes no campaign scored, its person's HRS
+    # and counts as without it - and is said once a day for the whole organisation (N3012)
+    if employee_ids is None:
+        _say_unknown_kinds(session, tenant_id)
     ev = InteractionEvent
     rows = only(session.query(ev.employee_id, ev.campaign_id, ev.event_type, ev.value,
                               ev.breached, ev.occurred_at)
-                .filter(ev.tenant_id == tenant_id), ev.employee_id).all()
+                .filter(ev.tenant_id == tenant_id, known_event_kinds()), ev.employee_id).all()
     for r in rows:
         grouped[(r.employee_id, r.campaign_id)].append(
             Event(event_type=r.event_type.value if hasattr(r.event_type, "value")
@@ -278,3 +294,41 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
 
     return TenantScoringInputs(aggregation=agg, blend_alpha=alpha,
                                employees=employees, groups=groups)
+
+
+def unknown_event_kinds(session, tenant_id: str) -> dict[str, int]:
+    """The organisation's events of kinds this version does not know (M3): {the kind as stored: how many}. The
+    kind is read as text - loaded as an EventType, such a value fails."""
+    from app.db.models import InteractionEvent, known_event_kinds
+    kind = type_coerce(InteractionEvent.event_type, String())
+    return dict(session.execute(select(kind, func.count())
+                                .where(InteractionEvent.tenant_id == tenant_id, ~known_event_kinds())
+                                .group_by(kind)).all())
+
+
+def _say_unknown_kinds(session, tenant_id: str) -> None:
+    """A WARNING that the organisation's events hold kinds this version does not know - every read leaves
+    them out (N3010) - naming the organisation, how many and each kind with its count; never a person's
+    address or a secret: the kind and a count are all it reads (N3012). At most once an UNKNOWN_SAID_EVERY
+    per organisation in this process; until it is said, looked for at each scoring read of the whole
+    organisation (Recompute's, the nightly step's, the portal's floor write's): one aggregate query beside
+    the read it comes with."""
+    now = datetime.now(timezone.utc)
+    with _unknown_lock:
+        said = _unknown_said.get(tenant_id)
+        if said is not None and now - said < UNKNOWN_SAID_EVERY:
+            return
+    found = unknown_event_kinds(session, tenant_id)
+    if not found:
+        return
+    with _unknown_lock:
+        said = _unknown_said.get(tenant_id)
+        if said is not None and now - said < UNKNOWN_SAID_EVERY:      # said meanwhile, by another request
+            return
+        _unknown_said[tenant_id] = now
+    kinds = ", ".join(f"{one_line(kind)!r}: {n}"
+                      for kind, n in sorted(found.items(), key=lambda kind_n: str(kind_n[0])))
+    log.warning("scoring: organisation %s holds %d event(s) of kinds this version does not know (%s) - "
+                "left out of its scores and of every count and list, as if they were not there (a newer "
+                "version's, read after going back to this one?); said at most once a day",
+                tenant_id, sum(found.values()), kinds)

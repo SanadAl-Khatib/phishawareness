@@ -29,8 +29,8 @@ from app.integrations.recipients import (
 router = APIRouter()
 
 
-def _counts_by_campaign(db, model, tenant_id: str, people=None) -> dict[str, int]:
-    q = db.query(model.campaign_id, func.count()).filter(model.tenant_id == tenant_id)
+def _counts_by_campaign(db, model, tenant_id: str, people=None, *where) -> dict[str, int]:
+    q = db.query(model.campaign_id, func.count()).filter(model.tenant_id == tenant_id, *where)
     if people is not None:
         q = q.filter(model.employee_id.in_(people))
     return dict(q.group_by(model.campaign_id))
@@ -39,8 +39,9 @@ def _counts_by_campaign(db, model, tenant_id: str, people=None) -> dict[str, int
 def _campaign_out(db, c, targets: int | None = None, events: int | None = None) -> s.CampaignOut:
     if targets is None:
         targets = db.query(m.CampaignTarget).filter_by(campaign_id=c.id).count()
-    if events is None:
-        events = db.query(m.InteractionEvent).filter_by(campaign_id=c.id).count()
+    if events is None:      # of the kinds this version knows (M3, N3010), as the list counts them
+        events = (db.query(m.InteractionEvent).filter_by(campaign_id=c.id)
+                  .filter(m.known_event_kinds()).count())
     return s.CampaignOut(
         id=c.id, name=c.name, tier=c.tier, attack_vector=_vec(c.attack_vector),
         status=_vec(c.status), scheduled_at=c.scheduled_at,
@@ -63,7 +64,8 @@ def list_campaigns(tenant_id: str, db: Session = Depends(get_db),
     # a departmental viewer's cover only the people they may see
     people = visible_employee_ids(tenant_id, user) if dept_filter_for(user) else None
     targets = _counts_by_campaign(db, m.CampaignTarget, tenant_id, people)
-    events = _counts_by_campaign(db, m.InteractionEvent, tenant_id, people)
+    # the events of the kinds this version knows (M3, N3010): another kind's row counts nowhere
+    events = _counts_by_campaign(db, m.InteractionEvent, tenant_id, people, m.known_event_kinds())
     return [_campaign_out(db, c, targets.get(c.id, 0), events.get(c.id, 0)) for c in camps]
 
 

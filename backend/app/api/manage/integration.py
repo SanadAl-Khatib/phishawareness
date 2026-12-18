@@ -92,12 +92,13 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
     cutoff = now - timedelta(hours=24)
 
     # Counted in the database - one row per (source, event type) - instead
-    # of loading every event the tenant ever received (audit M7).
+    # of loading every event the tenant ever received (audit M7); only the
+    # kinds this version knows (M3, N3010): another kind's row counts nowhere.
     ev = m.InteractionEvent
     source = ev.event_metadata["source"].as_string()
     rows = (db.query(source, ev.event_type, func.count(), func.max(ev.occurred_at),
                      func.sum(case((ev.occurred_at >= cutoff, 1), else_=0)))
-            .filter(ev.tenant_id == tenant_id)
+            .filter(ev.tenant_id == tenant_id, m.known_event_kinds())
             .group_by(source, ev.event_type))
 
     buckets: dict[str, dict] = {}

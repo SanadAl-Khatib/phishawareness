@@ -354,10 +354,13 @@ def sync_tenant(db, tenant_id):
         record_recipients(db, camp, [(person[em], rid) for em, rid in rids.items() if em in person])
 
         # 3) timeline events not stored yet - by the webhook, a previous sync or
-        #    earlier in this one: one query for what exists (audit M4)
+        #    earlier in this one: one query for what exists (audit M4) - of the
+        #    kinds this version knows (M3, N3010): no other is synced, and
+        #    loading one fails
         stored = {(r.employee_id, r.event_type, r.occurred_at) for r in
                   db.query(m.InteractionEvent.employee_id, m.InteractionEvent.event_type,
-                           m.InteractionEvent.occurred_at).filter_by(campaign_id=camp.id)}
+                           m.InteractionEvent.occurred_at).filter_by(campaign_id=camp.id)
+                  .filter(m.known_event_kinds())}
         ingested = 0
         for et, em, ev in timeline:
             if em not in person:             # left out (N1816)

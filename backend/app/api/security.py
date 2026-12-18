@@ -1004,12 +1004,13 @@ def visible_employee_ids(tenant_id: str, user: CurrentUser):
 def visible_campaign_filter(tenant_id: str, user: CurrentUser) -> list:
     """Which campaigns the caller is served: the tenant's, only those that reached their people for a
     departmental viewer (N1139) - someone of `visible_employee_ids` was targeted in it or has an event in it
-    (the events API records events without a target row). Any other campaign is left out of every list and
-    count, as if it did not exist."""
+    (the events API records events without a target row) of a kind this version knows (M3, N3010). Any other
+    campaign is left out of every list and count, as if it did not exist."""
     conds = [m.Campaign.tenant_id == tenant_id]
     if dept_filter_for(user):
         people = visible_employee_ids(tenant_id, user)
         targeted = select(m.CampaignTarget.campaign_id).where(m.CampaignTarget.employee_id.in_(people))
-        with_events = select(m.InteractionEvent.campaign_id).where(m.InteractionEvent.employee_id.in_(people))
+        with_events = select(m.InteractionEvent.campaign_id).where(m.InteractionEvent.employee_id.in_(people),
+                                                                   m.known_event_kinds())
         conds.append(or_(m.Campaign.id.in_(targeted), m.Campaign.id.in_(with_events)))
     return conds

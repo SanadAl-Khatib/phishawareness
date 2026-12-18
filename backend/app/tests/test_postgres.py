@@ -117,6 +117,16 @@ def test_a_department_viewers_campaigns_are_chosen_by_postgres():
     every_case_at_once(TestClient(app))
 
 
+def test_an_event_of_a_kind_this_version_does_not_know_is_left_out_on_postgres(monkeypatch):
+    """The MLE review's M3 (N3005, N3010): a row of a kind no EventType names - a VARCHAR on Postgres too, no
+    check - stored with SQL, is left out wherever the events are read, as on SQLite: the scoring read and what
+    Recompute, the nightly step and the floor write store, the funnel and the alerts' mark, the panel,
+    Manage's counts, a department viewer's campaigns, the trends, the GoPhish sync; said once. On a client of
+    its own, as the tests above."""
+    from app.tests.test_event_kind_it_does_not_know import every_case_at_once
+    every_case_at_once(TestClient(app), monkeypatch)
+
+
 # --- N1404: Campaign alerts' "seen", per account, on the server ---------------------------------------------
 from app.tests import campaign_alerts_seen_cases as seen_cases  # noqa: E402
 
