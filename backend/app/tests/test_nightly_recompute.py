@@ -741,3 +741,32 @@ def test_the_documents_say_what_the_step_does():
     assert "the backend's also recomputes every organisation's scores once a night (`NIGHTLY_RECOMPUTE`" \
         in security
     assert "no organisation's scores are recomputed at night" in security
+
+
+def test_the_gophish_runbook_says_the_step_and_that_recompute_folds_events_in_at_once():
+    """docs/GoPhish_Runbook.md - its step 5's last item and its troubleshooting row - said "the scheduled
+    job" (Phase 9b, chat 65): it names the nightly recompute with the code's own time and switches, and says
+    that it cannot be run by hand - no route and no script runs it: Recompute folds new events in at once.
+    The button's arrow is the document's own (written here as its escape: this file stays ASCII)."""
+    runbook = _text("docs", "GoPhish_Runbook.md")
+    at = upkeep.NIGHTLY_AT.strftime("%H:%M")
+    step = runbook[runbook.index("## 5. Run it, then score"):runbook.index("## Troubleshooting")]
+    assert ("3. In the platform hit **\u21bb Recompute** to fold the new events into HRS at once - the "
+            f"backend's nightly recompute folds them in too (by default at {at} by the server's clock, "
+            "`NIGHTLY_RECOMPUTE_AT`; off with `NIGHTLY_RECOMPUTE=0`), but only once a night, and it "
+            "cannot be run by hand.") in step
+    assert ("| Scores unchanged after a campaign | not recomputed yet - the nightly recompute runs once a "
+            f"night ({at} by the server's clock by default, `NIGHTLY_RECOMPUTE_AT`; off with "
+            "`NIGHTLY_RECOMPUTE=0`) and cannot be run by hand | **\u21bb Recompute** - it folds the new "
+            "events in at once |") in runbook
+    assert "scheduled job" not in runbook
+    # the switch's off value and the time's setting, as config.py reads them
+    config = (BACKEND / "app" / "config.py").read_text(encoding="utf-8")
+    assert ('NIGHTLY_RECOMPUTE: bool = os.getenv("NIGHTLY_RECOMPUTE", "1").strip().lower() not in '
+            '("0", "false", "no")') in config
+    assert 'NIGHTLY_RECOMPUTE_AT: str = os.getenv("NIGHTLY_RECOMPUTE_AT", "02:00")' in config
+    # by hand: no route of the backend (its api package) and no script of its own calls the step's code
+    step = re.compile(r"recompute_organisation\(|\._nightly\(|night_boundary\(|nightly_at\(")
+    callers = [*(BACKEND / "app" / "api").rglob("*.py"), *(BACKEND / "scripts").glob("*.py")]
+    assert not [p.name for p in callers if step.search(p.read_text(encoding="utf-8"))]
+    assert step.search((BACKEND / "app" / "accounts" / "upkeep.py").read_text(encoding="utf-8"))  # it can see

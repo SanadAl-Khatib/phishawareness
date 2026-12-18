@@ -324,7 +324,13 @@ links - open the console).
   delayed emails, the wrong-password counts, the daily summary, and once a
   day the 90-day cleanup (sign-in events, devices, sessions that ended,
   used / revoked / expired account links - in batches of 500; never the audit
-  log, the two-step tables or accounts); last, on SQLite, the `-wal` emptied
+  log, the two-step tables or accounts); the country data (its own note
+  below): its saved table read again when another writer changed it, and
+  once a day its refresh - with the download on, the registries' file
+  fetched when it changed, in a thread of its own so that the other steps do
+  not wait; the nightly recompute (at the end of "The Overview's dates"
+  above): every organisation's scores, once a night; last, on SQLite, the
+  `-wal` emptied
   (`PRAGMA wal_checkpoint(TRUNCATE)`: it waits at most 100 ms for the
   database, then holds the write lock while it copies the `-wal` into the
   file - measured 15-16 ms at about 4 MB, 156-188 ms at about 34 MB; a
