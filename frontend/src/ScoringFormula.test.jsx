@@ -192,19 +192,23 @@ describe("the evaluation's threats to validity, and its record of the weight stu
       "weights were chosen on the campaigns of January-April 2026 and judged on May-October.",
       "- **His scripts, re-run:** 445 of his 502 result fields agree to four decimals; the other 57 are all one "
         + "model's (gradient boosting).",
-      "on the test campaigns its correlation is 0.505 with our HRS, 0.553 with our Susceptibility Index and 0.628 "
-        + "with his retuned formula, the best of his approaches.",
-      "equally good sets put 0.9 %, 4.4 % or 0.1 % of the test rows in High or Critical (today 0.7 %): \"a choice "
-        + "about the bands, not about accuracy\".",
-      "of the 11,670 active people, 461 are flagged (High or Critical) today, 14 under his four changes together.",
+      "on the test campaigns its correlation is 0.505 with our HRS and 0.553 with our Susceptibility Index as they "
+        + "were, at the 90-day half-life (0.547 and 0.591 at 180 days), and 0.628 with his retuned formula, the best "
+        + "of his approaches.",
+      "equally good sets put 0.9 %, 4.4 % or 0.1 % of the test rows in High or Critical (0.7 % at the 90-day "
+        + "half-life): \"a choice about the bands, not about accuracy\".",
+      "of the 11,670 active people, 461 are flagged (High or Critical) at the 90-day half-life and 481 at 180, 14 "
+        + "under his four changes together.",
       "- **The half-life, 90 -> 180 days** (he proposed 365). Its gain on test holds for A (+0.0044 in ranking); "
-        + "365 adds nothing over it on test (on validation it is slightly better) and follows a person's change "
-        + "later: 147 people stay flagged for 30 days, to the portal's in-person step, against 109 at 180 and 71 at "
-        + "90; 481 are flagged at 180.",
+        + "for B, the HRS's own question, it does not (+0.0043, but its 95 % range when people and campaigns are "
+        + "drawn again, [-0.0009, +0.0119], reaches below zero). So 180 was not chosen for its ranking: it was "
+        + "chosen because it follows change sooner. 365 adds nothing over it on test (on validation it is slightly "
+        + "better) and follows a person's change later: 147 people stay flagged for 30 days, to the portal's "
+        + "in-person step, against 109 at 180 and 71 at 90; 481 are flagged at 180.",
       "the Susceptibility Index's correlation with the truth rises from 0.553 to 0.591.",
       "- **The blend, not the average only.**",
       "141 people instead of 461 under the average alone, 14 under his four changes; of the 721 who gave a "
-        + "password or a secret in the last month, 418 are flagged today and 14 would be.",
+        + "password or a secret in the last month, 418 are flagged at the 90-day half-life and 14 would be.",
       "- **The -10 reporting credit:** dropping it alone changes nothing that holds, and his own logistic "
         + "regression finds reporting protective.",
       "- **Today's points and tiers:** his search's seven other numbers carry little, and his reversed tiers "
@@ -215,5 +219,24 @@ describe("the evaluation's threats to validity, and its record of the weight stu
       "The data is synthetic - one simulated company, one simulator: how real staff forget, improve or decline is "
         + "unknown, and the half-life is the most exposed to it.",
     ]) expect(study, said.slice(0, 40)).toContain(said);
+  });
+
+  test("says which half-life each figure is of, and that the half-life's gain does not hold for B - never the old "
+    + "words", () => {
+    // Phase 9b, chat 65 (the MLE review's M5): the record gave the 90-day product's figures as "our HRS" and as
+    // "today's" while the product is at 180 days (2c9e393), and the half-life's gain on test for A alone - not
+    // that for B, the HRS's own question, it does not hold (the Gate 1 page's 4.1)
+    const study = e1().slice(e1().indexOf(STUDY));
+    for (const old of [
+      "0.505 with our HRS, 0.553 with our Susceptibility Index and 0.628 with his retuned formula",
+      "(today 0.7 %)", "461 are flagged (High or Critical) today", "418 are flagged today",
+      "holds for A (+0.0044 in ranking); 365 adds nothing over it",
+    ]) expect(study, old).not.toContain(old);
+    expect(study).not.toMatch(/holds for (?:B|both|A and B)\b/);
+    // no figure is "today's": the two "today" left are the points and tiers the product keeps, and what its target
+    // records
+    expect(study.match(/\b[Tt]oday\b/g)).toEqual(["Today", "today"]);
+    expect(study).toContain("- **Today's points and tiers:**");
+    expect(study).toContain("(today a target means \"listed\", not \"sent\")");
   });
 });
