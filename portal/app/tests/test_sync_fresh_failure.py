@@ -55,25 +55,27 @@ def _sync() -> tuple[bool, int, tuple]:
         return given, failures, (user.last_campaigns_scored, user.last_campaigns_engaged)
 
 
-# Ann was High: 60, one campaign scored, one engaged with (her last failure). What PhishAwareness says
-# now, and whether that is a fresh failure - by hand, from the rule (elevated now, AND the engaged count
-# rose OR the band worsened):
-@pytest.mark.parametrize("case,hrs,band,scored,engaged,module", [
+# Ann was High: 60, the campaigns scored and of them those engaged with as `before` says (one engaged with:
+# her last failure). What PhishAwareness says now - both counts as its last recompute stored them, with the
+# scores (since its F2 fix, N2926: a click shows at the first sync after the next recompute, and the
+# engaged are never more than the scored) - and whether that is a fresh failure - by hand, from the rule
+# (elevated now, AND the engaged count rose OR the band worsened):
+@pytest.mark.parametrize("case,before,hrs,band,scored,engaged,module", [
     # a report: +1 scored, +0 engaged (its credit pulls her down a little, still High) - none
-    ("reported a new simulation", 52.0, "High", 2, 1, False),
+    ("reported a new simulation", (1, 1), 52.0, "High", 2, 1, False),
     # an open alone: +1 scored, +0 engaged, High - none
-    ("only opened a new one", 61.0, "High", 2, 1, False),
+    ("only opened a new one", (1, 1), 61.0, "High", 2, 1, False),
     # a click: +1 engaged - a repeat failure in the same band: one
-    ("clicked a new one", 66.0, "High", 2, 2, True),
-    # the click is in the events, not yet in the stored scores (no recompute since): the count sees it
-    # now - one (the old rule saw nothing until a recompute)
-    ("clicked, not recomputed yet", 60.0, "High", 1, 2, True),
+    ("clicked a new one", (1, 1), 66.0, "High", 2, 2, True),
+    # a click on a campaign she had only reported (2 scored, 1 engaged), stored by the next recompute: the
+    # same 2 scored, +1 engaged - one; only the engaged count shows it (the scored count did not rise)
+    ("clicked one she had reported", (2, 1), 66.0, "High", 2, 2, True),
     # High -> Critical, no new campaign (a recompute or a floor): the band worsened - one (unchanged)
-    ("the band worsened alone", 80.0, "Critical", 1, 1, True),
+    ("the band worsened alone", (1, 1), 80.0, "Critical", 1, 1, True),
 ])
 def test_only_a_new_campaign_engaged_with_or_a_worse_band_is_a_fresh_failure(
-        fake_pa, case, hrs, band, scored, engaged, module):
-    _account(fake_pa, 60.0, "High", 1, 1)
+        fake_pa, case, before, hrs, band, scored, engaged, module):
+    _account(fake_pa, 60.0, "High", *before)
     fake_pa.set_state(ANN, hrs, band=band, campaigns=scored, engaged=engaged)
     given, failures, kept = _sync()
     assert (given, failures) == ((True, 1) if module else (False, 0)), case
@@ -137,10 +139,35 @@ def test_a_phishawareness_that_sends_no_count_goes_by_the_old_rule(fake_pa):
 ])
 def test_only_a_whole_count_is_kept(fake_pa, sent, kept):
     """What the account keeps of the count PhishAwareness sends: a whole number, 0 or more; anything else is
-    no count (NULL), and that sync goes by the old rule."""
-    _account(fake_pa, 30.0, "Moderate", 1, 1)
+    no count (NULL), and that sync goes by the old rule. Three campaigns scored: a count of 3 sent is one
+    PhishAwareness can serve (never more engaged than scored)."""
+    _account(fake_pa, 30.0, "Moderate", 3, 1)
     if sent == "missing":
         del fake_pa.emps[ANN]["campaigns_engaged"]
     else:
         fake_pa.emps[ANN]["campaigns_engaged"] = sent
-    assert _sync()[2] == (1, kept)
+    assert _sync()[2] == (3, kept)
+
+
+@pytest.mark.parametrize("answer", ["set_state", "get_by_email", "list_signals", "set_risk_floor",
+                                    "set_inperson_flag"])
+def test_the_fake_never_serves_more_campaigns_engaged_than_scored(fake_pa, answer):
+    """The review's P6 = M6: since PhishAwareness's F2 fix (N2926) both counts are stored at the same
+    recompute, the engaged among the scored - a state with more engaged than scored is one it never serves,
+    and a test of the sync must not model it. The fake refuses it: set_state at once (nothing changed), and
+    every answer that carries a record - here a count written into the record by hand (1 scored, 2
+    engaged)."""
+    make_employee(fake_pa, ANN)
+    fake_pa.set_state(ANN, 60.0, band="High", campaigns=1, engaged=1)
+    record = fake_pa.emps[ANN]
+    with pytest.raises(AssertionError, match="never serves 2 campaigns engaged with of 1 scored"):
+        if answer == "set_state":
+            fake_pa.set_state(ANN, 66.0, band="High", campaigns=1, engaged=2)
+        else:
+            record["campaigns_engaged"] = 2
+            call = getattr(fake_pa, answer)
+            {"get_by_email": lambda: call(None, ANN), "list_signals": lambda: call(None),
+             "set_risk_floor": lambda: call(None, record["employee_id"], 35.0),
+             "set_inperson_flag": lambda: call(None, record["employee_id"], False)}[answer]()
+    if answer == "set_state":
+        assert (record["hrs"], record["campaigns_scored"], record["campaigns_engaged"]) == (60.0, 1, 1)

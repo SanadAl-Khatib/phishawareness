@@ -49,6 +49,18 @@ def _band(h: float) -> str:
             else "High" if h < 75 else "Critical")
 
 
+def _never_more_engaged(record: dict) -> None:
+    """Refuse a record with more campaigns engaged with than scored: since PhishAwareness's F2 fix (N2926)
+    both are counted at the same recompute, the engaged among the scored, so it never serves one - a test
+    that sets it models nothing real (the review's P6 = M6). Only whole counts are compared: a test of what
+    the portal makes of no count (a text, a fraction, a yes) sets those on purpose."""
+    scored, engaged = record.get("campaigns_scored"), record.get("campaigns_engaged")
+    if type(scored) is int and type(engaged) is int and engaged > scored:
+        raise AssertionError(f"PhishAwareness never serves {engaged} campaigns engaged with of {scored} "
+                             "scored: both are counted at the same recompute, the engaged among the scored "
+                             "(F2, N2926)")
+
+
 class FakePA:
     """In-memory stand-in for the PhishAwareness /portal API - and for its
     portal admin sign-in (/auth/verify, /auth/portal-session[/logout])."""
@@ -104,11 +116,17 @@ class FakePA:
                 "inperson_since": None, "active": True,
                 "organisation": "Acme Corporation"}      # as PhishAwareness sends it (RF15)
 
+    @staticmethod
+    def _served(e) -> dict:
+        """A record as an answer carries it - never one with more campaigns engaged with than scored."""
+        _never_more_engaged(e)
+        return dict(e)
+
     def get_by_email(self, db, email):
         e = self.emps.get(email)
         if not e:       # what PhishAwareness answers for an address on no roster record
             raise pa.PAError("GET by-email -> 404", status=404, detail="employee not found")
-        return dict(e)
+        return self._served(e)
 
     def _by_id(self, pid):
         for e in self.emps.values():
@@ -122,16 +140,16 @@ class FakePA:
         if value and e["hrs"] < value:
             e["hrs"] = float(value)
             e["hrs_band"] = _band(float(value))
-        return dict(e)
+        return self._served(e)
 
     def set_inperson_flag(self, db, pid, on, reason=None):
         e = self._by_id(pid)
         e["needs_inperson_awareness"] = bool(on)
         e["inperson_reason"] = reason
-        return dict(e)
+        return self._served(e)
 
     def list_signals(self, db):
-        return [dict(e) for e in self.emps.values()]
+        return [self._served(e) for e in self.emps.values()]
 
     def test_connection(self, db):
         return {"ok": True, "employees": len(self.emps)}
@@ -210,14 +228,16 @@ class FakePA:
     def set_state(self, email, hrs, band=None, campaigns=None, engaged=None):
         """What PhishAwareness says of them now: the score and band; `campaigns` scored - on any event, a
         report or an open too; `engaged` - of those, the campaigns with a click or deeper: a test that
-        models a phishing failure raises it (Phase 9b, N2920 - a scored one alone is no failure)."""
+        models a phishing failure raises it (Phase 9b, N2920 - a scored one alone is no failure). Never more
+        engaged than scored: refused at once, nothing changed (P6 = M6)."""
         e = self.emps[email]
-        e["hrs"] = float(hrs)
-        e["hrs_band"] = band or _band(float(hrs))
+        new = {"hrs": float(hrs), "hrs_band": band or _band(float(hrs))}
         if campaigns is not None:
-            e["campaigns_scored"] = campaigns
+            new["campaigns_scored"] = campaigns
         if engaged is not None:
-            e["campaigns_engaged"] = engaged
+            new["campaigns_engaged"] = engaged
+        _never_more_engaged({**e, **new})
+        e.update(new)
 
 
 @pytest.fixture(autouse=True)
