@@ -93,6 +93,9 @@ class FakePA:
         # what the portal told of an "Allow until" wider than its entry (7b, N213, N374): each call's
         # words, the session's token with them; an exception the next ones get
         self.allowed_told, self.allowed_refusal = [], None
+        # email -> what PhishAwareness's next recompute will store for them: events it holds and has not
+        # scored yet (not_recomputed_yet - N3001)
+        self.unscored: dict[str, dict] = {}
 
     def _told(self, email) -> dict:
         """What the answers say of the account's latest "This wasn't me" (N129) - with
@@ -135,11 +138,16 @@ class FakePA:
         raise pa.PAError("no employee " + pid)
 
     def set_risk_floor(self, db, pid, value):
+        """The floor write: PhishAwareness saves the floor and recomputes the WHOLE organisation first -
+        what not_recomputed_yet set is stored now and in the answer (N3001) - then holds a score below the
+        floor at it, to the HRS's one decimal, with its band (scoring/service.py)."""
         e = self._by_id(pid)
+        if e["email"] in self.unscored:
+            self.set_state(e["email"], **self.unscored.pop(e["email"]))
         e["risk_floor"] = value
         if value and e["hrs"] < value:
-            e["hrs"] = float(value)
-            e["hrs_band"] = _band(float(value))
+            e["hrs"] = round(float(value), 1)
+            e["hrs_band"] = _band(e["hrs"])
         return self._served(e)
 
     def set_inperson_flag(self, db, pid, on, reason=None):
@@ -238,6 +246,13 @@ class FakePA:
             new["campaigns_engaged"] = engaged
         _never_more_engaged({**e, **new})
         e.update(new)
+
+    def not_recomputed_yet(self, email, hrs, band=None, campaigns=None, engaged=None):
+        """Events PhishAwareness holds for them and has not scored yet: what its next recompute will store
+        (as set_state takes it). Since its F2 fix (N2926) its answers serve the scores the last recompute
+        stored, so get_by_email does not show these; the floor write recomputes first, so its answer does
+        (N3001, the review's P5)."""
+        self.unscored[email] = {"hrs": hrs, "band": band, "campaigns": campaigns, "engaged": engaged}
 
 
 @pytest.fixture(autouse=True)

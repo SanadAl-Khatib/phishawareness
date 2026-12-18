@@ -177,12 +177,18 @@ def _complete_onboarding(db, user) -> None:
     # push the MODERATE baseline into PhishAwareness (audit M1: a failure is
     # logged and the sync pushes it later - _push_missing_floor)
     if user.pa_employee_id:
+        floor = onboarding_floor(db)
+        before = _snapshot(user)
         try:
-            sig = pa.set_risk_floor(db, user.pa_employee_id, onboarding_floor(db))
-            _apply_snapshot(user, sig)
+            _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, floor))
         except pa.PAError as e:
             log.warning("onboarding floor of %s not pushed yet (%s) - the next sync "
                         "pushes it", mask(user.email), pa.describe(e))
+        else:
+            # the answer is a recompute of the whole organisation: a click made
+            # during onboarding is in it - judged as at a sync (N3001)
+            if _fresh_failure(before, user, floor=floor):
+                _remediate(db, user)
     db.commit()
 
 
@@ -332,6 +338,55 @@ def _failed_again(engaged_before: int | None, engaged_now: int | None,
     return engaged_now > engaged_before
 
 
+_ELEVATED = ("High", "Critical")
+
+
+def _snapshot(user) -> tuple[int, int | None, str]:
+    """What the account keeps of the last look that a fresh failure is judged
+    by: the campaigns scored, those engaged with, the band."""
+    return user.last_campaigns_scored, user.last_campaigns_engaged, user.last_band
+
+
+def _fresh_failure(before: tuple[int, int | None, str], user, *,
+                   floor: float | None = None) -> bool:
+    """A fresh phishing failure between `before` - the account's snapshot until
+    now (_snapshot) - and the one just kept from what PhishAwareness says now:
+    elevated now (High or Critical) AND a new campaign engaged with
+    (_failed_again) or the band climbed.
+
+    The one rule of every look (N3001, the review's P5): the sync's signal, and
+    the answer of a floor write (`floor`: the value the portal sent) -
+    PhishAwareness recomputes the whole organisation for it, so the answer can
+    hold a click no sync has seen (since its F2 fix the signal serves the
+    scores the last recompute stored); kept unseen, as before, that failure
+    was lost, not delayed. The band the floor itself sets is no failure: a
+    score below the floor comes back held at it - round(floor, 1), the HRS's
+    one decimal (its scoring/service.py) - with the floor's band. The default
+    floor (35) is Moderate; an administrator's floor of 50 or more is High."""
+    scored, engaged, band = before
+    if user.last_band not in _ELEVATED:
+        return False
+    if _failed_again(engaged, user.last_campaigns_engaged, scored, user.last_campaigns_scored):
+        return True
+    if floor is not None and user.last_hrs <= round(floor, 1):
+        return False
+    return _band_rank(user.last_band) > _band_rank(band)
+
+
+def _remediate(db, user, res: dict | None = None) -> None:
+    """A fresh failure: the next remediation module on the ladder, the status
+    REMEDIATION. A second one at the same sync (its signal and its floor
+    write's answer) finds that module open - the same one, said once."""
+    mod = _next_remediation_module(db, user)
+    if mod:
+        assign(db, user, mod, m.REASON_FAILURE)
+        if user.status == m.STATUS_ACTIVE:
+            user.status = m.STATUS_REMEDIATION
+        action = f"remediation:{mod.key}"
+        if res is not None and action not in res["actions"]:
+            res["actions"].append(action)
+
+
 def sync_user(db, user, now: datetime | None = None) -> dict:
     now = now or _now()
     res = {"email": user.email, "actions": []}
@@ -369,25 +424,15 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
         _return(db, user)
         res["actions"].append("returned")
 
-    prev_camps = user.last_campaigns_scored
-    prev_engaged = user.last_campaigns_engaged
-    prev_band = user.last_band
+    before = _snapshot(user)
     _apply_snapshot(user, sig)           # also (re)maps pa_employee_id (audit M1)
     _follow_roster(user, sig)
     band = user.last_band
-    elevated = band in ("High", "Critical")
-    failed = _failed_again(prev_engaged, user.last_campaigns_engaged,
-                           prev_camps, user.last_campaigns_scored)
-    worsened = _band_rank(band) > _band_rank(prev_band)
+    elevated = band in _ELEVATED
 
     # a fresh failure (a new campaign engaged with, or band climbed) while elevated
-    if elevated and (failed or worsened):
-        mod = _next_remediation_module(db, user)
-        if mod:
-            assign(db, user, mod, m.REASON_FAILURE)
-            if user.status == m.STATUS_ACTIVE:
-                user.status = m.STATUS_REMEDIATION
-            res["actions"].append(f"remediation:{mod.key}")
+    if _fresh_failure(before, user):
+        _remediate(db, user, res)
 
     # elevated-duration tracking -> in-person + ticket
     if elevated:
@@ -441,6 +486,7 @@ def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
     if user.confirmed_at is None:
         return
     floor = onboarding_floor(db)
+    before = _snapshot(user)
     _save_before_calling_out(db)
     try:
         _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, floor))
@@ -449,6 +495,11 @@ def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
         log.warning("onboarding floor of %s still not pushed (%s)", mask(user.email),
                     pa.describe(e))
         res["actions"].append("floor_pending")
+        return
+    # the answer is a recompute of the whole organisation, newer than the
+    # signal just compared: judged by the same rule before it is kept (N3001)
+    if _fresh_failure(before, user, floor=floor):
+        _remediate(db, user, res)
 
 
 def _return(db, user) -> None:

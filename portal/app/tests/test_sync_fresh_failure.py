@@ -11,15 +11,26 @@ first sync (NULL kept); a PhishAwareness that sends none (an older one); the nul
 its F2 fix (N2926) for a person whose stored scores are from before its first recompute after its upgrade -
 that sync goes by the old rule: a new campaign scored (N2921). The fake PhishAwareness (conftest.FakePA)
 stands in for the HTTP calls only; remediation.sync_user runs as it does in the portal.
+
+The same rule judges the answer of a floor write (N3001, the review's P5): PhishAwareness recomputes the whole
+organisation for it, so the answer can hold a click no sync has seen - since its F2 fix the signal serves
+the scores the last recompute stored. It is compared before it is kept, at the end of onboarding and at a
+sync that pushes a floor that did not arrive; the band the floor itself sets is no failure.
 """
+import ast
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
 import app.db as dbm
 from app import models as m
 from app import remediation as rem
-from app.tests.accounts import make_employee
+from app.config import settings
+from app.tests.accounts import employee, make_employee
+from app.tests.conftest import auth, complete_assignment, set_setting
+
+REPO = Path(__file__).resolve().parents[3]
 
 ANN = "ann@acme.test"
 NOW = datetime(2026, 12, 15, 9, 0, tzinfo=timezone.utc)
@@ -43,16 +54,31 @@ def _account(fake_pa, hrs, band, scored, engaged):
          onboarded_at=NOW, status=m.STATUS_ACTIVE)
 
 
-def _sync() -> tuple[bool, int, tuple]:
-    """One sync of Ann: was a remediation module given ("remediation:..." among its actions), how many
-    phishing-failure modules she has open, and the counts kept for the next sync."""
-    with dbm.SessionLocal() as db:
-        res = rem.sync_user(db, db.query(m.PortalUser).filter_by(email=ANN).one(), now=NOW)
+def _kept() -> dict:
+    """What Ann has and keeps now: her phishing-failure modules, the snapshot the next look compares with
+    (HRS, band, campaigns scored, engaged), her status and her in-person clock."""
     with dbm.SessionLocal() as db:
         user = db.query(m.PortalUser).filter_by(email=ANN).one()
         failures = db.query(m.Assignment).filter_by(user_id=user.id, reason=m.REASON_FAILURE).count()
-        given = any(action.startswith("remediation:") for action in res["actions"])
-        return given, failures, (user.last_campaigns_scored, user.last_campaigns_engaged)
+        return {"failures": failures,
+                "snapshot": (user.last_hrs, user.last_band, user.last_campaigns_scored,
+                             user.last_campaigns_engaged),
+                "status": user.status, "elevated_since": user.elevated_since}
+
+
+def _synced() -> dict:
+    """One sync of Ann: its actions, and _kept() after it."""
+    with dbm.SessionLocal() as db:
+        res = rem.sync_user(db, db.query(m.PortalUser).filter_by(email=ANN).one(), now=NOW)
+    return {"actions": res["actions"], **_kept()}
+
+
+def _sync() -> tuple[bool, int, tuple]:
+    """One sync of Ann: was a remediation module given ("remediation:..." among its actions), how many
+    phishing-failure modules she has open, and the counts kept for the next sync."""
+    out = _synced()
+    given = any(action.startswith("remediation:") for action in out["actions"])
+    return given, out["failures"], out["snapshot"][2:]
 
 
 # Ann was High: 60, the campaigns scored and of them those engaged with as `before` says (one engaged with:
@@ -171,3 +197,167 @@ def test_the_fake_never_serves_more_campaigns_engaged_than_scored(fake_pa, answe
              "set_inperson_flag": lambda: call(None, record["employee_id"], False)}[answer]()
     if answer == "set_state":
         assert (record["hrs"], record["campaigns_scored"], record["campaigns_engaged"]) == (60.0, 1, 1)
+
+
+# --- the floor write's answer: compared before it is kept (N3001, the review's P5) ---------------------
+LEVEL_1 = "remediation:remediation-spotting-phishing"        # the action of the ladder's first module
+
+
+def _floor_not_pushed(fake_pa):
+    """Ann's floor is not in PhishAwareness (its push at the end of her onboarding failed): every sync
+    pushes it (remediation._push_missing_floor)."""
+    fake_pa.emps[ANN]["risk_floor"] = None
+
+
+def test_a_failure_in_the_floor_writes_answer_is_not_lost(fake_pa):
+    """The review's P5: Ann is High (60; 1 scored, 1 engaged), onboarded, her floor not in PhishAwareness.
+    At 02:00 PhishAwareness's recompute stored 60, High, 1 and 1. At 10:00 she clicks a new simulation: in
+    its events, not in the stored scores. At 10:05 the sync's signal is the stored row - nothing new: no
+    module from it. The sync pushes the floor (35); PhishAwareness recomputes the whole organisation for the
+    write, and its answer holds the click: 66, High, 2 scored, 2 engaged - the floor below her score changes
+    nothing. Compared with the kept 1 and 1 before it is kept: a new campaign engaged with while High - one
+    module "after a phishing failure", her status remediation (it was kept unseen: after the next recompute
+    the stored row equals the kept one - the failure lost, not delayed). The next sync (the stored row now
+    that recompute's: 66, 2, 2; the floor there): nothing new - the same one module, none more."""
+    _account(fake_pa, 60.0, "High", 1, 1)
+    _floor_not_pushed(fake_pa)
+    fake_pa.not_recomputed_yet(ANN, 66.0, band="High", campaigns=2, engaged=2)
+    out = _synced()
+    assert "floor_pushed" in out["actions"] and LEVEL_1 in out["actions"]
+    assert (out["failures"], out["snapshot"]) == (1, (66.0, "High", 2, 2))
+    assert out["status"] == m.STATUS_REMEDIATION
+    out = _synced()
+    assert out["actions"] == [] and out["failures"] == 1 and out["snapshot"] == (66.0, "High", 2, 2)
+
+
+def test_a_band_climb_in_the_floor_writes_answer_above_the_floor_is_a_failure(fake_pa):
+    """The sync's other half of the rule, at the answer: Ann is Moderate (45; 1 scored, 1 engaged - a click),
+    her floor not pushed. Since the last recompute she has given her password on that campaign: the same
+    campaigns, a deeper step - the answer: 55, High, 1 and 1. Her score is above the floor (35), so the band
+    is hers, not the floor's: it climbed while High - one module."""
+    _account(fake_pa, 45.0, "Moderate", 1, 1)
+    _floor_not_pushed(fake_pa)
+    fake_pa.not_recomputed_yet(ANN, 55.0, band="High", campaigns=1, engaged=1)
+    out = _synced()
+    assert "floor_pushed" in out["actions"] and LEVEL_1 in out["actions"]
+    assert (out["failures"], out["snapshot"]) == (1, (55.0, "High", 1, 1))
+
+
+def test_nobody_below_high_is_given_a_module_at_the_floor_writes_answer(fake_pa):
+    """Moderate (40; 1 and 1), her floor not pushed; the answer holds a click since the last recompute: 45,
+    still Moderate, 2 and 2 - the engaged count rose, but she is not elevated: no module, as at a sync; the
+    answer is kept."""
+    _account(fake_pa, 40.0, "Moderate", 1, 1)
+    _floor_not_pushed(fake_pa)
+    fake_pa.not_recomputed_yet(ANN, 45.0, band="Moderate", campaigns=2, engaged=2)
+    out = _synced()
+    assert "floor_pushed" in out["actions"] and not any(a.startswith("remediation:") for a in out["actions"])
+    assert (out["failures"], out["snapshot"]) == (0, (45.0, "Moderate", 2, 2))
+
+
+# the floor an administrator set (the portal's Settings; the default 35) and the band PhishAwareness gives a
+# score held at it - to the HRS's one decimal: 52.36 is held at 52.4 - by its bands (Low 0-24, Moderate
+# 25-49, High 50-74, Critical 75-100)
+FLOORS = [(35.0, 35.0, "Moderate"), (52.36, 52.4, "High"), (60.0, 60.0, "High"), (80.0, 80.0, "Critical")]
+
+
+@pytest.mark.parametrize("floor,held,band", FLOORS)
+def test_the_band_the_floor_itself_sets_is_no_failure(fake_pa, floor, held, band):
+    """A new hire's first floor, pushed by a sync: nothing scored (0, Low; 0 and 0). The answer: her score
+    held at the floor, with its band - elevated with a floor of 50 or more -, nothing new: the band is the
+    floor's, nothing she did - no module. The answer is kept: the next sync compares with it."""
+    set_setting(onboarding_floor=floor)
+    _account(fake_pa, 0.0, "Low", 0, 0)
+    _floor_not_pushed(fake_pa)
+    out = _synced()
+    assert "floor_pushed" in out["actions"] and not any(a.startswith("remediation:") for a in out["actions"])
+    assert (out["failures"], out["snapshot"], out["status"]) == (0, (held, band, 0, 0), m.STATUS_ACTIVE)
+
+
+def test_two_failures_at_one_sync_give_one_module(fake_pa):
+    """High (60; 1 and 1), her floor not pushed. The stored row shows a click (66; 2 and 2) - a failure at
+    the signal: one module; the floor write's answer shows another since (70; 3 and 3) - a failure at the
+    answer too: the module she has open is her level until done (the ladder), so the same one - one
+    module, said once among the sync's actions."""
+    _account(fake_pa, 60.0, "High", 1, 1)
+    _floor_not_pushed(fake_pa)
+    fake_pa.set_state(ANN, 66.0, band="High", campaigns=2, engaged=2)
+    fake_pa.not_recomputed_yet(ANN, 70.0, band="High", campaigns=3, engaged=3)
+    out = _synced()
+    assert [a for a in out["actions"] if a.startswith("remediation:")] == [LEVEL_1]
+    assert (out["failures"], out["snapshot"]) == (1, (70.0, "High", 3, 3))
+
+
+def _new_hire(client, fake_pa) -> str:
+    """Ann, a new hire: her account made from the roster - nothing scored yet, so 0, Low, 0 and 0 kept at its
+    activation (remediation.on_activated) -, her onboarding assigned, signed in. Her session."""
+    return employee(client, fake_pa, ANN)["session"]
+
+
+def _pass_onboarding(client, tok) -> dict:
+    """She passes her onboarding through the real exam, which completes it and writes her floor
+    (remediation._complete_onboarding): the exam's answer."""
+    rows = client.get("/api/portal/assignments", headers=auth(tok)).json()
+    [a] = [x for x in rows if x["module"]["kind"] == m.KIND_ONBOARDING]
+    r = complete_assignment(client, tok, a["id"], a["module"]["key"], a["module"]["min_seconds"])
+    assert r.status_code == 200 and r.json()["passed"] is True, r.text
+    return r.json()
+
+
+def test_a_failure_in_the_onboarding_floors_answer_is_not_lost(client, fake_pa):
+    """The review's P5, its second case: during her onboarding Ann clicks a simulation and gives her
+    password - in PhishAwareness's events, not yet in its stored scores. She passes her onboarding: the floor
+    write recomputes, its answer holds it - 60, High, 1 scored, 1 engaged (above the floor 35). Compared with
+    the kept 0 and 0 before it is kept: a new campaign engaged with while High - one module, her status
+    remediation, as the exam's answer says."""
+    tok = _new_hire(client, fake_pa)
+    fake_pa.not_recomputed_yet(ANN, 60.0, band="High", campaigns=1, engaged=1)
+    done = _pass_onboarding(client, tok)
+    assert done["user"]["status"] == m.STATUS_REMEDIATION
+    out = _kept()
+    assert (out["failures"], out["snapshot"]) == (1, (60.0, "High", 1, 1))
+
+
+@pytest.mark.parametrize("floor,held,band", FLOORS)
+def test_the_band_the_onboarding_floor_sets_is_no_failure(client, fake_pa, floor, held, band):
+    """Nothing scored, she passes her onboarding: the answer is her score held at the floor, with its band -
+    the floor's, nothing she did: no module; she is active; the answer is kept."""
+    set_setting(onboarding_floor=floor)
+    tok = _new_hire(client, fake_pa)
+    done = _pass_onboarding(client, tok)
+    assert done["user"]["status"] == m.STATUS_ACTIVE
+    out = _kept()
+    assert (out["failures"], out["snapshot"]) == (0, (held, band, 0, 0))
+
+
+# --- the portal guide says the rule (docs/PORTAL_GUIDE.md section 4) ----------------------------------
+def _guide_rule() -> str:
+    """The guide's section 4 up to its ladder, its lines joined."""
+    guide = " ".join((REPO / "docs" / "PORTAL_GUIDE.md").read_text(encoding="utf-8").split())
+    start = guide.index("## 4. The remediation / escalation policy")
+    return guide[start:guide.index("**The remediation ladder.**")]
+
+
+def _band_of(hrs: float) -> str:
+    """The band PhishAwareness gives an HRS: its bands as backend/app/scoring/constants.py has them, each from
+    its lower bound to the next one's (engine.band_for)."""
+    tree = ast.parse((REPO / "backend" / "app" / "scoring" / "constants.py").read_text(encoding="utf-8"))
+    [bands] = [ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+               and [getattr(target, "id", None) for target in node.targets] == ["BANDS"]]
+    return [name for low, _high, name in bands if low <= round(hrs, 1)][-1]
+
+
+def test_the_portal_guide_says_the_floor_writes_answer_is_judged_too():
+    """N3001: the guide says where the rule judges, and what the floor's own band is - the portal's default
+    floor and PhishAwareness's bands as the code has them; a change of either fails here until the guide
+    follows."""
+    rule = _guide_rule()
+    floor = settings.ONBOARDING_FLOOR
+    assert (_band_of(floor), _band_of(49.9), _band_of(50.0)) == ("Moderate", "Moderate", "High")
+    assert "On sync, and in the answer of a floor write, band is High/Critical AND (a new campaign" in rule
+    assert ("**The floor write's answer is judged too.** When the portal writes a floor - at the end of "
+            "onboarding, or at a sync that pushes a floor that did not arrive - PhishAwareness recomputes "
+            "the whole organisation and answers with the person's new scores, which can hold a click no sync "
+            "has seen yet. The portal judges that answer by the same rule before it keeps it; the band the "
+            "floor itself sets (a score held at the floor) is no failure - the default floor, "
+            f"{floor:g}, is Moderate; an administrator's floor of 50 or more is High.") in rule
