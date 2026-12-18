@@ -7,17 +7,36 @@ import secrets as _secrets
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import case, func
+from sqlalchemy import String, and_, case, func, select, type_coerce, update
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
-from app.api.manage.common import _ADMIN, _MANAGE, _audit
+from app.api.manage.common import _ADMIN, _MANAGE, _audit, _require_tenant
 from app.api.security import CurrentUser, enforce_tenant
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 
 router = APIRouter()
+
+
+def _secrets_set(db, tenant_id: str, *columns) -> tuple[bool, ...]:
+    """Whether each of the organisation's secret `columns` holds a value -
+    404 when there is no such organisation. Read from what the columns
+    store, never decrypted (N3050, the second review's R1): loading the row
+    decrypts every secret of it, and one this server cannot read (another
+    ENCRYPTION_KEY) failed this screen - the very screen the portal's
+    warning of an unreadable token sends the operator to for a new one. A
+    secret not set is stored as NULL or "" (crypto.encrypt passes both
+    through, and never encrypts an empty value); a set one as its
+    ciphertext - one this server cannot read is a value set, which a rotate
+    replaces."""
+    flags = [and_(stored.is_not(None), stored != "")
+             for stored in (type_coerce(column, String()) for column in columns)]
+    row = db.execute(select(*flags).where(m.Tenant.id == tenant_id)).first()
+    if row is None:
+        raise HTTPException(404, "tenant not found")
+    return tuple(bool(flag) for flag in row)
 
 
 # --- Self-service integration config (Integration tab) -------------------
@@ -28,17 +47,17 @@ router = APIRouter()
 def _integration_config(db, tenant_id: str,
                         new_secret: str | None = None,
                         new_token: str | None = None) -> s.IntegrationConfigOut:
-    t = db.query(m.Tenant).filter_by(id=tenant_id).first()
-    if t is None:
-        raise HTTPException(404, "tenant not found")
+    t = m.Tenant
+    webhook_set, ingest_set, portal_set = _secrets_set(
+        db, tenant_id, t.webhook_secret, t.ingest_token, t.portal_service_token)
     base = settings.PUBLIC_BASE_URL.rstrip("/")
     return s.IntegrationConfigOut(
         tenant_id=tenant_id,
         webhook_url=f"{base}/api/v1/integrations/gophish/webhook?tenant_id={tenant_id}",
         beacon_url=f"{base}/api/v1/integrations/beacon/events?tenant_id={tenant_id}",
-        webhook_secret_set=bool(t.webhook_secret),
-        ingest_token_set=bool(t.ingest_token),
-        portal_service_token_set=bool(t.portal_service_token),
+        webhook_secret_set=webhook_set,
+        ingest_token_set=ingest_set,
+        portal_service_token_set=portal_set,
         webhook_secret=new_secret,
         ingest_token=new_token,
     )
@@ -60,14 +79,19 @@ def rotate_integration_secret(tenant_id: str, body: s.SecretRotateRequest,
     """Generate a new webhook secret, beacon ingest token, or portal service
     token. The value is returned once here and stored write-only; it cannot
     be read back later. Admins only (rotating invalidates the old value
-    immediately)."""
+    immediately).
+
+    The organisation is checked by its id and the value written by its id
+    (N3050): the column's type encrypts it as it is bound, and nothing of
+    the row is loaded or decrypted - so a secret this server cannot read
+    (another ENCRYPTION_KEY) can be replaced here, and the rest of the row
+    is left as it is."""
     enforce_tenant(user, tenant_id)
-    t = db.query(m.Tenant).filter_by(id=tenant_id).first()
-    if t is None:
-        raise HTTPException(404, "tenant not found")
+    _require_tenant(db, tenant_id)
     field = body.field  # already validated by SecretRotateRequest
     value = _secrets.token_urlsafe(32)
-    setattr(t, field, value)
+    db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values({field: value})
+               .execution_options(synchronize_session=False))
     _audit(db, tenant_id, user.email, "rotate_secret", {"field": field})
     db.commit()
     return s.SecretRotateResult(tenant_id=tenant_id, field=field, value=value)
@@ -83,9 +107,7 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
     """Live inbound-event health by source (gophish / beacon). Operators and
     admins."""
     enforce_tenant(user, tenant_id)
-    t = db.query(m.Tenant).filter_by(id=tenant_id).first()
-    if t is None:
-        raise HTTPException(404, "tenant not found")
+    webhook_set, ingest_set = _secrets_set(db, tenant_id, m.Tenant.webhook_secret, m.Tenant.ingest_token)
 
     from datetime import timedelta
     now = datetime.now(timezone.utc)
@@ -139,8 +161,8 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
 
     return s.IntegrationStatusOut(
         tenant_id=tenant_id,
-        webhook_secret_set=bool(t.webhook_secret),
-        ingest_token_set=bool(t.ingest_token),
+        webhook_secret_set=webhook_set,
+        ingest_token_set=ingest_set,
         linked_campaigns=linked,
         total_campaigns=total_campaigns,
         sources=sources,
