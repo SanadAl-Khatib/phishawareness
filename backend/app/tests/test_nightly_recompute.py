@@ -121,8 +121,10 @@ def unordered_reversed(fresh_db):
 
 
 def _job(**kwargs) -> upkeep.Job:
-    """One process's job on the UTC+3 clock (started now: its cleanup and summary are not due in June)."""
-    return upkeep.Job(zone=EAST, **kwargs)
+    """One process's job on the UTC+3 clock, started a day before the night before - long before any moment
+    these tests run it at, so no run of theirs is in its first minute (FIRST_DAILY, when the step does
+    nothing: test_nightly_catch_up_waits.py); its cleanup and summary run then too, with nothing to do."""
+    return upkeep.Job(**{"zone": EAST, "started": NIGHT_BEFORE - timedelta(days=1), **kwargs})
 
 
 def _organisation(name: str, tid: str | None = None) -> dict:
@@ -407,7 +409,7 @@ def test_a_server_that_was_off_at_the_clock_time_catches_up_once(nightly, scored
     _job().run_once(NIGHT_BEFORE)                 # the night before, by a process that stopped since
     _event(a, a["people"][0], a["spring"])
     scored.clear()
-    job = _job()                                  # off at 02:00, started again at 09:00
+    job = _job()                                  # off at 02:00; its first run since at 09:00
     job.run_once(NIGHT + timedelta(hours=7))
     job.run_once(NIGHT + timedelta(hours=7, minutes=5))
     assert scored == [a["tid"]]
@@ -418,12 +420,12 @@ def test_a_server_that_was_off_at_the_clock_time_catches_up_once(nightly, scored
 def test_the_jobs_clock_decides_when_the_night_has_come(nightly, scored):
     a = _organisation("Northwind")
     utc_night = datetime(2026, 6, 15, 2, 0, tzinfo=UTC)
-    upkeep.Job(zone=UTC).run_once(utc_night)                       # a night on a UTC clock: stored
+    _job(zone=UTC).run_once(utc_night)                             # a night on a UTC clock: stored
     scored.clear()
     moment = datetime(2026, 6, 15, 23, 0, tzinfo=UTC)
-    upkeep.Job(zone=UTC).run_once(moment)       # at UTC 23:00 - that night's 02:00 was long ago, and is done
+    _job(zone=UTC).run_once(moment)             # at UTC 23:00 - that night's 02:00 was long ago, and is done
     assert scored == []
-    upkeep.Job(zone=EAST).run_once(moment)      # the same moment at UTC+3 is 16 June 02:00: a new night
+    _job().run_once(moment)                     # the same moment at UTC+3 is 16 June 02:00: a new night
     assert scored == [a["tid"]] and [at for at, _ in _rows(a["tid"])] == [utc_night, moment]
 
 

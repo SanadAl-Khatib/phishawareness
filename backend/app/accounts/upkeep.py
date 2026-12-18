@@ -41,8 +41,9 @@ from starting (the tests turn it off).
 * The nightly recompute (Phase 9b - the user's answer 7; N2922-N2925), on
   unless NIGHTLY_RECOMPUTE says off: once a night - the first run at or after
   NIGHTLY_RECOMPUTE_AT on the server's local clock (night_boundary), or, when
-  the server was off then, its first run after, once - every organisation's
-  scores recomputed as Recompute stores them, each organisation on its own:
+  the server was off then, its first run after, once; never in the job's
+  first FIRST_DAILY, as the cleanup and the summary (N3003) - every
+  organisation's scores recomputed as Recompute stores them, each on its own:
   scored first (a read, no lock); then, under its lock, its audit row of the
   night (NIGHTLY) and its new scores in ONE transaction. The row is the
   claim: of several processes exactly one stores them, and the row is there
@@ -929,12 +930,20 @@ class Job:
         (recompute_organisation: one whose scores of the night are stored is
         not scored); then, until the next night, only the ones that failed,
         each NIGHTLY_AGAIN after its failure - nothing else is asked of the
-        database. How many organisations this run stored; None while
-        NIGHTLY_RECOMPUTE is off."""
+        database. Nothing in the job's first FIRST_DAILY, as the cleanup and
+        the summary (N3003, the reviews' M4 / P3): a process's first run is a
+        new night for it, and the thread runs at once - a server that was off
+        at the clock time would write every organisation's scores the moment
+        it starts; its catch-up is the first run after that minute (the
+        second, EVERY after the start: nothing else wakes the job). A night
+        that comes while the job runs is not held back. How many
+        organisations this run stored; None while NIGHTLY_RECOMPUTE is off."""
         if not settings.NIGHTLY_RECOMPUTE:
             return None
         if self.at is None:
             self.at = nightly_at()
+        if now < self.started + FIRST_DAILY:     # the start's first minute (N3003): not even a listing
+            return 0
         night = night_boundary(now, self.at, self.zone)
         if night != self.night:              # a new night - or this process's first run of one
             todo = _organisations()          # failing, the step fails: the next run lists them again

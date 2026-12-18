@@ -178,8 +178,9 @@ class Settings:
     # Its nightly recompute (Phase 9b, N2922-N2924): every organisation's
     # scores, as Recompute stores them, once a night at NIGHTLY_RECOMPUTE_AT -
     # HH:MM, 24-hour, the server's local time (a bad value is said, and 02:00
-    # used) - or at the job's first run after it, when the server was off
-    # then. On unless 0 / false / no / off; off with UPKEEP too.
+    # used) - or, when the server was off then, at the job's first run a
+    # minute or more after its start (N3003). On unless 0 / false / no / off;
+    # off with UPKEEP too.
     NIGHTLY_RECOMPUTE: bool = _switch("NIGHTLY_RECOMPUTE")
     NIGHTLY_RECOMPUTE_AT: str = os.getenv("NIGHTLY_RECOMPUTE_AT", "02:00")
     # ... either switch set to a value that is neither an on nor an off word -
