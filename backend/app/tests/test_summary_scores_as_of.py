@@ -1,4 +1,5 @@
-"""Phase 8, SUM (the manager's call N1007): the Overview's summary says when its scores were computed.
+"""Phase 8, SUM (the manager's call N1007): the Overview's summary says when its scores were computed - since
+N3080, when the events they count were read (each store stamps its rows with its read's moment).
 
 `GET /api/v1/tenants/{tid}/dashboard/summary` carries ONE new field, `scores_as_of`: the newest `computed_at`
 of the saved scores the answer counts - the same rows as `scored` (the organisation's active people; a

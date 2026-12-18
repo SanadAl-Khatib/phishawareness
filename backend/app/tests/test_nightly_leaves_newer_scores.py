@@ -68,7 +68,7 @@ def _recompute(tid: str) -> None:
 
 
 def _newest(tid: str) -> datetime:
-    """When the organisation's newest stored score was computed."""
+    """When the organisation's newest stored score was read - its stamp (N3080)."""
     e = m.EmployeeScoreRow
     with base.SessionLocal() as s:
         return s.execute(select(func.max(e.computed_at)).where(e.tenant_id == tid)).scalar()

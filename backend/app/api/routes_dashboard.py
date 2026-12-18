@@ -78,8 +78,9 @@ def summary(tenant_id: str, db: Session = Depends(get_db),
                 .scalar())
     # the campaigns this viewer is served, as `campaigns` lists them (N1139)
     n_campaigns = db.query(m.Campaign).filter(*visible_campaign_filter(tenant_id, user)).count()
-    # when the scores this answer counts were computed (N1007): the newest of the same rows as `scored`,
-    # so a department viewer is told their own department's; none counted, None
+    # when the events of the scores this answer counts were read (N1007; each store stamps its rows with its
+    # read's moment, N3080): the newest of the same rows as `scored`, so a department viewer is told their
+    # own department's; none counted, None
     newest = max((r.computed_at for r in scores), default=None)
 
     return {
