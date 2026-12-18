@@ -173,8 +173,8 @@ A `PortalUser` moves through four states:
      │  (map to PhishAwareness, assign mandatory onboarding)
      ▼
  ONBOARDING ──(all onboarding modules passed)──► ACTIVE
-                                                   │  push Moderate floor to PA
-     ┌─────────────────────────────────────────────┤
+     │  (all passed, a remediation module open)    │  push Moderate floor to PA
+     ├─────────────────────────────────────────────┤
      ▼                                              ▼
  REMEDIATION  ◄──(High/Critical, or new policy)── (sync)
      │  (remediation modules cleared)
@@ -189,6 +189,10 @@ A `PortalUser` moves through four states:
 * **ACTIVE** - onboarding done; a Moderate baseline floor is held in
   PhishAwareness until real behaviour supersedes it.
 * **REMEDIATION** - has outstanding remediation (from a failure or a new policy).
+  It can come straight after onboarding (the floor is pushed either way): when
+  onboarding ends with a remediation module open - one given while onboarding,
+  or the next on the ladder when the floor write's answer shows a phishing
+  failure (section 4).
 * **FLAGGED** - has been elevated too long; in-person awareness is required and a
   ticket has been raised. Clears automatically if the person recovers below High.
 

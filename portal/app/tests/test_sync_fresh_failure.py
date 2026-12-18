@@ -677,6 +677,24 @@ def test_the_portal_guides_onboarding_row_says_both_ends():
     assert "the next remediation module and status -> REMEDIATION |" not in rule     # N3059's row, before S4
 
 
+def test_the_portal_guides_lifecycle_has_onboarding_end_in_remediation():
+    """Section 3's lifecycle diagram (the manager's N3070): onboarding can end in REMEDIATION - since N3001
+    when the floor write's answer shows a phishing failure, since S4 when a remediation module given during
+    onboarding is still open (test_onboarding_ends_in_remediation_while_a_remediation_module_is_open). The
+    diagram's arrow from ONBOARDING down to REMEDIATION, its label, and the REMEDIATION state's words."""
+    guide = (REPO / "docs" / "PORTAL_GUIDE.md").read_text(encoding="utf-8")
+    section = guide[guide.index("## 3. Employee lifecycle"):guide.index("## 4. The remediation")]
+    # the diagram's box characters, escaped: this file stays ASCII
+    line, arrow, bar, tee = "\u2500\u2500", "\u25ba", "\u2502", "\u251c"
+    assert (f"\n ONBOARDING {line}(all onboarding modules passed){line}{arrow} ACTIVE\n"
+            f"     {bar}  (all passed, a remediation module open)    {bar}  push Moderate floor to PA\n"
+            f"     {tee}") in section
+    assert ("* **REMEDIATION** - has outstanding remediation (from a failure or a new policy). It can come "
+            "straight after onboarding (the floor is pushed either way): when onboarding ends with a "
+            "remediation module open - one given while onboarding, or the next on the ladder when the floor "
+            "write's answer shows a phishing failure (section 4).") in " ".join(section.split())
+
+
 def test_the_portal_guide_says_where_the_count_first_arrives_and_the_upgrade_order():
     """N3000: the guide says the look where the count first arrives takes no band climb for a failure - and
     why, with the reviewers' example as PhishAwareness's half-life and bands give it -, and that the portal is
