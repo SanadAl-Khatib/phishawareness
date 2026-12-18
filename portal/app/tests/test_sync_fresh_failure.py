@@ -636,6 +636,28 @@ def _band_of(hrs: float) -> str:
     return [name for low, _high, name in bands if low <= round(hrs, 1)][-1]
 
 
+def _constant(name: str):
+    """One of PhishAwareness's scoring constants, as backend/app/scoring/constants.py has it."""
+    tree = ast.parse((REPO / "backend" / "app" / "scoring" / "constants.py").read_text(encoding="utf-8"))
+    [value] = [ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+               and [getattr(target, "id", None) for target in node.targets] == [name]]
+    return value
+
+
+def _lone_hrs(tier: int, days: float, half_life: float) -> float:
+    """The HRS of a person whose only campaign is a click and a submission `days` ago at `tier`, by
+    PhishAwareness's constants: its risk r = CD x the tier's severity (capped), its weight w halves every
+    `half_life` days; alone, the peak is r x w and so is the average - its weights' sum, w < 1, floored at the
+    evidence floor - so every aggregation gives r x w (engine.score_employee), to one decimal."""
+    cd = _constant("CD_POINTS")
+    r = min((cd["clicked"] + cd["submitted"]) * _constant("TIER_SEVERITY")[tier],
+            _constant("CAMPAIGN_RISK_CAP"))
+    w = 0.5 ** (days / half_life)
+    peak, average = r * w, r * w / max(w, _constant("EVIDENCE_FLOOR"))
+    assert peak == average
+    return round(peak, 1)
+
+
 def test_the_portal_guide_says_the_floor_writes_answer_is_judged_too():
     """N3001: the guide says where the rule judges, and what the floor's own band is - the portal's default
     floor and PhishAwareness's bands as the code has them; a change of either fails here until the guide
@@ -704,14 +726,19 @@ def test_the_portal_guide_says_where_the_count_first_arrives_and_the_upgrade_ord
     constants = (REPO / "backend" / "app" / "scoring" / "constants.py").read_text(encoding="utf-8")
     assert re.findall(r"^DECAY_HALF_LIFE_DAYS = (\d+)\b", constants, re.MULTILINE) == ["180"]
     assert (_band_of(45.4), _band_of(57.1)) == ("Moderate", "High")
+    # the example as PhishAwareness's constants make it (the MLE review's T5): Tier 3 only - at Tier 2 or 1 a
+    # lone click and submission 60 days old stays Moderate at both half-lives
+    assert [_lone_hrs(tier, 60, 90) for tier in (3, 2, 1)] == [45.4, 36.9, 28.3]
+    assert [_lone_hrs(tier, 60, 180) for tier in (3, 2, 1)] == [57.1, 46.4, 35.7]
+    assert [_band_of(_lone_hrs(tier, 60, 180)) for tier in (3, 2, 1)] == ["High", "Moderate", "Moderate"]
     assert ("**The look where the count first arrives.** At the one sync - or floor write's answer - where "
             "an account's count of campaigns engaged with first becomes known (none kept, a count sent), a "
             "band that climbed is no failure. That look always comes after PhishAwareness's first recompute "
             "under the version that stores the count, and that recompute also applies the 180-day half-life, "
-            "which alone lifts some people a band with nothing new done (a lone click and submission 60 days "
-            "old: 45.4, Moderate, at 90 days; 57.1, High, at 180). A new campaign scored is still a failure "
-            "there, as above; the in-person clock starts as for anyone High or Critical; from the next look "
-            "on, a band that climbs is a failure again.") in rule
+            "which alone lifts some people a band with nothing new done (a lone Tier-3 click and submission "
+            "60 days old: 45.4, Moderate, at 90 days; 57.1, High, at 180). A new campaign scored is still a "
+            "failure there, as above; the in-person clock starts as for anyone High or Critical; from the "
+            "next look on, a band that climbs is a failure again.") in rule
     assert ("**Upgrade the portal first** - before PhishAwareness, or with it, the old portal stopped before "
             "the new PhishAwareness starts. A portal still on its old version when PhishAwareness first "
             "recomputes after its upgrade - its nightly step catches up soon after it starts - takes every "

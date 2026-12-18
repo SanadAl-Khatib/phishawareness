@@ -256,10 +256,10 @@ becomes known (none kept, a count sent), a band that climbed is no failure.
 That look always comes after PhishAwareness's first recompute under the
 version that stores the count, and that recompute also applies the 180-day
 half-life, which alone lifts some people a band with nothing new done (a lone
-click and submission 60 days old: 45.4, Moderate, at 90 days; 57.1, High, at
-180). A new campaign scored is still a failure there, as above; the in-person
-clock starts as for anyone High or Critical; from the next look on, a band that
-climbs is a failure again.
+Tier-3 click and submission 60 days old: 45.4, Moderate, at 90 days; 57.1,
+High, at 180). A new campaign scored is still a failure there, as above; the
+in-person clock starts as for anyone High or Critical; from the next look on, a
+band that climbs is a failure again.
 
 **Upgrade the portal first** - before PhishAwareness, or with it, the old
 portal stopped before the new PhishAwareness starts. A portal still on its old

@@ -397,9 +397,10 @@ def _fresh_failure(before: tuple[int, int | None, str], user, *,
     the version that stores the count (since its F2 fix it sends null for
     scores stored before), and that recompute applies its 180-day half-life
     too, which alone lifts people a band with nothing new done - a lone
-    click and submission 60 days old: 45.4 Moderate at 90 days, 57.1 High at
-    180. A new campaign scored is still a failure at that look
-    (_failed_again: a side not known); before it and after it a climb is one."""
+    Tier-3 click and submission 60 days old: 45.4 Moderate at 90 days, 57.1
+    High at 180 (at Tier 2 or 1 it stays Moderate at both). A new campaign
+    scored is still a failure at that look (_failed_again: a side not known);
+    before it and after it a climb is one."""
     scored, engaged, band = before
     if user.last_band not in _ELEVATED:
         return False
