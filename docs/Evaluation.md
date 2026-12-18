@@ -121,18 +121,20 @@ checked it:
   holds for A (+0.0044 in ranking); for B, the HRS's own question, it does
   not (+0.0043, but its 95 % range when people and campaigns are drawn
   again, [-0.0009, +0.0119], reaches below zero). So 180 was not chosen
-  for its ranking: it was chosen because it follows change sooner. 365
-  adds nothing over it on test (on validation it is slightly better) and
-  follows a person's change later: 147 people stay flagged for 30 days, to
-  the portal's in-person step, against 109 at 180 and 71 at 90; 481 are
-  flagged at 180. One half-life serves both scores: the Susceptibility
-  Index's correlation with the truth rises from 0.553 to 0.591.
+  over 90 for its ranking: a longer half-life lets a score rest on more
+  evidence. And not 365, because 180 follows a person's change sooner: 365
+  adds nothing over it on test (on validation it is slightly better), and
+  147 people stay flagged for 30 days, to the portal's in-person step,
+  against 109 at 180 and 71 at 90; 481 are flagged at 180. One half-life
+  serves both scores: the Susceptibility Index's correlation with the truth
+  rises from 0.553 to 0.591.
 - **The blend, not the average only.** The average alone ranks worse; with
   the reporting credit dropped too it ranks a little better, but the
   flagged group shrinks - 141 people instead of 461 under the average
-  alone, 14 under his four changes; of the 721 who gave a password or a
-  secret in the last month, 418 are flagged at the 90-day half-life and 14
-  would be. The peak keeps a recent dangerous failure in view.
+  alone (at the 90-day half-life), 14 under his four changes; of the 721
+  who gave a password or a secret in the last month, 418 are flagged at the
+  90-day half-life and 14 would be. The peak keeps a recent dangerous
+  failure in view.
 - **The -10 reporting credit:** dropping it alone changes nothing that
   holds, and his own logistic regression finds reporting protective.
 - **Today's points and tiers:** his search's seven other numbers carry
