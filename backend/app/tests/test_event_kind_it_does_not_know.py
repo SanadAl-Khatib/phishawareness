@@ -438,13 +438,15 @@ def test_the_nightly_step_stores_the_scores_as_without_them(pair):
 
 
 def test_the_nightly_step_as_the_job_runs_it_stores_both_organisations(pair, monkeypatch):
-    """Job._nightly: both organisations of the night stored (the step's count), no failure said."""
+    """Job._nightly: both organisations of the night stored (the step's count), no failure said. The job
+    started a day before T: in its first FIRST_DAILY the step does nothing (N3003 - test_nightly_catch_up_
+    waits.py), and a job started now (December, the real clock) would hold every run at T, 1 December."""
     heard = _Heard()
     monkeypatch.setattr(upkeep, "log", heard)
     monkeypatch.setattr(upkeep, "_failures", {})
     monkeypatch.setattr(settings, "NIGHTLY_RECOMPUTE", True)
     monkeypatch.setattr(settings, "NIGHTLY_RECOMPUTE_AT", "02:00")
-    assert upkeep.Job(zone=timezone.utc)._nightly(T) == 2
+    assert upkeep.Job(zone=timezone.utc, started=T - timedelta(days=1))._nightly(T) == 2
     assert [r for r in heard.records if r[0] != "INFO"] == []
     for org in pair:
         assert _as_derived(_stored(org))
