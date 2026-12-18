@@ -127,6 +127,14 @@ def test_an_event_of_a_kind_this_version_does_not_know_is_left_out_on_postgres(m
     every_case_at_once(TestClient(app), monkeypatch)
 
 
+def test_the_newer_reads_scores_stay_on_postgres():
+    """The read-moment rule (N3080 - the second review's S1 and T3): every order of two writers' reads and
+    stores through the real routes, a store made during each route's read, and the look and the store as one
+    step under the organisation's row lock (FOR NO KEY UPDATE) - on Postgres, as on SQLite."""
+    from app.tests.test_scores_read_moment import every_case_at_once
+    every_case_at_once()
+
+
 # --- N1404: Campaign alerts' "seen", per account, on the server ---------------------------------------------
 from app.tests import campaign_alerts_seen_cases as seen_cases  # noqa: E402
 

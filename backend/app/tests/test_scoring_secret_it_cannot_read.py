@@ -151,11 +151,12 @@ def test_its_scores_are_stored(orgs):
     then saved under another key, and the scores stored - its lock must not load the row."""
     readable, unreadable = orgs
     with base.SessionLocal() as s:
+        read_at = m._now()                       # before both reads (N3080)
         scores = score_tenant_from_db(s, unreadable, as_of=T)
-        persist_scores(s, readable, *score_tenant_from_db(s, readable, as_of=T))
+        persist_scores(s, readable, *score_tenant_from_db(s, readable, as_of=T), read_at=read_at)
     _saved_under_another_key(unreadable)
     with base.SessionLocal() as s:
-        persist_scores(s, unreadable, *scores)
+        persist_scores(s, unreadable, *scores, read_at=read_at)
     assert _stored(unreadable) == _stored(readable)
     assert _as_expected(_stored(unreadable)) == EXPECTED
 
@@ -209,4 +210,4 @@ def test_an_organisation_that_does_not_exist_is_still_refused(fresh_db):
                     headers=headers_for(client, None, "super_admin"))
     assert (r.status_code, r.json()["detail"]) == (404, "tenant not found")
     with base.SessionLocal() as s, pytest.raises(NoResultFound):
-        persist_scores(s, "no-such-organisation", {}, [])
+        persist_scores(s, "no-such-organisation", {}, [], read_at=m._now())

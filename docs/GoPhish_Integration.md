@@ -161,6 +161,12 @@ curl -X POST https://<host>/api/v1/tenants/<TID>/recompute \
   -H "Authorization: Bearer <service token>"
 ```
 
+Its answer counts what it scored (`employees_scored`, `campaign_scores`); when
+scores read after its own read were saved first - by another recompute, the
+portal's floor write or the nightly one - it leaves those as they are and says
+so: `"left": "newer scores were stored after its read"`, with
+`newer_scores_at`, when those were read.
+
 Run it after a campaign completes, or on a schedule (e.g. a cron / task
 that calls `recompute` every few minutes during an active campaign). The
 backend itself recomputes every organisation once a night

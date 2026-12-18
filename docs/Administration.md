@@ -155,10 +155,12 @@ search (Ctrl+K), a question the console asks - Back, Forward and an address type
 put back, and the dialog stays as it is. Close it first.
 
 ### The Overview's dates
-The Overview's tiles, risk bands and department heatmap are drawn from the scores saved at the last **Recompute**,
-and each says when those were computed ("Scores as of ..."). Its trend is worked out from the events whenever it is
-read ("Trend as of today"), so the two can differ until the next Recompute. When the saved scores are more than
-three days old, a note at the top suggests a Recompute - or, to a department viewer, asking an administrator.
+The Overview's tiles, risk bands and department heatmap are drawn from the scores saved at the last recompute
+(**Recompute**, the portal's floor write or the nightly one below), and each says when the events those scores count
+were read ("Scores as of ...": the moment that recompute began to read them; the scores are worked out from what it
+read). Its trend is worked out from the events whenever it is read ("Trend as of today"), so the two can differ until
+the next Recompute. When the saved scores are more than three days old, a note at the top suggests a Recompute - or,
+to a department viewer, asking an administrator.
 
 The backend also recomputes every organisation's scores by itself, once a night, as Recompute does: at 02:00 by the
 server's own clock (`NIGHTLY_RECOMPUTE_AT` in `backend/.env`, HH:MM on a 24-hour clock; a Docker container's clock is
@@ -166,16 +168,20 @@ UTC unless it is given another zone), or, when the server was off then, at its f
 starts - the job's second run, about 5 minutes after the start (it runs every 5 minutes) - not at the start itself.
 So, while the server runs, the saved scores are a day old at most - unless a recompute fails. Each organisation is
 recomputed on its own and leaves a `nightly_recompute` line in its audit log (how many people and campaign scores, and
-how long the scoring took - or, when a **Recompute** or the portal's floor write stored newer scores after it read the
-events, that it left those as they were); one whose recompute fails is tried again an hour later, the others are not
-held up, and the server log says why. On SQLite an organisation's new scores are written under the database's write
-lock (measured: about 15 s for 12,000 people; on Postgres the time is not measured). Reading goes on meanwhile, but a
-sign-in - the console's, or a portal administrator's through PhishAwareness -, a sign-out, a change of two-step
+how long the scoring took - or, when a **Recompute** or the portal's floor write read the events after it and saved
+its scores first, that it left those as they were); one whose recompute fails is tried again an hour later, the others
+are not held up, and the server log says why. On SQLite an organisation's new scores are written under the database's
+write lock (measured: about 15 s for 12,000 people; on Postgres the time is not measured). Reading goes on meanwhile,
+but a sign-in - the console's, or a portal administrator's through PhishAwareness -, a sign-out, a change of two-step
 sign-in and the other writes that may not hang behind a long one (among them the Security page's actions, the "To
 review" list's and a save of the sign-in countries setting) wait at most 5 s for it and are then refused with "The
 server is busy - try again in a moment." (a 503 with Retry-After 5 s; nothing is changed, and a try after the write
 goes through); other writes wait up to 30 s. So choose a quiet hour. `NIGHTLY_RECOMPUTE=0` turns it off - for example
 where a scheduled task already calls Recompute.
+
+Two recomputes can overlap - a **Recompute** while the portal writes a new hire's floor, or while the nightly one
+runs. The scores of the one that read the events later are kept, whichever of the two finishes first: the other,
+read earlier, leaves them as they are and saves nothing of its own.
 
 ## Two-step sign-in
 

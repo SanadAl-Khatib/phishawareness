@@ -460,13 +460,13 @@ def test_two_processes_at_once_store_an_organisations_scores_once(nightly, monke
         looked.wait(10)
         return real_read(db, tenant_id, *args, **kwargs)
 
-    def writing(db, tenant_id, *args):           # its lock and its row of the night held: the other comes
-        wrote.append(tenant_id)
+    def writing(db, tenant_id, *args, **kwargs):     # its lock held, its row of the night with the store
+        wrote.append(tenant_id)                       # (persist_scores' record, N3080): the other comes
         try:
             both.wait(WAIT_S)
         except threading.BrokenBarrierError:      # it did not get this far: it waits at the lock
             pass
-        return real_write(db, tenant_id, *args)
+        return real_write(db, tenant_id, *args, **kwargs)
     monkeypatch.setattr(upkeep, "load_tenant_inputs", reading)
     monkeypatch.setattr(upkeep, "persist_scores", writing)
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -637,8 +637,9 @@ def test_it_stores_what_recompute_stores_for_the_same_events_at_the_same_moment(
         s.commit()
     assert _job()._nightly(NIGHT) == 1
     stored = _stored(a["tid"])
-    with base.SessionLocal() as s:     # the manual Recompute (api/routes.py recompute) is these two calls
-        persist_scores(s, a["tid"], *score_tenant_from_db(s, a["tid"], as_of=NIGHT))
+    with base.SessionLocal() as s:     # the manual Recompute (api/routes.py recompute) is these calls: its
+        read_at = m._now()             # read moment (N3080), its read and scoring, its store
+        persist_scores(s, a["tid"], *score_tenant_from_db(s, a["tid"], as_of=NIGHT), read_at=read_at)
     assert _stored(a["tid"]) == stored
     # not an empty likeness - by hand: the three active people (not the one who left), and their campaigns
     # with events: one has Winter, two Winter and Spring, the new hire none - held at 45.0 by the floor:

@@ -6,16 +6,19 @@ wrote no row the step looks for, and was overwritten with the step's older score
 counted went out of the stored scores again (the portal's kept count fell, and rose at the next recompute - a
 second module for one click); a new hire's floor went until the next night.
 
-Now, under the lock, after its look for the night's row: when the organisation's stored scores were computed
-after the moment just before the step's read - stamped by the clock that stamps them (models._now, the column
-default of computed_at) - they stay: the step writes the night's audit row (its claim of the night), which
-says it left them, and no score. Strictly after: a score stamped at the read's very moment is not newer (this
-machine's clock moves in steps of about 16 ms; a store that finished then was read before the step's own
-read). With nothing stored since, it stores as before.
+Now, under the lock, after its look for the night's row: when the organisation's stored scores were READ
+after the moment just before the step's read, they stay: the step writes the night's audit row (its claim of
+the night), which says it left them, and no score. Since N3080 (the second review's S1 - the read-moment rule
+of persist_scores, every writer's: test_scores_read_moment.py) each store stamps its rows with its own read's
+moment, models._now() just before its read - until then they were stamped at the insert, after the read and
+the scoring, and a store that read BEFORE the step but wrote during its scoring counted as newer.
+Strictly after: two reads stamped at the same moment of the clock (it moves in steps of about 16 ms here)
+cannot be told apart - the later store replaces the other's, as before the rule. With nothing stored since,
+it stores as before.
 
 Each case holds its window open in the step's own code - the lock or the read wrapped, the real one called
-inside - and waits for the clock to move on before the other store (_after_a_tick): that store is then stamped
-after the read's moment whatever the clock's steps. Only the clock time of the read's moment is set, in one
+inside - and waits for the clock to move on before the other store (_after_a_tick): that store's read moment
+is then later than the step's whatever the clock's steps. Only the clock of the read's moment is set, in one
 case; nothing else of the code is replaced."""
 from __future__ import annotations
 
@@ -57,9 +60,11 @@ def _after_a_tick() -> None:
 
 
 def _recompute(tid: str) -> None:
-    """An administrator's Recompute - the route's two calls (api/routes.py recompute), as of the night."""
+    """An administrator's Recompute - the route's calls (api/routes.py recompute), as of the night: its read
+    moment just before its read (N3080), the read and scoring, the store."""
     with base.SessionLocal() as s:
-        persist_scores(s, tid, *score_tenant_from_db(s, tid, as_of=NIGHT))
+        read_at = m._now()
+        persist_scores(s, tid, *score_tenant_from_db(s, tid, as_of=NIGHT), read_at=read_at)
 
 
 def _newest(tid: str) -> datetime:
@@ -116,8 +121,8 @@ def test_a_recompute_stored_after_its_read_stays(nightly, monkeypatch):  # noqa:
     [(level, line, _)] = nightly.having(a["tid"])
     assert level == "INFO" and line == (
         f"upkeep: the nightly recompute left the scores of organisation {a['tid']} as they were - newer ones "
-        f"were stored after its read (computed at {seen['newest'].isoformat()}): a Recompute or the portal's "
-        "floor write")
+        f"were stored after its read (their events read at {seen['newest'].isoformat()}): a Recompute or the "
+        "portal's floor write")
 
 
 def test_a_floor_written_after_its_read_stays(nightly, monkeypatch):  # noqa: F811
@@ -129,11 +134,12 @@ def test_a_floor_written_after_its_read_stays(nightly, monkeypatch):  # noqa: F8
         s.commit()
         hire = hire.id
 
-    def floor_write(tenant_id):        # routes_portal.portal_set_risk_floor: the floor committed, then the
-        with base.SessionLocal() as s:  # whole organisation recomputed and stored
+    def floor_write(tenant_id):        # routes_portal.portal_set_risk_floor: the floor committed, then (its
+        with base.SessionLocal() as s:  # read moment, N3080) the whole organisation recomputed and stored
             s.get(m.Employee, hire).risk_floor = 35.0
             s.commit()
-            persist_scores(s, tenant_id, *score_tenant_from_db(s, tenant_id, as_of=NIGHT))
+            read_at = m._now()
+            persist_scores(s, tenant_id, *score_tenant_from_db(s, tenant_id, as_of=NIGHT), read_at=read_at)
     seen: dict = {}
     monkeypatch.setattr(upkeep, "_lock_organisation", _meanwhile(floor_write, seen))
     assert upkeep.recompute_organisation(a["tid"], NIGHT, NIGHT) is False
@@ -145,9 +151,9 @@ def test_a_floor_written_after_its_read_stays(nightly, monkeypatch):  # noqa: F8
 
 
 def test_a_store_during_its_read_counts_as_newer(nightly, monkeypatch):  # noqa: F811
-    """The moment is the one before the read: a store that came after it - here between it and the read's
-    first query - may hold events part of the read did not see (each query reads what is committed when it
-    runs), so it stays too."""
+    """The moment is the one before the read: a store that READ after it - here a whole Recompute between it
+    and the read's first query - may hold events part of the read did not see (each query reads what is
+    committed when it runs), so it stays too."""
     a = _organisation("Northwind")
     one, two = a["people"]
     real, seen = upkeep.load_tenant_inputs, {}
@@ -233,9 +239,9 @@ def test_another_organisations_newer_scores_are_not_its_own(nightly, monkeypatch
 
 
 def test_scores_stamped_at_the_very_moment_of_its_read_are_not_newer(nightly, monkeypatch):  # noqa: F811
-    """Newer is later than the read's moment - not at it: the read's moment set to the stored scores' own
-    stamp (the clock as the step reads it, models._now; the rows are stamped by the column's default, which
-    keeps its own reference to the clock), and the step stores."""
+    """Newer is later than the read's moment - not at it: the step's read moment set to the stored scores' own
+    stamp (models._now, the clock every writer reads its moment on - the Recompute's stamp was its read's
+    moment), and the step stores."""
     a = _organisation("Northwind")
     _recompute(a["tid"])
     stamp, before = _newest(a["tid"]), _score_ids(a["tid"])
@@ -251,5 +257,5 @@ def test_the_guide_says_its_audit_line_can_say_it_left_newer_scores():
     guide = " ".join(GUIDE.read_text(encoding="utf-8").split())
     dates = guide[guide.index("### The Overview's dates"):guide.index("## Two-step sign-in")]
     assert (f"leaves a `{upkeep.NIGHTLY}` line in its audit log (how many people and campaign scores, and "
-            "how long the scoring took - or, when a **Recompute** or the portal's floor write stored newer "
-            "scores after it read the events, that it left those as they were)") in dates
+            "how long the scoring took - or, when a **Recompute** or the portal's floor write read the "
+            "events after it and saved its scores first, that it left those as they were)") in dates

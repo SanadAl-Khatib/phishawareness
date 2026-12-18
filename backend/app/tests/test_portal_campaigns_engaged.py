@@ -92,9 +92,11 @@ def _events(tid, cid, eid, *kinds) -> None:
 
 
 def _recompute(tid) -> None:
-    """What Recompute does (api/routes.py recompute; the nightly step stores the same)."""
+    """What Recompute does (api/routes.py recompute: its read moment, N3080, then its read and its store;
+    the nightly step stores the same)."""
     with base.SessionLocal() as s:
-        persist_scores(s, tid, *score_tenant_from_db(s, tid))
+        read_at = m._now()
+        persist_scores(s, tid, *score_tenant_from_db(s, tid), read_at=read_at)
 
 
 def _email(eid) -> str:

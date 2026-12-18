@@ -253,9 +253,12 @@ def portal_set_risk_floor(tenant_id: str, employee_id: str, body: RiskFloorIn,
     _audit(db, tenant_id, "portal_set_risk_floor",
            {"employee_id": employee_id, "value": body.value})
     db.commit()
-    # re-fold the floor into the cached scores (score_tenant_from_db applies it)
+    # re-fold the floor into the cached scores (score_tenant_from_db applies it). Its read moment comes after
+    # the floor's commit (N3080): scores read later - another writer's, stored first - hold the floor, and
+    # persist_scores leaves them; the answer is the person's stored row either way
+    read_at = m._now()
     emp_scores, camp_scores = score_tenant_from_db(db, tenant_id)
-    persist_scores(db, tenant_id, emp_scores, camp_scores)
+    persist_scores(db, tenant_id, emp_scores, camp_scores, read_at=read_at)
     db.refresh(e)
     return _signal(db, tenant_id, e)
 

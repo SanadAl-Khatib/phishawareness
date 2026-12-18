@@ -27,7 +27,7 @@ from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 from app.integrations.recipients import MIXED_GOPHISH_ERROR, forget_rids, is_mixed
-from app.scoring.persist import persist_scores
+from app.scoring.persist import NEWER_STORED, persist_scores
 from app.scoring.service import score_tenant_from_db
 from app.synthetic import generate_dataset
 
@@ -206,10 +206,14 @@ def recompute(tenant_id: str, db: Session = Depends(get_db),
     # (another ENCRYPTION_KEY) must not keep the organisation from being recomputed (F1)
     if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
+    read_at = m._now()      # just before the read: its stamp, and what newer scores are judged by (N3080)
     emp_scores, camp_scores = score_tenant_from_db(db, tenant_id)
-    persist_scores(db, tenant_id, emp_scores, camp_scores)
-    return {"tenant_id": tenant_id, "employees_scored": len(emp_scores),
-            "campaign_scores": len(camp_scores)}
+    newer = persist_scores(db, tenant_id, emp_scores, camp_scores, read_at=read_at)
+    answer = {"tenant_id": tenant_id, "employees_scored": len(emp_scores),
+              "campaign_scores": len(camp_scores)}
+    if newer is not None:   # scores read after its read were stored first: they stay, and it says so
+        answer.update(left=NEWER_STORED, newer_scores_at=newer.isoformat())
+    return answer
 
 
 @router.post("/tenants/{tenant_id}/campaigns/{campaign_id}/link")

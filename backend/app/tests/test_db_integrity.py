@@ -102,11 +102,12 @@ def test_a_failed_recompute_leaves_the_previous_scores_in_place(client):
     assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=h).status_code == 200
     before = _score_counts(tid)
     with Session(base.engine) as s:
+        read_at = m._now()                           # its read moment (N3080): after the Recompute's
         emp_scores, camp_scores = score_tenant_from_db(s, tid)
         emp_id, cs = camp_scores[0]
         cs.campaign_id = "no-such-campaign"          # the insert breaks mid-way
         with pytest.raises(IntegrityError):
-            persist_scores(s, tid, emp_scores, camp_scores)
+            persist_scores(s, tid, emp_scores, camp_scores, read_at=read_at)
         assert s.query(m.Tenant).filter_by(id=tid).count() == 1    # session still usable
     assert _score_counts(tid) == before
 

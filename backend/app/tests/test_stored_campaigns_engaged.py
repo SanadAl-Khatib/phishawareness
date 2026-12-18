@@ -58,9 +58,11 @@ def _event(ids: dict, email: str, title: str, kind: str) -> None:
 
 
 def _recompute(tid: str) -> None:
-    """What Recompute does (api/routes.py recompute), at T."""
+    """What Recompute does (api/routes.py recompute: its read moment, N3080, then its read and its store), at
+    T."""
     with base.SessionLocal() as s:
-        persist_scores(s, tid, *score_tenant_from_db(s, tid, as_of=T))
+        read_at = m._now()
+        persist_scores(s, tid, *score_tenant_from_db(s, tid, as_of=T), read_at=read_at)
 
 
 def _stored(tid: str) -> dict:
