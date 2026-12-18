@@ -18,7 +18,11 @@ def _audit(db, tenant_id, actor, action, detail=None):
 
 
 def _require_tenant(db, tenant_id):
-    if not db.query(m.Tenant).filter_by(id=tenant_id).first():
+    """404 unless the organisation exists - checked by its id alone (N2984, as
+    Recompute's F1 check): loading its row decrypts its secret columns, and
+    one this server cannot read (another ENCRYPTION_KEY) failed every Manage
+    module for that organisation."""
+    if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
 
 

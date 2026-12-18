@@ -116,7 +116,8 @@ def ingest_events(tenant_id: str, batch: s.EventBatchIn,
                   db: Session = Depends(get_db),
                   user: CurrentUser = Depends(_EVENTS)):
     enforce_tenant(user, tenant_id)
-    if not db.query(m.Tenant).filter_by(id=tenant_id).first():
+    # by its id alone, as Recompute checks it (F1; the rest of it: N2984)
+    if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
     # Only accept references to THIS tenant's own campaigns/employees.
     valid_campaigns = {r.id for r in db.query(m.Campaign.id).filter_by(tenant_id=tenant_id)}
@@ -154,7 +155,7 @@ async def ingest_events_csv(tenant_id: str, file: UploadFile = File(...),
 
 
 def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.IngestResult:
-    if not db.query(m.Tenant).filter_by(id=tenant_id).first():
+    if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():     # by its id alone (N2984)
         raise HTTPException(404, "tenant not found")
     reader = csv.DictReader(io.StringIO(raw))
     header_lower = {h.strip().lower() for h in (reader.fieldnames or [])}

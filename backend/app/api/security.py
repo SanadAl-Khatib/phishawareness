@@ -267,11 +267,13 @@ def forwarded_claim(headers) -> tuple[str, str | None, str, str] | None:
 def portal_service_token(db: Session, tenant_id: str) -> str | None:
     """The organisation's portal service token (a database read and a
     decryption) - None: no such organisation, no token, or unreadable under
-    this server's key (no proof)."""
+    this server's key (no proof). The token column alone is read (N2984):
+    loading the organisation's row decrypts every secret column of it, and
+    one other this server cannot read (another ENCRYPTION_KEY) made the token
+    unreadable too."""
     from app.crypto import CryptoError
     try:
-        tenant = db.get(m.Tenant, tenant_id)
-        return tenant.portal_service_token if tenant is not None else None
+        return db.execute(select(m.Tenant.portal_service_token).where(m.Tenant.id == tenant_id)).scalar()
     except CryptoError:
         return None
 

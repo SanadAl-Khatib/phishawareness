@@ -45,12 +45,13 @@ from typing import Literal, get_args
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.accounts import sessions, sign_in_watch, trusted_countries
 from app.countries import UNKNOWN, is_code
+from app.crypto import CryptoError, EncryptedSecret
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
@@ -58,7 +59,6 @@ from app.logging_config import get_logger
 from app.mail import mailer, templates
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
-from app.tenancy import lock_roster
 from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
@@ -71,6 +71,13 @@ _SERVICE_ACTOR = "portal-service"
 log = get_logger(__name__)
 
 
+# every secret column of the organisation but the portal's token - the token check decrypts none of them
+# (N2984); read from the model, so a secret column added later is left out too
+_NOT_THE_TOKEN = tuple(getattr(m.Tenant, column.name) for column in m.Tenant.__table__.columns
+                       if isinstance(column.type, EncryptedSecret) and column.name != "portal_service_token")
+_WRONG_TOKEN = "invalid or missing portal service token"
+
+
 def require_portal_token(
     tenant_id: str, db: Session = Depends(get_db),
     x_portal_token: str | None = Header(default=None),
@@ -80,14 +87,28 @@ def require_portal_token(
     resolved Tenant so handlers don't need a second lookup. The token is
     compared as bytes (review S4): a header may carry any byte, and
     compare_digest refuses str with letters beyond ASCII - a wrong token is
-    a 401, never a 500."""
-    tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
+    a 401, never a 500.
+
+    Of the organisation's secrets only the token is decrypted (N2984): the
+    other five are deferred - no handler here reads one, and one that did
+    would still get it as it is read - so one this server cannot read
+    (another ENCRYPTION_KEY) no longer fails every call of the portal. The
+    token itself unreadable: refused as a wrong token is, and logged."""
+    try:
+        tenant = (db.query(m.Tenant).options(*(defer(column) for column in _NOT_THE_TOKEN))
+                  .filter_by(id=tenant_id).first())
+    except CryptoError:
+        log.warning("a portal call for organisation %s was refused as a wrong token is: its portal service "
+                    "token cannot be read under this server's key (ENCRYPTION_KEY may have changed since it "
+                    "was saved) - list the old key in ENCRYPTION_OLD_KEYS, or generate a new token "
+                    "(Manage -> Integration) and enter it in the portal's Settings", tenant_id)
+        raise HTTPException(401, _WRONG_TOKEN) from None
     if tenant is None:
         raise HTTPException(404, "tenant not found")
     token = tenant.portal_service_token
     if not token or not x_portal_token or not hmac.compare_digest(
             token.encode("utf-8", "surrogateescape"), x_portal_token.encode("utf-8", "surrogateescape")):
-        raise HTTPException(401, "invalid or missing portal service token")
+        raise HTTPException(401, _WRONG_TOKEN)
     return tenant
 
 
@@ -311,8 +332,15 @@ def _lock_organisation(db, tenant_id: str) -> None:
     organisation's rows that check their foreign key do not wait for (FOR
     UPDATE made them all wait); SQLite - a no-op UPDATE of `name` takes the
     write lock as the first write (never of the primary key: SQLite would
-    run the foreign key scans of every table that references tenants)."""
-    lock_roster(db, tenant_id)
+    run the foreign key scans of every table that references tenants).
+    lock_roster's two statements, but the row's id selected, never the row
+    (N2985, as FX60's upkeep._lock_organisation): loading the row decrypts
+    the organisation's secret columns, and one this server cannot read
+    (another ENCRYPTION_KEY) failed the portal's alert and summary (500)."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name)
+                   .execution_options(synchronize_session=False))
+    db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True))
 
 
 def _throttled(db, tenant_id: str, email: str, kind: str, now: datetime, where: dict) -> str | None:

@@ -20,6 +20,7 @@ from contextlib import contextmanager
 
 from sqlalchemy import event
 from sqlalchemy.orm import Query
+from sqlalchemy.sql.selectable import GenerativeSelect
 
 import app.db.base as base
 from app.accounts import wrong_passwords
@@ -66,13 +67,21 @@ def test_the_alert_throttle_reads_only_the_organisations_alerts_by_its_index(ros
 
 
 def test_the_alert_takes_the_organisations_lock_as_the_roster_writers_do(roster, clock, monkeypatch):  # noqa: F811
+    """Since N2985 the alert locks the row by its id alone - a select of the id, not a query of the whole
+    row: both kinds of lock request are watched, each with what it locks."""
     _org(roster)
     kinds = []
-    real = Query.with_for_update
-    monkeypatch.setattr(Query, "with_for_update", lambda self, **kw: kinds.append(kw) or real(self, **kw))
+
+    def watched(real):
+        def lock(self, **kw):
+            kinds.append(({d.get("entity") for d in self.column_descriptions}, kw))
+            return real(self, **kw)
+        return lock
+    monkeypatch.setattr(Query, "with_for_update", watched(Query.with_for_update))
+    monkeypatch.setattr(GenerativeSelect, "with_for_update", watched(GenerativeSelect.with_for_update))
     with _statements("UPDATE tenants") as seen:
         assert _alert(roster).status_code == 200
-    assert kinds == [{"key_share": True}]                        # Postgres: FOR NO KEY UPDATE
+    assert kinds == [({m.Tenant}, {"key_share": True})]          # Postgres: FOR NO KEY UPDATE
     [(statement, _)] = seen
     assert "SET name=" in statement and "SET id=" not in statement   # SQLite: no primary key in the SET
 
