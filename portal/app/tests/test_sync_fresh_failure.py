@@ -739,9 +739,21 @@ def test_the_portal_guide_says_where_the_count_first_arrives_and_the_upgrade_ord
             "60 days old: 45.4, Moderate, at 90 days; 57.1, High, at 180). A new campaign scored is still a "
             "failure there, as above; the in-person clock starts as for anyone High or Critical; from the "
             "next look on, a band that climbs is a failure again.") in rule
-    assert ("**Upgrade the portal first** - before PhishAwareness, or with it, the old portal stopped before "
-            "the new PhishAwareness starts. A portal still on its old version when PhishAwareness first "
-            "recomputes after its upgrade - its nightly step catches up soon after it starts - takes every "
-            "band the new half-life raised for a fresh failure, and gives each such person a module "
-            "\"after a phishing failure\".") in rule
+    # the cost of that look, and the order of the upgrade that leaves it only the half-life's change (the
+    # Python review's S3 = the MLE review's T6)
+    assert ("What that look passes over is lost, not put off: a deeper step on a campaign already scored - "
+            "a click on a simulation only opened or reported, a password given after a click - made between "
+            "the last recompute under the old version and the first under this one raises the band but adds "
+            "no campaign scored, and the count kept from that look on already holds it, so no later look "
+            "gives it a module either (the in-person clock still runs).") in rule
+    assert ("**Upgrade the portal first** - and let it see one recompute of the old PhishAwareness before "
+            "PhishAwareness is upgraded: upgrade the portal; press **Recompute** on the old PhishAwareness "
+            "and let the portal sync once; then upgrade PhishAwareness. The portal's first look at the new "
+            "version's scores then holds only the half-life's change and what was done in the minutes of "
+            "the upgrade. A portal still on its old version when PhishAwareness first recomputes after its "
+            "upgrade - its nightly step catches up soon after it starts - takes every band the new "
+            "half-life raised for a fresh failure, and gives each such person a module \"after a phishing "
+            "failure\". Upgrading both together, the old portal stopped before the new PhishAwareness "
+            "starts, avoids that wave but not the loss above.") in rule
     assert "Upgrade the portal together with PhishAwareness." not in rule
+    assert "before PhishAwareness, or with it," not in rule                     # the order before the cure
