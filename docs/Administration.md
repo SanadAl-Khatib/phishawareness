@@ -566,6 +566,16 @@ The susceptibility index always uses the weighted mean. Change the mode in
 `.env` (or the environment) and run **Recompute**. Nothing else hard-codes
 the choice - all point values remain in `app/scoring/constants.py`.
 
+Events of a kind this version does not know - a newer version's, read
+after going back to this one - are left out of every score, count and
+list, as if they were not there: a campaign in which a person has only
+such events is not scored for them, and nothing fails. When an
+organisation's scores are recomputed (**Recompute**, the nightly
+recompute, the portal's floor write), the server log says so in a
+WARNING - at most once a day per organisation, by each server process:
+`scoring: organisation ... holds N event(s) of kinds this version does
+not know (...)`, each kind with its count; never a person or a secret.
+
 ## Serving the console (the web host)
 
 The console (`frontend/`, built by `npm run build` into `frontend/dist/`) is served by a web host that is not part of

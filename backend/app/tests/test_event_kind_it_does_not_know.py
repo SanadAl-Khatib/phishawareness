@@ -32,6 +32,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -48,6 +49,7 @@ from app.scoring.service import load_tenant_inputs, score_tenant_from_db
 from app.tests.accounts import headers_for
 from app.tests.test_upkeep_failure_names import _Heard
 
+REPO = Path(__file__).resolve().parents[3]              # the repository: its documents
 T = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)   # the campaigns' date, their known events', the scores'
 LATER = T + timedelta(hours=1)                          # the unknown rows': after every known event
 TOKEN = "portal-service-token-kinds-0123456789abcdef"    # test values, not secrets
@@ -642,3 +644,23 @@ def test_a_campaign_or_a_person_deleted_takes_their_rows_of_such_kinds_too(clien
 
 def test_every_case_at_once(fresh_db, monkeypatch):
     every_case_at_once(TestClient(app), monkeypatch)
+
+
+def test_the_administrators_guide_names_the_warning():
+    """The kinds builder's found item (N3010-N3012): docs/Administration.md, where it says how a score is
+    combined, says that events of a kind this version does not know are left out, and names the warning -
+    its words and its day as the code has them (service.UNKNOWN_SAID_EVERY; the line's own format, which
+    said_line above holds to what is said)."""
+    guide = " ".join((REPO / "docs" / "Administration.md").read_text(encoding="utf-8").split())
+    start = guide.index("## Score calibration (HRS aggregation)")
+    section = guide[start:guide.index("## Serving the console")]
+    assert service.UNKNOWN_SAID_EVERY == timedelta(days=1)
+    assert ("Events of a kind this version does not know - a newer version's, read after going back to this "
+            "one - are left out of every score, count and list, as if they were not there: a campaign in "
+            "which a person has only such events is not scored for them, and nothing fails. When an "
+            "organisation's scores are recomputed (**Recompute**, the nightly recompute, the portal's floor "
+            "write), the server log says so in a WARNING - at most once a day per organisation, by each "
+            "server process: `scoring: organisation ... holds N event(s) of kinds this version does not know "
+            "(...)`, each kind with its count; never a person or a secret.") in section
+    code = (REPO / "backend" / "app" / "scoring" / "service.py").read_text(encoding="utf-8")
+    assert '"scoring: organisation %s holds %d event(s) of kinds this version does not know (%s) - "' in code
