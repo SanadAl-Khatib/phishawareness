@@ -181,7 +181,9 @@ where a scheduled task already calls Recompute.
 
 Two recomputes can overlap - a **Recompute** while the portal writes a new hire's floor, or while the nightly one
 runs. The scores of the one that read the events later are kept, whichever of the two finishes first: the other,
-read earlier, leaves them as they are and saves nothing of its own.
+read earlier, leaves them as they are and saves nothing of its own. Saved scores stamped later than the server's
+present - its clock was moved forward and back - count as older: they are replaced as usual, and the server log
+says so.
 
 ## Two-step sign-in
 

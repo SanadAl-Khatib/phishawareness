@@ -8,8 +8,12 @@ from datetime import datetime
 
 from sqlalchemy import func, select, update
 
+from app.db import models as m
 from app.db.models import CampaignScoreRow, EmployeeScoreRow, Tenant
+from app.logging_config import get_logger
 from app.timeutil import as_utc
+
+log = get_logger(__name__)
 
 # what a writer that left the stored scores says of them: the nightly step's row of the night,
 # Recompute's answer
@@ -36,10 +40,23 @@ def _newer(session, tenant_id: str, read_at: datetime) -> datetime | None:
     """When the organisation's stored scores were read - their newest stamp - if that is later than
     `read_at`: they are newer than the scores of that read. None: none stored, or older (or of the same
     moment of the clock: two reads it cannot tell apart - the later store replaces the other's, as before the
-    rule). Under the organisation's lock."""
+    rule). Under the organisation's lock.
+    Bounded by the present (the second review's T2): a stamp later than now is no newer read but a clock
+    that was moved forward and back - or another host's clock ahead -, and would keep every store out until
+    the clock caught up with it (the nightly step's every night, Recompute's, the floor write's). It counts
+    as older: they are replaced as usual, and said - a WARNING naming the organisation, the stamp and the
+    present, never a secret; the new rows carry the new read's moment, so it is said once."""
     e = EmployeeScoreRow
     newest = session.execute(select(func.max(e.computed_at)).where(e.tenant_id == tenant_id)).scalar()
-    return newest if newest is not None and newest > read_at else None
+    if newest is None:
+        return None
+    now = m._now()
+    if newest > now:
+        log.warning("scoring: the stored scores of organisation %s are stamped %s, later than the present "
+                    "(%s) - has the clock moved back? They count as older: replaced as usual", tenant_id,
+                    newest.isoformat(), now.isoformat())
+        return None
+    return newest if newest > read_at else None
 
 
 def persist_scores(session, tenant_id: str, employee_scores, campaign_scores, *, read_at: datetime,
