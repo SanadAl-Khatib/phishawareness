@@ -758,8 +758,8 @@ def test_the_gophish_runbook_says_the_step_and_that_recompute_folds_events_in_at
     assert "scheduled job" not in runbook
     # the switch's off value and the time's setting, as config.py reads them
     config = (BACKEND / "app" / "config.py").read_text(encoding="utf-8")
-    assert ('NIGHTLY_RECOMPUTE: bool = os.getenv("NIGHTLY_RECOMPUTE", "1").strip().lower() not in '
-            '("0", "false", "no")') in config
+    assert 'NIGHTLY_RECOMPUTE: bool = _switch("NIGHTLY_RECOMPUTE")' in config
+    assert 'SWITCH_OFF = ("0", "false", "no", "off")' in config
     assert 'NIGHTLY_RECOMPUTE_AT: str = os.getenv("NIGHTLY_RECOMPUTE_AT", "02:00")' in config
     # by hand: no route of the backend (its api package) and no script of its own calls the step's code
     step = re.compile(r"recompute_organisation\(|\._nightly\(|night_boundary\(|nightly_at\(")

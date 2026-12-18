@@ -337,7 +337,8 @@ links - open the console).
   file - measured 15-16 ms at about 4 MB, 156-188 ms at about 34 MB; a
   database viewer holding an old snapshot only moves it to the next run, and
   a `-wal` no run could empty for a day is a warning once a day). `UPKEEP` turns it
-  off (`0`, `false`, `no`) - only for the tests: without it nothing above
+  off (`0`, `false`, `no`, `off`; another value is taken as on, and the log
+  says so when the job starts) - only for the tests: without it nothing above
   happens. Several
   processes may run it - each email is claimed once. A step that fails does
   not stop the others: a busy database (SQLite's SQLITE_BUSY / SQLITE_LOCKED,

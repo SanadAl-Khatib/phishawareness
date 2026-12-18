@@ -1182,8 +1182,8 @@ endpoints actively reject credential-shaped fields.
       too (belt-and-braces with `MAX_UPLOAD_MB`).
 - [ ] Run behind an **egress allowlist** for the integration hosts (see §5).
 - [ ] Keep the **upkeep jobs** on (`UPKEEP`, `PORTAL_UPKEEP` - on unless 0 /
-      false / no; off only in the tests): without them no delayed email, no
-      portal alert reaches the administrators, no wrong password is written,
+      false / no / off; off only in the tests): without them no delayed email,
+      no portal alert reaches the administrators, no wrong password is written,
       no daily summary is sent, nothing older than 90 days is deleted, no
       organisation's scores are recomputed at night and the backend's `-wal`
       is not emptied (a deleted row's bytes can stand in it).

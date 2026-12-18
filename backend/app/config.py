@@ -19,6 +19,26 @@ def _optional_bool(name: str) -> bool | None:
     return None
 
 
+# A switch's words (Phase 9b, N3004 - the country data's, countries/refresh._OFF and _ON): off is 0, false,
+# no or off; on is 1, true, yes or on - any case, spaces round them; empty (set with nothing after "=") is
+# as unset.
+SWITCH_OFF = ("0", "false", "no", "off")
+SWITCH_ON = ("", "1", "true", "yes", "on")
+
+
+def _switch(name: str) -> bool:
+    """A switch that is on unless set to an off word (SWITCH_OFF). A value that is neither an on nor an
+    off word is on too - and said when the upkeep job starts (_not_known)."""
+    return os.getenv(name, "1").strip().lower() not in SWITCH_OFF
+
+
+def _not_known(*names: str) -> dict[str, str]:
+    """Each of the switches `names` set to a value that is neither an on nor an off word: its value, as
+    set."""
+    return {name: os.environ[name] for name in names
+            if os.environ.get(name, "1").strip().lower() not in SWITCH_ON + SWITCH_OFF}
+
+
 def fernet_key_bytes(value: str) -> bytes | None:
     """The 32 bytes a Fernet key decodes to, as Fernet decodes it: another
     spelling of a key (standard base64, a stray character, extra padding) is
@@ -154,14 +174,17 @@ class Settings:
     # thread: the sign-in records' emails and their 90-day cleanup, the
     # administrators' summary and, once a night, every organisation's scores
     # recomputed. Off only where something else must not run it - the tests.
-    UPKEEP: bool = os.getenv("UPKEEP", "1").lower() not in ("0", "false", "no")
+    UPKEEP: bool = _switch("UPKEEP")
     # Its nightly recompute (Phase 9b, N2922-N2924): every organisation's
     # scores, as Recompute stores them, once a night at NIGHTLY_RECOMPUTE_AT -
     # HH:MM, 24-hour, the server's local time (a bad value is said, and 02:00
     # used) - or at the job's first run after it, when the server was off
-    # then. On unless 0 / false / no; off with UPKEEP too.
-    NIGHTLY_RECOMPUTE: bool = os.getenv("NIGHTLY_RECOMPUTE", "1").strip().lower() not in ("0", "false", "no")
+    # then. On unless 0 / false / no / off; off with UPKEEP too.
+    NIGHTLY_RECOMPUTE: bool = _switch("NIGHTLY_RECOMPUTE")
     NIGHTLY_RECOMPUTE_AT: str = os.getenv("NIGHTLY_RECOMPUTE_AT", "02:00")
+    # ... either switch set to a value that is neither an on nor an off word -
+    # taken as on: the upkeep job says it when it starts (N3004)
+    SWITCHES_NOT_KNOWN: dict[str, str] = _not_known("UPKEEP", "NIGHTLY_RECOMPUTE")
 
     # --- trusted countries (Phase 7b, app/countries) ---
     # The regional registries' daily file of address blocks by country: the

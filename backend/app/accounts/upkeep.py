@@ -972,13 +972,18 @@ def _loop(job: Job) -> None:
 
 
 def start() -> None:
-    """Start the thread (once) - unless the UPKEEP setting is off."""
+    """Start the thread (once) - unless the UPKEEP setting is off. A switch
+    set to a value that is neither on nor off - taken as on - is said as it
+    starts: one WARNING each (N3004)."""
     global _thread
     if not settings.UPKEEP:
         return
     with _lock:
         if _thread is not None and _thread.is_alive():
             return
+        for name, value in settings.SWITCHES_NOT_KNOWN.items():
+            log.warning("upkeep: %s=%r is neither on nor off - it is taken as on (0, false, no or off turns "
+                        "it off)", name, value)
         _stop.clear()
         _wake.clear()
         _ran.clear()
