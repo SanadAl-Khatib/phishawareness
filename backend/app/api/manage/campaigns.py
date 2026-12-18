@@ -3,8 +3,10 @@ GoPhish campaign via `external_ref`)."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
+from sqlalchemy import ColumnElement, func
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
@@ -29,7 +31,11 @@ from app.integrations.recipients import (
 router = APIRouter()
 
 
-def _counts_by_campaign(db, model, tenant_id: str, people=None, *where) -> dict[str, int]:
+def _counts_by_campaign(db, model, tenant_id: str, people=None, *,
+                        where: Sequence[ColumnElement[bool]] = ()) -> dict[str, int]:
+    """The organisation's rows of `model` per campaign: {campaign id: how many} - of `people` only when
+    given, and only the rows that meet every condition of `where`. The conditions are keyword-only (the
+    second review's R4): after the optional `people`, one given on its own was taken for the people."""
     q = db.query(model.campaign_id, func.count()).filter(model.tenant_id == tenant_id, *where)
     if people is not None:
         q = q.filter(model.employee_id.in_(people))
@@ -65,7 +71,7 @@ def list_campaigns(tenant_id: str, db: Session = Depends(get_db),
     people = visible_employee_ids(tenant_id, user) if dept_filter_for(user) else None
     targets = _counts_by_campaign(db, m.CampaignTarget, tenant_id, people)
     # the events of the kinds this version knows (M3, N3010): another kind's row counts nowhere
-    events = _counts_by_campaign(db, m.InteractionEvent, tenant_id, people, m.known_event_kinds())
+    events = _counts_by_campaign(db, m.InteractionEvent, tenant_id, people, where=(m.known_event_kinds(),))
     return [_campaign_out(db, c, targets.get(c.id, 0), events.get(c.id, 0)) for c in camps]
 
 

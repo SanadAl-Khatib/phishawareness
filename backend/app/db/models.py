@@ -20,6 +20,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    ColumnElement,
     Date,
     Enum,
     Float,
@@ -366,7 +367,7 @@ class InteractionEvent(Base):
     employee: Mapped["Employee"] = relationship(back_populates="events")
 
 
-def known_event_kinds():
+def known_event_kinds() -> ColumnElement[bool]:
     """The condition every read of the events goes by (the MLE review's M3; the manager's N3005): an event of
     a kind this version does not know - a newer version's, read after going back to this one (Phase 9c plans
     "sent", with no migration: GATE1_PHASE9B.md 4.4) - is left out as if it were not there. The column holds

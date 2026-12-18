@@ -473,6 +473,29 @@ def test_manages_events_per_campaign_leave_them_out(client, pair):
     manage_counts_as_without(client, *pair)
 
 
+def test_manages_count_by_campaign_takes_its_conditions_by_keyword_only(pair):
+    """The second review's R4: the conditions of Manage's count per campaign (manage/campaigns.py
+    _counts_by_campaign) are keyword-only - they followed an optional positional `people`, so one given on its
+    own was taken for the people (employee_id IN (<a condition>): refused, a 500). By hand, "Newer"'s rows
+    (KNOWN and UNKNOWN above) per campaign: of the kinds this version knows, Winter 2 (Ann's click, Bo's
+    report), Spring 2 (Ann's click and submission), Summer none - not listed; Ann's alone, Winter 1 and Spring
+    2; with no condition every row counts - Winter 4 (and Ann's and Bo's "sent"), Spring 4 (and Ann's "sent",
+    Bo's "error_sending"), Summer 2 (Ann's and Cy's "sent")."""
+    from app.api.manage.campaigns import _counts_by_campaign
+    _, newer = pair
+    name = {newer[title]: title for title in CAMPAIGNS}
+    ev, known = m.InteractionEvent, m.known_event_kinds()
+    with base.SessionLocal() as s:
+        counted = [{name[c]: n for c, n in got.items()} for got in (
+            _counts_by_campaign(s, ev, newer["tid"], where=(known,)),
+            _counts_by_campaign(s, ev, newer["tid"], [newer[ANN]], where=(known,)),
+            _counts_by_campaign(s, ev, newer["tid"]))]
+        with pytest.raises(TypeError):
+            _counts_by_campaign(s, ev, newer["tid"], None, known)
+    assert counted == [{"Winter": 2, "Spring": 2}, {"Winter": 1, "Spring": 2},
+                       {"Winter": 4, "Spring": 4, "Summer": 2}]
+
+
 def test_they_make_no_campaign_a_department_viewers(client, pair):
     department_viewers_as_without(client, *pair)
 
