@@ -362,12 +362,24 @@ def _fresh_failure(before: tuple[int, int | None, str], user, *,
     was lost, not delayed. The band the floor itself sets is no failure: a
     score below the floor comes back held at it - round(floor, 1), the HRS's
     one decimal (its scoring/service.py) - with the floor's band. The default
-    floor (35) is Moderate; an administrator's floor of 50 or more is High."""
+    floor (35) is Moderate; an administrator's floor of 50 or more is High.
+
+    Nor is a climb at the one look where the count of campaigns engaged with
+    first becomes known - none kept, a count now (N3000, the review's P1 =
+    M1): that look always comes after PhishAwareness's first recompute under
+    the version that stores the count (since its F2 fix it sends null for
+    scores stored before), and that recompute applies its 180-day half-life
+    too, which alone lifts people a band with nothing new done - a lone
+    click and submission 60 days old: 45.4 Moderate at 90 days, 57.1 High at
+    180. A new campaign scored is still a failure at that look
+    (_failed_again: a side not known); before it and after it a climb is one."""
     scored, engaged, band = before
     if user.last_band not in _ELEVATED:
         return False
     if _failed_again(engaged, user.last_campaigns_engaged, scored, user.last_campaigns_scored):
         return True
+    if engaged is None and user.last_campaigns_engaged is not None:
+        return False                     # the count's first look (N3000)
     if floor is not None and user.last_hrs <= round(floor, 1):
         return False
     return _band_rank(user.last_band) > _band_rank(band)

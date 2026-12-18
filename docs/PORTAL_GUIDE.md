@@ -238,7 +238,25 @@ its next recompute), or with a PhishAwareness from before it, which does not
 send the count - the sync takes a new campaign *scored* (one with any event, a
 report or an open too) as a failure, as the portal did before. Once
 PhishAwareness sends the count, the portal keeps it and goes by it from the next
-sync. Upgrade the portal together with PhishAwareness.
+sync.
+
+**The look where the count first arrives.** At the one sync - or floor
+write's answer - where an account's count of campaigns engaged with first
+becomes known (none kept, a count sent), a band that climbed is no failure.
+That look always comes after PhishAwareness's first recompute under the
+version that stores the count, and that recompute also applies the 180-day
+half-life, which alone lifts some people a band with nothing new done (a lone
+click and submission 60 days old: 45.4, Moderate, at 90 days; 57.1, High, at
+180). A new campaign scored is still a failure there, as above; the in-person
+clock starts as for anyone High or Critical; from the next look on, a band that
+climbs is a failure again.
+
+**Upgrade the portal first** - before PhishAwareness, or with it, the old
+portal stopped before the new PhishAwareness starts. A portal still on its old
+version when PhishAwareness first recomputes after its upgrade - its nightly
+step catches up soon after it starts - takes every band the new half-life
+raised for a fresh failure, and gives each such person a module "after a
+phishing failure".
 
 **The remediation ladder.** Remediation modules carry a `level`. A first failure
 assigns level 1 (e.g. *Spotting Phishing Emails*); a repeat failure, once level 1

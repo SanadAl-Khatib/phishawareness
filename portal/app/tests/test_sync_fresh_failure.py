@@ -18,6 +18,7 @@ the scores the last recompute stored. It is compared before it is kept, at the e
 sync that pushes a floor that did not arrive; the band the floor itself sets is no failure.
 """
 import ast
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -330,6 +331,71 @@ def test_the_band_the_onboarding_floor_sets_is_no_failure(client, fake_pa, floor
     assert (out["failures"], out["snapshot"]) == (0, (held, band, 0, 0))
 
 
+# --- the look where the count first arrives: a band climb there is no failure (N3000, P1 = M1) --------
+# PhishAwareness's first recompute under the version that stores the count applies its 180-day half-life
+# too, which alone lifts people a band with nothing new done - a lone Tier-3 click and submission 60 days
+# old scores 45.4 (Moderate) at 90 days and 57.1 (High) at 180 (its engine: c65/rev_python/halflife_probe.py,
+# the reviewers'). Before it, the stored row is from before the count (null) - or the portal is new: none
+# kept.
+def test_the_sync_where_the_count_first_arrives_takes_no_band_climb_for_a_failure(fake_pa):
+    """Ann: 45.4, Moderate, 1 scored, no count kept. The sync after that recompute: 57.1, High, 1 scored, 1
+    engaged - the count known for the first time, no new campaign: no module (it was one "after a phishing
+    failure"); the snapshot is kept - 57.1, High, 1 and 1 - and her in-person clock starts (she is High: the
+    accepted 71 -> 109 of GATE1_PHASE9B.md 4.1). The next sync: 80, Critical, the same campaigns - a band
+    climb with the count known on both sides: one module, as before the change."""
+    _account(fake_pa, 45.4, "Moderate", 1, None)
+    fake_pa.set_state(ANN, 57.1, band="High", campaigns=1, engaged=1)
+    out = _synced()
+    assert not any(a.startswith("remediation:") for a in out["actions"])
+    assert (out["failures"], out["snapshot"], out["status"]) == (0, (57.1, "High", 1, 1), m.STATUS_ACTIVE)
+    assert out["elevated_since"] == NOW
+    fake_pa.set_state(ANN, 80.0, band="Critical", campaigns=1, engaged=1)
+    assert _sync() == (True, 1, (1, 1))
+
+
+def test_at_that_sync_a_new_campaign_scored_is_still_a_failure(fake_pa):
+    """The same sync, with a new campaign scored since the last look - here a report (1 -> 2 scored; 1
+    engaged, the count known for the first time): the old rule holds at that sync - one module; a failure
+    is never passed over for want of the count (N2921)."""
+    _account(fake_pa, 45.4, "Moderate", 1, None)
+    fake_pa.set_state(ANN, 57.1, band="High", campaigns=2, engaged=1)
+    assert _sync() == (True, 1, (2, 1))
+
+
+@pytest.mark.parametrize("kept,sent", [
+    (None, "missing"),      # an older PhishAwareness: never a count - none kept, none sent
+    (None, None),           # null: its stored row is from before the count (until its next recompute)
+    (1, None),              # a count kept, then null (a PhishAwareness restored to scores from before it)
+    (1, "missing"),         # a count kept, then none (a PhishAwareness back on a version from before it)
+])
+def test_a_band_climb_while_the_count_does_not_arrive_is_a_failure_as_before(fake_pa, kept, sent):
+    """Only the look where the count first arrives - none kept, a count sent - passes a band climb over:
+    with no count sent, a climb while elevated is a failure as it always was - 45.4 Moderate -> 57.1 High,
+    1 scored both times: one module; no count kept (NULL)."""
+    _account(fake_pa, 45.4, "Moderate", 1, kept)
+    fake_pa.set_state(ANN, 57.1, band="High", campaigns=1)
+    if sent == "missing":
+        del fake_pa.emps[ANN]["campaigns_engaged"]
+    else:
+        fake_pa.emps[ANN]["campaigns_engaged"] = None
+    assert _sync() == (True, 1, (1, None))
+
+
+def test_the_floor_writes_answer_can_be_where_the_count_first_arrives(fake_pa):
+    """N3000 at a floor write's answer - one rule for every look (N3001): Ann, 45.4 Moderate, 1 scored, no
+    count kept, her floor not pushed; PhishAwareness's stored row is from before the count - the sync's
+    signal: the same 45.4, Moderate, 1, null - nothing new. Its floor push: the write recomputes under the new
+    version - 57.1, High, 1 scored, 1 engaged (above the floor 35): the count's first look, a band climb, no
+    new campaign - no module; kept 57.1, High, 1 and 1."""
+    _account(fake_pa, 45.4, "Moderate", 1, None)
+    fake_pa.emps[ANN]["campaigns_engaged"] = None
+    _floor_not_pushed(fake_pa)
+    fake_pa.not_recomputed_yet(ANN, 57.1, band="High", campaigns=1, engaged=1)
+    out = _synced()
+    assert "floor_pushed" in out["actions"] and not any(a.startswith("remediation:") for a in out["actions"])
+    assert (out["failures"], out["snapshot"]) == (0, (57.1, "High", 1, 1))
+
+
 # --- the portal guide says the rule (docs/PORTAL_GUIDE.md section 4) ----------------------------------
 def _guide_rule() -> str:
     """The guide's section 4 up to its ladder, its lines joined."""
@@ -361,3 +427,28 @@ def test_the_portal_guide_says_the_floor_writes_answer_is_judged_too():
             "has seen yet. The portal judges that answer by the same rule before it keeps it; the band the "
             "floor itself sets (a score held at the floor) is no failure - the default floor, "
             f"{floor:g}, is Moderate; an administrator's floor of 50 or more is High.") in rule
+
+
+def test_the_portal_guide_says_where_the_count_first_arrives_and_the_upgrade_order():
+    """N3000: the guide says the look where the count first arrives takes no band climb for a failure - and
+    why, with the reviewers' example as PhishAwareness's half-life and bands give it -, and that the portal is
+    upgraded first: a portal still on its old version when PhishAwareness first recomputes gives the wave
+    itself. A change of either fails here until the guide follows."""
+    rule = _guide_rule()
+    constants = (REPO / "backend" / "app" / "scoring" / "constants.py").read_text(encoding="utf-8")
+    assert re.findall(r"^DECAY_HALF_LIFE_DAYS = (\d+)\b", constants, re.MULTILINE) == ["180"]
+    assert (_band_of(45.4), _band_of(57.1)) == ("Moderate", "High")
+    assert ("**The look where the count first arrives.** At the one sync - or floor write's answer - where "
+            "an account's count of campaigns engaged with first becomes known (none kept, a count sent), a "
+            "band that climbed is no failure. That look always comes after PhishAwareness's first recompute "
+            "under the version that stores the count, and that recompute also applies the 180-day half-life, "
+            "which alone lifts some people a band with nothing new done (a lone click and submission 60 days "
+            "old: 45.4, Moderate, at 90 days; 57.1, High, at 180). A new campaign scored is still a failure "
+            "there, as above; the in-person clock starts as for anyone High or Critical; from the next look "
+            "on, a band that climbs is a failure again.") in rule
+    assert ("**Upgrade the portal first** - before PhishAwareness, or with it, the old portal stopped before "
+            "the new PhishAwareness starts. A portal still on its old version when PhishAwareness first "
+            "recomputes after its upgrade - its nightly step catches up soon after it starts - takes every "
+            "band the new half-life raised for a fresh failure, and gives each such person a module "
+            "\"after a phishing failure\".") in rule
+    assert "Upgrade the portal together with PhishAwareness." not in rule
