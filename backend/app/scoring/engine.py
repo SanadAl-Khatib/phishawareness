@@ -9,7 +9,13 @@ Pipeline (per the locked spec):
 
     Layer 1  Compromise Depth (CD)   cumulative per-campaign points, capped
     Layer 2  Tier coefficient (T)    r = CD * T   (severity for HRS)
-    Layer 3  Decayed aggregate       HRS = sum(r*w)/sum(w), normalised to 0-100
+    Layer 3  Decayed aggregate       residual r*w, r capped at 100 and
+                                     w = 0.5^(age_days / DECAY_HALF_LIFE_DAYS)
+             HRS_average = sum(r*w) / max(sumw, 1)    the evidence floor fades
+                                                      a lone stale campaign
+             HRS_peak    = max(r*w)                   the worst residual today
+             HRS = alpha*HRS_peak + (1-alpha)*HRS_average   the blend, the
+             service's default (or the average or the peak alone), in 0-100
 
     + Penetration ratio    (secondary)  depth reached / deepest reachable
     + Susceptibility Index (secondary)  same events, inverted tier weighting

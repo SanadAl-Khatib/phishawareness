@@ -85,11 +85,15 @@ def _s_reporting_protective():
 
 
 def _s_recency_decay():
-    # Decay reweights campaigns RELATIVE to each other (the sum(r*w)/sum(w)
-    # ratio cancels the weight for a lone campaign). So we give each persona
-    # the SAME two events - one severe failure, one click-only - and vary
-    # only WHICH is recent. The persona whose severe failure is recent must
-    # score higher.
+    # Decay reweights campaigns RELATIVE to each other: sum(r*w) / max(sumw, 1)
+    # where, here, the two weights (0.99 and 0.31 at the 180-day half-life) sum
+    # to more than 1, so the evidence floor plays no part. A lone campaign
+    # would fade instead, in absolute terms: the floor takes the total weight
+    # as at least 1, so a person's only campaign scores its risk times its
+    # weight, which halves every 180 days - this scenario does not test that.
+    # So we give each persona the SAME two events - one severe failure, one
+    # click-only - and vary only WHICH is recent. The persona whose severe
+    # failure is recent must score higher.
     severe = [Event("clicked"), Event("dwell", value=20),
               Event("field_focus"), Event("submitted")]
     mild = [Event("opened"), Event("clicked")]

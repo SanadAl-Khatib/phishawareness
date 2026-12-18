@@ -7,9 +7,10 @@ reported a new simulation, or only opened it, was given a module for a failure (
 
 The account keeps both counts from the last look (last_campaigns_scored, last_campaigns_engaged) and the
 sync compares. When the engaged count is not known on one side - an account from before this change, at its
-first sync (NULL kept); a PhishAwareness that sends none (an older one) - that sync goes by the old rule: a
-new campaign scored (N2921). The fake PhishAwareness (conftest.FakePA) stands in for the HTTP calls only;
-remediation.sync_user runs as it does in the portal.
+first sync (NULL kept); a PhishAwareness that sends none (an older one); the null PhishAwareness sends since
+its F2 fix (N2926) for a person whose stored scores are from before its first recompute after its upgrade -
+that sync goes by the old rule: a new campaign scored (N2921). The fake PhishAwareness (conftest.FakePA)
+stands in for the HTTP calls only; remediation.sync_user runs as it does in the portal.
 """
 from datetime import datetime, timezone
 

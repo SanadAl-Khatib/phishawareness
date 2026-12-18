@@ -120,8 +120,12 @@ def _apply_snapshot(user, sig: dict) -> None:
     user.last_hrs = float(sig.get("hrs") or 0.0)
     user.last_band = sig.get("hrs_band") or "Low"
     user.last_campaigns_scored = int(sig.get("campaigns_scored") or 0)
-    # None (NULL) when PhishAwareness sends no count of them - one from before
-    # Phase 9b: sync_user then goes by the scored campaigns (N2921)
+    # None (NULL) when PhishAwareness sends no count of them: one from before
+    # Phase 9b sends none, and since its F2 fix (N2926) it sends null for a
+    # person whose stored scores are from before its first recompute after its
+    # upgrade. Either way - or for an account from before the portal's own
+    # Phase 9b upgrade, NULL until its first sync - sync_user goes by the
+    # scored campaigns for that sync (N2921)
     user.last_campaigns_engaged = _count(sig.get("campaigns_engaged"))
     if sig.get("employee_id"):
         user.pa_employee_id = sig["employee_id"]
@@ -315,12 +319,14 @@ def _failed_again(engaged_before: int | None, engaged_now: int | None,
     those too, and an elevated person who reported a new simulation was given
     a module "after a phishing failure" (GATE1_PHASE9B.md 6.1).
 
-    Not known on one side - an account from before Phase 9b at its first sync
-    (NULL kept), a PhishAwareness that sends no count (an older one) - the old
-    rule for that sync, a new campaign scored (N2921): a failure that rule
-    sees is not passed over for want of the count, at the cost of a module
-    after a report or an open, as every sync gave before. The count is kept
-    from then on."""
+    Not known on one side - an account from before the portal's Phase 9b
+    upgrade at its first sync (NULL kept); a PhishAwareness that sends no
+    count (an older one); a person whose stored scores PhishAwareness keeps
+    from before its first recompute after its own upgrade (it sends null for
+    them until then - its F2 fix, N2926) - the old rule for that sync, a new
+    campaign scored (N2921): a failure that rule sees is not passed over for
+    want of the count, at the cost of a module after a report or an open, as
+    every sync gave before. The count is kept from then on."""
     if engaged_before is None or engaged_now is None:
         return scored_now > scored_before
     return engaged_now > engaged_before

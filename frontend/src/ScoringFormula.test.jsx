@@ -96,6 +96,15 @@ describe("the administrators' guide's score calibration", () => {
   });
 });
 
+test("the root .env.example calls the server's default - the blend - the default, its formula as the guide's", () => {
+  // Phase 9b, chat 65: it called the average the default, as the guide did before ad81bfa
+  const { mode, alpha } = defaults();
+  const example = read(".env.example");
+  expect([...example.matchAll(/\n# {3}(\w+) +\(default\) /g)].map((found) => found[1])).toEqual([mode]);
+  expect(example).toContain("\n#   blend    (default) HRS_BLEND_ALPHA x peak + (1-alpha) x average\n");
+  expect(example).toContain(`\nHRS_AGGREGATION=${mode}\nHRS_BLEND_ALPHA=${alpha}\n`);
+});
+
 test("the README names the 180-day half-life", () => {
   const readme = read("README.md");
   expect(readme).toContain("\n3. **Decayed aggregate** - a 180-day half-life, normalised to 0-100 and banded\n");
@@ -120,9 +129,20 @@ test("no document or source of the formula writes a product as a minus sign", ()
   for (const file of files) {
     for (const sign of MINUS_FOR_TIMES) expect(read(...file), file.join("/")).not.toMatch(sign);
   }
-  // the evaluation's comment writes it as the engine's docstring does
-  expect(read("backend", "app", "scoring", "engine.py")).toContain("HRS = sum(r*w)/sum(w)");
-  expect(read("backend", "eval", "scenarios.py")).toContain("RELATIVE to each other (the sum(r*w)/sum(w)\n");
+  // the evaluation's comment writes the average as the engine's docstring does - the weights' sum floored at 1 -
+  // and the docstring writes the engine's peak and blend too (Phase 9b, chat 65: it said sum(r*w)/sum(w) alone)
+  const engine = read("backend", "app", "scoring", "engine.py");
+  expect(engine).toContain("\n             HRS_average = sum(r*w) / max(sumw, 1)    the evidence floor fades\n");
+  expect(engine).toContain("\n             HRS_peak    = max(r*w)                   the worst residual today\n");
+  expect(engine).toContain("\n             HRS = alpha*HRS_peak + (1-alpha)*HRS_average   the blend, the\n");
+  expect(engine).not.toContain("HRS = sum(r*w)/sum(w)");
+  const scenarios = read("backend", "eval", "scenarios.py");
+  expect(scenarios).toContain("RELATIVE to each other: sum(r*w) / max(sumw, 1)\n");
+  // ... and why its two campaigns: the floor plays no part there, a lone campaign fades (docs/Evaluation.md, E1)
+  expect(scenarios.replace(/\n {4}# /g, " ")).toContain("sum to more than 1, so the evidence floor plays no "
+    + "part. A lone campaign would fade instead, in absolute terms: the floor takes the total weight as at least "
+    + "1, so a person's only campaign scores its risk times its weight, which halves every 180 days");
+  expect(scenarios).not.toContain("cancels the weight for a lone campaign");
 });
 
 describe("the evaluation's threats to validity, and its record of the weight study", () => {
