@@ -398,16 +398,19 @@ def _fresh_failure(before: tuple[int, int | None, str], user, *,
     scores stored before), and that recompute applies its 180-day half-life
     too, which alone lifts people a band with nothing new done - a lone
     Tier-3 click and submission 60 days old: 45.4 Moderate at 90 days, 57.1
-    High at 180 (at Tier 2 or 1 it stays Moderate at both). A new campaign
-    scored is still a failure at that look (_failed_again: a side not known);
-    before it and after it a climb is one."""
+    High at 180 (at Tier 2 or 1 it stays Moderate at both). Nor at the look
+    where it stops - a count kept, none now (the MLE review's T1): the way
+    back (PhishAwareness restored to the copy its upgrade kept, or on its old
+    version again) puts the 90-day scores back, which lift others a band. A
+    new campaign scored is still a failure at either look (_failed_again: a
+    side not known); before it and after it a climb is one."""
     scored, engaged, band = before
     if user.last_band not in _ELEVATED:
         return False
     if _failed_again(engaged, user.last_campaigns_engaged, scored, user.last_campaigns_scored):
         return True
-    if engaged is None and user.last_campaigns_engaged is not None:
-        return False                     # the count's first look (N3000)
+    if (engaged is None) != (user.last_campaigns_engaged is None):
+        return False                     # the count's first look, or its last (N3000, T1)
     if floor is not None and user.last_hrs <= round(floor, 1):
         return False
     return _band_rank(user.last_band) > _band_rank(band)

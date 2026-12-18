@@ -250,21 +250,26 @@ report or an open too) as a failure, as the portal did before. Once
 PhishAwareness sends the count, the portal keeps it and goes by it from the next
 sync.
 
-**The look where the count first arrives.** At the one sync - or floor
-write's answer - where an account's count of campaigns engaged with first
-becomes known (none kept, a count sent), a band that climbed is no failure.
-That look always comes after PhishAwareness's first recompute under the
-version that stores the count, and that recompute also applies the 180-day
+**The look where the count first arrives - or stops.** At the one sync - or
+floor write's answer - where an account's count of campaigns engaged with
+first becomes known (none kept, a count sent), a band that climbed is no
+failure. That look always comes after PhishAwareness's first recompute under
+the version that stores the count, and that recompute also applies the 180-day
 half-life, which alone lifts some people a band with nothing new done (a lone
 Tier-3 click and submission 60 days old: 45.4, Moderate, at 90 days; 57.1,
-High, at 180). A new campaign scored is still a failure there, as above; the
-in-person clock starts as for anyone High or Critical; from the next look on, a
-band that climbs is a failure again. What that look passes over is lost, not
-put off: a deeper step on a campaign already scored - a click on a simulation
-only opened or reported, a password given after a click - made between the last
-recompute under the old version and the first under this one raises the band
-but adds no campaign scored, and the count kept from that look on already holds
-it, so no later look gives it a module either (the in-person clock still runs).
+High, at 180). The same holds the other way, at the look where a count kept
+stops arriving (none sent): PhishAwareness restored to the copy its upgrade
+kept, or on its old version again, puts the 90-day scores back, which lift
+others a band - keep the new portal then; one rolled back with PhishAwareness
+takes those bands for fresh failures. A new campaign scored is still a failure
+at either look, as above; the in-person clock starts as for anyone High or
+Critical; from the next look on, a band that climbs is a failure again. What
+the first look passes over is lost, not put off: a deeper step on a campaign
+already scored - a click on a simulation only opened or reported, a password
+given after a click - made between the last recompute under the old version and
+the first under this one raises the band but adds no campaign scored, and the
+count kept from that look on already holds it, so no later look gives it a
+module either (the in-person clock still runs).
 
 **Upgrade the portal first** - and let it see one recompute of the old
 PhishAwareness before PhishAwareness is upgraded: upgrade the portal; press
