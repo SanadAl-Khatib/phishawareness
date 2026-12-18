@@ -11,8 +11,10 @@ reads only what it needs: the id; the portal's token, with the other five secret
 that reads one still gets it); the portal's alert and summary take the organisation's lock by its id (N2985),
 as the summary's and the recompute's locks already do (FX60, F1). When the portal's token ITSELF cannot be
 read, the portal's calls are refused as a wrong token's are - 401, the same words - and logged, naming the
-organisation, never a secret: never a 500. Logged at once, then at most once an hour per organisation, with
-how many of its calls were left out (N3040): a portal syncing every few minutes would say it at every call.
+organisation and why, in the CryptoError's own words (the second review's R2: a key setting that holds no
+key is said as such), never a secret: never a 500. Logged at once, then at most once an hour per organisation,
+with how many of its calls were left out (N3040): a portal syncing every few minutes would say it at every
+call. A sign-in its portal forwards meanwhile is logged as not proved because the token cannot be read (R2).
 
 F1's set-up (test_scoring_secret_it_cannot_read.py): two organisations with the same people, campaigns and
 events; the secret columns of one are written straight into the columns with SQL, saved under another key.
@@ -33,6 +35,7 @@ from sqlalchemy import select, text
 import app.db.base as base
 from app.accounts import sessions
 from app.api import routes_portal, security
+from app.config import settings
 from app.crypto import CryptoError
 from app.db import models as m
 from app.logging_config import LOGGER_NAME
@@ -48,6 +51,10 @@ OTHER = tuple(c for c in SECRETS if c != "portal_service_token")    # the other 
 WRONG = {"detail": "invalid or missing portal service token"}      # the portal's answer to a wrong token
 NOT_FOUND = {"detail": "tenant not found"}
 ADMIN_IP = "198.51.100.23"
+# why a secret cannot be read, as crypto.py's CryptoError says it (R2) - each names a setting, never a value:
+UNDER_ANOTHER_KEY = "failed to decrypt a stored secret - ENCRYPTION_KEY may have changed since it was saved"
+NO_KEY = "ENCRYPTION_OLD_KEYS holds a value that is not a Fernet key"         # crypto._fernet's, a setting's
+NOT_A_KEY = "not-a-fernet-key"                   # an old key mistyped (the second review's probe 1, step 4)
 
 
 @pytest.fixture(autouse=True)
@@ -252,14 +259,36 @@ def _said(caplog) -> list:
     return [r for r in caplog.records if r.name == routes_portal.log.name]
 
 
-def _warning(tid: str, left_out: int = 0) -> str:
-    """The warning of an unreadable token, by hand (N2987's words), with N3040's count of the calls left out
-    since its last line when there were any."""
+def _warning(tid: str, left_out: int = 0, why: str = UNDER_ANOTHER_KEY) -> str:
+    """The warning of an unreadable token, by hand: N2987's words, with why it cannot be read as the
+    CryptoError says it (the second review's R2 - changed on purpose: it gave one cause, "ENCRYPTION_KEY may
+    have changed since it was saved", for every CryptoError) and N3040's count of the calls left out since its
+    last line when there were any."""
     more = f" - {left_out} more such calls since the last such line" if left_out else ""
     return (f"a portal call for organisation {tid} was refused as a wrong token is: its portal service "
-            "token cannot be read under this server's key (ENCRYPTION_KEY may have changed since it was "
-            "saved) - list the old key in ENCRYPTION_OLD_KEYS, or generate a new token (Manage -> "
-            f"Integration) and enter it in the portal's Settings{more}")
+            f"token cannot be read ({why}) - list the old key in ENCRYPTION_OLD_KEYS, or generate a new "
+            f"token (Manage -> Integration) and enter it in the portal's Settings{more}")
+
+
+def test_an_old_key_that_is_no_key_is_said_as_such(portal_orgs, caplog, monkeypatch):
+    """R2: the warning says the CryptoError's own message, which names a setting, never a value. An old key
+    mistyped in ENCRYPTION_OLD_KEYS - as the warning's first remedy asks to list one - is no Fernet key: then
+    no secret can be read, the ordinary organisation's own token neither, and the warning says that, not that
+    ENCRYPTION_KEY may have changed (which the operator, having listed the key, would not believe); never the
+    setting's value. The setting put right: the same call answers."""
+    readable, _ = portal_orgs
+    caplog.set_level(logging.WARNING)
+    client = TestClient(app, raise_server_exceptions=False)
+    path = f"/api/v1/tenants/{readable}/portal/employees"
+    right = settings.ENCRYPTION_OLD_KEYS
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", NOT_A_KEY)
+    r = client.get(path, headers={"X-Portal-Token": TOKEN})
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", right)
+    assert (r.status_code, r.json()) == (401, WRONG)
+    assert [(line.levelname, line.getMessage()) for line in _said(caplog)] == [
+        ("WARNING", _warning(readable, why=NO_KEY))]
+    assert NOT_A_KEY not in caplog.text and TOKEN not in caplog.text
+    assert client.get(path, headers={"X-Portal-Token": TOKEN}).status_code == 200
 
 
 def test_its_portal_token_unreadable_is_refused_as_a_wrong_token(portal_orgs, caplog, clock):
@@ -401,6 +430,26 @@ def test_its_portal_token_is_read_alone(portal_orgs):
     with base.SessionLocal() as s:
         assert security.portal_service_token(s, unreadable) is None
         assert security.portal_forwarded(_forwarding(unreadable), s) is None
+
+
+def test_a_sign_in_its_portal_forwards_with_its_token_unreadable_says_why(portal_orgs, caplog):
+    """R2's second half: a sign-in the portal forwards is not proved while the organisation's token cannot be
+    read - the caller's own address is recorded, as before - and the log says the token cannot be read, and
+    why, as the CryptoError says it; it said "there is no portal service token for that organisation (or no
+    such organisation)". What portal_service_token answers its other caller, the rate limiter, is unchanged:
+    None, no proof (above). Never a token or the address forwarded."""
+    _, unreadable = portal_orgs
+    stored = _under_another_key(unreadable, ("portal_service_token",))
+    caplog.set_level(logging.WARNING)
+    with base.SessionLocal() as s:
+        assert security.portal_forwarded(_forwarding(unreadable), s) is None
+    lines = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == security.log.name]
+    assert lines == [("WARNING", f"a sign-in forwarded by a portal for the organisation {unreadable!r} was "
+                                 "not proved: its portal service token cannot be read "
+                                 f"({UNDER_ANOTHER_KEY}) - the caller's own address is recorded, with no "
+                                 "network")]
+    for secret in (TOKEN, ADMIN_IP, *stored):
+        assert secret not in caplog.text
 
 
 def test_an_organisation_that_does_not_exist_is_still_refused(fresh_db):

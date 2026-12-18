@@ -82,19 +82,23 @@ _unreadable_lock = threading.Lock()
 _unreadable: dict[str, list] = {}       # organisation id -> [when its warning was last said, calls left out]
 
 
-def _token_unreadable(tenant_id: str) -> None:
+def _token_unreadable(tenant_id: str, why: str) -> None:
     """The warning of a portal call refused because the organisation's own
-    token cannot be read under this server's key (N2987) - said at once,
-    then at most once an UNREADABLE_TOKEN_LOG_EVERY per organisation, with
-    how many of its calls were left out since its last line (N3040): a
-    portal syncs every few minutes, several calls a run, each one refused
-    until the token is put right, and each would say it again. The
-    codebase's rule for a line that would come back (upkeep._failed,
-    trusted_countries._unchecked): the look and the note one step under a
-    lock, as the server's thread pool runs calls at once. Kept by each
-    process; only an organisation on record whose token cannot be read is
-    ever noted, so the record grows no larger than the organisations. Its
-    id and the count - never a token."""
+    token cannot be read (N2987) - said at once, then at most once an
+    UNREADABLE_TOKEN_LOG_EVERY per organisation, with how many of its calls
+    were left out since its last line (N3040): a portal syncs every few
+    minutes, several calls a run, each one refused until the token is put
+    right, and each would say it again. The codebase's rule for a line that
+    would come back (upkeep._failed, trusted_countries._unchecked): the look
+    and the note one step under a lock, as the server's thread pool runs
+    calls at once. Kept by each process; only an organisation on record
+    whose token cannot be read is ever noted, so the record grows no larger
+    than the organisations. Its id, the count and `why` - the CryptoError's
+    own message (the second review's R2): a value saved under another key,
+    or a key setting that holds no Fernet key (then no secret can be read
+    at all, and the line says so rather than that the key may have
+    changed); crypto's messages name a setting, never a value - never a
+    token."""
     now = sessions._now()
     with _unreadable_lock:
         seen = _unreadable.get(tenant_id)
@@ -105,9 +109,8 @@ def _token_unreadable(tenant_id: str) -> None:
         _unreadable[tenant_id] = [now, 0]
     more = f" - {left_out} more such calls since the last such line" if left_out else ""
     log.warning("a portal call for organisation %s was refused as a wrong token is: its portal service "
-                "token cannot be read under this server's key (ENCRYPTION_KEY may have changed since it "
-                "was saved) - list the old key in ENCRYPTION_OLD_KEYS, or generate a new token "
-                "(Manage -> Integration) and enter it in the portal's Settings%s", tenant_id, more)
+                "token cannot be read (%s) - list the old key in ENCRYPTION_OLD_KEYS, or generate a new "
+                "token (Manage -> Integration) and enter it in the portal's Settings%s", tenant_id, why, more)
 
 
 def require_portal_token(
@@ -130,8 +133,8 @@ def require_portal_token(
     try:
         tenant = (db.query(m.Tenant).options(*(defer(column) for column in _NOT_THE_TOKEN))
                   .filter_by(id=tenant_id).first())
-    except CryptoError:
-        _token_unreadable(tenant_id)
+    except CryptoError as unreadable:
+        _token_unreadable(tenant_id, str(unreadable))
         raise HTTPException(401, _WRONG_TOKEN) from None
     if tenant is None:
         raise HTTPException(404, "tenant not found")

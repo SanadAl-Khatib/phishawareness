@@ -234,17 +234,19 @@ def portal_forwarded(headers, db: Session) -> tuple[str, str | None, str] | None
     logged (review SF3): the portal's stale token - rotated in the console
     before the portal's Settings, or none left - which N124 makes a sign-in
     with no network; the organisation it named and why, never a token or the
-    address it forwarded."""
+    address it forwarded. A token this server cannot read is said as that,
+    with the CryptoError's own words (the second review's R2)."""
     claim = forwarded_claim(headers)
     if claim is None:
         return None
     ip, ua, tenant_id, token = claim
-    stored = portal_service_token(db, tenant_id)
+    stored, unreadable = _portal_token_read(db, tenant_id)
     if not stored or not hmac.compare_digest(token.encode("utf-8", "surrogateescape"),
                                              stored.encode("utf-8")):
         log.warning("a sign-in forwarded by a portal for the organisation %r was not proved: %s - the "
                     "caller's own address is recorded, with no network", tenant_id[:64],
                     "its token is not the organisation's portal service token" if stored
+                    else f"its portal service token cannot be read ({unreadable})" if unreadable
                     else "there is no portal service token for that organisation (or no such organisation)")
         return None
     return ip, ua, tenant_id
@@ -271,11 +273,21 @@ def portal_service_token(db: Session, tenant_id: str) -> str | None:
     loading the organisation's row decrypts every secret column of it, and
     one other this server cannot read (another ENCRYPTION_KEY) made the token
     unreadable too."""
+    return _portal_token_read(db, tenant_id)[0]
+
+
+def _portal_token_read(db: Session, tenant_id: str) -> tuple[str | None, str | None]:
+    """(the organisation's portal service token - None: no such
+    organisation, no token, or unreadable -, why it cannot be read - None
+    when it could): portal_service_token's read, with the CryptoError's own
+    message kept for portal_forwarded's line (the second review's R2) -
+    crypto's messages name a setting, never a value."""
     from app.crypto import CryptoError
     try:
-        return db.execute(select(m.Tenant.portal_service_token).where(m.Tenant.id == tenant_id)).scalar()
-    except CryptoError:
-        return None
+        token = db.execute(select(m.Tenant.portal_service_token).where(m.Tenant.id == tenant_id)).scalar()
+    except CryptoError as unreadable:
+        return None, str(unreadable)
+    return token, None
 
 
 def set_session_cookies(response: Response, token: str, session: m.AuthSession) -> None:
