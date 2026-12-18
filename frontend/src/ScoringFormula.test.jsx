@@ -19,6 +19,12 @@ const repo = join(process.cwd(), "..");                                    // ru
 const read = (...path) => readFileSync(join(repo, ...path), "utf-8");
 // a product written as a difference: "r - w", "sum(r-w)", "0.5-peak", "alpha-peak", "(1-alpha)-average"
 const MINUS_FOR_TIMES = [/\br ?- ?w\b/, /[\w.)]-(?:peak|average)\b/];
+// the average divided by the weights' sum alone - the evidence floor left out: "sum(r x w)/sum(w)", "/ sumw"
+const UNFLOORED = /\/ ?(?:sum\(w\)|sumw\b)/;
+// every document and source that writes the formula
+const FORMULA_FILES = [["docs", "Capstone2_Spec.md"], ["docs", "Administration.md"], ["docs", "Evaluation.md"],
+  ["README.md"], ["frontend", "src", "components", "ManageSettings.jsx"], ["backend", "eval", "scenarios.py"],
+  ["backend", "app", "scoring", "engine.py"], ["backend", "app", "scoring", "constants.py"]];
 // the server's defaults for the headline (config.py): the aggregation and the blend's alpha
 const defaults = () => {
   const config = read("backend", "app", "config.py");
@@ -28,6 +34,11 @@ const defaults = () => {
   return { mode, alpha: Number(alpha) };
 };
 const BLEND = "\n        hrs = a * hrs_peak + (1 - a) * hrs_average\n";         // the engine's blend, alpha = a
+// the engine's evidence floor (constants.py): the least the weights' sum is taken as
+const evidenceFloor = () => {
+  const [, floor] = /\nEVIDENCE_FLOOR = ([\d.]+)\n/.exec(read("backend", "app", "scoring", "constants.py"));
+  return Number(floor);
+};
 
 describe("the specification's Layer 3", () => {
   const spec = () => read("docs", "Capstone2_Spec.md");
@@ -85,14 +96,34 @@ describe("the administrators' guide's score calibration", () => {
 
   test("writes each product with an x, as the guide writes r = CD x tier - never with a minus sign", () => {
     const { alpha } = defaults();
-    expect(section()).toContain("- **`average`** - decay-weighted mean, `sum(r x w)/sum(w)`. Faithful to the "
-      + "original spec; a single severe failure is diluted by ignored campaigns.");
+    expect(section()).toContain("- **`average`** - decay-weighted mean, `sum(r x w)/max(sum(w), 1)`: the evidence "
+      + "floor makes a lone, stale failure fade in absolute terms instead of scoring as if it happened yesterday. "
+      + "Faithful to the original spec; a single severe failure is diluted by ignored campaigns.");
     expect(section()).toContain("- **`blend`** (default) - `HRS_BLEND_ALPHA x peak + (1-alpha) x average` (alpha "
       + `default ${alpha}); a tunable middle ground.`);
     const guide = read("docs", "Administration.md");
     expect(guide).toContain("Campaign risk `r = CD x tier`");
     for (const sign of MINUS_FOR_TIMES) expect(guide).not.toMatch(sign);
     expect(read("backend", "app", "scoring", "engine.py")).toContain(BLEND);
+  });
+
+  test("writes the average with the engine's evidence floor, and what the floor does in the guide's own words - "
+    + "never without it", () => {
+    // Phase 9b, chat 65 (the MLE review's M7): the guide wrote the average as sum(r x w)/sum(w) - no floor; the
+    // engine divides by the weights' sum taken as at least EVIDENCE_FLOOR, as the specification's Layer 3 writes it
+    const engine = read("backend", "app", "scoring", "engine.py");
+    expect(engine).toContain("\n    den_f = max(den, C.EVIDENCE_FLOOR)\n");
+    expect(engine).toContain("\n    hrs_average = max(0.0, min(num / den_f, 100.0))\n");
+    const floor = evidenceFloor();
+    expect(section()).toContain(`decay-weighted mean, \`sum(r x w)/max(sum(w), ${floor})\`: the evidence floor `
+      + "makes a lone, stale failure fade in absolute terms instead of scoring as if it happened yesterday.");
+    // what the floor does, as the guide's recalibration note says it and the specification
+    expect(read("docs", "Administration.md").replace(/\s+/g, " ")).toContain(`An **evidence floor** (sumw floored at `
+      + `${floor}) makes a lone, stale failure fade in absolute terms instead of scoring as if it happened yesterday.`);
+    expect(read("docs", "Capstone2_Spec.md")).toContain(`\`HRS_average = sum(r x w) / max(sumw, ${floor})\` (the `
+      + "evidence floor makes a lone stale failure fade in absolute terms)");
+    expect(section()).not.toContain("`sum(r x w)/sum(w)`");
+    expect(section()).not.toMatch(UNFLOORED);
   });
 });
 
@@ -123,10 +154,7 @@ test("the console's Settings show administrators the blend with multiplication s
 });
 
 test("no document or source of the formula writes a product as a minus sign", () => {
-  const files = [["docs", "Capstone2_Spec.md"], ["docs", "Administration.md"], ["docs", "Evaluation.md"], ["README.md"],
-    ["frontend", "src", "components", "ManageSettings.jsx"], ["backend", "eval", "scenarios.py"],
-    ["backend", "app", "scoring", "engine.py"], ["backend", "app", "scoring", "constants.py"]];
-  for (const file of files) {
+  for (const file of FORMULA_FILES) {
     for (const sign of MINUS_FOR_TIMES) expect(read(...file), file.join("/")).not.toMatch(sign);
   }
   // the evaluation's comment writes the average as the engine's docstring does - the weights' sum floored at 1 -
@@ -143,6 +171,12 @@ test("no document or source of the formula writes a product as a minus sign", ()
     + "part. A lone campaign would fade instead, in absolute terms: the floor takes the total weight as at least "
     + "1, so a person's only campaign scores its risk times its weight, which halves every 180 days");
   expect(scenarios).not.toContain("cancels the weight for a lone campaign");
+});
+
+test("no document or source of the formula divides by the weights' sum without the evidence floor", () => {
+  // Phase 9b, chat 65 (the MLE review's M7): the administrators' guide was the last to write it so
+  for (const file of FORMULA_FILES) expect(read(...file), file.join("/")).not.toMatch(UNFLOORED);
+  expect(read("backend", "app", "scoring", "engine.py")).toContain("\n    den_f = max(den, C.EVIDENCE_FLOOR)\n");
 });
 
 describe("the evaluation's threats to validity, and its record of the weight study", () => {
