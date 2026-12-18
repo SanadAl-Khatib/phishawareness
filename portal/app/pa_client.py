@@ -31,16 +31,20 @@ class PAError(Exception):
     "network" (no answer), "http" (an error status: `status`, the server's
     "detail" and - when it gave one - its "code", which names a refusal for a
     machine) or "answer" (a 2xx answer that is not what was asked for).
-    Without a kind: "http" when there is a status, else "network"."""
+    Without a kind: "http" when there is a status, else "network".
+    `sent`, for a "network" failure: the request had gone out whole when it
+    failed - a read timed out, the connection was cut before the answer -
+    so PhishAwareness may have done what was asked (may_have_been_done)."""
 
     KINDS = ("not_configured", "network", "http", "answer")
 
     def __init__(self, message: str, *, status: int | None = None, detail=None,
-                 kind: str | None = None, code=None):
+                 kind: str | None = None, code=None, sent: bool = False):
         super().__init__(message)
         self.status = status
         self.detail = detail
         self.code = code
+        self.sent = sent
         self.kind = kind or ("http" if status is not None else "network")
         if self.kind not in self.KINDS:
             raise ValueError(f"unknown PAError kind {kind!r}")
@@ -66,6 +70,24 @@ def not_on_roster(exc: PAError) -> bool:
     """PhishAwareness answered that the address is on no roster record - not
     a missing tenant or token (also 404s), not an outage."""
     return exc.status == 404 and exc.detail == "employee not found"
+
+
+def may_have_been_done(exc: PAError) -> bool:
+    """May PhishAwareness have done what the failed call asked? Yes when the
+    request reached it whole and no usable answer came back: it went out and
+    the answer was lost (a "network" failure, `sent`), a server failed with a
+    5xx - PhishAwareness's own after it acted (its floor write stores the
+    floor before it recomputes: a failure there answers 500), or a gateway's
+    in front of it while it worked on or after it broke off -, or a 2xx came
+    that is not its answer (kind "answer": from PhishAwareness, it was done).
+    No when nothing reached it - not configured, no connection, a request
+    cut short - or it refused before acting (a 4xx: the token, the record,
+    the value). The Python review's S2."""
+    if exc.kind == "network":
+        return exc.sent
+    if exc.kind == "http":
+        return exc.status is not None and exc.status >= 500
+    return exc.kind == "answer"
 
 
 class PAUnavailable(PAError):
@@ -527,6 +549,23 @@ def portal_step_up(base_url: str, token: str, code: str, employee: str | None,
         raise PAUnavailable("PhishAwareness is unavailable", status=r.status_code)
 
 
+# httpx's failures before a request went out whole - no connection made, a
+# request it could not send, a write cut short: PhishAwareness never had it
+# all (it reads a request whole before its route runs), so it did nothing
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError,
+             httpx.UnsupportedProtocol, httpx.LocalProtocolError, httpx.WriteError,
+             httpx.WriteTimeout)
+
+
+def _sent(e: Exception) -> bool:
+    """Had the request gone out whole when `e` stopped the call? An httpx
+    failure after it was written - a read timed out, the connection was cut
+    before the answer, the answer could not be read: yes. One before
+    (_NOT_SENT), or a failure that is not httpx's own (the request was never
+    made - a URL or a value it refused): no."""
+    return isinstance(e, httpx.HTTPError) and not isinstance(e, _NOT_SENT)
+
+
 def _req(conn: PAConn, method: str, path: str, **kw):
     if not (conn.token and conn.tenant_id):
         raise PAError("PhishAwareness connection is not configured "
@@ -543,7 +582,8 @@ def _req(conn: PAConn, method: str, path: str, **kw):
         text = f"{type(e).__name__}: {e}"
         for secret in {conn.token, conn.token.strip()} - {""}:
             text = text.replace(secret, "[service token]")
-        raise PAError(f"{method} {path}: {text}", kind="network", detail=text) from None
+        raise PAError(f"{method} {path}: {text}", kind="network", detail=text,
+                      sent=_sent(e)) from None
     if r.status_code >= 400:
         try:
             body = r.json()

@@ -92,7 +92,9 @@ def test_a_floor_that_could_not_be_pushed_is_pushed_by_the_next_sync(client, fak
     warned.clear()
     res, _ = _sync_one("ann@acme.test")                       # still down
     assert "floor_pending" in res["actions"]
-    assert len(warned) == 1 and "still not pushed (HTTP 503)" in warned[0]
+    # a 5xx may come after PhishAwareness stored the floor - its route commits it first (the Python
+    # review's S2): said as such, and the next sync looks (here it is not there: pushed below)
+    assert len(warned) == 1 and "may have been stored (HTTP 503) - the next sync looks" in warned[0]
     assert "ann@acme" not in warned[0]
 
     monkeypatch.setattr(pa, "set_risk_floor", real)

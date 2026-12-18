@@ -22,10 +22,12 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+import httpx
 import pytest
 
 import app.db as dbm
 from app import models as m
+from app import pa_client as pa
 from app import remediation as rem
 from app.config import settings
 from app.tests.accounts import employee, make_employee
@@ -289,6 +291,169 @@ def test_two_failures_at_one_sync_give_one_module(fake_pa):
     assert (out["failures"], out["snapshot"]) == (1, (70.0, "High", 3, 3))
 
 
+# --- the floor in force at a sync: the band it sets is no failure there either (the Python review's S2) ---
+# PhishAwareness stores a floor before it recomputes the whole organisation for the write (its
+# routes_portal.py: the commit, then the scores), so when the write's answer is lost - its read timed out (a
+# large organisation's recompute can outlast the portal's 15 s wait, pa_client._req), the connection cut, a
+# 500 from the recompute - the floor stands there all the same, and the next sync is the first look at it: its
+# signal's risk_floor, the score held at it. The portal's real client makes these calls (pa_client),
+# PhishAwareness's network faked under it.
+_REAL_SET_RISK_FLOOR = pa.set_risk_floor          # before the fake_pa fixture replaces it
+PA_AT = "https://pa.test"
+
+
+def _real_floor_write(fake_pa, monkeypatch, *, stored: bool, failure):
+    """The portal's own floor write (pa_client.set_risk_floor), PhishAwareness's network under it faked: it
+    stores the floor (`stored`: what its route does first - fake_pa then holds her at it) and the call fails
+    with `failure` - an httpx exception, or an httpx.Response (an error status)."""
+    set_setting(pa_base_url=PA_AT, pa_tenant_id="T1", pa_service_token="test-service-token")
+    monkeypatch.setattr(pa, "set_risk_floor", _REAL_SET_RISK_FLOOR)
+
+    def request(method, url, headers=None, json=None, **kw):
+        assert (method, url) == ("POST", f"{PA_AT}/api/v1/tenants/T1/portal/employees/pa-{ANN}/risk-floor")
+        if stored:
+            fake_pa.set_risk_floor(None, f"pa-{ANN}", json["value"])
+        if isinstance(failure, httpx.Response):
+            return failure
+        raise failure
+    monkeypatch.setattr(httpx, "request", request)
+
+
+# what the log says of a floor write whose answer was lost: its read timed out
+LOST = ("onboarding floor of a***@acme.test may have been stored (no answer: ReadTimeout: timed out) - the "
+        "next sync looks")
+
+
+def _warnings(monkeypatch) -> list[str]:
+    """What remediation logs as warnings from now on, each line as said."""
+    said = []
+    monkeypatch.setattr(rem.log, "warning", lambda *a, **k: said.append(a[0] % a[1:]))
+    return said
+
+
+@pytest.mark.parametrize("floor,held,band", FLOORS)
+def test_the_band_the_floor_sets_is_no_failure_at_the_sync_after_its_answer_was_lost(
+        fake_pa, monkeypatch, floor, held, band):
+    """The Python review's S2: an administrator's floor (60 is High; the default 35 is Moderate). A new hire
+    onboarded with nothing scored (0, Low; 0 and 0), her floor not in PhishAwareness: the sync pushes it.
+    PhishAwareness stores it and holds her at it - 60.0, High - but the answer is lost: the read times out.
+    That sync says the floor may have been stored, gives no module and keeps what it had. The next sync is the
+    first look at the floor: its signal holds her at it, with its risk_floor - the band the floor itself sets,
+    nothing she did: no module (it was one "after a phishing failure": Low -> High with no floor to judge by),
+    no floor pushed again, the answer kept."""
+    set_setting(onboarding_floor=floor)
+    _account(fake_pa, 0.0, "Low", 0, 0)
+    _floor_not_pushed(fake_pa)
+    _real_floor_write(fake_pa, monkeypatch, stored=True, failure=httpx.ReadTimeout("timed out"))
+    said = _warnings(monkeypatch)
+    out = _synced()
+    assert (out["actions"], out["failures"], out["snapshot"]) == (["floor_pending"], 0, (0.0, "Low", 0, 0))
+    assert said == [LOST]
+    assert (fake_pa.emps[ANN]["risk_floor"], fake_pa.emps[ANN]["hrs"]) == (floor, held)
+    out = _synced()
+    assert (out["actions"], out["failures"], out["snapshot"], out["status"]) == (
+        [], 0, (held, band, 0, 0), m.STATUS_ACTIVE)
+
+
+def test_the_floor_held_at_the_onboardings_end_is_no_failure_when_its_answer_was_lost(client, fake_pa,
+                                                                                      monkeypatch):
+    """S2 at the end of onboarding: an administrator's floor of 60; Ann passes her onboarding (kept 0, Low;
+    0 and 0 from her activation), the floor write stores the floor and its answer is lost. She is active, the
+    log says the floor may have been stored. The next sync: PhishAwareness holds her at 60.0, High, its
+    risk_floor 60 - the floor's band: no module, nothing pushed again."""
+    set_setting(onboarding_floor=60.0)
+    tok = _new_hire(client, fake_pa)
+    _real_floor_write(fake_pa, monkeypatch, stored=True, failure=httpx.ReadTimeout("timed out"))
+    said = _warnings(monkeypatch)
+    assert _pass_onboarding(client, tok)["user"]["status"] == m.STATUS_ACTIVE
+    assert said == [LOST]
+    out = _synced()
+    assert (out["actions"], out["failures"], out["snapshot"], out["status"]) == (
+        [], 0, (60.0, "High", 0, 0), m.STATUS_ACTIVE)
+
+
+@pytest.mark.parametrize("failure,stored,why,may_be", [
+    # the request went out whole and its answer was lost: PhishAwareness may have stored the floor
+    (httpx.ReadTimeout("timed out"), True, "no answer: ReadTimeout: timed out", True),
+    (httpx.RemoteProtocolError("Server disconnected without sending a response."), True,
+     "no answer: RemoteProtocolError: Server disconnected without sending a response.", True),
+    # it answered with a server's failure - its recompute after the floor's commit, or a gateway in front
+    (httpx.Response(500, text="Internal Server Error"), True, "HTTP 500", True),
+    (httpx.Response(504, text="Gateway Timeout"), True, "HTTP 504", True),
+    # nothing reached it whole, or it refused: not stored
+    (httpx.ConnectError("[Errno 111] Connection refused"), False,
+     "no answer: ConnectError: [Errno 111] Connection refused", False),
+    (httpx.WriteTimeout("timed out"), False, "no answer: WriteTimeout: timed out", False),
+    (httpx.Response(422, json={"detail": "value out of range"}), False, "HTTP 422: value out of range",
+     False),
+])
+def test_a_floor_write_that_failed_says_whether_it_may_have_been_stored(fake_pa, monkeypatch, failure, stored,
+                                                                        why, may_be):
+    """S2's other half: how a failed floor write is said (pa_client.may_have_been_done). PhishAwareness's
+    route commits the floor first, so when the request reached it whole and no usable answer came back the
+    floor may be there - "the next sync looks" (its signal's risk_floor: pushed again only if none); when
+    nothing reached it, or it refused, it is not - "still not pushed". The next sync then looks: a floor
+    stored is not pushed again; one not stored is."""
+    _account(fake_pa, 0.0, "Low", 0, 0)
+    _floor_not_pushed(fake_pa)
+    _real_floor_write(fake_pa, monkeypatch, stored=stored, failure=failure)
+    said = _warnings(monkeypatch)
+    assert _synced()["actions"] == ["floor_pending"]
+    assert said == [f"onboarding floor of a***@acme.test may have been stored ({why}) - the next sync looks"
+                    if may_be else f"onboarding floor of a***@acme.test still not pushed ({why})"]
+    monkeypatch.setattr(pa, "set_risk_floor", fake_pa.set_risk_floor)        # PhishAwareness answers again
+    assert _synced()["actions"] == ([] if stored else ["floor_pushed"])
+
+
+@pytest.mark.parametrize("failure,says", [
+    (httpx.ReadTimeout("timed out"),
+     "may have been stored (no answer: ReadTimeout: timed out) - the next sync looks"),
+    (httpx.ConnectError("[Errno 111] Connection refused"),
+     "not pushed yet (no answer: ConnectError: [Errno 111] Connection refused) - the next sync pushes it"),
+])
+def test_the_onboardings_floor_write_that_failed_says_whether_it_may_have_been_stored(client, fake_pa,
+                                                                                      monkeypatch, failure,
+                                                                                      says):
+    """The same at the end of onboarding: her onboarding completes either way (saved before the call)."""
+    tok = _new_hire(client, fake_pa)
+    _real_floor_write(fake_pa, monkeypatch, stored=isinstance(failure, httpx.ReadTimeout), failure=failure)
+    said = _warnings(monkeypatch)
+    assert _pass_onboarding(client, tok)["user"]["status"] == m.STATUS_ACTIVE
+    assert said == [f"onboarding floor of a***@acme.test {says}"]
+
+
+@pytest.mark.parametrize("risk_floor,module", [
+    (60.0, False), (60, False),                   # a number: the floor held - its band is no failure
+    (None, True),                                 # none held: a climb while High is a failure, as before
+    (True, True), ("60", True),                   # no number: a yes, a text
+    (float("nan"), True), (float("inf"), True),   # no number a floor can be (JSON has neither)
+])
+def test_the_sync_judges_by_the_floor_its_signal_says_is_held(fake_pa, risk_floor, module):
+    """The floor in force at a sync is the signal's risk_floor when it is a number a score can be held at - a
+    whole or a decimal number, finite, not a yes or no. Ann was kept at 0, Low (0 and 0); PhishAwareness now
+    says 60.0, High, the same campaigns: held at a floor of 60, no module; without a floor to judge by, the
+    climb is a failure as before - one module. (With none held the sync pushes the default floor, 35: its
+    answer, 60.0 High, is no climb from the 60.0 High the signal gave - the one module is the signal's.)"""
+    _account(fake_pa, 0.0, "Low", 0, 0)
+    fake_pa.set_state(ANN, 60.0, band="High", campaigns=0, engaged=0)
+    fake_pa.emps[ANN]["risk_floor"] = risk_floor
+    assert _sync() == ((True, 1, (0, 0)) if module else (False, 0, (0, 0)))
+
+
+@pytest.mark.parametrize("hrs,band,scored,engaged", [
+    (60.0, "High", 2, 2),          # a click on a new campaign, her own score below the floor: held at 60
+    (80.0, "Critical", 1, 1),      # a deeper step that lifts her above the floor: a climb of her own
+])
+def test_a_failure_is_one_at_a_sync_with_an_administrators_floor_in_force(fake_pa, hrs, band, scored,
+                                                                          engaged):
+    """The floor masks only its own band: Ann is held at an administrator's floor of 60 (60.0, High; 1 and 1).
+    A new campaign engaged with - one module; a climb above the floor (Critical) - one module."""
+    _account(fake_pa, 60.0, "High", 1, 1)
+    fake_pa.emps[ANN]["risk_floor"] = 60.0
+    fake_pa.set_state(ANN, hrs, band=band, campaigns=scored, engaged=engaged)
+    assert _sync() == (True, 1, (scored, engaged))
+
+
 def _new_hire(client, fake_pa) -> str:
     """Ann, a new hire: her account made from the roster - nothing scored yet, so 0, Low, 0 and 0 kept at its
     activation (remediation.on_activated) -, her onboarding assigned, signed in. Her session."""
@@ -427,6 +592,13 @@ def test_the_portal_guide_says_the_floor_writes_answer_is_judged_too():
             "has seen yet. The portal judges that answer by the same rule before it keeps it; the band the "
             "floor itself sets (a score held at the floor) is no failure - the default floor, "
             f"{floor:g}, is Moderate; an administrator's floor of 50 or more is High.") in rule
+    # the Python review's S2: the same at a sync - the floor PhishAwareness holds (remediation._floor_held),
+    # and the log's words for a write whose answer was lost (remediation._floor_failed)
+    assert ("A sync judges by the floor PhishAwareness says it holds, the same way. PhishAwareness stores a "
+            "floor before it recomputes, so when a write's answer is lost - a large organisation's recompute "
+            "can outlast the portal's wait - the floor may be there all the same (the server log says the "
+            "floor \"may have been stored - the next sync looks\"), and the next sync, the first to see it, "
+            "takes the band it sets for no failure either.") in rule
 
 
 def test_the_portal_guides_onboarding_row_says_both_ends():

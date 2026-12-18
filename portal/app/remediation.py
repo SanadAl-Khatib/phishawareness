@@ -15,6 +15,7 @@ it on a schedule).
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -182,8 +183,8 @@ def _complete_onboarding(db, user) -> None:
         try:
             _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, floor))
         except pa.PAError as e:
-            log.warning("onboarding floor of %s not pushed yet (%s) - the next sync "
-                        "pushes it", mask(user.email), pa.describe(e))
+            _floor_failed(user, e, "onboarding floor of %s not pushed yet (%s) - the next sync "
+                                   "pushes it")
         else:
             # the answer is a recompute of the whole organisation: a click made
             # during onboarding is in it - judged as at a sync (N3001)
@@ -347,6 +348,17 @@ def _snapshot(user) -> tuple[int, int | None, str]:
     return user.last_campaigns_scored, user.last_campaigns_engaged, user.last_band
 
 
+def _floor_held(sig: dict) -> float | None:
+    """The floor PhishAwareness says it holds the person at: its signal's
+    risk_floor when that is a number a score can be held at - a whole or a
+    decimal number, finite (JSON has no other), never a yes or no. None
+    otherwise: no floor to judge by."""
+    value = sig.get("risk_floor")
+    if type(value) in (int, float) and math.isfinite(value):
+        return float(value)
+    return None
+
+
 def _fresh_failure(before: tuple[int, int | None, str], user, *,
                    floor: float | None = None) -> bool:
     """A fresh phishing failure between `before` - the account's snapshot until
@@ -355,7 +367,8 @@ def _fresh_failure(before: tuple[int, int | None, str], user, *,
     (_failed_again) or the band climbed.
 
     The one rule of every look (N3001, the review's P5): the sync's signal, and
-    the answer of a floor write (`floor`: the value the portal sent) -
+    the answer of a floor write (`floor`: the value the portal sent; at a sync,
+    the one its signal says is held, _floor_held - the Python review's S2) -
     PhishAwareness recomputes the whole organisation for it, so the answer can
     hold a click no sync has seen (since its F2 fix the signal serves the
     scores the last recompute stored); kept unseen, as before, that failure
@@ -442,8 +455,10 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     band = user.last_band
     elevated = band in _ELEVATED
 
-    # a fresh failure (a new campaign engaged with, or band climbed) while elevated
-    if _fresh_failure(before, user):
+    # a fresh failure (a new campaign engaged with, or band climbed) while elevated -
+    # the band of the floor PhishAwareness holds is none: a floor write whose
+    # answer was lost may have stored it, and this is the first look at it (S2)
+    if _fresh_failure(before, user, floor=_floor_held(sig)):
         _remediate(db, user, res)
 
     # elevated-duration tracking -> in-person + ticket
@@ -487,6 +502,19 @@ def _follow_roster(user, sig: dict) -> None:
             setattr(user, field, sig[field])
 
 
+def _floor_failed(user, e: pa.PAError, not_pushed: str) -> None:
+    """Log a floor write that failed. PhishAwareness stores the floor before
+    it recomputes, so when the request reached it whole and no usable answer
+    came back - a read timed out (a large organisation's recompute can outlast
+    the portal's wait), a 500 - the floor may be there (pa.may_have_been_done):
+    said so, and the next sync looks - its signal's risk_floor; it pushes the
+    floor only if there is none. Otherwise `not_pushed` (the Python review's
+    S2)."""
+    said = ("onboarding floor of %s may have been stored (%s) - the next sync looks"
+            if pa.may_have_been_done(e) else not_pushed)
+    log.warning(said, mask(user.email), pa.describe(e))
+
+
 def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
     """Audit M1: the onboarding floor push may have failed (PhishAwareness
     unreachable at that moment). Only the portal sets a floor, so an
@@ -504,8 +532,7 @@ def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
         _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, floor))
         res["actions"].append("floor_pushed")
     except pa.PAError as e:
-        log.warning("onboarding floor of %s still not pushed (%s)", mask(user.email),
-                    pa.describe(e))
+        _floor_failed(user, e, "onboarding floor of %s still not pushed (%s)")
         res["actions"].append("floor_pending")
         return
     # the answer is a recompute of the whole organisation, newer than the

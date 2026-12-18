@@ -230,6 +230,12 @@ person's new scores, which can hold a click no sync has seen yet. The portal
 judges that answer by the same rule before it keeps it; the band the floor
 itself sets (a score held at the floor) is no failure - the default floor, 35,
 is Moderate; an administrator's floor of 50 or more is High.
+A sync judges by the floor PhishAwareness says it holds, the same way.
+PhishAwareness stores a floor before it recomputes, so when a write's answer is
+lost - a large organisation's recompute can outlast the portal's wait - the
+floor may be there all the same (the server log says the floor "may have been
+stored - the next sync looks"), and the next sync, the first to see it, takes
+the band it sets for no failure either.
 
 **When the count of campaigns engaged with is not known** - at an account's
 first sync after the portal's Phase 9b upgrade, for a person whose scores
