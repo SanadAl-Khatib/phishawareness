@@ -429,6 +429,20 @@ def test_the_portal_guide_says_the_floor_writes_answer_is_judged_too():
             f"{floor:g}, is Moderate; an administrator's floor of 50 or more is High.") in rule
 
 
+def test_the_portal_guides_onboarding_row_says_both_ends():
+    """N3001's other place (the portal builder's found item): the table's "Onboarding complete" row said
+    "status -> ACTIVE" only - since N3001 the end of onboarding judges the floor write's answer, and a
+    failure in it gives the next module and REMEDIATION (test_a_failure_in_the_onboarding_floors_answer_is_
+    not_lost; ACTIVE otherwise: test_the_band_the_onboarding_floor_sets_is_no_failure). The row says both,
+    with the portal's default floor as the code has it."""
+    rule = _guide_rule()
+    assert ("| **Onboarding complete** | All onboarding assignments passed | Push **Moderate floor** "
+            f"(default HRS {settings.ONBOARDING_FLOOR:g}) to PhishAwareness; status -> ACTIVE - or, when the "
+            "floor write's answer shows a phishing failure (the next row's rule), the next remediation "
+            "module and status -> REMEDIATION |") in rule
+    assert "PhishAwareness; status -> ACTIVE |" not in rule
+
+
 def test_the_portal_guide_says_where_the_count_first_arrives_and_the_upgrade_order():
     """N3000: the guide says the look where the count first arrives takes no band climb for a failure - and
     why, with the reviewers' example as PhishAwareness's half-life and bands give it -, and that the portal is

@@ -211,7 +211,7 @@ cannot be stored or used - the server log says where.").
 | Trigger | Condition | Automatic action |
 |---|---|---|
 | **Sign-up** | New account created | Ensure a PhishAwareness employee exists; assign onboarding module(s); status -> ONBOARDING |
-| **Onboarding complete** | All onboarding assignments passed | Push **Moderate floor** (default HRS 35) to PhishAwareness; status -> ACTIVE |
+| **Onboarding complete** | All onboarding assignments passed | Push **Moderate floor** (default HRS 35) to PhishAwareness; status -> ACTIVE - or, when the floor write's answer shows a phishing failure (the next row's rule), the next remediation module and status -> REMEDIATION |
 | **Phishing failure** | On sync, and in the answer of a floor write, band is High/Critical AND (a new campaign was engaged with - a click or deeper: PhishAwareness's `campaigns_engaged`, counted at its last recompute with the scores, rose - OR the band worsened). Reporting a simulation, or only opening it, is no failure | Assign the next remediation module on the ladder; status -> REMEDIATION |
 | **New/updated policy** | Admin publishes a policy with *trigger remediation* on | Assign a remediation module to everyone; require acknowledgement; status -> REMEDIATION |
 | **Stuck elevated** | Band stays High/Critical >= `inperson_after_days` | Set **needs-in-person-awareness** in PhishAwareness; raise a **ticket**; status -> FLAGGED |
