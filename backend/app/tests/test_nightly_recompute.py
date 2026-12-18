@@ -7,8 +7,10 @@ night by itself - today they are recomputed only by hand, and the scores shown f
   job's first run a minute or more (FIRST_DAILY) after its start - in production its second run, about 5
   minutes after the start; nothing in the job's first minute (N3003: test_nightly_catch_up_waits.py; the
   jobs here start a day before the night before, _job). The night's boundary is a pure function of the
-  moment, the clock time and a zone: these tests pass their own zones (UTC+3, UTC, Europe/Paris), never the
-  machine's.
+  moment, the clock time and a zone: these tests pass their own zones (UTC+3, UTC, Europe/Paris) - all but
+  test_with_no_zone_the_clock_is_the_servers_own, which passes none, as production does, and holds the
+  boundary to this machine's own clock, whatever its zone (across summer time, on the US Eastern clock:
+  test_night_boundary_summer_time.py).
 * The claim and the audit row (N2923): each organisation on its own - scored first (a read, no lock),
   then under its lock (upkeep._lock_organisation) its audit row of the night ("nightly_recompute") and its
   new scores in ONE transaction, unless another process wrote that row meanwhile: of several processes
