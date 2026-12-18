@@ -33,7 +33,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import delete, event, insert, select
+from sqlalchemy import delete, event, select, update
 from sqlalchemy.exc import OperationalError
 
 import app.db.base as base
@@ -203,31 +203,27 @@ def _stored(tid: str) -> dict:
     return {"people": people, "campaigns": campaigns}
 
 
-UNKNOWN_KIND = "from_a_newer_version"    # no EventType's name - the events' column holds a member's name
-
-
-def _unknown_event(org: dict) -> str:
-    """The id of the organisation's event this version cannot read (_unreadable): one per organisation."""
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"unreadable:{org['tid']}"))
+UNKNOWN_VECTOR = "from_a_newer_version"    # no AttackVector's name - the column holds a member's name
 
 
 def _unreadable(org: dict) -> None:
-    """A row of the organisation's that this version cannot read: an event of a kind it does not know (one a
-    newer version wrote, read after a rollback) - put straight into the table; reading the organisation's
-    events to score them fails (LookupError, the column's enum type): a failure of that organisation alone,
-    and none the database names. (Until F1 it was a secret saved under another ENCRYPTION_KEY - the recompute
-    loaded the organisation's row, which decrypts it; it reads no secret column now:
-    test_scoring_secret_it_cannot_read.py.)"""
-    with base.SessionLocal() as s:
-        s.execute(insert(m.InteractionEvent).values(
-            id=_unknown_event(org), tenant_id=org["tid"], campaign_id=org["winter"],
-            employee_id=org["people"][0], event_type=UNKNOWN_KIND, occurred_at=NIGHT - timedelta(days=3)))
-        s.commit()
+    """A row of the organisation's that this version cannot read: its campaign Winter of an attack vector it
+    does not know (a newer version's, read after a rollback) - written straight into the column; reading the
+    organisation's campaigns to score them fails (LookupError, the column's enum type): a failure of that
+    organisation alone, and none the database names. (Until F1 it was a secret saved under another
+    ENCRYPTION_KEY - the recompute reads no secret column since: test_scoring_secret_it_cannot_read.py; until
+    M3 an event of a kind this version does not know - left out since, as if it were not there:
+    test_event_kind_it_does_not_know.py, N3014.)"""
+    _winter_is(org, UNKNOWN_VECTOR)
 
 
 def _readable(org: dict) -> None:
+    _winter_is(org, m.AttackVector.link_only.value)          # Winter's own (_organisation)
+
+
+def _winter_is(org: dict, vector: str) -> None:
     with base.SessionLocal() as s:
-        s.execute(delete(m.InteractionEvent).where(m.InteractionEvent.id == _unknown_event(org)))
+        s.execute(update(m.Campaign).where(m.Campaign.id == org["winter"]).values(attack_vector=vector))
         s.commit()
 
 
@@ -543,7 +539,7 @@ def test_an_organisations_failure_after_it_went_through_is_news_at_once(nightly)
 
 def test_a_new_kind_of_failure_of_the_same_organisation_is_news_at_once(nightly, tmp_path):
     """Each kind is kept on its own, as a step's are (FX34): a read-only database at its lock at 02:00, then -
-    the database writable again - an event of a kind it cannot read at 03:00: both said, though within the
+    the database writable again - a campaign of a vector it cannot read at 03:00: both said, though within the
     day."""
     b = _organisation("Southwind")
     refused = _read_only()                        # a real SQLite error that is not "busy"
