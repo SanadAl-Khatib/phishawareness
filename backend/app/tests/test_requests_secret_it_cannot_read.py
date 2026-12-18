@@ -10,16 +10,20 @@ ANY unreadable secret for an unreadable token (a sign-in the portal forwards was
 reads only what it needs: the id; the portal's token, with the other five secret columns deferred (a handler
 that reads one still gets it); the portal's alert and summary take the organisation's lock by its id (N2985),
 as the summary's and the recompute's locks already do (FX60, F1). When the portal's token ITSELF cannot be
-read, the portal's calls are refused as a wrong token's are - 401, the same words - and each is logged once,
-naming the organisation, never a secret: never a 500.
+read, the portal's calls are refused as a wrong token's are - 401, the same words - and logged, naming the
+organisation, never a secret: never a 500. Logged at once, then at most once an hour per organisation, with
+how many of its calls were left out (N3040): a portal syncing every few minutes would say it at every call.
 
 F1's set-up (test_scoring_secret_it_cannot_read.py): two organisations with the same people, campaigns and
 events; the secret columns of one are written straight into the columns with SQL, saved under another key.
-Only the mail transport is replaced (the development outbox)."""
+Only the mail transport is replaced (the development outbox) - and, for the warning's hour, the router's clock
+(sessions._now)."""
 from __future__ import annotations
 
 import io
 import logging
+import threading
+from datetime import timedelta
 
 import pytest
 from cryptography.fernet import Fernet
@@ -27,6 +31,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 
 import app.db.base as base
+from app.accounts import sessions
 from app.api import routes_portal, security
 from app.crypto import CryptoError
 from app.db import models as m
@@ -50,6 +55,20 @@ def _heard_here(monkeypatch):
     """The app's own namespace stops at its handler once configure_logging ran (any test that started the
     app): let caplog hear it too."""
     monkeypatch.setattr(logging.getLogger(LOGGER_NAME), "propagate", True)
+
+
+@pytest.fixture(autouse=True)
+def _nothing_said_yet(monkeypatch):
+    """No warning of an unreadable token said yet in this process (N3040), as when it starts."""
+    monkeypatch.setattr(routes_portal, "_unreadable", {}, raising=False)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The router's clock (sessions._now) at [the moment the test sets], T at first."""
+    now = [T]
+    monkeypatch.setattr(sessions, "_now", lambda: now[0])
+    return now
 
 
 @pytest.fixture
@@ -233,31 +252,135 @@ def _said(caplog) -> list:
     return [r for r in caplog.records if r.name == routes_portal.log.name]
 
 
-def test_its_portal_token_unreadable_is_refused_as_a_wrong_token(portal_orgs, caplog):
+def _warning(tid: str, left_out: int = 0) -> str:
+    """The warning of an unreadable token, by hand (N2987's words), with N3040's count of the calls left out
+    since its last line when there were any."""
+    more = f" - {left_out} more such calls since the last such line" if left_out else ""
+    return (f"a portal call for organisation {tid} was refused as a wrong token is: its portal service "
+            "token cannot be read under this server's key (ENCRYPTION_KEY may have changed since it was "
+            "saved) - list the old key in ENCRYPTION_OLD_KEYS, or generate a new token (Manage -> "
+            f"Integration) and enter it in the portal's Settings{more}")
+
+
+def test_its_portal_token_unreadable_is_refused_as_a_wrong_token(portal_orgs, caplog, clock):
     """The portal's own token saved under another key: every endpoint of the router refuses the call as it
-    refuses a wrong token - 401, the same words - never a 500; each call logged once, a warning that names the
-    organisation and why, never a token (the one the portal sent, the one stored). The ordinary
-    organisation's calls with a wrong token: the same answer, nothing logged."""
+    refuses a wrong token - 401, the same words - never a 500; each call logged, a warning that names the
+    organisation and why, never a token (the one the portal sent, the one stored) - the calls an hour apart
+    here, as the warning is said at most once an hour per organisation (N3040; changed on purpose: each call
+    was logged before). The ordinary organisation's calls with a wrong token: the same answer, nothing
+    logged."""
     readable, unreadable = portal_orgs
     stored = _under_another_key(unreadable, ("portal_service_token",))
     caplog.set_level(logging.WARNING)
     client = TestClient(app, raise_server_exceptions=False)
     heard = []
-    for (method, path, kw), (wrong_method, wrong_path, wrong_kw) in zip(_portal_calls(unreadable),
-                                                                       _portal_calls(readable), strict=True):
+    for hours, ((method, path, kw), (wrong_method, wrong_path, wrong_kw)) in enumerate(zip(
+            _portal_calls(unreadable), _portal_calls(readable), strict=True)):
+        clock[0] = T + timedelta(hours=hours)
         caplog.clear()
         r = client.request(method, path, headers={"X-Portal-Token": TOKEN}, **kw)
         assert r.status_code == 401, (method, path, r.status_code, r.text)
         assert r.json() == WRONG
         heard.append(caplog.text)
         [line] = _said(caplog)
-        assert line.levelname == "WARNING" and unreadable in line.getMessage()
-        assert "its portal service token cannot be read under this server's key" in line.getMessage()
+        assert (line.levelname, line.getMessage()) == ("WARNING", _warning(unreadable)), (method, path)
         caplog.clear()
         r = client.request(wrong_method, wrong_path, headers={"X-Portal-Token": TOKEN[::-1]}, **wrong_kw)
         assert (r.status_code, r.json(), _said(caplog)) == (401, WRONG, [])
     for secret in (TOKEN, TOKEN[::-1], *stored):
         assert not any(secret in said for said in heard)
+
+
+def test_its_unreadable_token_is_said_at_most_once_an_hour_per_organisation(portal_orgs, caplog, clock):
+    """N3040 (the cheap builder's open question 3; the manager's call): a portal syncs every few minutes and
+    makes several calls a run, each refused while its token cannot be read - the warning is said at once,
+    then at most once an hour per organisation, with how many of its calls were left out since its last line.
+    Every call is still refused as a wrong token is - 401, the same words - and no line holds a token.
+
+    Both organisations' tokens unreadable here: A, then B; each call the next endpoint of the router in turn.
+    By hand, an hour = 60 minutes:
+      T              A      said - its first, nothing left out
+      T + 30:00      A, B   A quiet (30:00 since its line, under the hour - 1 left out); B said: its own
+      T + 59:59      A, B   A quiet (59:59 - 2 left out); B quiet (29:59 since its line - 1 left out)
+      T + 1:00:00    A      said, 2 more - an hour since its line is not under the hour
+      T + 1:30:00    B      said, 1 more - an hour since its own
+      T + 2:00:00    A      said, none more - nothing left out since T + 1:00:00"""
+    a, b = portal_orgs
+    stored = [value for tid in (a, b) for value in _under_another_key(tid, ("portal_service_token",))]
+    caplog.set_level(logging.WARNING)
+    client = TestClient(app, raise_server_exceptions=False)
+    calls = {tid: iter(_portal_calls(tid)) for tid in portal_orgs}
+    heard = []
+
+    def at(after: timedelta, *tids: str) -> None:
+        clock[0] = T + after
+        for tid in tids:
+            method, path, kw = next(calls[tid])
+            caplog.clear()
+            r = client.request(method, path, headers={"X-Portal-Token": TOKEN}, **kw)
+            assert (r.status_code, r.json()) == (401, WRONG), (method, path, r.text)
+            heard.extend((line.levelname, line.getMessage()) for line in _said(caplog))
+
+    at(timedelta(0), a)
+    at(timedelta(minutes=30), a, b)
+    at(timedelta(minutes=59, seconds=59), a, b)
+    at(timedelta(hours=1), a)
+    at(timedelta(hours=1, minutes=30), b)
+    at(timedelta(hours=2), a)
+    assert heard == [("WARNING", _warning(a)), ("WARNING", _warning(b)), ("WARNING", _warning(a, 2)),
+                     ("WARNING", _warning(b, 1)), ("WARNING", _warning(a))]
+    for secret in (TOKEN, *stored):
+        assert not any(secret in said for _, said in heard)
+
+
+class _Meeting(dict):
+    """The record of the warnings said, made to meet: each look into it (get) is made, then waits up to MEET
+    seconds for another look before it answers - so two calls at once that are not kept apart both look
+    before either notes its line. Under the warning's lock no other look can come - a second call waits at
+    the lock - so the first answers alone after MEET, notes its line, and the second looks after it. (Waiting
+    before the look would not do: once both are let go, one runs on to its note before the other looks.)"""
+    MEET = 2.0
+
+    def __init__(self):
+        super().__init__()
+        self.meet = threading.Barrier(2, timeout=self.MEET)
+
+    def get(self, key, default=None):
+        seen = super().get(key, default)
+        try:
+            self.meet.wait()
+        except threading.BrokenBarrierError:      # no other look came in time (or it broke before): alone
+            pass
+        return seen
+
+
+def test_two_of_its_calls_refused_at_once_say_it_once(portal_orgs, caplog, clock, monkeypatch):
+    """N3040, thread-safe: the warning's check and its note are one step under a lock, so two of the
+    organisation's calls refused at once - each in a thread of its own, as the server's thread pool runs
+    them - say it once; the other is counted. By hand: at T both refused, one line; at T + 1:00:00 a third -
+    said, 1 more (the second call at T)."""
+    _, unreadable = portal_orgs
+    _under_another_key(unreadable, ("portal_service_token",))
+    monkeypatch.setattr(routes_portal, "_unreadable", _Meeting(), raising=False)
+    caplog.set_level(logging.WARNING)
+    path = f"/api/v1/tenants/{unreadable}/portal/employees"
+    answers = []
+
+    def call() -> None:
+        r = TestClient(app, raise_server_exceptions=False).get(path, headers={"X-Portal-Token": TOKEN})
+        answers.append((r.status_code, r.json()))
+    both = [threading.Thread(target=call) for _ in range(2)]
+    for thread in both:
+        thread.start()
+    for thread in both:
+        thread.join(30)
+    assert answers == [(401, WRONG)] * 2
+    assert [line.getMessage() for line in _said(caplog)] == [_warning(unreadable)]
+    caplog.clear()
+    clock[0] = T + timedelta(hours=1)
+    r = TestClient(app, raise_server_exceptions=False).get(path, headers={"X-Portal-Token": TOKEN})
+    assert (r.status_code, r.json()) == (401, WRONG)
+    assert [line.getMessage() for line in _said(caplog)] == [_warning(unreadable, 1)]
 
 
 def _forwarding(tid: str) -> dict:
