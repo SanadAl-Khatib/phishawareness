@@ -47,7 +47,9 @@ from starting (the tests turn it off).
   night (NIGHTLY) and its new scores in ONE transaction. The row is the
   claim: of several processes exactly one stores them, and the row is there
   only if they are; an organisation whose row of the night is there is not
-  scored at all. One that fails is said as a step's failure is, keyed by the
+  scored at all. Scores another writer stored after the read (a Recompute,
+  the portal's floor write) are newer: they stay - the row alone is written,
+  saying so (N3002). One that fails is said as a step's failure is, keyed by the
   organisation, and tried again NIGHTLY_AGAIN later - the others go on.
   After the summary, so that nothing waits for its long write, and before
   the checkpoint, which empties what that write leaves in the -wal.
@@ -709,6 +711,7 @@ NIGHTLY_AT = time(2, 0)                  # NIGHTLY_RECOMPUTE_AT's default: 02:00
 # large organisation is read and scored for seconds (8 s for 11,670 people, measured) and written for
 # more, and one that keeps failing would be every 5 minutes; nor only the next night, a day late.
 NIGHTLY_AGAIN, NIGHTLY_AGAIN_SAID = timedelta(hours=1), "an hour"
+NEWER_STORED = "newer scores were stored after its read"   # the night's row when it left them (N3002)
 _CLOCK = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")      # HH:MM on a 24-hour clock - the hour's 0 may go
 
 
@@ -758,6 +761,14 @@ def _recomputed(db, tenant_id: str, night: datetime) -> bool:
                                          a.created_at >= night).limit(1)).first() is not None
 
 
+def _stored_after(db, tenant_id: str, read: datetime) -> datetime | None:
+    """When the organisation's newest stored score was computed - if after
+    `read` (N3002); None: none was stored since."""
+    e = m.EmployeeScoreRow
+    newest = db.execute(select(func.max(e.computed_at)).where(e.tenant_id == tenant_id)).scalar()
+    return newest if newest is not None and newest > read else None
+
+
 def recompute_organisation(tenant_id: str, night: datetime, now: datetime) -> bool:
     """The organisation's scores recomputed as of `now`, as Recompute stores
     them (score_tenant_from_db's read and scoring, persist_scores), with its
@@ -769,11 +780,23 @@ def recompute_organisation(tenant_id: str, night: datetime, now: datetime) -> bo
     is added and persist_scores deletes the old scores, inserts the new and
     commits the whole transaction - the row is there only if the new scores
     are, and a write that fails leaves the old ones (L7). True when this
-    process stored them."""
+    process stored them.
+    Scores stored after the read - by a Recompute or the portal's floor write,
+    which write no row of the night - are newer than these (N3002, the reviews'
+    P2 / M2): they stay, and the row alone is written, saying so, as the
+    night's claim; False, as this process stored no score. After the read
+    means computed after the moment just before it, by the clock that stamps
+    a stored score (models._now, computed_at's default): each of the read's
+    queries reads what is committed when it runs, so a store from then on may
+    hold what part of it did not see. Strictly after: the clock moves in steps
+    (about 16 ms on Windows), and a store stamped within the read's own step
+    read its events before it - unless its whole read and scoring took less
+    than a step. Another host's store counts by that host's clock."""
     began = monotonic()
     with base.SessionLocal() as db:
         if _recomputed(db, tenant_id, night):        # another process's - or this one's before a restart
             return False
+        read = m._now()                              # just before the read, on the stored scores' clock
         inputs = load_tenant_inputs(db, tenant_id)
     employee_scores, campaign_scores = inputs.score(now)
     scoring = monotonic() - began
@@ -781,6 +804,16 @@ def recompute_organisation(tenant_id: str, night: datetime, now: datetime) -> bo
     with base.SessionLocal() as db:
         _lock_organisation(db, tenant_id)
         if _recomputed(db, tenant_id, night):        # stored meanwhile: the session's close rolls back
+            return False
+        newer = _stored_after(db, tenant_id, read)
+        if newer is not None:                        # theirs stay: the claim alone, saying why
+            db.add(m.AuditLog(tenant_id=tenant_id, actor="upkeep", action=NIGHTLY, created_at=now,
+                              detail={"left": NEWER_STORED, "newer_scores_at": newer.isoformat(),
+                                      "scoring_seconds": round(scoring, 1)}))
+            db.commit()
+            log.info("upkeep: the nightly recompute left the scores of organisation %s as they were - newer "
+                     "ones were stored after its read (computed at %s): a Recompute or the portal's floor "
+                     "write", tenant_id, newer.isoformat())
             return False
         db.add(m.AuditLog(tenant_id=tenant_id, actor="upkeep", action=NIGHTLY, created_at=now,
                           detail={"employees_scored": len(employee_scores),

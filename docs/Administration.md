@@ -165,10 +165,11 @@ server's own clock (`NIGHTLY_RECOMPUTE_AT` in `backend/.env`, HH:MM on a 24-hour
 UTC unless it is given another zone), or at its first run after that when the server was off then. So, while the
 server runs, the saved scores are a day old at most - unless a recompute fails. Each organisation is recomputed on
 its own and leaves a `nightly_recompute` line in its audit log (how many people and campaign scores, and how long
-the scoring took); one whose recompute fails is tried again an hour later, the others are not held up, and the
-server log says why. On SQLite, other writes wait while an organisation's new scores are written (measured: about
-15 s for 12,000 people), so choose a quiet hour. `NIGHTLY_RECOMPUTE=0` turns it off - for example where a scheduled
-task already calls Recompute.
+the scoring took - or, when a **Recompute** or the portal's floor write stored newer scores after it read the
+events, that it left those as they were); one whose recompute fails is tried again an hour later, the others are
+not held up, and the server log says why. On SQLite, other writes wait while an organisation's new scores are
+written (measured: about 15 s for 12,000 people), so choose a quiet hour. `NIGHTLY_RECOMPUTE=0` turns it off - for
+example where a scheduled task already calls Recompute.
 
 ## Two-step sign-in
 
