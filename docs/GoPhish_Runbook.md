@@ -87,10 +87,11 @@ produces dwell / focus / typed-without-submit.
    `ingest_gophish_event` / `ingest_beacon_events`).
 3. In the platform hit **↻ Recompute** to fold the new events into HRS at once -
    the backend's nightly recompute folds them in too (by default at 02:00 by the
-   server's clock, `NIGHTLY_RECOMPUTE_AT`; off with `NIGHTLY_RECOMPUTE=0`), but
-   only once a night, and it cannot be run by hand. Open **People**, sort by HRS,
-   and drill in - the depth ladder and the **HRS trend** now reflect a real
-   campaign.
+   server's local clock, `NIGHTLY_RECOMPUTE_AT` - in Docker the container's
+   clock, UTC unless docker-compose.yml gives it a zone; off with
+   `NIGHTLY_RECOMPUTE=0`), but only once a night, and it cannot be run by hand.
+   Open **People**, sort by HRS, and drill in - the depth ladder and the **HRS
+   trend** now reflect a real campaign.
 
 ## Troubleshooting
 
@@ -100,4 +101,4 @@ produces dwell / focus / typed-without-submit.
 | Events `{"status":"unmapped"}` | campaign/email not linked | set `external_ref`; import the roster with matching emails |
 | Beacon 401 | token mismatch | align `BEACON_INGEST_TOKEN` and `PHISH_BEACON.token` |
 | Beacon 422 | payload carried a scalar/credential-shaped field | expected - the beacon only sends event type + dwell seconds |
-| Scores unchanged after a campaign | not recomputed yet - the nightly recompute runs once a night (02:00 by the server's clock by default, `NIGHTLY_RECOMPUTE_AT`; off with `NIGHTLY_RECOMPUTE=0`) and cannot be run by hand | **↻ Recompute** - it folds the new events in at once |
+| Scores unchanged after a campaign | not recomputed yet - the nightly recompute runs once a night (02:00 by the server's local clock by default, `NIGHTLY_RECOMPUTE_AT` - in Docker the container's clock, UTC unless docker-compose.yml gives it a zone; off with `NIGHTLY_RECOMPUTE=0`) and cannot be run by hand | **↻ Recompute** - it folds the new events in at once |
