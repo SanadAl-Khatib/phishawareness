@@ -567,6 +567,8 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.the_portal_reads_downgrade_drops_only_them,
     cases.the_count_of_campaigns_engaged_starts_unknown_and_its_downgrade_drops_only_it,
     cases.the_ai_provider_tables_and_their_downgrade_drop_only_them,          # Phase 9c, S1
+    cases.the_local_runs_tables_their_keys_and_their_cascades,                # Phase 9c, S2
+    cases.the_local_runs_downgrade_forgets_their_rids_and_drops_only_its_tables,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a

@@ -31,6 +31,7 @@ PORTAL_READS = "b6c7d8e9f0a1"
 CAMPAIGN_ALERTS_SEEN = "c7d8e9f0a1b2"
 SCORES_ENGAGED = "d8e9f0a1b2c3"
 AI_PROVIDER = "e9f0a1b2c3d4"          # Phase 9c, S1: the AI provider's three tables
+LOCAL_RUNS = "f0a1b2c3d4e5"           # Phase 9c, S2: the local runs' three tables
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -833,3 +834,174 @@ def the_ai_provider_tables_and_their_downgrade_drop_only_them(eng):
     _upgrade(eng, AI_PROVIDER)
     with eng.connect() as c:
         assert _counts(c, *AI_TABLES) == [0, 0, 0]
+
+
+# --- Phase 9c, S2: the local runs (PLAN_PHASE9C_BUILD.md section 3, migration 2) ---------------------
+RUN_TABLES = ("sim_runs", "ai_drafts", "sim_messages")
+# BD-22: an index on each key a cascade or a read searches by - never one repeating a composite's first column
+# (the one message a person and run covers sim_messages.campaign_id); the same names in the models
+RUN_INDEXES = {
+    "sim_runs": {"ix_sim_runs_tenant_id"},
+    "ai_drafts": {"ix_ai_drafts_campaign_id", "ix_ai_drafts_tenant_id", "ix_ai_drafts_kept_from_id"},
+    "sim_messages": {"uq_sim_messages_campaign_employee", "ix_sim_messages_target_id",
+                     "ix_sim_messages_employee_id", "ix_sim_messages_draft_id"},
+}
+_BODY = '{"greeting": "Hello Ann", "paragraphs": ["Please check."], "button_label": "Open", "sign_off": "IT"}'
+
+
+def _add_person(c, eid):
+    _insert(c, "employees", {"id": eid, "tenant_id": "t1", "full_name": eid.title(),
+                             "email": f"{eid}@acme.test",
+                             "department": "Finance", "job_title": "Clerk", "created_at": _NOW})
+
+
+def _add_campaign(c, cid, **extra):
+    _insert(c, "campaigns", {"id": cid, "tenant_id": "t1", "name": cid, "tier": 2, "status": "running",
+                             "attack_vector": "credential_harvest", "created_at": _NOW, **extra})
+
+
+def _add_target(c, target, cid, eid, rid):
+    _insert(c, "campaign_targets", {"id": target, "tenant_id": "t1", "campaign_id": cid, "employee_id": eid,
+                                    "assigned_vector": "credential_harvest", "effective_tier": 2,
+                                    "gophish_rid": rid})
+
+
+def _add_run(c, cid):
+    _insert(c, "sim_runs", {"campaign_id": cid, "tenant_id": "t1", "created_at": _NOW,
+                            "created_by": "op@acme.test"})
+
+
+def _add_draft(c, did, cid, **extra):
+    _insert(c, "ai_drafts", {"id": did, "tenant_id": "t1", "campaign_id": cid, "kind": "main", "tier": 2,
+                             "vector": "credential_harvest", "provider": "anthropic", "status": "approved",
+                             "events_used": "[]", "created_at": _NOW, "created_by": "op@acme.test", **extra})
+
+
+def _add_message(c, mid, cid, target, eid, draft=None):
+    _insert(c, "sim_messages", {"id": mid, "tenant_id": "t1", "campaign_id": cid, "target_id": target,
+                                "employee_id": eid, "draft_id": draft, "sender_name": "IT Service Desk",
+                                "sender_address": "it@acme.example", "subject": "Your mailbox", "body": _BODY,
+                                "sent_at": _NOW})
+
+
+def _a_local_run(c):
+    """t1 with three people; "run" - a local run (its sim_runs row), two of them its targets with our rids,
+    its approved draft d1 and a draft d2 kept from it, a message each; "gophish" - a GoPhish campaign whose
+    target holds GoPhish's rid; an event of each."""
+    _add_tenant(c)
+    for eid in ("ann", "bob", "cy"):
+        _add_person(c, eid)
+    _add_campaign(c, "run")
+    _add_campaign(c, "gophish", external_ref="7")
+    _add_target(c, "t-ann", "run", "ann", "r" * 22)
+    _add_target(c, "t-bob", "run", "bob", "s" * 22)
+    _add_target(c, "t-gp", "gophish", "ann", "gophish-rid-1")
+    for eid, cid in (("ann", "run"), ("ann", "gophish")):
+        _insert(c, "interaction_events", {"id": f"ev-{cid}", "tenant_id": "t1", "campaign_id": cid,
+                                          "employee_id": eid, "event_type": "clicked", "occurred_at": _NOW})
+    _add_run(c, "run")
+    _add_draft(c, "d1", "run")
+    _add_draft(c, "d2", "run", status="ready", kept_from_id="d1", kept_from_at=_NOW)
+    _add_message(c, "m-ann", "run", "t-ann", "ann", draft="d1")
+    _add_message(c, "m-bob", "run", "t-bob", "bob", draft="d2")
+
+
+def _ids(c, table, key="id"):
+    return sorted(c.execute(text(f"SELECT {key} FROM {table}")).scalars())
+
+
+def the_local_runs_tables_their_keys_and_their_cascades(eng):
+    """Phase 9c, S2 (section 3; BD-22): sim_runs - one row a campaign (its key), gone with it; ai_drafts - a
+    run's drafts, gone with their campaign, a kept copy's kept_from_id emptied when the draft it was kept from
+    goes; sim_messages - one a person and run, gone with its campaign, its target or its person, its draft_id
+    emptied when its draft goes. Every key's ON DELETE rule and every index by name; the organisation keys
+    plain (their rows go with their campaign first)."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, LOCAL_RUNS)
+    with eng.begin() as c:
+        _a_local_run(c)
+    with eng.connect() as c:
+        assert [inspect(c).get_pk_constraint(t)["constrained_columns"] for t in RUN_TABLES] == [
+            ["campaign_id"], ["id"], ["id"]]
+        assert _foreign_keys(c, "sim_runs") == [(("campaign_id",), "campaigns", ("id",), "CASCADE"),
+                                                (("tenant_id",), "tenants", ("id",), None)]
+        assert _foreign_keys(c, "ai_drafts") == [(("campaign_id",), "campaigns", ("id",), "CASCADE"),
+                                                 (("kept_from_id",), "ai_drafts", ("id",), "SET NULL"),
+                                                 (("tenant_id",), "tenants", ("id",), None)]
+        assert _foreign_keys(c, "sim_messages") == [(("campaign_id",), "campaigns", ("id",), "CASCADE"),
+                                                    (("draft_id",), "ai_drafts", ("id",), "SET NULL"),
+                                                    (("employee_id",), "employees", ("id",), "CASCADE"),
+                                                    (("target_id",), "campaign_targets", ("id",), "CASCADE"),
+                                                    (("tenant_id",), "tenants", ("id",), None)]
+        for table, names in RUN_INDEXES.items():
+            assert _index_names(c, table) == names, table
+        unique = {ix["name"]: (ix["column_names"], bool(ix["unique"])) for ix in inspect(c).get_indexes(
+            "sim_messages")}
+        assert unique["uq_sim_messages_campaign_employee"] == (["campaign_id", "employee_id"], True)
+    for refused in (lambda c: _add_run(c, "run"),                                    # one row a campaign
+                    lambda c: _add_message(c, "m-again", "run", "t-ann", "ann"),     # one message a person
+                    lambda c: _add_run(c, "no-such-campaign")):
+        with pytest.raises(IntegrityError), eng.begin() as c:
+            refused(c)
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM ai_drafts WHERE id = 'd1'"))   # SET NULL: its copy and message stay
+    with eng.connect() as c:
+        assert c.execute(text("SELECT kept_from_id, kept_from_at IS NOT NULL FROM ai_drafts")).one() == (
+            None, True)
+        assert dict(c.execute(text("SELECT id, draft_id FROM sim_messages")).all()) == {
+            "m-ann": None, "m-bob": "d2"}
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM campaign_targets WHERE id = 't-bob'"))   # its message goes with it
+    with eng.connect() as c:
+        assert _ids(c, "sim_messages") == ["m-ann"]
+    with eng.begin() as c:
+        _add_message(c, "m-cy", "run", "t-ann", "cy")      # a person whose only row is a message
+        c.execute(text("DELETE FROM employees WHERE id = 'cy'"))
+    with eng.connect() as c:
+        assert _ids(c, "sim_messages") == ["m-ann"]
+    with eng.begin() as c:                       # Manage's delete: the events, the targets, the campaign
+        for table in ("interaction_events", "campaign_targets"):
+            c.execute(text(f"DELETE FROM {table} WHERE campaign_id = 'run'"))
+        c.execute(text("DELETE FROM campaigns WHERE id = 'run'"))
+    with eng.connect() as c:
+        assert _counts(c, *RUN_TABLES) == [0, 0, 0]
+        assert _ids(c, "campaigns") == ["gophish"]
+        rids = c.execute(text("SELECT gophish_rid FROM campaign_targets")).scalars().all()
+        assert rids == ["gophish-rid-1"]
+
+
+def the_local_runs_downgrade_forgets_their_rids_and_drops_only_its_tables(eng):
+    """Phase 9c, S2 (SR-17): downgrade() first sets campaign_targets.gophish_rid to NULL for the targets of
+    every local run (forget_rids's rule) - 9b's beacon records for any rid it knows, whatever the campaign's
+    status, so an old run's links would record again - then drops the three tables and their indexes. The
+    runs' campaigns, targets and events stay, every other column of their targets as it was; a GoPhish
+    campaign's rids stay; the AI provider's tables (migration 1) stay. It upgrades again, empty."""
+    from datetime import date
+    _upgrade(eng, AI_PROVIDER)
+    with eng.begin() as c:
+        _insert(c, "ai_provider", {"id": "install", "updated_at": _NOW})
+        _insert(c, "ai_days", {"day": date(2026, 12, 19), "drafts": 3})
+    _upgrade(eng, LOCAL_RUNS)
+    with eng.begin() as c:
+        _a_local_run(c)
+        _insert(c, "ai_provider_tenants", {"tenant_id": "t1", "ticked_at": _NOW,
+                                           "ticked_by": "root@acme.test"})
+    targets = "SELECT id, tenant_id, campaign_id, employee_id, assigned_vector, effective_tier, " \
+              "gophish_rid " \
+              "FROM campaign_targets ORDER BY id"
+    with eng.connect() as c:
+        before = [tuple(r) for r in c.execute(text(targets))]
+    _downgrade(eng, AI_PROVIDER)
+    with eng.connect() as c:
+        assert not set(RUN_TABLES) & set(inspect(c).get_table_names())
+        after = [tuple(r) for r in c.execute(text(targets))]
+        assert after == [row[:-1] + ((None,) if row[2] == "run" else row[-1:]) for row in before]
+        assert [r[-1] for r in after] == [None, None, "gophish-rid-1"]          # t-ann, t-bob, t-gp
+        assert _counts(c, "tenants", "employees", "campaigns", "interaction_events") == [1, 3, 2, 2]
+        assert _counts(c, *AI_TABLES) == [1, 1, 1]
+    _upgrade(eng, LOCAL_RUNS)
+    with eng.connect() as c:
+        assert _counts(c, *RUN_TABLES) == [0, 0, 0]
+        for table, names in RUN_INDEXES.items():
+            assert _index_names(c, table) == names, table

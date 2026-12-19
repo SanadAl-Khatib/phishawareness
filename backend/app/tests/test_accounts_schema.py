@@ -130,6 +130,14 @@ def test_the_ai_provider_tables_and_their_downgrade_drop_only_them(eng):
     cases.the_ai_provider_tables_and_their_downgrade_drop_only_them(eng)
 
 
+def test_the_local_runs_tables_their_keys_and_their_cascades(eng):
+    cases.the_local_runs_tables_their_keys_and_their_cascades(eng)
+
+
+def test_the_local_runs_downgrade_forgets_their_rids_and_drops_only_its_tables(eng):
+    cases.the_local_runs_downgrade_forgets_their_rids_and_drops_only_its_tables(eng)
+
+
 def _built_and_migrated_alike(eng, tmp_path, tables):
     """A database built from the models (create_all - tests and tools) against a migrated one, for `tables`:
     each column with its type, its being optional and its server default, the keys with their ON DELETE rules
@@ -374,3 +382,18 @@ def test_one_account_per_address_holds_at_head(eng):
         c.execute(text("INSERT INTO users (id, email, role, status, created_at) VALUES "
                        "('a', 'Bob@acme.test', 'operator', 'active', '2026-09-28'), "
                        "('b', 'bob@acme.test', 'operator', 'active', '2026-09-28')"))
+
+
+def test_the_models_and_the_migration_build_the_same_local_runs_tables(eng, tmp_path):
+    """Phase 9c, S2: the local runs' three tables, built or migrated, are the same - each index under its own
+    name in both (BD-22), each key with its ON DELETE rule, the JSON columns, every time a TIMESTAMP."""
+    import re
+    shapes = _built_and_migrated_alike(eng, tmp_path, cases.RUN_TABLES)
+    for table, names in cases.RUN_INDEXES.items():
+        assert {re.search(r"INDEX (\w+) ON", sql).group(1) for sql in shapes[table][2]} == names, table
+    assert [sql for sql in shapes["sim_messages"][2] if sql.startswith("CREATE UNIQUE")] == [
+        "CREATE UNIQUE INDEX uq_sim_messages_campaign_employee ON sim_messages (campaign_id, employee_id)"]
+    assert [c[:3] for c in shapes["sim_messages"][0] if c[0] in ("body", "sent_at")] == [
+        ("body", "JSON", False), ("sent_at", "DATETIME", False)]
+    assert [c[:3] for c in shapes["ai_drafts"][0] if c[0] in ("content", "events_used", "usage")] == [
+        ("content", "JSON", True), ("events_used", "JSON", False), ("usage", "JSON", True)]

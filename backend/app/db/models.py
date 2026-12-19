@@ -292,6 +292,10 @@ class Campaign(Base):
         back_populates="campaign", cascade="all, delete-orphan")
     events: Mapped[list["InteractionEvent"]] = relationship(
         back_populates="campaign", cascade="all, delete-orphan")
+    # a local run's row (Phase 9c, S2): the database deletes it with the campaign (ON DELETE CASCADE) -
+    # passive, so the ORM never loads it to delete it, on SQLite as on Postgres
+    sim_run: Mapped["SimRun | None"] = relationship(
+        back_populates="campaign", cascade="all, delete-orphan", passive_deletes=True)
 
 
 class CampaignTarget(Base):
@@ -301,7 +305,12 @@ class CampaignTarget(Base):
     For a GoPhish campaign `gophish_rid` is GoPhish's own random per-recipient
     id: the only thing the public landing-page beacon may identify someone by
     (audit C2). Recorded from the launch result, the sync and the signed
-    webhook - see app.integrations.recipients."""
+    webhook - see app.integrations.recipients. For a local run (Phase 9c: its
+    campaign has a SimRun row) it is OUR random per-recipient id, made when
+    the run is created - secrets.token_urlsafe(16), 22 characters (decision
+    20): the `?rid=` of the run's traced link, never shown to Claude. Going
+    back to 9b, migration f0a1b2c3d4e5's downgrade empties the local runs'
+    rids first (SR-17)."""
     __tablename__ = "campaign_targets"
     __table_args__ = (
         Index("uq_campaign_targets_campaign_employee", "campaign_id", "employee_id",
@@ -952,3 +961,135 @@ class AIDay(Base):
                                                 server_default=text("0"))
     reserved_micro_usd: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0,
                                                     server_default=text("0"))
+
+
+# --- local runs (Phase 9c, S2 - PLAN_PHASE9C_BUILD.md section 3; migration f0a1b2c3d4e5) -----------------
+class DraftKind(str, enum.Enum):
+    """Whom of a run's people a draft is for (decision 4): `main` - the run's own tier; `tier2_fallback` - a
+    Tier 3 run's people with no manager on file, who get a Tier 2 draft (decision 4 (1), N3120)."""
+    main = "main"
+    tier2_fallback = "tier2_fallback"
+
+
+class DraftProvider(str, enum.Enum):
+    """Who wrote a draft (decision 15): Claude, or the offline simulated provider - the same answer every time
+    for a tier and vector, always labelled "Simulated - not written by Claude"."""
+    anthropic = "anthropic"
+    simulated = "simulated"
+
+
+class DraftStatus(str, enum.Enum):
+    """A draft's state (R2): `ready` - it passed the output gate and waits for its approval; `refused` -
+    Claude declined (its category kept); `failed` - an error, a stop at max_tokens or a rule of the output
+    gate (its name kept) - never approved; `approved` - for its run, its content never changes after (SR-04).
+    """
+    ready = "ready"
+    refused = "refused"
+    failed = "failed"
+    approved = "approved"
+
+
+class SimRun(Base):
+    """What marks a campaign as a local run (Phase 9c; decision 1 (1), 6 (a): a table of its own, not a column
+    of campaigns - the user's yes to N3123): one row a campaign, gone with it (ON DELETE CASCADE). The run's
+    tier, vector, name and status stay the campaign's own (draft -> running -> completed or halted); its
+    targets carry our own rid in gophish_rid (decision 20). The department of a department run; who created
+    it, sent it, halted it and completed it, and when (emails - decision 44: removing an account never fails
+    on them). `drafting_since`: the run's one draft in flight - free when NULL or older than 5 minutes (K6;
+    N3128, SR-08). The events a draft uses are kept with each draft (AIDraft.events_used - CP-24)."""
+    __tablename__ = "sim_runs"
+    __table_args__ = (
+        Index("ix_sim_runs_tenant_id", "tenant_id"),          # an organisation's runs (R1's list)
+    )
+    campaign_id: Mapped[str] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    department: Mapped[str | None] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)     # actor, like AuditLog.actor
+    sent_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    sent_by: Mapped[str | None] = mapped_column(String(200))
+    halted_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    halted_by: Mapped[str | None] = mapped_column(String(200))
+    completed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    completed_by: Mapped[str | None] = mapped_column(String(200))
+    drafting_since: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+    campaign: Mapped["Campaign"] = relationship(back_populates="sim_run")
+
+
+class AIDraft(Base):
+    """A run's draft (Phase 9c, R2): its organisation and run (gone with the run's campaign); its kind, tier
+    and vector; who wrote it (Claude or the simulated provider) and its status; the model asked and the model
+    that served; the usage per attempt (from usage.iterations) and the estimated cost in millionths of a US
+    dollar; the stop reason, a refusal's category, an error's kind, how long it took; `content` - the gated
+    fields only (K5's output gate; NULL for a draft that failed or was refused); `events_used` - the ids of
+    the organisation's events given to Claude (CP-24). `kept_from_id`/`kept_from_at` - the earlier approved
+    draft of the organisation this one is a copy of, and its date ("kept from <date>", decision 34, N3118):
+    emptied if that draft goes. Who made it and approved it, and when (emails - decision 44)."""
+    __tablename__ = "ai_drafts"
+    __table_args__ = (
+        Index("ix_ai_drafts_campaign_id", "campaign_id"),      # a run's drafts; its campaign's cascade
+        Index("ix_ai_drafts_tenant_id", "tenant_id"),          # an organisation's approved drafts (N3118)
+        Index("ix_ai_drafts_kept_from_id", "kept_from_id"),    # the copies emptied when their draft goes
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[DraftKind] = mapped_column(Enum(DraftKind, native_enum=False, length=20), nullable=False)
+    tier: Mapped[int] = mapped_column(Integer, nullable=False)
+    vector: Mapped[AttackVector] = mapped_column(Enum(AttackVector, native_enum=False, length=30),
+                                                 nullable=False)
+    provider: Mapped[DraftProvider] = mapped_column(Enum(DraftProvider, native_enum=False, length=20),
+                                                    nullable=False)
+    status: Mapped[DraftStatus] = mapped_column(Enum(DraftStatus, native_enum=False, length=20),
+                                                nullable=False)
+    model_asked: Mapped[str | None] = mapped_column(String(64))
+    model_served: Mapped[str | None] = mapped_column(String(64))
+    usage: Mapped[list | None] = mapped_column(JSON)
+    cost_micro_usd: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0,
+                                                server_default=text("0"))
+    stop_reason: Mapped[str | None] = mapped_column(String(40))
+    refusal_category: Mapped[str | None] = mapped_column(String(40))
+    error_kind: Mapped[str | None] = mapped_column(String(40))
+    elapsed_ms: Mapped[int | None] = mapped_column(Integer)
+    content: Mapped[dict | None] = mapped_column(JSON)
+    events_used: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    kept_from_id: Mapped[str | None] = mapped_column(ForeignKey("ai_drafts.id", ondelete="SET NULL"))
+    kept_from_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    approved_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    approved_by: Mapped[str | None] = mapped_column(String(200))
+
+
+class SimMessage(Base):
+    """Each person's email of a local run (Phase 9c, decision 2; R3): one a person and run. Gone with its
+    run's campaign, its target and its person (the roster's delete - no merge ever meets a message, N3126);
+    its `draft_id` emptied if its draft goes. Our frame's parts, plain text: the From line (`sender_name`,
+    `sender_address`), the subject, and `body` - {greeting, paragraphs, button_label, sign_off}. No link: the
+    link is made on read from the target's rid (R3). When it was sent."""
+    __tablename__ = "sim_messages"
+    __table_args__ = (
+        # one a person and run - and the run's messages (its campaign's cascade) by its first column
+        Index("uq_sim_messages_campaign_employee", "campaign_id", "employee_id", unique=True),
+        Index("ix_sim_messages_target_id", "target_id"),        # its target's cascade
+        Index("ix_sim_messages_employee_id", "employee_id"),    # its person's cascade (the roster's delete)
+        Index("ix_sim_messages_draft_id", "draft_id"),          # emptied when its draft goes
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False)
+    target_id: Mapped[str] = mapped_column(ForeignKey("campaign_targets.id", ondelete="CASCADE"),
+                                           nullable=False)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), nullable=False)
+    draft_id: Mapped[str | None] = mapped_column(ForeignKey("ai_drafts.id", ondelete="SET NULL"))
+    sender_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    sender_address: Mapped[str] = mapped_column(String(200), nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[dict] = mapped_column(JSON, nullable=False)
+    sent_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+
+    target: Mapped["CampaignTarget"] = relationship()
+    employee: Mapped["Employee"] = relationship()
+    draft: Mapped["AIDraft | None"] = relationship()
