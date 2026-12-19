@@ -33,7 +33,8 @@ const defaults = () => {
     .exec(config);
   return { mode, alpha: Number(alpha) };
 };
-const BLEND = "\n        hrs = a * hrs_peak + (1 - a) * hrs_average\n";         // the engine's blend, alpha = a
+// the engine's blend (engine.weigh(), the one place layer 3 is written since Phase 9c's C1; alpha held to 0..1)
+const BLEND = "\n    blend = alpha * hrs_peak + (1 - alpha) * hrs_average\n";
 // the engine's evidence floor (constants.py): the least the weights' sum is taken as
 const evidenceFloor = () => {
   const [, floor] = /\nEVIDENCE_FLOOR = ([\d.]+)\n/.exec(read("backend", "app", "scoring", "constants.py"));
@@ -61,13 +62,15 @@ describe("the specification's Layer 3", () => {
     const engine = read("backend", "app", "scoring", "engine.py");
     // w halves every half-life; r x w is each campaign's residual, summed over the weights' sum floored at 1 (the
     // average) or taken at its largest (the peak); the blend mixes the two
-    expect(engine).toContain("\n    return 0.5 ** (age_days / C.DECAY_HALF_LIFE_DAYS)\n");
-    expect(engine).toMatch(/\n {8}residuals\.append\(nr \* w\) .*\n {8}num \+= nr \* w\n {8}num_sus \+= ns \* w\n {8}den \+= w\n/);
+    expect(engine).toContain("\n        w = 0.5 ** (age_days / C.DECAY_HALF_LIFE_DAYS)\n");
+    expect(engine).toMatch(/\n {8}rw, rw_si = nr \* w, ns \* w\n {8}residuals\.append\(rw\) .*\n {8}num \+= rw\n {8}num_sus \+= rw_si\n {8}den \+= w\n/);
     expect(engine).toContain("\n    den_f = max(den, C.EVIDENCE_FLOOR)\n");
     expect(read("backend", "app", "scoring", "constants.py")).toContain("\nEVIDENCE_FLOOR = 1.0\n");
     expect(engine).toContain("\n    hrs_average = max(0.0, min(num / den_f, 100.0))\n");
-    expect(engine).toContain("\n    hrs_peak = max(0.0, min(max(residuals), 100.0))\n");
+    expect(engine).toContain("\n        worst = max(residuals)\n");
+    expect(engine).toContain("\n        hrs_peak = max(0.0, min(worst, 100.0))\n");
     expect(engine).toContain(BLEND);
+    expect(engine).toContain('\n    elif mode == "blend":\n        hrs = blend\n');      // the blend mode's HRS is it
     // the default headline: the server's default aggregation and alpha, as the specification writes them
     const { mode, alpha } = defaults();
     expect(mode).toBe("blend");
