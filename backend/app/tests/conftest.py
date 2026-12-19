@@ -38,6 +38,14 @@ os.environ["COUNTRY_DATA_DIR"] = __import__("tempfile").mkdtemp(prefix="pa-count
 # Nor a country lookup service (N202): off; a test that needs one sets it on the settings.
 os.environ["COUNTRY_LOOKUP"] = ""
 os.environ["COUNTRY_LOOKUP_KEY"] = ""
+# Nor Claude (Phase 9c, K2): every ANTHROPIC_* variable of the shell leaves the process (this PC's agent
+# sessions set ANTHROPIC_BASE_URL, which the SDK reads whenever no address is passed), AI_DRAFTS is off, and
+# the guard refuses any real Claude client and any request through httpx2's real transport - the same guard
+# the evaluation package installs at its import (eval/claude_guard.py). Here, before anything imports the
+# SDK (it reads ANTHROPIC_LOG at its import); the fixture below fails a test during which it refused.
+from eval import claude_guard  # noqa: E402
+
+claude_guard.install()
 
 
 # --- fixtures for the account flows (Phase 5b-1) ----------------------------
@@ -66,6 +74,20 @@ def _no_wrong_passwords_waiting():
     another's to write."""
     from app.accounts import wrong_passwords
     wrong_passwords.clear()
+
+
+@pytest.fixture(autouse=True)
+def _nothing_refused_by_the_claude_guard():
+    """A test during which the Claude guard refused a real client or a real
+    request fails - also when the code under test swallowed the refusal: a
+    BaseException, which no `except Exception` catches, but a bare `except:`
+    or a thread that dies with it can (Phase 9c, K2; eval/claude_guard.py)."""
+    start = len(claude_guard.refusals)
+    yield
+    refused = claude_guard.refusals[start:]
+    if refused:
+        pytest.fail("the Claude guard refused during this test - no real Claude client and no real request "
+                    f"in a test (Phase 9c, K2): {'; '.join(refused)}", pytrace=False)
 
 
 MAIL_DRAIN_S = 30          # the teardown's wait for the mail a test queued (FX115, FX129)
