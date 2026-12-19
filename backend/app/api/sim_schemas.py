@@ -1,9 +1,9 @@
 """The local runs' request and answer shapes (Phase 9c, area R - PLAN_PHASE9C_BUILD.md section 7; BD-03).
 
 Area R's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it,
-so the console's shape checks (simApi.js, R10) code against the plan: `Run` (RunOut) and its list row
-(RunRowOut). A refusal is ErrorOut ({detail: a sentence}) - or FastAPI's own 422 for a body of the wrong
-shape, which never echoes what was sent (main.py's handler).
+so the console's shape checks (simApi.js, R10) code against the plan: `Run` (RunOut), its list row
+(RunRowOut) and the run form's context (ContextOut). A refusal is ErrorOut ({detail: a sentence}) - or
+FastAPI's own 422 for a body of the wrong shape, which never echoes what was sent (main.py's handler).
 """
 from __future__ import annotations
 
@@ -144,3 +144,27 @@ class RunRowOut(BaseModel):
     people: int
     created_at: datetime
     sent_at: Optional[datetime] = None
+
+
+class ContextProfileOut(BaseModel):
+    """The organisation's newest company profile, as much of it as the run's form shows (and K5's prompt
+    reads) - never its key_contacts."""
+    org_name: str
+    industry: str
+    locale: str
+    sending_domain: str
+
+
+class ContextEventOut(BaseModel):
+    """One of the organisation's events a draft may use (R2 picks them): its title and date."""
+    id: str
+    title: str
+    event_date: Optional[datetime] = None
+
+
+class ContextOut(BaseModel):
+    """What the run's form needs (GET .../sim/context - BD-16, TR-02): whether the organisation is ticked,
+    its newest profile (null: none), its events."""
+    ticked: bool
+    profile: Optional[ContextProfileOut] = None
+    events: list[ContextEventOut]

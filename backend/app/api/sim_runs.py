@@ -10,7 +10,10 @@ organisation the super admin ticked on the AI provider screen (`ai_provider_tena
 profile, of `credential_harvest` or `link_only`, for one department's active people or for picked people -
 each the organisation's own (one query by organisation), active and on a reserved domain - 1 to min(the
 saved per-run cap, MAX_PEOPLE) of them. It makes the campaign (no GoPhish link, status draft), its sim_runs
-row, one target a person carrying our own rid, and an audit row. A refusal makes nothing.
+row, one target a person carrying our own rid, and an audit row. A refusal makes nothing. GET /sim/runs
+lists the organisation's runs, GET /sim/runs/{id} answers one - found by its id and the organisation
+together (find_run) - and GET /sim/context answers what the run's form needs: the tick, the newest company
+profile and the events. No answer carries a rid.
 """
 from __future__ import annotations
 
@@ -229,3 +232,30 @@ def get_run(tenant_id: str, run_id: str, db: Session = Depends(get_db),
     enforce_tenant(user, tenant_id)
     campaign, run = find_run(db, tenant_id, run_id)
     return _run_out(db, campaign, run)
+
+
+def _newest_first(events) -> list:
+    """The events by date, the newest first and the undated last, then by title and id - sorted here, so the
+    order is the same on every engine (Postgres sorts NULLs first in a DESC; N3198)."""
+    dated = sorted((e for e in events if e.event_date is not None), key=lambda e: (e.title, e.id))
+    dated.sort(key=lambda e: e.event_date, reverse=True)
+    undated = sorted((e for e in events if e.event_date is None), key=lambda e: (e.title, e.id))
+    return dated + undated
+
+
+@router.get("/context", response_model=ss.ContextOut, responses=_READ_REFUSALS)
+def run_context(tenant_id: str, db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGERS)):
+    """What the run's form needs (BD-16, TR-02): whether the super admin ticked the organisation, its newest
+    company profile and its events - nothing else of them."""
+    enforce_tenant(user, tenant_id)
+    _require_tenant(db, tenant_id)
+    profile = newest_profile(db, tenant_id)
+    ev = m.CompanyEvent
+    events = db.execute(select(ev.id, ev.title, ev.event_date).where(ev.tenant_id == tenant_id)).all()
+    return ss.ContextOut(
+        ticked=is_ticked(db, tenant_id),
+        profile=None if profile is None else ss.ContextProfileOut(
+            org_name=profile.org_name, industry=profile.industry, locale=profile.locale,
+            sending_domain=profile.sending_domain),
+        events=[ss.ContextEventOut(id=e.id, title=e.title, event_date=e.event_date)
+                for e in _newest_first(events)])
