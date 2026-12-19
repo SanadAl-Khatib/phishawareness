@@ -25,6 +25,7 @@ from app.scoring.engine import (
     score_campaign,
     score_employee,
 )
+from app.scoring.explanation import Explanation, explain
 from app.timeutil import as_utc
 
 # the backend's log stream (review S56c-5's rule) - not Python's last-resort handler (N3013)
@@ -180,10 +181,8 @@ class TenantScoringInputs:
 
         employee_scores: dict[str, EmployeeScore] = {}
         for emp in self.employees:
-            sl = emp.seniority_level.value if getattr(emp, "seniority_level", None) \
-                and hasattr(emp.seniority_level, "value") else emp.seniority_level
             employee_scores[emp.id] = score_employee(
-                per_employee.get(emp.id, []), seniority_level=sl, as_of=as_of,
+                per_employee.get(emp.id, []), seniority_level=_seniority(emp), as_of=as_of,
                 aggregation=self.aggregation, blend_alpha=self.blend_alpha)
 
         # Apply any per-employee baseline floor written by the remediation
@@ -197,6 +196,29 @@ class TenantScoringInputs:
                 lift_to_floor(es, getattr(emp, "risk_floor", None))
 
         return employee_scores, campaign_scores
+
+    def explain(self, employee_id: str, as_of: Optional[datetime] = None,
+                until: Optional[datetime] = None) -> Optional[Explanation]:
+        """One person's score as of `as_of`, step by step (engine explanation.explain; Phase 9c, C1): their
+        campaigns as score() scores them - the events that had happened by `until`, in the same order -, the
+        organisation's mode and alpha, their seniority and their baseline floor. So its figures are the ones
+        score() gives them at the same `as_of`: what a Recompute then stores. None: not one of the people
+        loaded (one who left, or not asked for)."""
+        emp = next((e for e in self.employees if e.id == employee_id), None)
+        if emp is None:
+            return None
+        until = as_utc(until)
+        scores = [cs for cs in (self._campaign_score(key, until) for key in self.groups
+                                if key[0] == employee_id) if cs is not None]
+        return explain(scores, seniority_level=_seniority(emp), as_of=as_of or datetime.now(timezone.utc),
+                       aggregation=self.aggregation, blend_alpha=self.blend_alpha,
+                       risk_floor=getattr(emp, "risk_floor", None))
+
+
+def _seniority(emp):
+    """A person's seniority as the engine takes it: the enum's value, or the text as it is."""
+    sl = emp.seniority_level
+    return sl.value if sl and hasattr(sl, "value") else sl
 
 
 def score_tenant_from_db(session, tenant_id: str,
