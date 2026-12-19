@@ -7,9 +7,10 @@ must have that shape.
 It does: every campaign row is made with the model's default `models._uuid` (`str(uuid.uuid4())`) - the
 Manage API (`api/manage/campaigns.py`), the GoPhish launch (`api/manage/gophish.py`) and sync
 (`integrations/gophish_sync.py`), the sample data (`api/routes.py`: its own names are mapped to real
-ids) and the demo seed (`scripts/demo_seed.py`, Phase 9c's L2: the same way); the events' ingestion and
-the webhook only take existing campaigns; no migration, other script or tool writes one; and since the
-first commit the column's default has been `_uuid`.
+ids), the demo seed (`scripts/demo_seed.py`, Phase 9c's L2: the same way) and a local run's create
+(`api/sim_runs.py`, Phase 9c's R1: the same way); the events' ingestion and the webhook only take
+existing campaigns; no migration, other script or tool writes one; and since the first commit the
+column's default has been `_uuid`.
 
 What these tests search, read by Python's own parser - the backend's code in app/, scripts/ and
 migrations/, not the tests (the re-review's S-4 and C-4: the search's words now say what it sees). A
@@ -28,11 +29,11 @@ too - an expression that names the class, its `__table__` or a `table("campaigns
    given or called on a name bound to a campaign - whatever its values, as what they give the id cannot
    be told;
 4. SQL text in a string: INSERT INTO campaigns, or UPDATE campaigns SET - quoted, or after a schema.
-They turn red when one of these is found, when the search no longer finds the four ways campaigns are
-made today, or when the model's default changes shape. What they cannot see: SQL in other forms or put
-together at run time, the class looked up by its name as text, and a campaign, the class or its table
-reached through a name bound only to another name (`for c in campaigns`, `x = c`) or passed in from
-another function.
+They turn red when one of these is found, when the search no longer finds the places campaigns are
+made today (MAKERS), or when the model's default changes shape. What they cannot see: SQL in other forms
+or put together at run time, the class looked up by its name as text, and a campaign, the class or its
+table reached through a name bound only to another name (`for c in campaigns`, `x = c`) or passed in
+from another function.
 """
 import ast
 import re
@@ -50,7 +51,7 @@ from app.tests.accounts import seed_headers
 BACKEND = Path(__file__).resolve().parents[2]
 SEARCHED = ("app", "scripts", "migrations")
 MAKERS = {"app/api/manage/campaigns.py", "app/api/manage/gophish.py", "app/integrations/gophish_sync.py",
-          "app/api/routes.py", "scripts/demo_seed.py"}
+          "app/api/routes.py", "scripts/demo_seed.py", "app/api/sim_runs.py"}
 CLASS, TABLE = "Campaign", "campaigns"
 # the calls that write rows without the model's constructor: SQLAlchemy's core statements (and a query's
 # bulk update), the session's bulk paths, Alembic's bulk_insert
