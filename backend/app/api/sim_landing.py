@@ -1,8 +1,8 @@
 """The local runs' landing route - the traced link's page and its beacon, on this PC only (Phase 9c, area R:
 R4, PLAN_PHASE9C_BUILD.md section 7; decisions 3, 18, 19; N3110, N3111).
 
-`GET /sim/l?rid=` - the page a local run's link opens - and `GET /sim/beacon.js`, outside /api/v1 and out
-of the API description: a page, not the JSON API. (`POST /sim/l?rid=` - its form sent - is R4's next step.)
+`GET /sim/l?rid=` - the page a local run's link opens - `POST /sim/l?rid=` - its form sent - and
+`GET /sim/beacon.js`, outside /api/v1 and out of the API description: a page, not the JSON API.
 
 On this PC only, checked in code (decision 19 (1), SR-06): every request is 404 - exactly as an unknown
 address - unless its client is a loopback address, its Host header names exactly the landing base's own host
@@ -22,8 +22,9 @@ ended - N3210); no match, or more than one (a rid is unique only within an organ
 teaching page and nothing is recorded. GET records "clicked" once (record_landing_events, source "landing" -
 TR-01, N3112) and serves our fixed page - static/sim_landing.html, based on instrumentation/
 example_landing.html, its fields without names so a sent form carries an empty body; a link_only run the
-teaching page at once. Each event stored writes an audit row, as the beacon's do (N3216). No text of
-Claude's ever reaches a page: both are fixed files.
+teaching page at once. POST records "submitted" once by a check of its own, reads no body and refuses one
+(the teaching page, nothing recorded), and answers the teaching page. Each event stored writes an audit row,
+as the beacon's do (N3216). No text of Claude's ever reaches a page: both are fixed files.
 
 Each page has its own headers (SR-13): the Content-Security-Policy of R4 with a new nonce each answer - the
 nonce alone in script-src, no 'self' - `Referrer-Policy: no-referrer`, `Cache-Control: no-store`
@@ -142,6 +143,14 @@ def _signed_in(request: Request) -> bool:
     return any(name in request.cookies for name in SESSION_COOKIES)
 
 
+def _has_body(request: Request) -> bool:
+    """Does the request bring a body (decision 3: the page's fields have no name, so its form posts none)? A
+    Content-Length that is not 0, or any Transfer-Encoding (a chunked body) - the body itself never read
+    (design call N3217)."""
+    h = request.headers
+    return bool(h.getlist("transfer-encoding")) or any(v.strip() != "0" for v in h.getlist("content-length"))
+
+
 def _target(db: Session, request: Request) -> tuple[m.CampaignTarget, m.AttackVector] | None:
     """The running local run's person this request's rid names - with the run's vector - or None: no rid,
     more than one, one not of the beacon's shape, no match, or more than one match (TR-25). One query, from
@@ -183,6 +192,25 @@ def landing_page(request: Request, db: Session = Depends(get_db)) -> HTMLRespons
     if token.unreadable is not None:
         beacon.note_unreadable(target.tenant_id, token.unreadable, now)
     return _html(LANDING_PAGE, settings_json(target.tenant_id, token.value))
+
+
+@router.post("/l", response_class=HTMLResponse)
+def landing_form(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+    """The page's form sent (R4): "submitted" recorded once for a credential_harvest run's person - by a check
+    of its own: record_landing_events adds a "submitted" at every call (TR-01) - and the teaching page. A
+    request with a body, a session's cookie, or a rid that records nothing: the teaching page, nothing
+    recorded; a link_only run has no form, and a post for it records nothing (N3218)."""
+    found = None if _signed_in(request) or _has_body(request) else _target(db, request)
+    if found is not None and found[1] == m.AttackVector.credential_harvest:
+        target, e = found[0], m.InteractionEvent
+        prior = (db.query(e.id).filter(e.campaign_id == target.campaign_id,
+                                       e.employee_id == target.employee_id,
+                                       e.event_type == m.EventType.submitted).first())
+        if prior is None and record_landing_events(db, target, [{"type": "submitted"}], _now(),
+                                                   source="landing"):
+            _audit(db, target, "submitted")
+        db.commit()
+    return teaching()
 
 
 @router.get("/beacon.js")
