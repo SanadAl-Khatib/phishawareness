@@ -12,18 +12,29 @@ The status (GET) never decrypts the key: whether it is set is read from what its
 from the row's own columns - so the screen opens while the key cannot be read with this server's
 ENCRYPTION_KEY - and the organisations ticked by their id and name alone (loading a Tenant row decrypts its
 six secrets, N2984).
+
+The save (PUT) is the whole form. The model and the caps need the two-step session alone; a new key or a
+change of the organisations allowed needs the saver's own authenticator code too (decision 45 (1), N3105 - a
+step-up, as Sign-in countries' save: a session left open or stolen cannot send the prompts elsewhere or
+widen who may draft). Each change is on the record, never the key. Every refusal of the body comes before
+the code, so a refused save leaves the code unused; a wrong code counts on the saver's account. No call to
+Claude on save (decision 12 (1)) and no mail: nothing waits outside the transaction.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import String, and_, func, select, type_coerce
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import String, and_, delete, func, select, text, type_coerce
 from sqlalchemy.orm import Session
 
+from app.accounts import sessions
 from app.ai import breaker, provider
 from app.api import ai_schemas as a
+from app.api import two_step
+from app.api.manage.common import _audit
 from app.api.security import CurrentUser, require_roles
+from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 
@@ -31,18 +42,64 @@ router = APIRouter(prefix="/api/v1/ai-provider", tags=["ai-provider"])
 
 _SUPER_ADMIN = require_roles()        # super_admin only
 
+AT_SAVE = "ai_provider"               # the step-up's `at`: a save with a new key or changed organisations
+SAVE_LOCK_KEY = 7_154_302_983         # next to app.accounts.setup's: "the AI provider's save" (Postgres)
+
+CODE_NEEDED = ("A new key, or a change of the organisations allowed, needs the code your authenticator app "
+               "shows now. Nothing was saved.")
+KEY_REFUSED = {
+    provider.SPACES: ("A Claude API key holds no spaces, line breaks or other invisible characters - copy it "
+                      "again from the Console. Nothing was saved."),
+    provider.NOT_AN_API_KEY: ("This is not an API key - create one under API keys in the Console. "
+                              "Nothing was saved."),                        # the plan's sentence (SR-11)
+    provider.MALFORMED: ("This is not a Claude API key: one starts with sk-ant-api, two digits and a dash, "
+                         "then 80 to 300 letters, digits, dashes or underscores. Copy it again from the "
+                         "Console. Nothing was saved."),
+}
+PUBLISHED_KEY = ("This server's ENCRYPTION_KEY is a value published with PhishAwareness, so anyone with a "
+                 "copy of its database could read a key saved now. Give this install its own keys "
+                 "(backend/scripts/make_local_secrets.py - Start-PhishAwareness.bat runs it) and start it "
+                 "again, then save the key. Nothing was saved.")
+NOT_AN_ORGANISATION = "An organisation in the list does not exist. Nothing was saved."
+
+_CODED_REFUSALS = {
+    403: {"model": a.ErrorOrStepRefused,
+          "description": "Not the super administrator, or no CSRF value with a cookie (`detail` only) - or "
+                         "the code is not right (`wrong_code`): nothing was saved."},
+    429: {"model": a.ErrorOrStepRefused,
+          "description": "Too many attempts from this address (`detail` only) - or too many wrong codes for "
+                         "YOUR account (`locked`, with `until`): nothing was checked or saved."},
+}
+_SAVE_REFUSALS = {
+    **a.refusals(401, 503), **_CODED_REFUSALS,
+    409: {"model": a.ErrorOut,
+          "description": "A new key while this server's ENCRYPTION_KEY is a value published with "
+                         "PhishAwareness: nothing was saved, and the code was not used."},
+    422: {"description": "Not a model offered, a cap out of its bounds or not a whole number, an "
+                         "organisation that does not exist or is listed twice, a key not in the API key's "
+                         "form (never quoted back), or no code where the save needs one: nothing was saved, "
+                         "and no code was used."},
+}
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _key_stored():
+    """Whether the key's column holds a value - read from what it stores, never decrypted (a value this
+    server cannot read is a key set; crypto.encrypt passes None and "" through, so a key not set is
+    either)."""
+    stored = type_coerce(m.AIProvider.api_key, String())
+    return and_(stored.is_not(None), stored != "")
 
 
 def _status(db: Session) -> a.AIProviderOut:
     """The install's AI provider as its screen shows it, read now (N3108's UTC day for today's counts).
     No row yet: no key, the defaults, nobody."""
     p = m.AIProvider
-    stored = type_coerce(p.api_key, String())                  # what the column holds - never decrypted
     row = db.execute(select(
-        and_(stored.is_not(None), stored != "").label("key_set"), p.provider, p.key_set_at, p.key_set_by,
+        _key_stored().label("key_set"), p.provider, p.key_set_at, p.key_set_by,
         p.model, p.per_run_cap, p.daily_draft_cap, p.daily_cost_cap_cents, p.last_test_at, p.last_test_ok,
         p.last_test_ms, p.last_test_model, p.last_test_detail, p.updated_at, p.updated_by,
     ).where(p.id == m.AI_PROVIDER_ROW)).first()
@@ -82,4 +139,98 @@ def get_ai_provider(db: Session = Depends(get_db), user: CurrentUser = Depends(_
     drafts, settled cost and reserved worst cases; whether AI_DRAFTS is off and the breaker open; who saved
     it last. Opens while the key cannot be read with this server's ENCRYPTION_KEY. The super administrator
     only."""
+    return _status(db)
+
+
+def _one_save_at_a_time(db: Session) -> None:
+    """One save of the AI provider at a time, whoever saves: two super administrators' first saves would
+    both make the one row (its id is fixed - SR-12), and both tick the same organisation. SQLite: the
+    saver's own row's no-op update (sessions.lock_person) has taken the database's write lock already.
+    Postgres: a transaction advisory lock, as setup's (app/accounts/setup.py)."""
+    if db.get_bind().dialect.name != "sqlite":
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SAVE_LOCK_KEY})
+
+
+def _ticked_ids(db: Session) -> set[str]:
+    return set(db.execute(select(m.AIProviderTenant.tenant_id)).scalars())
+
+
+def _write(db: Session, body: a.AIProviderIn, key: str | None, ticks: set[str], actor: str,
+           now: datetime) -> None:
+    """The save's writes, under its locks, with what is stored read again there: each change set and on
+    the record (tenant_id NULL - an install-wide action); nothing when nothing changed. The row is made by
+    the first save that changes anything - the organisations too: it says who saved the form last."""
+    row = db.get(m.AIProvider, m.AI_PROVIDER_ROW)             # its key is deferred: never loaded here
+    old = (dict(provider.DEFAULTS) if row is None else
+           {"model": row.model, **{name: getattr(row, name) for name in provider.CAPS}})
+    new = {"model": body.model, **{name: getattr(body, name) for name in provider.CAPS}}
+    before = _ticked_ids(db)
+    replaced = key is not None and bool(db.execute(
+        select(_key_stored()).where(m.AIProvider.id == m.AI_PROVIDER_ROW)).scalar())
+    if old == new and ticks == before and key is None:
+        return
+    if row is None:
+        row = m.AIProvider(id=m.AI_PROVIDER_ROW, **old)
+        db.add(row)
+    if new["model"] != old["model"]:
+        row.model = new["model"]
+        _audit(db, None, actor, "ai_model_changed", {"old": old["model"], "new": new["model"]})
+    caps_old, caps_new = ({name: form[name] for name in provider.CAPS} for form in (old, new))
+    if caps_new != caps_old:
+        for name, value in caps_new.items():
+            setattr(row, name, value)
+        _audit(db, None, actor, "ai_caps_changed", {"old": caps_old, "new": caps_new})
+    if ticks != before:
+        if before - ticks:
+            db.execute(delete(m.AIProviderTenant).where(
+                m.AIProviderTenant.tenant_id.in_(sorted(before - ticks))))
+        db.add_all(m.AIProviderTenant(tenant_id=tid, ticked_at=now, ticked_by=actor)
+                   for tid in sorted(ticks - before))
+        _audit(db, None, actor, "ai_organisations_changed", {"old": sorted(before), "new": sorted(ticks)})
+    if key is not None:
+        row.api_key = key                     # an assignment: the old key is never read (SR-12)
+        row.key_set_at, row.key_set_by = now, actor
+        _audit(db, None, actor, "ai_key_set", {"replaced": replaced})
+    row.updated_at, row.updated_by = now, actor
+
+
+@router.put("", response_model=a.AIProviderOut, responses=_SAVE_REFUSALS)
+def save_ai_provider(body: a.AIProviderIn, db: Session = Depends(get_db),
+                     user: CurrentUser = Depends(_SUPER_ADMIN)):
+    """Save the AI provider's form: the model, the caps, the organisations allowed and - optionally - a new
+    key (write-only: never sent back; null or empty keeps the key there is). `code`: the code YOUR
+    authenticator shows now - needed for a new key or a change of the organisations allowed (a wrong one
+    counts on your account), not for the model or the caps. A key is accepted only in the API key's form
+    (`sk-ant-api`, two digits, `-`, 80-300 of [A-Za-z0-9_-]), and not while this server's ENCRYPTION_KEY is
+    a published value. Refused: nothing saved, the code not used. The super administrator only."""
+    key = body.key or None                                     # blank keeps the key there is (N3164)
+    if key is not None:
+        problem = provider.key_problem(key)
+        if problem is not None:
+            raise HTTPException(422, KEY_REFUSED[problem])     # never quoting it (SR-11)
+        if "ENCRYPTION_KEY" in settings.published_keys():
+            raise HTTPException(409, PUBLISHED_KEY)
+    ticks = set(body.tenant_ids)
+    known = set(db.execute(select(m.Tenant.id).where(m.Tenant.id.in_(ticks))).scalars()) if ticks else set()
+    if known != ticks:
+        raise HTTPException(422, NOT_AN_ORGANISATION)          # by id alone: no Tenant row loaded (N2984)
+    now = _now()
+    refusal = None
+    with two_step.short_wait(db):                              # a busy database: 503, nothing done
+        sessions.lock_person(db, user.id)                      # the saver's row first (sessions' order)
+        _one_save_at_a_time(db)
+        changes = []                                           # what asks for the code (N3105)
+        if key is not None:
+            changes.append("key")
+        if ticks != _ticked_ids(db):                           # read again under the locks
+            changes.append("organisations")
+        if changes:
+            if not body.code:
+                raise HTTPException(422, CODE_NEEDED)          # nothing typed: nothing checked or counted
+            refusal, _ = two_step.step_up(db, user, body.code, AT_SAVE, changes=changes)
+        if refusal is None:
+            _write(db, body, key, ticks, user.email, now)
+    db.commit()                                                # a counted miss stays counted
+    if refusal is not None:
+        raise two_step.refuse(refusal)
     return _status(db)

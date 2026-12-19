@@ -5,6 +5,14 @@ PLAN_PHASE9C_BUILD.md 5.3 and 5.5).
 the first the default - the one a new row starts with (models.AI_DEFAULT_MODEL). `DEFAULTS`: the form as it
 stands before any save - read from the model's own column defaults, so the two never differ.
 
+`BOUNDS`: each cap's lowest and highest value (N3106) - people per run 1 to PER_RUN_CEILING (10, a ceiling
+in code: a run never reaches more, whatever is stored), drafts a day 1-200, US cents a day 10-2000.
+
+`key_problem(value)`: what is wrong with a key typed in (SR-11), or None - accepted only in the API key's
+form: `sk-ant-api`, two digits, `-`, then 80-300 characters of [A-Za-z0-9_-]. Anthropic's SDK 2.x sends the
+key as `Authorization: Bearer`, so another kind of credential pasted here (an OAuth token, an Admin key)
+would be sent as one: every other `sk-ant-` kind is refused as not an API key.
+
 `utc_day(now)`: the day the day counts (`ai_days`) are kept by - the UTC day, as the country lookup's (N3108).
 
 `drafts_on()`: the switch AI_DRAFTS (config.py; N3127) - on only when unset or an on word, any other value
@@ -13,7 +21,9 @@ switch (N3167): the AI provider's status reads it, and so does every call (K6).
 """
 from __future__ import annotations
 
+import re
 import threading
+import unicodedata
 from datetime import date, datetime, timezone
 
 from app.config import settings
@@ -25,6 +35,10 @@ log = get_logger(__name__)
 MODELS = (("claude-opus-5-5", "Claude Opus 5.5"),          # the default (decision 13)
           ("claude-sonnet-5-5", "Claude Sonnet 5.5"))
 CAPS = ("per_run_cap", "daily_draft_cap", "daily_cost_cap_cents")
+PER_RUN_CEILING = 10                  # people a run reaches at most, whatever the cap says (decision 7)
+BOUNDS = {"per_run_cap": (1, PER_RUN_CEILING), "daily_draft_cap": (1, 200),
+          "daily_cost_cap_cents": (10, 2000)}
+TICKED_MAX = 500                      # organisations one save may tick (one IN list on SQLite)
 
 
 def _column_default(name: str):
@@ -32,6 +46,23 @@ def _column_default(name: str):
 
 
 DEFAULTS = {"model": _column_default("model"), **{name: _column_default(name) for name in CAPS}}
+
+KEY_FORM = re.compile(r"sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{80,300}")
+ANTHROPIC_PREFIX = "sk-ant-"
+SPACES, NOT_AN_API_KEY, MALFORMED = "spaces", "not_an_api_key", "malformed"
+
+
+def key_problem(value: str) -> str | None:
+    """What is wrong with `value` as the install's Claude key, or None: SPACES - a space, a line break or
+    another invisible character (Unicode's separators and control, format, unassigned and private-use
+    characters - categories Z and C) anywhere in it; NOT_AN_API_KEY - another kind of Anthropic credential
+    (`sk-ant-` not followed by `api`); MALFORMED - anything else not in the API key's form. Nothing of the
+    value is ever said: the caller answers with a sentence of its own."""
+    if any(ch.isspace() or unicodedata.category(ch)[0] in "ZC" for ch in value):
+        return SPACES
+    if value.startswith(ANTHROPIC_PREFIX) and not value.startswith(ANTHROPIC_PREFIX + "api"):
+        return NOT_AN_API_KEY
+    return None if KEY_FORM.fullmatch(value) else MALFORMED
 
 
 def utc_day(now: datetime) -> date:

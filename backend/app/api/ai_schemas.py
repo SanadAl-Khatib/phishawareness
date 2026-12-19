@@ -7,14 +7,53 @@ the area's routes).
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Optional
+from typing import Annotated, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
+from app.ai import provider
 from app.api.schemas import ErrorOrStepRefused, ErrorOut, refusals
 
-__all__ = ["AIModelOut", "AIProviderOut", "ErrorOrStepRefused", "ErrorOut", "LastTestOut", "TickedOut",
-           "TodayOut", "refusals"]
+__all__ = ["AIModelOut", "AIProviderIn", "AIProviderOut", "ErrorOrStepRefused", "ErrorOut", "LastTestOut",
+           "TickedOut", "TodayOut", "refusals"]
+
+_OFFERED = tuple(model for model, _ in provider.MODELS)
+
+
+def _cap(name: str):
+    low, high = provider.BOUNDS[name]
+    return Field(ge=low, le=high, strict=True)        # a whole number: no "5", no 5.5, no true
+
+
+class AIProviderIn(BaseModel):
+    """One save of the AI provider's form: the model (one of those offered), the three caps (N3106's
+    bounds), the organisations allowed (each one that exists, listed once) and, optionally, a new key - null
+    or empty keeps the key there is. `code`: the code the saver's authenticator shows now - needed when the
+    save holds a new key or changes the organisations allowed (decision 45 (1), N3105), and then used up;
+    otherwise neither checked nor used. The key's form is checked by the route, never here: each refusal is
+    a sentence of its own, never quoting the key."""
+    model: str = Field(max_length=64)
+    per_run_cap: int = _cap("per_run_cap")
+    daily_draft_cap: int = _cap("daily_draft_cap")
+    daily_cost_cap_cents: int = _cap("daily_cost_cap_cents")
+    tenant_ids: list[Annotated[str, Field(min_length=1, max_length=36)]] = Field(
+        max_length=provider.TICKED_MAX)
+    key: Optional[str] = None
+    code: Optional[str] = Field(default=None, max_length=64)
+
+    @field_validator("model")
+    @classmethod
+    def _offered(cls, v: str) -> str:
+        if v not in _OFFERED:
+            raise ValueError(f"not a model this server offers ({' or '.join(_OFFERED)})")
+        return v
+
+    @field_validator("tenant_ids")
+    @classmethod
+    def _once(cls, v: list[str]) -> list[str]:
+        if len(set(v)) != len(v):
+            raise ValueError("an organisation is listed twice")
+        return v
 
 
 class AIModelOut(BaseModel):
