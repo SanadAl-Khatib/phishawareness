@@ -209,6 +209,16 @@ class Settings:
     COUNTRY_LOOKUP_KEY: str = os.getenv("COUNTRY_LOOKUP_KEY", "").strip()
     COUNTRY_LOOKUP_DAILY_MAX: int = int(os.getenv("COUNTRY_LOOKUP_DAILY_MAX", "") or "10000")
 
+    # --- Claude (Phase 9c, area K: app/ai) ---
+    # AI_DRAFTS: every call to Claude - a run's drafts, the AI provider's Test call and its sample drafts.
+    # On only when unset or an on word (SWITCH_ON); an off word - and ANY other value - is off: for a switch
+    # that stops spending and data leaving this PC, off is the safe side (N3127 - unlike UPKEEP,
+    # NIGHTLY_RECOMPUTE and SIGN_IN_COUNTRIES, where a value not known is on). Off: no call at all, and
+    # the AI provider screen says so. AI_DRAFTS_NOT_KNOWN: the value as set when it is neither an on nor an
+    # off word - taken as off, and said once (app/ai/provider.drafts_on).
+    AI_DRAFTS: bool = os.getenv("AI_DRAFTS", "").strip().lower() in SWITCH_ON
+    AI_DRAFTS_NOT_KNOWN: str | None = _not_known("AI_DRAFTS").get("AI_DRAFTS")
+
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
     # Every key value published with PhishAwareness - both apps' defaults and
