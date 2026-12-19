@@ -62,8 +62,10 @@ LEFT = "newer scores were stored after its read"          # the words of a write
 WAIT_S = 10
 DOCS = Path(__file__).resolve().parents[3] / "docs"
 # By hand: a person with no event is 0.0 - held at the portal's floor of 35.0: Moderate (25 to 49), org risk
-# 35.0 x 1.0 (no seniority), nothing scored or engaged with; with no floor 0.0, Low
-FLOORED = (35.0, "Moderate", 0.0, 35.0, 0, "No campaigns scored yet.", 0)
+# 35.0 x 1.0 (no seniority), nothing scored or engaged with, the summary stating the floored HRS (Phase 9c,
+# C3); with no floor 0.0, Low
+FLOORED = (35.0, "Moderate", 0.0, 35.0, 0, "HRS 35.0/100 (Moderate), held at the remediation portal's "
+           "baseline floor; no campaigns scored yet.", 0)
 NOT_FLOORED = (0.0, "Low", 0.0, 0.0, 0, "No campaigns scored yet.", 0)
 
 

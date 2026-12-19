@@ -144,8 +144,10 @@ def test_a_floor_written_after_its_read_stays(nightly, monkeypatch):  # noqa: F8
     monkeypatch.setattr(upkeep, "_lock_organisation", _meanwhile(floor_write, seen))
     assert upkeep.recompute_organisation(a["tid"], NIGHT, NIGHT) is False
     # by hand: no campaign - 0.0 - held at the floor's 35.0: Moderate (25 to 49), org risk 35.0 x 1.0 (no
-    # seniority), nothing scored or engaged with; the step's own scores had 0.0, Low
-    held = (35.0, "Moderate", 0.0, 35.0, 0, "No campaigns scored yet.", 0)
+    # seniority), nothing scored or engaged with - the summary states the floored HRS (Phase 9c, C3); the
+    # step's own scores had 0.0, Low
+    held = (35.0, "Moderate", 0.0, 35.0, 0, "HRS 35.0/100 (Moderate), held at the remediation portal's "
+            "baseline floor; no campaigns scored yet.", 0)
     assert _stored(a["tid"])["people"][hire] == held
     assert _stored(a["tid"]) == seen["stored"]
 

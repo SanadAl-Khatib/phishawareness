@@ -649,7 +649,9 @@ def test_it_stores_what_recompute_stores_for_the_same_events_at_the_same_moment(
     people = stored["people"]
     assert {person: row[4] for person, row in people.items()} == {one: 1, two: 2, floored.id: 0}
     assert {person: row[6] for person, row in people.items()} == {one: 1, two: 2, floored.id: 0}
-    assert people[floored.id] == (45.0, "Moderate", 0.0, 45.0, 0, "No campaigns scored yet.", 0)
+    # (its summary states the floored HRS - Phase 9c, C3)
+    assert people[floored.id] == (45.0, "Moderate", 0.0, 45.0, 0, "HRS 45.0/100 (Moderate), held at the "
+                                  "remediation portal's baseline floor; no campaigns scored yet.", 0)
     assert len(stored["campaigns"]) == 3 and people[one][0] > 0
     # ... and the moment is the run's: the same events 60 days later score lower (each campaign decays)
     with base.SessionLocal() as s:

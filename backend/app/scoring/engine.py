@@ -41,6 +41,13 @@ PROTECTIVE = "protective"           # reported without engaging: CD 0, r PROTECT
 PARTIAL_CREDIT = "partial_credit"   # reported after engaging: CD x REPORTED_AFTER_CLICK_MULTIPLIER
 BREACHED = "breached"               # the stage of the breached password's step: 0 points, a reason of its own
 
+# A person's summary (EmployeeScore.summary, stored with the scores and shown by the drawer): with no
+# campaign scored, these words; else the HRS and its band first (said_hrs), then the Susceptibility Index, the
+# count and the campaign weighing most today. Under the portal's baseline floor its first words say the
+# floored HRS (lift_to_floor - Phase 9c, C3: 9b kept the HRS from before the floor there).
+NO_CAMPAIGNS = "No campaigns scored yet."
+HELD_AT_THE_FLOOR = "held at the remediation portal's baseline floor"
+
 
 class Step(NamedTuple):
     """One step of a campaign's depth (Phase 9c, C1): its stage (a CD_POINTS key, or BREACHED), the points it
@@ -150,6 +157,11 @@ def band_for(score: float) -> str:
         if shown >= lo:
             label = name
     return label
+
+
+def said_hrs(hrs: float, band: str) -> str:
+    """How a person's summary states their HRS and its band - its first words (Phase 9c, C3)."""
+    return f"HRS {hrs:.1f}/100 ({band})"
 
 
 def band_bounds(band: str) -> tuple[float, float]:
@@ -421,7 +433,7 @@ def score_of(campaign_scores: list[CampaignScore], weighing: Weighing) -> Employ
             hrs=0.0, hrs_band=band_for(0.0), susceptibility_index=0.0,
             org_risk=0.0, role_sensitivity=weighing.role_sensitivity,
             campaigns_scored=0, campaign_scores=[],
-            summary="No campaigns scored yet.", campaigns_engaged=0,
+            summary=NO_CAMPAIGNS, campaigns_engaged=0,
         )
 
     hrs = weighing.hrs
@@ -431,7 +443,7 @@ def score_of(campaign_scores: list[CampaignScore], weighing: Weighing) -> Employ
     # must not be named over the recent one actually driving the HRS (M5).
     worst = campaign_scores[weighing.peak_index]
     summary = (
-        f"HRS {hrs:.1f}/100 ({band}); susceptibility {weighing.si:.0f}/100 "
+        f"{said_hrs(hrs, band)}; susceptibility {weighing.si:.0f}/100 "
         f"across {len(campaign_scores)} campaign(s). "
         f"Most damaging: Tier-{worst.tier} {worst.vector} "
         f"(depth {worst.compromise_depth:.0f})."
@@ -454,11 +466,20 @@ def lift_to_floor(es: EmployeeScore, floor) -> bool:
     """The remediation portal's baseline floor (Employee.risk_floor - e.g. a new hire held at Moderate after
     onboarding), applied after scoring, by the service and by the explanation from here alone (Phase 9c, C1).
     It only ever raises a score, never lowers it, and is superseded once real behaviour produces a higher
-    HRS: an HRS below it, as shown (one decimal), becomes the floor (one decimal), with its band and its
-    organisation risk. A floor of None or 0 is none. True when it lifted the score."""
+    HRS: an HRS below it, as shown (one decimal), becomes the floor (one decimal), with its band, its
+    organisation risk and its summary - whose first words then state the floored HRS, that the floor holds it
+    and what the campaigns alone give (score_of's figure as shown); with no campaign scored, the floored HRS
+    in place of NO_CAMPAIGNS's words (Phase 9c, C3). A floor of None or 0 is none. True when it lifted the
+    score."""
     if floor and es.hrs < float(floor):
+        was, before = said_hrs(es.hrs, es.hrs_band), es.hrs
         es.hrs = round(float(floor), 1)
         es.hrs_band = band_for(es.hrs)
         es.org_risk = round(es.hrs * es.role_sensitivity, 1)
+        held = f"{said_hrs(es.hrs, es.hrs_band)}, {HELD_AT_THE_FLOOR}"
+        if es.summary.startswith(was):      # score_of's words of a scored person: their HRS first
+            es.summary = f"{held} - {before:.1f} from their campaigns{es.summary[len(was):]}"
+        else:                               # its only other words: NO_CAMPAIGNS
+            es.summary = f"{held}; no campaigns scored yet."
         return True
     return False
