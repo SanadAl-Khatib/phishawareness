@@ -129,17 +129,14 @@ class Spend:
         self.settled = outcome
 
 
-@pytest.fixture(autouse=True)
-def _claude_on(monkeypatch):
-    """AI_DRAFTS on: with it off (the suite's own), caps.guarded refuses every Claude draft first."""
+@pytest.fixture
+def run(fresh_db, own_key, monkeypatch):  # noqa: F811
+    """A ticked organisation with a profile and an event, two made-up people in a Tier 2 credential_harvest
+    local run, and the Claude key saved; AI_DRAFTS on - with it off (the suite's own), caps.guarded refuses
+    every Claude draft first. Set here, after fresh_db: monkeypatch set up before fresh_db would put a stale
+    engine back after one_connection_pool (the conftest's pytest_runtest_teardown says why)."""
     monkeypatch.setattr(settings, "AI_DRAFTS", True)
     monkeypatch.setattr(settings, "AI_DRAFTS_NOT_KNOWN", None)
-
-
-@pytest.fixture
-def run(fresh_db, own_key):  # noqa: F811
-    """A ticked organisation with a profile and an event, two made-up people in a Tier 2 credential_harvest
-    local run, and the Claude key saved."""
     key = made_up_key()
     with base.SessionLocal() as s:
         tenant = m.Tenant(name="Northwind")
