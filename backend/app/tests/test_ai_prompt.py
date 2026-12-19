@@ -497,3 +497,52 @@ def test_a_number_cut_in_two_by_the_raw_bound_never_leaves(full):
         s.commit()
     assert description[:16000].endswith(" 555123")
     assert _context(full["tid"], full["run"]).events[0].description is None
+
+
+# --- the adversarial check of K-e (chat 69, D/c69_ke_adversarial_findings.md, finding 6; N3366) ----------
+def test_a_number_written_with_spaces_cut_by_the_raw_bound_never_leaves(full):
+    # the check's own case: the 16,000th character falls in the last group of "555 123 4567" - the cut at a
+    # space left "555 123", six digits, under the phone rule
+    description = "https://x.example/" + "a" * 15971 + " 555 123 4567 end"
+    with base.SessionLocal() as s:
+        s.add(_event(full["tid"], "Cut", day=24, description=description))
+        s.commit()
+    assert description[:16000].endswith("a 555 123 45")
+    assert _context(full["tid"], full["run"]).events[0].description is None
+
+
+DASH, SLASH = chr(0x2013), "/"
+HINDI_EXAMPLE = "".join(map(chr, (0x0909, 0x0926, 0x093E, 0x0939, 0x0930, 0x0923, 0x2E,
+                                  0x092D, 0x093E, 0x0930, 0x0924)))
+
+
+@pytest.mark.parametrize("address", ["acme-careers" + chr(0x034F) + ".com", HINDI_EXAMPLE,
+                                     f"020{DASH}7946{DASH}0958", "https:acme%2Ecom", "acme.com-",
+                                     "10" + chr(0x180B) + ".0.0.1"],
+                         ids=["invisible-mark", "hindi-idn", "en-dashed-phone", "special-scheme",
+                              "ragged-tld", "mongolian-selector-ip"])
+def test_what_an_organisation_typed_carries_none_of_the_checks_forms(full, address):
+    # findings 1-5 on the input side: an event's text goes through the same stripping before it leaves
+    with base.SessionLocal() as s:
+        s.add(_event(full["tid"], "See " + address + " now", day=25,
+                     description="Visit " + address + " today"))
+        s.commit()
+    event = _context(full["tid"], full["run"]).events[0]
+    assert (event.title, event.description) == ("See now", "Visit today")
+
+
+@pytest.mark.parametrize("number", [" 555 123 4567", " (555) 123 4567", " +44 20 7946", " 555 - 123 - 4567",
+                                    f" 555 {DASH} 123 {DASH} 4567", f" 555 {SLASH} 123 {SLASH} 4567",
+                                    " 55 51 23 45 67", " 555" + chr(0x200B) + " 123 4567"])
+def test_what_the_raw_bound_cut_of_a_spaced_number_never_leaves(number):
+    prefix = "Read the notice https://x.example/"
+    cap = prompt.DESCRIPTION_MAX
+    text = prefix + "a" * (prompt.RAW_TIMES * cap - len(prefix) - len(number) + 2) + number + " end"
+    assert text[:prompt.RAW_TIMES * cap].endswith(number[:-2])            # the cut falls in the last group
+    assert prompt._text(text, cap) == "Read the notice"
+
+
+def test_a_text_within_the_raw_bound_keeps_its_last_number():
+    # only a cut can split a number: a text the raw bound does not cut keeps a number of six digits at its end
+    assert prompt._text("Room 123 456", prompt.DESCRIPTION_MAX) == "Room 123 456"
+    assert prompt._text("Read it. Room 12 34", prompt.DESCRIPTION_MAX) == "Read it. Room 12 34"

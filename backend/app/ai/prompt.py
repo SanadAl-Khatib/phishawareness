@@ -35,7 +35,8 @@ key_contacts, sending domain, logo, colour and footer; the run's name, its trace
 Nothing of a person is read at all but their department, and only to tell whether the run's people share one.
 And what an organisation typed (its profile's three texts, its events, the department) is cleaned by the
 output gate's own stripping before it leaves - no address, email, phone number, tag, brace or invisible
-character goes out in it - and cut to its cap (N3334).
+character goes out in it - and cut to its cap (N3334), a text cut far over its cap losing the digits that
+end it too (N3366).
 """
 from __future__ import annotations
 
@@ -251,20 +252,33 @@ class TooManyEvents(ValueError):
 def _text(value, cap: int) -> str | None:
     """What an organisation typed, as it may leave: cleaned by the output gate's own stripping and cut to
     `cap` characters - or None when nothing is left. A text far over its cap is cut at a space BEFORE the
-    cleaning (it bounds the work, and a number or an address cut in two could slip under the rules); one cut
-    after the cleaning is cleaned again."""
+    cleaning (it bounds the work, and a number or an address cut in two could slip under the rules), and
+    what it ends in after the cleaning loses its last digits and separators - the part of a phone number
+    written with spaces that the cut may have split from the rest ("555 123" of "555 123 4567", N3366); one
+    cut after the cleaning is cleaned again."""
     if not isinstance(value, str):
         return None
-    if len(value) > RAW_TIMES * cap:
+    cut = len(value) > RAW_TIMES * cap
+    if cut:
         head = value[:RAW_TIMES * cap].rsplit(maxsplit=1)
         value = head[0] if len(head) == 2 else ""
     try:
         value = gate.clean(value)
+        if cut:
+            value = gate.clean(_no_number_at_the_end(value))
         if len(value) > cap:
             value = gate.clean(value[:cap])
     except gate.Unsettled:
         return None
     return value or None
+
+
+def _no_number_at_the_end(text: str) -> str:
+    """`text` without the run of digits and of the phone rule's separators (spaces included) that ends it."""
+    end = len(text)
+    while end and (text[end - 1].isdecimal() or text[end - 1] in gate.PHONE_SEPARATORS):
+        end -= 1
+    return text[:end]
 
 
 def _tags(value) -> tuple[str, ...]:
