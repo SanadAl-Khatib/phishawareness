@@ -165,7 +165,8 @@ class MessageBodyOut(BaseModel):
 class MessageOut(BaseModel):
     """The plan's `Message` - one person's message of a run as the demo inbox shows it (R3): who it is for,
     our frame's From line, subject and body, and its link, made on read from the landing base and the
-    person's target's rid - the only link it has. `simulated`: the simulated provider wrote its draft
+    person's target's rid - the only link it has; null when the target has no rid (N3214: the plan's `link:
+    text` became `text?`). `simulated`: the simulated provider wrote its draft
     ("Simulated - not written by Claude"); `kept_from_at`: its draft was kept from an earlier run's
     (decision 34). `opened_at`, `reported_at`: the inbox's open and report, null until R8."""
     id: str
@@ -175,7 +176,7 @@ class MessageOut(BaseModel):
     sender_address: str
     subject: str
     body: MessageBodyOut
-    link: str
+    link: Optional[str]
     simulated: bool
     kept_from_at: Optional[datetime] = None
     sent_at: datetime

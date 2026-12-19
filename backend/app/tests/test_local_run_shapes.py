@@ -93,6 +93,8 @@ def test_the_send_halt_and_complete_answer_the_same_run(how):
 def test_the_messages_read_answers_a_list_of_messages():
     assert MESSAGES["type"] == "array"
     message = MESSAGE_SCHEMA["properties"]
-    assert (message["simulated"]["type"], message["link"]["type"]) == ("boolean", "string")
+    assert message["simulated"]["type"] == "boolean"
+    assert sorted(s["type"] for s in message["link"]["anyOf"]) == ["null", "string"]    # no rid: null - N3214
+    assert "link" in MESSAGE_SCHEMA["required"]
     assert message["body"]["$ref"].endswith("/MessageBodyOut")
     assert _named(_ref_in(message["body"]))["properties"]["paragraphs"]["type"] == "array"

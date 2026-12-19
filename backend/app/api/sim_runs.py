@@ -20,10 +20,13 @@ tick, puts each person's message, in our fixed frame (frame()), into the demo in
 Every person needs the approved draft of their kind - the run's own, or the Tier 2 draft for a Tier 3 run's
 person with no manager on file at the send - each kind's NEWEST draft, approved, for the run's vector and
 the kind's tier; the refusal names who. The organisation still ticked and with a profile, each person still
-active and on a reserved domain - checked again. A run is sent once: its row's sent_at is written only while
-empty, so two sends never both store. POST .../halt - the kill switch - and .../complete end a running run
-(running -> halted, running -> completed), once, each with its audit row; neither asks the tick (N3201).
-GET .../messages answers the run's messages as the demo inbox shows them, each with its link made on read.
+active and on a reserved domain - checked again; a run with nobody left in it (a roster delete removes a
+person's targets) is not sent. A run is sent once and never after it ended: its row's sent_at is written only
+while it is empty and the run has not ended, so two sends never both store (N3213). POST .../halt - the kill
+switch - and .../complete end a running run (running -> halted, running -> completed), once and only after
+its send, each with its audit row; neither asks the tick (N3201). GET .../messages answers the run's messages
+as the demo inbox shows them, each with its link made on read - none when the person's target has no rid
+(N3214).
 
 R3's link (N3110): a message's only link is message_link(rid) - `<base>/sim/l?rid=<rid>`, our own landing
 page on this PC. The base, landing_base(), is SIM_LANDING_BASE when it is http://127.0.0.1:<port> or
@@ -103,6 +106,10 @@ LEFT_TO_SEND = ("A run is sent to active people only, and these have left since 
                 "Nothing was sent.")
 OFF_TO_SEND = ("A local run reaches made-up people only - every address must be on a reserved domain "
                "(.example, .test, .invalid or .localhost), and these are not now: {names}. Nothing was sent.")
+NOBODY_TO_SEND = ("This run has nobody in it now - everyone it was made for has been removed from the "
+                  "roster since - so there is no one to send it to. Nothing was sent.")
+ENDED_BEFORE_SENT = ("This run was halted or completed before it was sent, and an ended run never runs. "
+                     "Nothing was sent.")
 NOT_APPROVED = ("Each person needs the approved draft of their kind - the newest draft of that kind, "
                 "approved, for this run's tier and vector - and these have none: {who}. Nothing was sent.")
 KIND_LABELS = {m.DraftKind.main: "the run's draft",
@@ -112,14 +119,16 @@ HALTS_WHEN_RUNNING = "A run halts only while it is running, and this one is {sta
 COMPLETES_WHEN_RUNNING = ("A run completes only while it is running, and this one is {status}. Nothing was "
                           "changed.")
 ENDED_ALREADY = "This run was halted or completed already. Nothing was changed."
+NEVER_SENT = "This run was never sent, so there is nothing to halt or complete. Nothing was changed."
 
 _READ_REFUSALS = s.refusals(401, 403, 404)
 _SEND_REFUSALS = {
     **s.refusals(401, 403, 404),
     409: {"model": s.ErrorOut,
-          "description": "The run cannot be sent: it is not a draft (a run is sent once), the super "
-                         "administrator no longer allows the organisation, it has no company profile, or "
-                         "someone has no approved draft of their kind (named). Nothing was sent."},
+          "description": "The run cannot be sent: it is not a draft (a run is sent once, and an ended run "
+                         "never runs), the super administrator no longer allows the organisation, it has no "
+                         "company profile, it has nobody in it, or someone has no approved draft of their "
+                         "kind (named). Nothing was sent."},
     422: {"description": "A body of the wrong shape (FastAPI's list: `authorized` is true or false, nothing "
                          "else) - or a sentence (`detail`): the authorised tick not given, someone who left "
                          "since the run was made, an address off the reserved domains (named). Nothing was "
@@ -438,6 +447,8 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
     if profile is None:
         raise HTTPException(409, NO_PROFILE_TO_SEND)
     people = _people(db, campaign)
+    if not people:                       # R1 refuses an empty run; a roster delete can empty it after (N3213)
+        raise HTTPException(409, NOBODY_TO_SEND)
     left = [e for _, e in people if not e.active]
     if left:
         raise HTTPException(422, LEFT_TO_SEND.format(names=_names(left)))
@@ -457,10 +468,11 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
     managers = _managers(db, tenant_id, [e for target, e in people if tiers[target.id] == 3])
     now = _now()
     claimed = db.execute(update(m.SimRun)
-                         .where(m.SimRun.campaign_id == campaign.id, m.SimRun.sent_at.is_(None))
+                         .where(m.SimRun.campaign_id == campaign.id, m.SimRun.sent_at.is_(None),
+                                m.SimRun.halted_at.is_(None), m.SimRun.completed_at.is_(None))
                          .values(sent_at=now, sent_by=user.email))
-    if claimed.rowcount != 1:            # the run's own row says it was sent - by another send meanwhile too
-        raise HTTPException(409, SENT_ALREADY)
+    if claimed.rowcount != 1:            # the run's own row says it was sent or ended - meanwhile too (N3213)
+        raise HTTPException(409, SENT_ALREADY if _was_sent(db, campaign.id) else ENDED_BEFORE_SENT)
     for target, e in people:
         target.effective_tier = tiers[target.id]
         sent = newest[kinds[target.id]]
@@ -476,22 +488,29 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
     return _run_out(db, campaign, run)
 
 
+def _was_sent(db: Session, run_id: str) -> bool:
+    """Whether the run's own row says it was sent - read again after a write of the send or an end that it
+    refused, to say which refusal it is."""
+    return db.execute(select(m.SimRun.sent_at).where(m.SimRun.campaign_id == run_id)).scalar() is not None
+
+
 def _end(db: Session, tenant_id: str, run_id: str, user: CurrentUser, ended: m.CampaignStatus,
          refusal: str, action: str) -> ss.RunOut:
     """A running run ended - `ended` halted or completed: its who and when written only while its row says
-    it has not ended (two ends at once never both store), the campaign's status, and one audit row (who,
-    when, the run - CP-08). The tick is not asked (N3201)."""
+    it was sent and has not ended (two ends at once never both store; a run whose status Manage's edit set
+    to running without a send is never ended, so it can never be sent after an end - N3213), the campaign's
+    status, and one audit row (who, when, the run - CP-08). The tick is not asked (N3201)."""
     enforce_tenant(user, tenant_id)
     campaign, run = find_run(db, tenant_id, run_id)
     if campaign.status != m.CampaignStatus.running:
         raise HTTPException(409, refusal.format(status=_value(campaign.status)))
     at, by = f"{ended.value}_at", f"{ended.value}_by"
     done = db.execute(update(m.SimRun)
-                      .where(m.SimRun.campaign_id == campaign.id, m.SimRun.halted_at.is_(None),
-                             m.SimRun.completed_at.is_(None))
+                      .where(m.SimRun.campaign_id == campaign.id, m.SimRun.sent_at.is_not(None),
+                             m.SimRun.halted_at.is_(None), m.SimRun.completed_at.is_(None))
                       .values({at: _now(), by: user.email}))
-    if done.rowcount != 1:               # the run's own row says it ended - by another end meanwhile too
-        raise HTTPException(409, ENDED_ALREADY)
+    if done.rowcount != 1:               # the run's own row says it ended, or was never sent - meanwhile too
+        raise HTTPException(409, ENDED_ALREADY if _was_sent(db, campaign.id) else NEVER_SENT)
     campaign.status = ended
     _audit(db, tenant_id, user.email, action, {"run": campaign.id})
     db.commit()
@@ -518,8 +537,10 @@ def run_messages(tenant_id: str, run_id: str, db: Session = Depends(get_db),
                  user: CurrentUser = Depends(_MANAGERS)):
     """The run's messages as the demo inbox shows them (R3; BD-16), by name - none before the send: each in
     our frame as the send stored it, with its link made here from the landing base and the person's target's
-    rid (sim_messages stores no link), whether the simulated provider wrote its draft, and, until R8, no open
-    or report. The messages in one query, whatever their number."""
+    rid (sim_messages stores no link) - none when the target has no rid (Manage's edit of the campaign's
+    GoPhish link blanks them, until R7 refuses it: no link that could record - N3214) -, whether the
+    simulated provider wrote its draft, and, until R8, no open or report. The messages in one query, whatever
+    their number."""
     enforce_tenant(user, tenant_id)
     campaign, _ = find_run(db, tenant_id, run_id)
     sm, t, e, d = m.SimMessage, m.CampaignTarget, m.Employee, m.AIDraft
@@ -532,7 +553,8 @@ def run_messages(tenant_id: str, run_id: str, db: Session = Depends(get_db),
     return [ss.MessageOut(
         id=msg.id, employee_id=msg.employee_id, full_name=full_name, sender_name=msg.sender_name,
         sender_address=msg.sender_address, subject=msg.subject, body=ss.MessageBodyOut(**msg.body),
-        link=message_link(rid), simulated=provider == m.DraftProvider.simulated, kept_from_at=kept_from_at,
+        link=message_link(rid) if rid else None, simulated=provider == m.DraftProvider.simulated,
+        kept_from_at=kept_from_at,
         sent_at=msg.sent_at, opened_at=None, reported_at=None)
         for msg, rid, full_name, provider, kept_from_at in rows]
 
