@@ -14,11 +14,19 @@ row, one target a person carrying our own rid, and an audit row. A refusal makes
 lists the organisation's runs, GET /sim/runs/{id} answers one - found by its id and the organisation
 together (find_run) - and GET /sim/context answers what the run's form needs: the tick, the newest company
 profile and the events. No answer carries a rid.
+
+R3's link (N3110): a message's only link is message_link(rid) - `<base>/sim/l?rid=<rid>`, our own landing
+page on this PC. The base, landing_base(), is SIM_LANDING_BASE when it is http://127.0.0.1:<port> or
+http://[::1]:<port>, else http://127.0.0.1:8000 - never localhost (the console's cookies' host, SR-06) and
+never PUBLIC_BASE_URL; a value not taken is said once, never quoted (design call N3200).
 """
 from __future__ import annotations
 
+import re
 import secrets
+import threading
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
@@ -28,9 +36,13 @@ from app.api import schemas as s
 from app.api import sim_schemas as ss
 from app.api.manage.common import _audit, _require_tenant
 from app.api.security import CurrentUser, enforce_tenant, require_roles
+from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 from app.integrations.recipients import effective_tier
+from app.logging_config import get_logger
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/sim", tags=["simulations"])
 
@@ -42,6 +54,11 @@ _MANAGERS = require_roles("org_admin", "operator")
 MAX_PEOPLE = 10            # people in a run at most, whatever cap is saved (decisions 5, 7; N3106's ceiling)
 RESERVED_DOMAINS = (".example", ".test", ".invalid", ".localhost")    # RFC 2606 / 6761: no real mailbox
 RID_BYTES = 16             # secrets.token_urlsafe(16): 22 characters, about 128 bits (decision 20 (1))
+# the traced link's base (N3110): this PC's own address and a port 1-65535, as written - nothing after it
+LANDING_DEFAULT = "http://127.0.0.1:8000"
+LANDING_FORM = re.compile(r"http://(?:127\.0\.0\.1|\[::1\]):[1-9][0-9]{0,4}")
+LANDING_NOT_TAKEN = ("SIM_LANDING_BASE is not http://127.0.0.1:<port> or http://[::1]:<port>, so it is not "
+                     "used: a local run's links point at http://127.0.0.1:8000, this PC's own API")
 
 NOT_TICKED = ("The super administrator has not allowed this organisation to draft with Claude (the AI "
               "provider screen), so it cannot have a local run. Nothing was made.")
@@ -78,6 +95,41 @@ def _now() -> datetime:
 
 def _value(v) -> str:
     return v.value if hasattr(v, "value") else v
+
+
+def landing_base_of(value: str) -> str | None:
+    """`value` when it is one of the two bases a local run's link may have - http://127.0.0.1:<port> or
+    http://[::1]:<port>, the port 1-65535 as written (no leading zero) and nothing after it - else None."""
+    if LANDING_FORM.fullmatch(value) and int(value.rsplit(":", 1)[1]) <= 65535:
+        return value
+    return None
+
+
+_landing_lock = threading.Lock()
+_landing_said = False         # whether a base not taken has been said in this process
+
+
+def landing_base() -> str:
+    """The base of every local run's link: SIM_LANDING_BASE when landing_base_of() takes it; unset or empty,
+    LANDING_DEFAULT; any other value LANDING_DEFAULT too, said once as a WARNING - never its value, which may
+    hold a user and a password (N3200)."""
+    global _landing_said
+    value = settings.SIM_LANDING_BASE
+    if not value:
+        return LANDING_DEFAULT
+    if landing_base_of(value) is not None:
+        return value
+    with _landing_lock:
+        if not _landing_said:
+            _landing_said = True
+            log.warning(LANDING_NOT_TAKEN)
+    return LANDING_DEFAULT
+
+
+def message_link(rid: str) -> str:
+    """A person's traced link - the only link of their message (R3): our landing page with their target's
+    rid, one query value whatever it holds."""
+    return f"{landing_base()}/sim/l?rid={quote(rid, safe='')}"
 
 
 def is_reserved_address(address: str) -> bool:

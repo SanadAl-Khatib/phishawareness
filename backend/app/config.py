@@ -87,6 +87,13 @@ class Settings:
     GOPHISH_WEBHOOK_SECRET: str = os.getenv("GOPHISH_WEBHOOK_SECRET", "")
     # Spam-guard token for the public beacon endpoint. Empty = accept unsigned (dev).
     BEACON_INGEST_TOKEN: str = os.getenv("BEACON_INGEST_TOKEN", "")
+    # --- local runs (Phase 9c, area R: app/api/sim_runs.py, sim_landing.py) ---
+    # SIM_LANDING_BASE: where a local run's traced link points - our own landing page on this PC,
+    # <base>/sim/l?rid=<rid>. Taken only as http://127.0.0.1:<port> or http://[::1]:<port> (N3110): never
+    # localhost, the console's cookies' host, and never PUBLIC_BASE_URL. Unset or empty: the API's own
+    # http://127.0.0.1:8000. Any other value is not used - the default is, and that is said once
+    # (app/api/sim_runs.landing_base).
+    SIM_LANDING_BASE: str = os.getenv("SIM_LANDING_BASE", "").strip()
     # GoPhish REST API for the read-only results sync (per-tenant overridable in Manage).
     GOPHISH_API_URL: str = os.getenv("GOPHISH_API_URL", "https://127.0.0.1:3333")
     GOPHISH_API_KEY: str = os.getenv("GOPHISH_API_KEY", "")
