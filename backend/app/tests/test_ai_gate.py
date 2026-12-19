@@ -455,9 +455,17 @@ def test_a_mark_after_no_letter_hides_no_address(text):
     (chr(0x0301) + "one", "one"),
     ("5" + chr(0x0301) + " items", "5 items"),
     ("the end." + chr(0x0332), "the end."),
+    ("one\n" + chr(0x0301) + "two", "one two"),
+    ("one\t" + chr(0x0301) + "two", "one two"),
 ])
 def test_a_mark_after_no_letter_is_removed(text, left):
     assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("space", ["\n", "\t", chr(0x2028)])
+def test_a_line_break_or_a_tab_ends_a_letter_in_the_same_pass(space):
+    # a mark after one follows a space, not the letter before it - one pass removes it, no second is needed
+    assert gate._one_pass("one" + space + chr(0x0301) + "two") == "one two"
 
 
 HINDI_HELLO = "".join(map(chr, (0x0928, 0x092E, 0x0938, 0x094D, 0x0924, 0x0947)))
