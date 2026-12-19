@@ -3,5 +3,6 @@
 `provider`: what the code knows of the provider without any call to it (K3-K4) - the models offered, the
 form's defaults, the UTC day of the day counts, the switch AI_DRAFTS. `breaker`: whether failures in a row
 stop the calls now (K6 builds it; the status asks it). The client that calls Claude is built here and nowhere
-else (K5): `sdk` - the SDK's one import, its loggers held at WARNING; `errors` - each kind of failure.
+else (K5): `sdk` - the SDK's one import, its loggers held at WARNING; `errors` - each kind of failure;
+`cost` - a call's estimated cost.
 """

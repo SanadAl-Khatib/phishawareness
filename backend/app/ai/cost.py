@@ -1,0 +1,120 @@
+"""A call's estimated cost, in millionths of a US dollar (Phase 9c, K5 - PLAN_PHASE9C_BUILD.md 5.4's cost).
+
+`PRICES`: the price table, in code - US dollars per million tokens, input and output: the two models offered
+(Claude Opus 5.5 $4 / $20, Claude Sonnet 5.5 $2 / $10) and the models a "default" fallback may serve (Claude
+Opus 4.8 and Claude Opus 5 $5 / $25, Claude Sonnet 5 $2 / $10). $X per million tokens is X millionths of a
+dollar a token, so every cost is a whole number. Thinking is billed as output: it is in `output_tokens`.
+
+`price(model)`: a model's rates; a model not in the table at the table's HIGHEST rates (the dearest input and
+the dearest output) - said once a UTC day for each such model, as the errors are (N3305).
+
+`attempts(usage, model_asked=, model_served=)`: a call's attempts from its `usage.iterations` - each at its
+own model: a `message` entry at the model it names, else the model asked; a `fallback_message` entry at the
+model that served it; any other entry (a compaction, ...) the same way. The top-level `usage` covers only
+the attempt that served, so it is used only when the answer has no iterations - at the model that served.
+`attempt_cost(attempt)`, `total(attempts)`: input and cache reads at the input rate, cache writes at twice it
+(the dearer of the two write rates - never under the bill), output at the output rate (N3306).
+
+K6's worst case (K-f) prices each attempt at HIGHEST; its fixed margin for the API's framing goes here too.
+"""
+from __future__ import annotations
+
+import re
+import threading
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, timezone
+
+from app.logging_config import get_logger
+
+log = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class Price:
+    input: int               # US dollars per million input tokens = millionths of a dollar per token
+    output: int              # ... per output token
+
+
+PRICES: dict[str, Price] = {
+    "claude-opus-5-5": Price(4, 20),
+    "claude-sonnet-5-5": Price(2, 10),
+    "claude-opus-4-8": Price(5, 25),          # the models a "default" fallback may serve
+    "claude-opus-5": Price(5, 25),
+    "claude-sonnet-5": Price(2, 10),
+}
+HIGHEST = Price(max(p.input for p in PRICES.values()), max(p.output for p in PRICES.values()))
+CACHE_WRITE_TIMES = 2                       # a cache write at twice the input rate (the 1-hour write's)
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """One attempt of a call, as `usage.iterations` reports it (what ai_drafts.usage stores)."""
+    type: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cache_creation_input_tokens: int = 0
+    cache_read_input_tokens: int = 0
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+_SAFE = re.compile(r"[^A-Za-z0-9._:@/-]")
+NAME_MAX = 64                               # a model's name in a line, at most
+_unknown_lock = threading.Lock()
+_unknown_said: dict[str, date] = {}         # a model not in the table -> the UTC day it was last said
+
+
+def price(model: str, now: datetime | None = None) -> Price:
+    """`model`'s rates - the table's HIGHEST for a model not in it (said once a UTC day)."""
+    known = PRICES.get(model)
+    if known is not None:
+        return known
+    today = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).date()
+    with _unknown_lock:
+        if _unknown_said.get(model) == today:
+            return HIGHEST
+        if len(_unknown_said) > 100:            # names of other days, forgotten
+            _unknown_said.clear()
+        _unknown_said[model] = today
+    log.warning("Claude: the model %r is not in the price table - its cost is estimated at the table's "
+                "highest rates ($%d / $%d per million tokens)",
+                _SAFE.sub("?", str(model))[:NAME_MAX], HIGHEST.input, HIGHEST.output)
+    return HIGHEST
+
+
+def attempt_cost(attempt: Attempt, now: datetime | None = None) -> int:
+    rates = price(attempt.model, now)
+    return (attempt.input_tokens * rates.input + attempt.cache_read_input_tokens * rates.input
+            + attempt.cache_creation_input_tokens * rates.input * CACHE_WRITE_TIMES
+            + attempt.output_tokens * rates.output)
+
+
+def total(attempts, now: datetime | None = None) -> int:
+    return sum(attempt_cost(attempt, now) for attempt in attempts)
+
+
+def _count(source, name: str) -> int:
+    value = getattr(source, name, None)
+    return value if isinstance(value, int) else 0
+
+
+def _attempt(source, type_: str, model: str) -> Attempt:
+    return Attempt(type_, model, _count(source, "input_tokens"), _count(source, "output_tokens"),
+                   _count(source, "cache_creation_input_tokens"), _count(source, "cache_read_input_tokens"))
+
+
+def attempts(usage, *, model_asked: str, model_served: str | None) -> tuple[Attempt, ...]:
+    """The attempts of a call whose answer's usage is `usage` (the SDK's BetaUsage)."""
+    iterations = getattr(usage, "iterations", None) or []
+    if not iterations:
+        return (_attempt(usage, "message", model_served or model_asked),)
+    found = []
+    for item in iterations:
+        type_ = str(getattr(item, "type", None) or "message")
+        named = getattr(item, "model", None)
+        if not named:
+            named = model_served if type_ == "fallback_message" and model_served else model_asked
+        found.append(_attempt(item, type_, str(named)))
+    return tuple(found)
