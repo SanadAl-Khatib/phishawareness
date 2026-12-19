@@ -13,6 +13,7 @@ import { describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import * as api from "./api.js";
 import { fakeServer, sections, signIn } from "./test/server.js";
+import { MODEL, MODEL_READ } from "./test/explanation.js";
 
 vi.mock("./components/EmployeeDrawer.jsx", async () => {
   const { createElement: h } = await import("react");
@@ -36,7 +37,9 @@ const tabs = () => within(sections()).getAllByRole("link");
 async function console_(profile, routes = {}) {
   window.history.replaceState(null, "", "/");
   signIn(profile);
-  const server = fakeServer({ ...READS, [`GET ${D}/employees`]: { body: [ROW] }, ...routes });
+  // the calculation's page reads the scoring model (Phase 9c, C5)
+  const server = fakeServer({ ...READS, [`GET ${D}/employees`]: { body: [ROW] }, [MODEL_READ("t1")]: { body: MODEL },
+    ...routes });
   render(<App />);
   await screen.findByRole("banner");
   return { server, user: userEvent.setup() };
@@ -53,7 +56,12 @@ describe("the three views (N3116)", () => {
       await user.click(link);
       await waitFor(() => expect(h1()).toHaveTextContent(name));
       expect(window.location.hash).toBe(hash);
-      expect(screen.getByText(STUB)).toBeInTheDocument();
+      // the calculation's page is built (C5); Simulations is still the shell's stub
+      if (hash === "#/calculation") {
+        expect(await screen.findByRole("heading", { level: 2, name: "The formula" })).toBeInTheDocument();
+      } else {
+        expect(screen.getByText(STUB)).toBeInTheDocument();
+      }
     }
   });
 
