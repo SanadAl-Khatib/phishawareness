@@ -937,6 +937,22 @@ def require_roles(*roles: str):
 
     return _dep
 
+def require_roles_quiet(*roles: str):
+    """require_roles WITHOUT counting as activity (Phase 9c, S4 - SR-02): for a page that polls - R9's live
+    trace, C2's run explanation - which must never keep a session alive, as asking "am I still signed in?"
+    does not (get_session_user: `_authenticate(..., touch=False)`). Every other check is require_roles' own -
+    the session's, the same browser, the tab's account, CSRF by cookie, the account read again, a viewer's
+    department, the network, the super administrator's note - and its roles (super_admin always ok)."""
+    allowed = set(roles) | {"super_admin"}
+
+    def _dep(user: CurrentUser = Depends(get_session_user)) -> CurrentUser:
+        if user.role not in allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                f"role '{user.role}' not permitted here")
+        return user
+
+    return _dep
+
 
 def require_roles_or_scope(scope: str, *roles: str):
     """People with `roles` (super_admin always) - or a script's service token

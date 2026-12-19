@@ -29,9 +29,11 @@ from app.api.manage import router as manage_router
 from app.api.ratelimit import RateLimitMiddleware
 from app.api.routes import router as api_router
 from app.api.routes_account import router as account_router
+from app.api.routes_ai_provider import router as ai_provider_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_dashboard import router as dashboard_router
 from app.api.routes_dev import router as dev_router
+from app.api.routes_explain import router as explain_router
 from app.api.routes_organisations import router as organisations_router
 from app.api.routes_portal import router as portal_router
 from app.api.routes_review import router as review_router
@@ -39,6 +41,8 @@ from app.api.routes_security import router as security_router
 from app.api.routes_setup import router as setup_router
 from app.api.security import OtherAccount, SessionEnded, StepRefused, clear_pending_cookies
 from app.api.security_headers import SecurityHeadersMiddleware, crashed
+from app.api.sim_landing import router as sim_landing_router
+from app.api.sim_runs import router as sim_runs_router
 from app.config import settings
 from app.countries import refresh as country_data
 from app.db.base import NUL, NUL_ELSEWHERE, NUL_REFUSED, NulInText, _holds_nul
@@ -256,10 +260,14 @@ app.include_router(account_router)
 app.include_router(security_router)
 app.include_router(review_router)
 app.include_router(organisations_router)
+app.include_router(ai_provider_router)     # Phase 9c: the install's AI provider, beside Organisations (TR-21)
 app.include_router(api_router)
 app.include_router(dashboard_router)
+app.include_router(explain_router)         # Phase 9c: how a score is calculated (C2)
 app.include_router(manage_router)
+app.include_router(sim_runs_router)        # Phase 9c: an organisation's local runs (R1-R3, R7-R9)
 app.include_router(portal_router)
 app.include_router(gophish_router)
 app.include_router(beacon_router)
+app.include_router(sim_landing_router)     # Phase 9c: the local runs' landing route, this PC only (R4)
 app.include_router(dev_router)  # dev outbox viewer: 404 in production / off this machine
