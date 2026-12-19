@@ -181,10 +181,14 @@ class Context:
 
 @dataclass(frozen=True)
 class Prompt:
+    """A draft's request as built: its three parts, the events it sends, and its tier and vector (the
+    simulated provider's answer is chosen by them)."""
     system: str
     user: str
     schema: dict
     events_used: tuple[str, ...]
+    tier: int
+    vector: str
 
     @property
     def size(self) -> int:
@@ -214,7 +218,7 @@ def data_block(context: Context) -> str:
 
 def build(context: Context) -> Prompt:
     return Prompt(system_prompt(context.tier, context.vector), data_block(context), schema.SCHEMA,
-                  tuple(context.events_used))
+                  tuple(context.events_used), context.tier, context.vector)
 
 
 # --- a local run's context ----------------------------------------------------------------------------------
