@@ -2,12 +2,12 @@
 9b's shapes, pinned - so that going back to 9b keeps the database.
 
 9b reads every row 9c leaves behind. An Enum(native_enum=False) column is a VARCHAR with no check, and a value
-its enum does not name fails the row's read (LookupError): so every such column of 9b keeps its value set as it
-was at 67151f3 - written out here by hand, never read from the code it pins. interaction_events.event_type alone
-may gain one value, "sent" ((d), D1 - 9b's reads leave a kind they do not know out: models.known_event_kinds):
-its ten values stay, and nothing else may come. An Enum column added to a 9b table later is a shape 9b cannot
-read either. The stored reasons stay a JSON list of strings - what 9b's console accepts
-(frontend/src/api.js personsCampaignShaped: `Array.isArray(c.reasons) && c.reasons.every(aText)`).
+its enum does not name fails the row's read (LookupError): so every such column of 9b keeps its value set as
+it was at 67151f3 - written out here by hand, never read from the code it pins. interaction_events.event_type
+alone may gain one value, "sent" ((d), D1 - 9b's reads leave a kind they do not know out:
+models.known_event_kinds): its ten values stay, and nothing else may come. An Enum column added to a 9b table
+later is a shape 9b cannot read either. The stored reasons stay a JSON list of strings - what 9b's console
+accepts (frontend/src/api.js personsCampaignShaped: `Array.isArray(c.reasons) && c.reasons.every(aText)`).
 """
 import json
 
@@ -22,11 +22,12 @@ from app.tests.accounts import headers_for, seed_headers
 
 # the tables of 9b as at 67151f3
 TABLES_9B = {
-    "tenants", "company_profiles", "company_events", "employees", "campaigns", "campaign_targets", "beacon_pending",
-    "interaction_events", "campaign_scores", "employee_scores", "campaign_alerts_seen", "users", "account_links",
-    "setup_codes", "auth_sessions", "service_tokens", "user_totp", "recovery_codes", "devices", "sign_in_events",
-    "session_networks", "sign_in_countries", "sign_in_allowances", "network_countries", "country_lookup_days",
-    "audit_log",
+    "tenants", "company_profiles", "company_events", "employees", "campaigns", "campaign_targets",
+    "beacon_pending", "interaction_events", "campaign_scores", "employee_scores", "campaign_alerts_seen",
+    "users", "account_links", "setup_codes", "auth_sessions", "service_tokens", "user_totp", "recovery_codes",
+    "devices",
+    "sign_in_events", "session_networks", "sign_in_countries", "sign_in_allowances", "network_countries",
+    "country_lookup_days", "audit_log",
 }
 VECTORS = {"link_only", "credential_harvest", "attachment_download", "chatbot", "mixed"}
 APPS = {"console", "portal_admin"}
@@ -107,7 +108,8 @@ def test_the_stored_reasons_stay_a_json_list_of_strings(client):
     auth = headers_for(client, tid, "org_admin")
     assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=auth).status_code == 200
     with base.engine.connect() as c:
-        stored = c.execute(text("SELECT reasons FROM campaign_scores WHERE tenant_id = :t"), {"t": tid}).scalars()
+        stored = c.execute(text("SELECT reasons FROM campaign_scores WHERE tenant_id = :t"),
+                           {"t": tid}).scalars()
         reasons = [value if isinstance(value, list) else json.loads(value) for value in stored]
     assert reasons and all(isinstance(r, list) and r and all(isinstance(w, str) for w in r) for r in reasons)
     people = client.get(f"/api/v1/tenants/{tid}/dashboard/employees", headers=auth).json()
@@ -115,4 +117,5 @@ def test_the_stored_reasons_stay_a_json_list_of_strings(client):
         shown = client.get(f"/api/v1/tenants/{tid}/dashboard/employees/{person['employee_id']}", headers=auth)
         assert shown.status_code == 200, shown.text
         for campaign in shown.json()["campaigns"]:
-            assert isinstance(campaign["reasons"], list) and all(isinstance(w, str) for w in campaign["reasons"])
+            words = campaign["reasons"]
+            assert isinstance(words, list) and all(isinstance(w, str) for w in words)
