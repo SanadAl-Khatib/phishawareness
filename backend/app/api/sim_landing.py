@@ -1,11 +1,192 @@
 """The local runs' landing route - the traced link's page and its beacon, on this PC only (Phase 9c, area R:
 R4, PLAN_PHASE9C_BUILD.md section 7; decisions 3, 18, 19; N3110, N3111).
 
-`/sim/l?rid=` and `/sim/beacon.js`, outside `/api/v1`; it answers only a request from this PC whose Host is
-the landing base's own (SR-06). Mounted by the shell (S4) with no route yet: R's batches add them here.
+`GET /sim/l?rid=` - the page a local run's link opens - and `GET /sim/beacon.js`, outside /api/v1 and out
+of the API description: a page, not the JSON API. (`POST /sim/l?rid=` - its form sent - is R4's next step.)
+
+On this PC only, checked in code (decision 19 (1), SR-06): every request is 404 - exactly as an unknown
+address - unless its client is a loopback address, its Host header names exactly the landing base's own host
+(sim_runs.landing_base(): 127.0.0.1 or [::1]) with any port, and it carries none of routes_dev's proxy
+headers (Via included; imported, not copied - TR-14). So the page never loads on `localhost`, the host whose
+cookies hold the console's session (cookies are host-only and not split by port; decision 18 (1)), nor on a
+DNS-rebinding page's own name. Not routes_dev's development clause - this is the demo's - nor its
+Sec-Fetch-Site rule: the link is opened from the demo inbox, on the console's site.
+
+A console session's or sign-in's cookie - pa_session, pa_csrf, pa_pending, pa_pending_csrf, plain or
+__Host-, whatever the ENV, or the legacy pair - gets the teaching page and nothing is recorded; pa_device
+alone is no session (it opens nothing) and is taken (SR-06, TR-09).
+
+It records only for a running local run (TR-25): the rid - one, of the beacon's shape - is looked up joined
+to sim_runs under recipients.local_run_recording() (the campaign running AND the run's own row sent and not
+ended - N3210); no match, or more than one (a rid is unique only within an organisation), gets the same
+teaching page and nothing is recorded. GET records "clicked" once (record_landing_events, source "landing" -
+TR-01, N3112) and serves our fixed page - static/sim_landing.html, based on instrumentation/
+example_landing.html, its fields without names so a sent form carries an empty body; a link_only run the
+teaching page at once. Each event stored writes an audit row, as the beacon's do (N3216). No text of
+Claude's ever reaches a page: both are fixed files.
+
+Each page has its own headers (SR-13): the Content-Security-Policy of R4 with a new nonce each answer - the
+nonce alone in script-src, no 'self' - `Referrer-Policy: no-referrer`, `Cache-Control: no-store`
+(security_headers.secure keeps what a route sets). The beacon's settings are one `<script nonce>` from
+json.dumps with <, >, & and U+2028 / U+2029 written as \\uXXXX: the same-origin beacon address, the
+organisation and the token the beacon checks for it (beacon.beacon_token - its column alone; unreadable: the
+page carries none and it is said in the log). The rid is never in the page: beacon.js reads `?rid=`.
+`/sim/beacon.js` serves static/beacon.js, a byte-equal copy of instrumentation/beacon.js (BD-14).
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+import json
+import re
+import secrets
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
 
-router = APIRouter(prefix="/sim", tags=["simulations-landing"])
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, Response
+from sqlalchemy.orm import Session
+
+from app.api.routes_dev import _PROXY_HEADERS
+from app.api.security import CSRF_COOKIE, LEGACY_COOKIES, PENDING_COOKIE, PENDING_CSRF_COOKIE, SESSION_COOKIE
+from app.api.sim_runs import landing_base
+from app.db import models as m
+from app.db.base import get_db
+from app.integrations import beacon
+from app.integrations.recipients import local_run_recording, record_landing_events
+from app.mail.mailer import is_loopback_host
+
+STATIC = Path(__file__).resolve().parents[1] / "static"
+BEACON_JS = (STATIC / "beacon.js").read_bytes()
+LANDING_PAGE = (STATIC / "sim_landing.html").read_text(encoding="utf-8")
+TEACHING_PAGE = (STATIC / "sim_teaching.html").read_text(encoding="utf-8")
+NONCE_MARK = "{{nonce}}"            # in both pages: each <script> and <style> tag's nonce
+SETTINGS_MARK = "{{settings}}"      # in the landing page once: the beacon's settings, as a JSON object
+
+BEACON_ENDPOINT = f"{beacon.router.prefix}/events"       # same-origin: connect-src 'self'
+RID = re.compile(r"[A-Za-z0-9_-]{1,64}")                 # the beacon's own rid shape (beacon.BeaconBatch)
+# a console session's or sign-in's cookies, in both spellings whatever the ENV (security.cookie_name), and the
+# legacy pair - never pa_device (SR-06, TR-09)
+SESSION_COOKIES = tuple(f"{prefix}{name}" for name in (SESSION_COOKIE, CSRF_COOKIE, PENDING_COOKIE,
+                                                       PENDING_CSRF_COOKIE)
+                        for prefix in ("", "__Host-")) + LEGACY_COOKIES
+# what a <script> must never hold as itself (SR-13): the tag's end, a comment's start, and the two line ends
+# older JavaScript took for a line break - each written as its \uXXXX escape
+_ESCAPES = (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"), (chr(0x2028), "\\u2028"),
+            (chr(0x2029), "\\u2029"))
+ACTOR = "landing-route"             # the audit rows' actor: the route, not a person (as the beacon's)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def landing_host() -> str:
+    """The one host the route answers: the landing base's own, as a Host header names it - "127.0.0.1" or
+    "[::1]" (landing_base() is always one of the two, with a port)."""
+    return urlsplit(landing_base()).netloc.rsplit(":", 1)[0]
+
+
+def _on_this_pc(request: Request) -> None:
+    """404, as an unknown address, unless the request comes from this PC (decision 19 (1), SR-06): a loopback
+    client, the Host header exactly landing_host() with any port (or none), no proxy header (design call
+    N3215)."""
+    h = request.headers
+    host = re.escape(landing_host()) + r"(?::[0-9]{1,5})?"
+    allowed = (request.client is not None and is_loopback_host(request.client.host)
+               and re.fullmatch(host, h.get("host", "")) is not None
+               and not any(name in h for name in _PROXY_HEADERS))
+    if not allowed:
+        raise HTTPException(404, "Not Found")
+
+
+router = APIRouter(prefix="/sim", tags=["simulations-landing"], include_in_schema=False,
+                   dependencies=[Depends(_on_this_pc)])
+
+
+def policy(nonce: str) -> str:
+    """The pages' Content-Security-Policy (R4, SR-13): the nonce alone runs a script or a style."""
+    return (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
+            "form-action 'self'; img-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+
+
+def settings_json(tenant_id: str, token: str | None) -> str:
+    """The beacon's settings as the page's script writes them: a JSON object - the beacon's same-origin
+    address, the organisation, the token (null: none) - with each of _ESCAPES written as its escape, so no
+    value can end the script or start a comment in it (SR-13). Read back by JSON.parse and by a browser as
+    the same values."""
+    text = json.dumps({"endpoint": BEACON_ENDPOINT, "tenantId": tenant_id, "token": token},
+                      ensure_ascii=False)
+    for char, escaped in _ESCAPES:
+        text = text.replace(char, escaped)
+    return text
+
+
+def _html(template: str, settings: str | None = None) -> HTMLResponse:
+    """A page with a new nonce in its tags and in its own headers; the settings put in after the nonce, so no
+    value of theirs is ever read as a mark."""
+    nonce = secrets.token_urlsafe(16)
+    page = template.replace(NONCE_MARK, nonce)
+    if settings is not None:
+        page = page.replace(SETTINGS_MARK, settings)
+    return HTMLResponse(page, headers={"Content-Security-Policy": policy(nonce),
+                                       "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
+
+
+def teaching() -> HTMLResponse:
+    """"This was a phishing simulation" - every answer that records nothing, and the end of a visit."""
+    return _html(TEACHING_PAGE)
+
+
+def _signed_in(request: Request) -> bool:
+    """Does the request carry a console session's or sign-in's cookie (any value, an empty one too)?"""
+    return any(name in request.cookies for name in SESSION_COOKIES)
+
+
+def _target(db: Session, request: Request) -> tuple[m.CampaignTarget, m.AttackVector] | None:
+    """The running local run's person this request's rid names - with the run's vector - or None: no rid,
+    more than one, one not of the beacon's shape, no match, or more than one match (TR-25). One query, from
+    the runs: their targets are found by their campaign."""
+    rids = request.query_params.getlist("rid")
+    if len(rids) != 1 or not RID.fullmatch(rids[0]):
+        return None
+    t, c, r = m.CampaignTarget, m.Campaign, m.SimRun
+    found = (db.query(t, c.attack_vector).select_from(r).join(c, c.id == r.campaign_id)
+             .join(t, t.campaign_id == c.id)
+             .filter(t.gophish_rid == rids[0], c.tenant_id == r.tenant_id, t.tenant_id == r.tenant_id,
+                     local_run_recording())
+             .limit(2).all())
+    return (found[0][0], found[0][1]) if len(found) == 1 else None
+
+
+def _audit(db: Session, target: m.CampaignTarget, event: str) -> None:
+    """An event the route stored, on the record (SR-10's rule: the house audits event writes, as the
+    beacon's) - the run, the person, the event; never a rid."""
+    db.add(m.AuditLog(tenant_id=target.tenant_id, actor=ACTOR, action="ingest_landing_event",
+                      detail={"run": target.campaign_id, "employee": target.employee_id, "event": event}))
+
+
+@router.get("/l", response_class=HTMLResponse)
+def landing_page(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+    """The page of a local run's link (R4): "clicked" recorded once, then our sign-in page with the beacon -
+    or, for a link_only run, the teaching page at once; anything else the teaching page, nothing recorded."""
+    found = None if _signed_in(request) else _target(db, request)
+    if found is None:
+        return teaching()
+    target, vector = found
+    now = _now()
+    token = beacon.beacon_token(db, target.tenant_id) if vector == m.AttackVector.credential_harvest else None
+    if record_landing_events(db, target, [{"type": "clicked"}], now, source="landing"):
+        _audit(db, target, "clicked")
+    db.commit()
+    if token is None:
+        return teaching()
+    if token.unreadable is not None:
+        beacon.note_unreadable(target.tenant_id, token.unreadable, now)
+    return _html(LANDING_PAGE, settings_json(target.tenant_id, token.value))
+
+
+@router.get("/beacon.js")
+def beacon_script() -> Response:
+    """The beacon the page loads (`<script src="/sim/beacon.js" nonce>`): static/beacon.js, a byte-equal
+    copy of instrumentation/beacon.js (BD-14)."""
+    return Response(BEACON_JS, media_type="text/javascript")

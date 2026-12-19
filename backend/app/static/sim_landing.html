@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!--
+  A local run's landing page (Phase 9c, R4 - backend/app/api/sim_landing.py serves it at /sim/l?rid=, on
+  this PC only). Based on instrumentation/example_landing.html. A fixed page: nothing of a draft, of Claude's
+  text or of the person is ever put in it - only the answer's own nonce (each script's and style's) and the
+  beacon's settings (a JSON object the route escapes). The rid is never in it: beacon.js
+  reads ?rid= from the address. Its fields have NO name, so the form posts an EMPTY body to this same address
+  (the route refuses any other); no field's value is ever read or sent.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in</title>
+  <style nonce="{{nonce}}">
+    body { font-family: system-ui, sans-serif; background: #f3f4f6; margin: 0;
+           display: grid; place-items: center; min-height: 100vh; }
+    .card { background: #fff; padding: 32px; border-radius: 10px; width: 320px;
+            box-shadow: 0 6px 24px rgba(0,0,0,.08); }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    p.sub { color: #6b7280; font-size: 13px; margin: 0 0 20px; }
+    label { display: block; font-size: 12px; color: #374151; margin: 12px 0 4px; }
+    input { width: 100%; padding: 9px 10px; border: 1px solid #d1d5db;
+            border-radius: 6px; box-sizing: border-box; }
+    button { width: 100%; margin-top: 18px; padding: 10px; border: 0;
+             border-radius: 6px; background: #2563eb; color: #fff;
+             font-weight: 600; cursor: pointer; }
+  </style>
+  <script nonce="{{nonce}}">window.PHISH_BEACON = {{settings}};</script>
+</head>
+<body>
+  <div class="card">
+    <form id="f" class="signin" method="post">
+      <h1>Sign in to continue</h1>
+      <p class="sub">Your session expired. Please re-authenticate.</p>
+      <label for="email">Work email</label>
+      <input id="email" type="email" autocomplete="username">
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password">
+      <button type="submit">Sign in</button>
+    </form>
+  </div>
+  <script src="/sim/beacon.js" nonce="{{nonce}}" defer></script>
+</body>
+</html>

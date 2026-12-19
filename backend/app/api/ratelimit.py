@@ -1,7 +1,7 @@
 """
 Lightweight per-IP rate limiting for login (with first-run setup and the
-account pages), the public landing-page beacon and the GoPhish webhook, each
-with its own budget. Fixed 60-second window,
+account pages), the public landing-page beacon, the GoPhish webhook and the
+local runs' landing route, each with its own budget. Fixed 60-second window,
 in-memory, dependency-free. On by default in production (login 60/min,
 audit M14), off elsewhere unless RATE_LIMIT_PER_MINUTE is set. Behind a
 reverse proxy, uvicorn must trust its X-Forwarded-For (FORWARDED_ALLOW_IPS),
@@ -40,6 +40,9 @@ GROUPS = (("/api/v1/auth/login", "login", 1),
           ("/api/v1/setup", "login", 1),
           ("/api/v1/account/", "login", 1),
           ("/api/v1/integrations/beacon/", "beacon", 10),
+          # a local run's landing page, its form and its beacon.js (Phase 9c, R4 - N3111): this PC only,
+          # ten times the sign-in budget, as the beacon's
+          ("/sim/", "landing", 10),
           ("/api/v1/integrations/gophish/", "webhook", 50))
 # The portal's admin sign-ins all come from the portal server's address: the
 # organisation's own portal (proved by its portal service token) names each
