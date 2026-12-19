@@ -15,6 +15,7 @@ from typing import Optional
 from sqlalchemy import String, func, select, type_coerce
 
 from app.config import settings
+from app.integrations.recipients import concrete_vector, effective_tier, is_mixed
 from app.logging_config import get_logger, one_line
 from app.scoring.engine import (
     CampaignContext,
@@ -248,7 +249,6 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
         Tenant,
         known_event_kinds,
     )
-    from app.integrations.recipients import concrete_vector, effective_tier, is_mixed
 
     # Its two scoring settings only (None: no such organisation), never the whole row: loading it decrypts
     # its secret columns, and one this server cannot read (another ENCRYPTION_KEY) kept the organisation
@@ -292,28 +292,33 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
     for (emp_id, cid), events in grouped.items():
         # oldest first; a campaign's score doesn't depend on event order
         events.sort(key=lambda e: e.occurred_at)
-        tgt = targets.get((cid, emp_id))
         camp = campaigns.get(cid)
         if camp is None or emp_id not in employees_by_id:
             continue
-        # Score the campaign as it is NOW - an edit in Manage (the sync links
-        # campaigns with default tier/vector to refine there) or a manager
-        # added to the roster must reach the score. A target's own vector only
-        # matters for a synthetic "mixed" campaign, where it is the per-person
-        # draw; a real campaign is never scored as "mixed".
-        emp = employees_by_id.get(emp_id)
-        if tgt is not None and is_mixed(camp.attack_vector) and not camp.external_ref:
-            vector = (tgt.assigned_vector.value if hasattr(tgt.assigned_vector, "value")
-                      else tgt.assigned_vector)
-        else:
-            vector = concrete_vector(camp.attack_vector).value
-        eff_tier = effective_tier(camp.tier, emp) if emp is not None else camp.tier
-        ctx = CampaignContext(campaign_id=cid, tier=eff_tier, vector=vector,
+        tier, vector = scored_as(camp, targets.get((cid, emp_id)), employees_by_id[emp_id])
+        ctx = CampaignContext(campaign_id=cid, tier=tier, vector=vector,
                               campaign_date=camp.created_at)
         groups[(emp_id, cid)] = (ctx, events)
 
     return TenantScoringInputs(aggregation=agg, blend_alpha=alpha,
                                employees=employees, groups=groups)
+
+
+def scored_as(campaign, target, employee) -> tuple[int, str]:
+    """(the tier, the concrete vector) a person is scored on for a campaign - the one rule: load_tenant_inputs
+    scores by it, and the person API serves it beside the stored scores (Phase 9c, C3 - 9b's drawer showed the
+    campaign's own tier and vector). The campaign as it is NOW: an edit in Manage (the sync links campaigns
+    with a default tier and vector to refine there) or a manager added to the roster reaches the score. The
+    tier is the effective one (recipients.effective_tier: a Tier 3 for someone with no manager on file is Tier
+    2). A target's own vector matters only for a synthetic "mixed" campaign, where it is the person's draw;
+    any other campaign is scored on its concrete vector - a real one is never "mixed" (credential harvest),
+    and neither is a synthetic one's person with events but no target row."""
+    if target is not None and is_mixed(campaign.attack_vector) and not campaign.external_ref:
+        drawn = target.assigned_vector
+        vector = drawn.value if hasattr(drawn, "value") else drawn
+    else:
+        vector = concrete_vector(campaign.attack_vector).value
+    return effective_tier(campaign.tier, employee), vector
 
 
 def unknown_event_kinds(session, tenant_id: str) -> dict[str, int]:

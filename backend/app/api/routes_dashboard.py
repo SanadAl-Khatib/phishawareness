@@ -36,6 +36,7 @@ from app.db import models as m
 from app.db.base import get_db
 from app.scoring import constants as C
 from app.scoring.engine import band_for
+from app.scoring.service import scored_as
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/dashboard", tags=["dashboard"])
 
@@ -357,13 +358,17 @@ def employee_detail(tenant_id: str, employee_id: str,
     camps = db.query(m.CampaignScoreRow).filter_by(
         tenant_id=tenant_id, employee_id=employee_id).all()
     campaigns = {c.id: c for c in db.query(m.Campaign).filter_by(tenant_id=tenant_id).all()}
+    targets = {t.campaign_id: t for t in db.query(m.CampaignTarget).filter_by(
+        tenant_id=tenant_id, employee_id=employee_id)}
 
     def cv(c):
         camp = campaigns.get(c.campaign_id)
-        vec = (camp.attack_vector.value if camp and hasattr(camp.attack_vector, "value")
-               else (camp.attack_vector if camp else ""))
+        # the tier and the vector the person is scored on - the effective tier, the concrete vector - by the
+        # service's own rule (Phase 9c, C3: 9b served the campaign's, so a Tier 3 for someone with no manager
+        # on file showed T3 weighed x1.3, and a synthetic "mixed" campaign showed "mixed")
+        tier, vec = scored_as(camp, targets.get(c.campaign_id), e) if camp else (None, "")
         return {"campaign_id": c.campaign_id, "campaign_name": camp.name if camp else "",
-                "tier": camp.tier if camp else None, "vector": vec,
+                "tier": tier, "vector": vec,
                 "compromise_depth": c.compromise_depth,
                 "campaign_risk_severity": c.campaign_risk_severity,
                 "campaign_risk_susceptibility": c.campaign_risk_susceptibility,
