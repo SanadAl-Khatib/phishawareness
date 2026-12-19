@@ -90,6 +90,16 @@ def _nothing_refused_by_the_claude_guard():
                     f"in a test (Phase 9c, K2): {'; '.join(refused)}", pytrace=False)
 
 
+@pytest.fixture(autouse=True)
+def _claudes_breaker_closed():
+    """Claude's breaker (app/ai/breaker.py) is the process's: the failures one test's calls counted, and a
+    breaker they opened, are not another test's (Phase 9c, K6)."""
+    from app.ai import breaker
+    breaker.reset()
+    yield
+    breaker.reset()
+
+
 MAIL_DRAIN_S = 30          # the teardown's wait for the mail a test queued (FX115, FX129)
 
 

@@ -1,0 +1,144 @@
+"""Phase 9c, K6 (PLAN_PHASE9C_BUILD.md 5.5's breaker; section 12's row "the caps ... the breaker"; TR-13):
+three failures in a row stop Claude's calls for five minutes, as the country lookup's breaker does
+(countries/lookup.py `_broke`, `_held`, `_refusal`) - kept in this process, as the lookup's.
+
+* `failed(now)`: a call failed in a way the breaker counts (errors.AIError.counts_in_breaker - every kind that
+  was sent); the third in a row opens it until `now` + five minutes. `worked()`: a call answered - the count
+  back to nought. Once past its five minutes, the next call is tried: a failure opens it again at once (the
+  count is still past three), an answer closes it.
+* `is_open(now)`: the one question asked of it (the calls' entry point; the AI provider's status, K3).
+  `seconds_left(now)`: the refusal's Retry-After, whole seconds rounded up, at least one.
+* Its opening is said in the log once a UTC day at most (as errors.note says each kind).
+
+Every test starts with it closed (the conftest's autouse fixture puts it back - its state is the process's).
+The calls through the entry point that open and meet it are test_ai_caps.py's.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.ai import breaker
+from app.logging_config import LOGGER_NAME
+
+T = datetime(2026, 12, 19, 14, 0, tzinfo=timezone.utc)
+MINUTE = timedelta(minutes=1)
+TICK = timedelta(microseconds=1)
+
+
+@pytest.fixture
+def heard(monkeypatch, caplog):
+    monkeypatch.setattr(logging.getLogger(LOGGER_NAME), "propagate", True)
+    caplog.set_level(logging.DEBUG)
+    return caplog
+
+
+def _said(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == breaker.log.name]
+
+
+def fail(times: int, at: datetime = T) -> None:
+    for _ in range(times):
+        breaker.failed(at)
+
+
+def test_its_numbers_are_the_plans():
+    assert (breaker.AFTER, breaker.FOR) == (3, timedelta(minutes=5))
+
+
+def test_it_starts_closed():
+    assert breaker.is_open(T) is False and breaker.seconds_left(T) == 0
+
+
+def test_two_failures_leave_it_closed_the_third_opens_it_for_five_minutes():
+    fail(2)
+    assert breaker.is_open(T) is False
+    fail(1)
+    assert breaker.is_open(T) is True
+    assert breaker.is_open(T + 5 * MINUTE - TICK) is True
+    assert breaker.is_open(T + 5 * MINUTE) is False                   # its five minutes are over
+
+
+def test_the_five_minutes_count_from_the_third_failure():
+    fail(2, T)
+    fail(1, T + 2 * MINUTE)
+    assert breaker.is_open(T + 7 * MINUTE - TICK) is True and breaker.is_open(T + 7 * MINUTE) is False
+
+
+def test_an_answer_between_the_failures_starts_the_count_again():
+    fail(2)
+    breaker.worked()
+    fail(2)
+    assert breaker.is_open(T) is False
+    fail(1)
+    assert breaker.is_open(T) is True
+
+
+def test_an_answer_closes_it_while_it_is_open():
+    fail(3)
+    breaker.worked()
+    assert breaker.is_open(T) is False and breaker.seconds_left(T) == 0
+
+
+def test_past_its_five_minutes_one_more_failure_opens_it_again_at_once():
+    fail(3, T)
+    later = T + 5 * MINUTE
+    assert breaker.is_open(later) is False                             # the next call is tried ...
+    fail(1, later)
+    assert breaker.is_open(later) is True                              # ... and its failure opens it again
+    assert breaker.is_open(later + 5 * MINUTE - TICK) is True
+
+
+def test_past_its_five_minutes_an_answer_closes_it_for_good():
+    fail(3, T)
+    breaker.worked()
+    fail(2, T + 6 * MINUTE)
+    assert breaker.is_open(T + 6 * MINUTE) is False
+
+
+def test_is_open_with_no_time_asks_the_present():
+    now = datetime.now(timezone.utc)
+    fail(3, now)
+    assert breaker.is_open() is True
+    breaker.reset()
+    fail(3, now - 5 * MINUTE - MINUTE)
+    assert breaker.is_open() is False
+
+
+@pytest.mark.parametrize(("after", "left"), [
+    (timedelta(0), 300),
+    (timedelta(seconds=0.4), 300),                    # 299.6 s left: rounded up
+    (timedelta(seconds=1), 299),
+    (5 * MINUTE - timedelta(seconds=0.25), 1),        # a quarter of a second: at least one
+])
+def test_seconds_left_whole_seconds_rounded_up_at_least_one(after, left):
+    fail(3)
+    assert breaker.seconds_left(T + after) == left
+
+
+def test_seconds_left_when_closed_is_nought():
+    fail(3)
+    assert breaker.seconds_left(T + 5 * MINUTE) == 0
+
+
+def test_reset_closes_it_and_forgets_the_count():
+    fail(2)
+    breaker.reset()
+    fail(2)
+    assert breaker.is_open(T) is False
+
+
+def test_its_opening_is_said_once_a_utc_day(heard):
+    fail(3, T)
+    fail(1, T + 10 * MINUTE)                          # opened again the same day: not said again
+    assert len(_said(heard)) == 1
+    assert "three" in _said(heard)[0] and "five minutes" in _said(heard)[0]
+    fail(1, T + timedelta(days=1))                    # the next UTC day: said again
+    assert len(_said(heard)) == 2
+
+
+def test_a_failure_that_does_not_open_it_says_nothing(heard):
+    fail(2)
+    assert _said(heard) == []
