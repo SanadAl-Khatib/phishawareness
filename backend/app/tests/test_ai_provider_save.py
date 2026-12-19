@@ -291,6 +291,20 @@ def test_an_organisation_that_does_not_exist_is_refused_before_the_code(install,
     assert root.put(tenant_ids=[install["tid"]], code=code).status_code == 200      # the code was not used
 
 
+def test_an_organisation_whose_secrets_cannot_be_read_is_ticked_and_unticked_all_the_same(install):
+    """The organisations are checked and written by their ids alone: loading a Tenant row decrypts its six
+    secrets, and one saved under another ENCRYPTION_KEY would fail the save (N2984)."""
+    from app.tests.test_requests_secret_it_cannot_read import _under_another_key
+    _under_another_key(install["tid"], ["webhook_secret", "portal_service_token"])     # its row cannot load
+    root = Console(install["root"])
+    r = root.put(tenant_ids=[install["tid"], install["other"]], code=root.code())
+    assert r.status_code == 200, r.text
+    assert [t["name"] for t in r.json()["ticked"]] == ["Northwind", "Southwind"]
+    r = root.put(tenant_ids=[install["other"]], code=root.code())
+    assert r.status_code == 200, r.text
+    assert [tid for tid, _ in ticks()] == [install["other"]]
+
+
 def test_an_organisation_listed_twice_is_refused(install):
     root = Console(install["root"])
     r = root.put(tenant_ids=[install["tid"], install["tid"]], code=root.code())
