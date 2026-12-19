@@ -4,5 +4,6 @@
 form's defaults, the UTC day of the day counts, the switch AI_DRAFTS. `breaker`: whether failures in a row
 stop the calls now (K6 builds it; the status asks it). The client that calls Claude is built here and nowhere
 else (K5): `sdk` - the SDK's one import, its loggers held at WARNING; `errors` - each kind of failure;
-`cost` - a call's estimated cost; `client` - the factory, the only place a client is built.
+`cost` - a call's estimated cost; `client` - the factory, the only place a client is built; `claude` -
+one call and its overall deadline, the stop reason read before the text.
 """
