@@ -44,7 +44,7 @@ from sqlalchemy import String, and_, delete, func, select, text, type_coerce, up
 from sqlalchemy.orm import Session
 
 from app.accounts import sessions
-from app.ai import breaker, caps, claude, drafting, errors, provider, smoke
+from app.ai import breaker, caps, claude, drafting, errors, provider, simulated, smoke
 from app.api import ai_schemas as a
 from app.api import two_step
 from app.api.manage.common import _audit
@@ -353,3 +353,43 @@ def key_test(body: a.AIKeyTestIn, db: Session = Depends(get_db),
     db.commit()
     return a.AIKeyTestOut(ok=ok, ms=ms, model=model, status=status)
 
+
+@router.post("/sample", response_model=a.AISampleOut, responses=_CALL_REFUSALS)
+def sample_draft(body: a.AISampleIn, db: Session = Depends(get_db),
+                 user: CurrentUser = Depends(_SUPER_ADMIN)):
+    """One sample draft on a fixed made-up context (a fictional organisation and event - smoke.SAMPLE) through
+    the client's own draft code (the answer's schema, effort low, the fallback), with the saved model or the
+    one named (`model`). Counted in the caps like a draft. The answer: the gated draft (none when Claude's was
+    not ready), the model asked and the one that served, the usage per attempt, the estimated cost, the time,
+    the stop reason, the refusal's category, the failure's kind. `use` "simulated": the simulated provider's
+    draft instead, labelled "Simulated - not written by Claude" (nothing read, reserved or sent - also while
+    calls to Claude are off). Stores nothing but the day's counts and its record ("sample drafted"). A call
+    refused before anything was sent is answered as a refusal. The super administrator only."""
+    model = body.model or drafting.model_saved(db)
+    built = smoke.sample_prompt()
+    started = _monotonic()
+    if body.use == drafting.SIMULATED:
+        outcome = drafting.produce(built, use=drafting.SIMULATED)
+    else:
+        try:
+            outcome = caps.guarded(db, built, work=lambda key, on_end: drafting.produce(
+                built, use=drafting.CLAUDE, key=key, model=model, on_end=on_end))
+        except (caps.Refused, errors.AIError) as refused:
+            raise _not_sent(refused) from None
+        if outcome.error is not None and not outcome.error.sent:
+            raise _not_sent(outcome.error)                     # every worker busy: settled, given back
+    ms = _ms_since(started)
+    asked = outcome.model_asked or model
+    _audit(db, None, user.email, "ai_sample_drafted", {
+        "provider": outcome.provider, "model_asked": asked, "model_served": outcome.model_served,
+        "status": outcome.status, "cost_micro_usd": outcome.cost_micro_usd, "ms": ms,
+        "error_kind": outcome.error_kind, "refusal_category": outcome.refusal_category})
+    db.commit()
+    return a.AISampleOut(
+        provider=outcome.provider, model_asked=asked, model_served=outcome.model_served,
+        draft=None if outcome.content is None else a.DraftOut(**outcome.content),
+        usage=[a.AIUsageOut(type=u["type"], model=u["model"], input_tokens=u["input_tokens"],
+                            output_tokens=u["output_tokens"]) for u in outcome.usage],
+        cost_micro_usd=outcome.cost_micro_usd, ms=ms, stop_reason=outcome.stop_reason,
+        refusal_category=outcome.refusal_category, error_kind=outcome.error_kind,
+        label=simulated.LABEL if outcome.provider == simulated.PROVIDER else None)
