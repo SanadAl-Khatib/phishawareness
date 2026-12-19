@@ -53,13 +53,17 @@ A settle whose own transaction fails leaves the worst case reserved for its day 
 IN FLIGHT (SR-08, N3128): at most two calls for the install - `ai_provider.call_slot_a_at`, `call_slot_b_at` -
 and one draft a run - `sim_runs.drafting_since`; each a slot holding its start time, taken in the
 reservation's transaction, free when NULL or older than STALE (5 minutes: two attempts of 60 s, their
-connects and the deadline's margin), so a crash never blocks drafting. The run's slot is freed at the settle,
-whatever the call came to; the install's slot when the settle has run AND the call's worker has ended, in
-whichever order the two come (N3344) - at the settle when the worker had ended first, by the worker's end in a
-short session of its own otherwise - so a call past its overall deadline holds its install slot until its
-worker ends (claude.py's pool has twice the workers). Each slot is freed only while it still holds this
-call's own start time: a slot another call took after this one's went stale is never freed by this one. The
-Test call and the sample draft hold an install slot like a draft (Caps(run_id=None)).
+connects and the deadline's margin), so a crash never blocks drafting. BOTH slots are freed together, when
+the settle has run AND the call's worker has ended, in whichever order the two come (N3344, and N3370 for the
+run's - K-f-3: N3128's "its slot is held until the worker ends") - at the settle when the worker had ended
+first, by the worker's end in a short session of its own otherwise - so a call past its overall deadline
+holds its install slot AND its run's until its worker ends (claude.py's pool has twice the workers): a second
+draft of the run meanwhile is refused 409, never sent beside the first. The settle waits END_WAIT_S at most
+for the worker's end first: a worker ends a moment after its answer (a done-callback runs after the waiter
+wakes), so a call that answered frees both slots in the settle's own transaction - a second draft right after
+the first is never refused for a slot still held. Each slot is freed only while it still holds this call's
+own start time: a slot another call took after this one's went stale is never freed by this one. The Test
+call and the sample draft hold an install slot like a draft (Caps(run_id=None)).
 
 REFUSED (Refused - before anything is sent; nothing held, the transaction rolled back): OFF 503; BREAKER 503
 with Retry-After; CALLS_BUSY 429 with Retry-After (BUSY_RETRY_S); RUN_BUSY 409 "A draft is being written for
@@ -96,6 +100,7 @@ STALE = timedelta(minutes=5)               # a slot older than this is free: a c
 CALL_SLOTS = ("call_slot_a_at", "call_slot_b_at")      # the install's two calls in flight
 MICRO_PER_CENT = 10_000                    # millionths of a dollar in a US cent
 BUSY_RETRY_S = 30                          # the Retry-After of a third call: a call takes about this long
+END_WAIT_S = 1.0                           # the settle's wait for the call's worker to end (N3370)
 
 OFF, BREAKER, CALLS_BUSY, RUN_BUSY, DRAFTS_CAP, COST_CAP = (
     "off", "breaker", "calls_busy", "run_busy", "drafts_cap", "cost_cap")
@@ -207,9 +212,10 @@ class Caps:
         self.day = None                    # the UTC day it was reserved on - and settles on
         self.at: datetime | None = None    # its slots' start time
         self.slot: str | None = None       # the install's slot it took
-        self._bind = None                  # the database it reserved in (the slot's late release)
+        self._bind = None                  # the database it reserved in (the slots' late release)
         self._lock = threading.Lock()
         self._ended = self._settled = self._freed = False
+        self._worker_ended = threading.Event()
 
     # --- the reservation ------------------------------------------------------------------------------------
     def reserve(self, db: Session, built) -> None:
@@ -278,17 +284,23 @@ class Caps:
 
     # --- the slots' release ---------------------------------------------------------------------------------
     def _release_due(self, *, at_once: bool = False) -> bool:
-        """Whether the install's slot is to be freed now - once (under self._lock)."""
+        """Whether the call's slots are to be freed now - once (under self._lock)."""
         if self._freed or self.slot is None or not (at_once or (self._ended and self._settled)):
             return False
         self._freed = True
         return True
 
-    def _free_call_slot(self, db: Session) -> None:
+    def _free_slots(self, db: Session) -> None:
+        """The install's slot and the run's, each while it still holds this call's start time - in the locks'
+        order (ai_provider, then sim_runs)."""
         p = m.AIProvider
         column = getattr(p, self.slot)
         db.execute(update(p).where(p.id == m.AI_PROVIDER_ROW, column == self.at).values({self.slot: None})
                    .execution_options(synchronize_session=False))
+        if self.run_id is not None:
+            r = m.SimRun
+            db.execute(update(r).where(r.campaign_id == self.run_id, r.drafting_since == self.at)
+                       .values(drafting_since=None).execution_options(synchronize_session=False))
 
     def ended(self) -> None:
         """The call's worker ended (any thread; maybe after the deadline, maybe after the settle)."""
@@ -297,15 +309,16 @@ class Caps:
                 return
             self._ended = True
             due = self._release_due()
+        self._worker_ended.set()
         if not due:
             return
         try:
             with base.SessionLocal(bind=self._bind) as s:
-                self._free_call_slot(s)
+                self._free_slots(s)
                 s.commit()
         except Exception as exc:              # a done-callback: nothing above it would say so
-            log.warning("Claude: a call's slot could not be freed when its worker ended (%s) - it is free "
-                        "again five minutes after the call began", type(exc).__name__)
+            log.warning("Claude: a call's slots could not be freed when its worker ended (%s) - they are "
+                        "free again five minutes after the call began", type(exc).__name__)
 
     # --- the settle -----------------------------------------------------------------------------------------
     def _kept(self, outcome) -> tuple[int, int]:
@@ -328,21 +341,20 @@ class Caps:
 
     def settle(self, db: Session, outcome) -> None:
         """Settle by `outcome` in `db`'s transaction (the caller commits): the slots freed as due, the
-        reserved worst case left for what is kept - on the day it was reserved. Once."""
+        reserved worst case left for what is kept - on the day it was reserved. Once. It waits END_WAIT_S at
+        most for the call's worker to end first, before its transaction opens (N3370)."""
         if self.day is None:
             raise RuntimeError("a call is settled only after it was reserved")
         no_answer = bool(getattr(outcome, "no_answer", False))
+        if not no_answer:
+            self._worker_ended.wait(END_WAIT_S)
         with self._lock:
             if self._settled:
                 return
             self._settled = True
             due = self._release_due(at_once=no_answer)
-        if due:                                                         # the locks' order: ai_provider ...
-            self._free_call_slot(db)
-        if self.run_id is not None:                                     # ... sim_runs ...
-            r = m.SimRun
-            db.execute(update(r).where(r.campaign_id == self.run_id, r.drafting_since == self.at)
-                       .values(drafting_since=None).execution_options(synchronize_session=False))
+        if due:                                                         # the locks' order: ai_provider,
+            self._free_slots(db)                                        # sim_runs ...
         self._settle_day(db, *self._kept(outcome))                      # ... ai_days
 
 

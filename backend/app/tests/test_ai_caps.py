@@ -16,9 +16,10 @@ entry point, caps.guarded - a run's draft (drafting.write), the AI provider's Te
   attempt's worst case when the SDK's retry ran; a call with no answer keeps its whole reservation; a refusal
   before any work releases it; a call that never left this PC gives its draft back too.
 * In flight (SR-08): one draft a run (a second: 409), two calls for the install (a third: 429 with
-  Retry-After), the Test call and the sample draft counted among the two; the run's slot freed at the settle,
-  the install's when the call's worker has ended too, in whichever order the two come; a slot older than five
-  minutes is free.
+  Retry-After), the Test call and the sample draft counted among the two; both slots freed together when the
+  settle has run and the call's worker has ended, in whichever order the two come (the run's too - K-f-3,
+  N3370: a second draft of the run while a timed-out first still runs is refused), the settle waiting a moment
+  for the worker's end; a slot older than five minutes is free.
 * drafting.write(spend=None) - K-e's default - goes through the real caps (the gap K-e left, closed).
 
 Every client is built on the tests' mock HTTP client (K2's guard); every key is a made-up value of the right
@@ -569,21 +570,27 @@ def test_a_third_call_is_refused_and_the_test_call_counts_among_the_two(run):
                          ids=["an error", "timeouts"])
 def test_both_kinds_of_slot_are_freed_after_a_failed_call(run, answer):
     write(run, Mock(answer))
-    assert run_slot(run) is None                                      # at the settle
-    assert eventually(lambda: call_slots() == (None, None))           # when the worker has ended too
+    assert all_free(run)          # the worker ended with its answer: both freed at the settle (K-f-3, N3370)
 
 
-def test_past_the_overall_deadline_the_runs_slot_is_free_and_the_installs_held_until_the_worker_ends(run):
+def test_past_the_overall_deadline_both_slots_are_held_until_the_worker_ends(run):
+    """K-f-3 (N3370; N3128: "its slot is held until the worker ends"): the run's slot too - a second draft of
+    the run while a timed-out first still runs is refused 409, nothing sent."""
     late = Blocked()
     stored = write(run, late.mock, deadline_s=0.3)
     try:
         assert stored.outcome.error_kind == errors.TIMEOUT
-        assert run_slot(run) is None                                  # the run may be drafted again
-        assert call_slots() == (T, None)                              # the worker still runs: its slot held
+        assert (call_slots(), run_slot(run)) == ((T, None), T)        # the worker still runs: both held
         assert day_row() == (1, by_hand(built(run).size)[1], 0)       # no answer: the whole reservation kept
+        second = Mock()
+        with pytest.raises(caps.Refused) as refused:
+            write(run, second)
+        assert (refused.value.kind, refused.value.status) == (caps.RUN_BUSY, 409)
+        assert second.requests == [] and day_row()[0] == 1
     finally:
         late.release.set()
-    assert eventually(lambda: call_slots() == (None, None))           # ... until it ends
+    assert eventually(lambda: all_free(run))                          # ... until it ends
+    assert write(run, Mock()).outcome.status == "ready"               # then the run is drafted again
 
 
 def _reserved(run, **options) -> caps.Caps:
@@ -599,7 +606,7 @@ def _settle(c: caps.Caps, outcome=None) -> None:
         db.commit()
 
 
-def test_the_worker_ending_before_the_settle_frees_the_installs_slot_at_the_settle(run):
+def test_the_worker_ending_before_the_settle_frees_both_slots_at_the_settle(run):
     c = _reserved(run)
     c.ended()
     assert call_slots() == (T, None) and run_slot(run) == T          # not settled yet: both held
@@ -607,12 +614,38 @@ def test_the_worker_ending_before_the_settle_frees_the_installs_slot_at_the_sett
     assert all_free(run) and day_row() == (1, MEASURED, 0)
 
 
-def test_the_worker_ending_after_the_settle_frees_the_installs_slot_then(run):
+def test_the_worker_ending_after_the_settle_frees_both_slots_then(run, monkeypatch):
+    monkeypatch.setattr(caps, "END_WAIT_S", 0.05)
     c = _reserved(run)
     _settle(c)
-    assert call_slots() == (T, None) and run_slot(run) is None        # the worker still runs
+    assert call_slots() == (T, None) and run_slot(run) == T          # the worker still runs: both held
     c.ended()
-    assert call_slots() == (None, None)
+    assert all_free(run)
+
+
+def test_the_settle_waits_a_moment_for_the_workers_end(run):
+    """A call's worker ends a moment after its answer (a done-callback - K-d's within_deadline): the settle
+    waits for it (END_WAIT_S), so both slots are free when the call's caller has its answer - a second draft
+    of the run right after the first is never refused for a slot still held."""
+    assert caps.END_WAIT_S == 1.0
+    c = _reserved(run)
+    later = threading.Timer(0.3, c.ended)
+    later.start()
+    try:
+        _settle(c)
+        assert all_free(run)                                          # freed in the settle's own transaction
+    finally:
+        later.join(BOUND)
+
+
+def test_the_settle_waits_no_longer_than_its_moment(run, monkeypatch):
+    monkeypatch.setattr(caps, "END_WAIT_S", 0.2)
+    c = _reserved(run)
+    started = time.monotonic()
+    _settle(c)
+    assert time.monotonic() - started < BOUND and run_slot(run) == T  # the worker still runs: held
+    c.ended()
+    assert all_free(run)
 
 
 def test_a_settle_and_an_end_said_twice_count_once(run):
@@ -872,11 +905,24 @@ def test_the_settle_keeps_at_most_one_attempt_for_the_retries_whatever_it_is_tol
 
 def test_a_settle_never_frees_a_run_slot_another_draft_took_since(run, clock):
     c = _reserved(run)
+    c.ended()
     clock[0] = T + caps.STALE + timedelta(seconds=1)       # stale: another draft of the run takes it
     other = caps.Caps(run_id=run["run"])
     with base.SessionLocal() as db:
         other.reserve(db, built(run))
     _settle(c)
+    assert run_slot(run) == clock[0]
+
+
+def test_a_late_end_never_frees_a_run_slot_another_draft_took_since(run, clock, monkeypatch):
+    monkeypatch.setattr(caps, "END_WAIT_S", 0.05)
+    c = _reserved(run)
+    _settle(c)
+    clock[0] = T + caps.STALE + timedelta(seconds=1)       # stale: another draft of the run takes it
+    other = caps.Caps(run_id=run["run"])
+    with base.SessionLocal() as db:
+        other.reserve(db, built(run))
+    c.ended()                                              # the first call's worker ends at last
     assert run_slot(run) == clock[0]
 
 
