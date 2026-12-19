@@ -6,7 +6,9 @@ the first the default - the one a new row starts with (models.AI_DEFAULT_MODEL).
 stands before any save - read from the model's own column defaults, so the two never differ.
 
 `BOUNDS`: each cap's lowest and highest value (N3106) - people per run 1 to PER_RUN_CEILING (10, a ceiling
-in code: a run never reaches more, whatever is stored), drafts a day 1-200, US cents a day 10-2000.
+in code: a run never reaches more, whatever is stored), drafts a day 1-200, US cents a day 200-2000: the
+dollar cap's floor is $2.00 (K-f-2, N3371 - N3106 said $0.10), as one draft's worst case (caps.py, N3107) is
+about $0.92-$1.10 - a lower cap refused every draft for ever while the Test call still passed.
 
 `key_problem(value)`: what is wrong with a key typed in (SR-11), or None - accepted only in the API key's
 form: `sk-ant-api`, two digits, `-`, then 80-300 characters of [A-Za-z0-9_-]. Anthropic's SDK 2.x sends the
@@ -37,7 +39,7 @@ MODELS = (("claude-opus-5-5", "Claude Opus 5.5"),          # the default (decisi
 CAPS = ("per_run_cap", "daily_draft_cap", "daily_cost_cap_cents")
 PER_RUN_CEILING = 10                  # people a run reaches at most, whatever the cap says (decision 7)
 BOUNDS = {"per_run_cap": (1, PER_RUN_CEILING), "daily_draft_cap": (1, 200),
-          "daily_cost_cap_cents": (10, 2000)}
+          "daily_cost_cap_cents": (200, 2000)}       # $2.00 at least: one draft's worst case fits (N3371)
 TICKED_MAX = 500                      # organisations one save may tick (one IN list on SQLite)
 
 

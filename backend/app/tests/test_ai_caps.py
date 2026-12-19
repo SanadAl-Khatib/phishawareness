@@ -376,6 +376,18 @@ def test_the_dollar_cap_is_the_saved_one(run):
     assert refused.value.kind == caps.COST_CAP
 
 
+def test_the_lowest_dollar_cap_the_form_takes_lets_one_draft_through(run):
+    """K-f-2 (N3371, a change of N3106): the floor of the daily dollar cap is $2.00 - one draft's worst case
+    (about $1.00 on this run's prompt, $0.92 on an empty one) fits it on an empty day, where the old floor of
+    10 cents refused every draft for ever."""
+    lowest = provider.BOUNDS["daily_cost_cap_cents"][0]
+    assert lowest == 200
+    assert by_hand(0)[1] <= by_hand(built(run).size)[1] <= lowest * 10_000
+    set_provider(daily_cost_cap_cents=lowest)
+    assert write(run, Mock()).outcome.status == "ready"
+    assert day_row() == (1, MEASURED, 0)
+
+
 def test_the_draft_cap_is_told_before_the_dollar_cap(run):
     set_day(drafts=50, cost_=500 * 10_000)
     with pytest.raises(caps.Refused) as refused:

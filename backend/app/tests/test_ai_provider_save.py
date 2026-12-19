@@ -12,7 +12,9 @@ allowed and, optionally, a new key.
   already - refused as a wrong code, counted on the account and on the record (`step_up_refused`); nothing
   saved either way. Right: saved, and on the record - `ai_organisations_changed` with the ids,
   `ai_key_set` with whether a key was replaced, never the key.
-* The bounds (N3106): people per run 1-10, drafts a day 1-200, US cents a day 10-2000 (whole numbers only);
+* The bounds (N3106): people per run 1-10, drafts a day 1-200, US cents a day 200-2000 (whole numbers only;
+  the floor raised from 10 by K-f-2, N3371: one draft's worst case is about $0.92-$1.10, so a lower cap
+  refused every draft for ever);
   the model one of the two offered; each organisation one that exists, listed once.
 * The key: write-only - kept encrypted, never sent back (its pieces in no answer); blank keeps the one there
   is. Accepted only in the API key's form - `sk-ant-api`, two digits, `-`, then 80-300 characters of
@@ -128,7 +130,7 @@ def test_the_model_alone_is_saved_without_a_code_and_recorded(install):
 
 
 def test_the_caps_alone_are_saved_without_a_code_and_recorded(install):
-    new = {"per_run_cap": 4, "daily_draft_cap": 12, "daily_cost_cap_cents": 125}
+    new = {"per_run_cap": 4, "daily_draft_cap": 12, "daily_cost_cap_cents": 250}
     r = Console(install["root"]).put(**new)
     assert r.status_code == 200, r.text
     assert {k: r.json()[k] for k in CAPS} == new
@@ -169,10 +171,10 @@ def test_a_code_sent_with_a_save_that_needs_none_is_not_used(install, code):
         assert root.put(model=SONNET, tenant_ids=[install["tid"]], code=typed).status_code == 200
 
 
-# --- the bounds (N3106) ------------------------------------------------------------------------------------
+# --- the bounds (N3106; the dollar cap's floor $2.00 - K-f-2, N3371) ------------------------------------
 @pytest.mark.parametrize(("cap", "value"), [
     ("per_run_cap", 1), ("per_run_cap", 10), ("daily_draft_cap", 1), ("daily_draft_cap", 200),
-    ("daily_cost_cap_cents", 10), ("daily_cost_cap_cents", 2000)])
+    ("daily_cost_cap_cents", 200), ("daily_cost_cap_cents", 2000)])
 def test_each_cap_is_saved_at_its_edges(install, cap, value):
     r = Console(install["root"]).put(**{cap: value})
     assert r.status_code == 200 and r.json()[cap] == value, r.text
@@ -180,7 +182,8 @@ def test_each_cap_is_saved_at_its_edges(install, cap, value):
 
 @pytest.mark.parametrize(("cap", "value"), [
     ("per_run_cap", 0), ("per_run_cap", 11), ("daily_draft_cap", 0), ("daily_draft_cap", 201),
-    ("daily_cost_cap_cents", 9), ("daily_cost_cap_cents", 2001), ("per_run_cap", -1),
+    ("daily_cost_cap_cents", 199), ("daily_cost_cap_cents", 10), ("daily_cost_cap_cents", 2001),
+    ("per_run_cap", -1),
     ("per_run_cap", "5"), ("daily_draft_cap", 5.5), ("daily_cost_cap_cents", True), ("per_run_cap", None)])
 def test_a_cap_out_of_its_bounds_or_not_a_whole_number_is_refused(install, cap, value):
     r = Console(install["root"]).put(**{cap: value})
