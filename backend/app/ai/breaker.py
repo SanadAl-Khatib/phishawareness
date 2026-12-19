@@ -65,13 +65,13 @@ def is_open(now: datetime | None = None) -> bool:
 
 
 def seconds_left(now: datetime) -> int:
-    """The whole seconds, rounded up, until the breaker lets a call be tried - at least 1 while it is open,
-    0 when it is closed."""
+    """The whole seconds, rounded up, until the breaker lets a call be tried - at least 1 while it is open
+    (a part of a second rounds up), 0 when it is closed."""
     with _lock:
         until = _open_until
     if until is None or now >= until:
         return 0
-    return max(1, math.ceil((until - now).total_seconds()))
+    return math.ceil((until - now).total_seconds())
 
 
 def reset() -> None:

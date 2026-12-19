@@ -203,6 +203,13 @@ def test_without_the_connection_given_back_no_other_session_can(run, one_connect
     assert had == [False]
 
 
+def test_the_entry_point_gives_the_connection_back_whatever_the_spend_did(run, one_connection_pool):
+    """A reservation that commits nothing leaves the connection held - caps.guarded's give_back returns it."""
+    had = []
+    write(run, Mock(during=lambda: had.append(a_connection())), spend=Spend(commits=False))
+    assert had == [True]
+
+
 def test_a_reservation_left_uncommitted_stops_the_draft_before_the_call(run):
     mock = Mock()
     with pytest.raises(RuntimeError, match="changes pending"):

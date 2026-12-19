@@ -22,6 +22,9 @@ import pytest
 
 from app.ai import breaker
 from app.logging_config import LOGGER_NAME
+from app.tests import ai_provider_cases as cases
+
+own_key, clock, install = cases.own_key, cases.clock, cases.install        # the shared fixtures
 
 T = datetime(2026, 12, 19, 14, 0, tzinfo=timezone.utc)
 MINUTE = timedelta(minutes=1)
@@ -118,9 +121,10 @@ def test_seconds_left_whole_seconds_rounded_up_at_least_one(after, left):
     assert breaker.seconds_left(T + after) == left
 
 
-def test_seconds_left_when_closed_is_nought():
+@pytest.mark.parametrize("after", [5 * MINUTE, 6 * MINUTE, timedelta(hours=2)])
+def test_seconds_left_when_its_five_minutes_are_over_is_nought(after):
     fail(3)
-    assert breaker.seconds_left(T + 5 * MINUTE) == 0
+    assert breaker.seconds_left(T + after) == 0
 
 
 def test_reset_closes_it_and_forgets_the_count():
@@ -142,3 +146,13 @@ def test_its_opening_is_said_once_a_utc_day(heard):
 def test_a_failure_that_does_not_open_it_says_nothing(heard):
     fail(2)
     assert _said(heard) == []
+
+
+def test_the_ai_provider_screen_says_the_breaker_three_failures_opened(install):
+    """K3's status asks is_open(now) - "the screen says so" (5.5), with no stand-in for the breaker."""
+    console = cases.Console(install["root"])
+    assert console.get().json()["breaker_open"] is False
+    fail(3, cases.NOW)                                # the status's clock (ai_provider_cases.clock)
+    assert console.get().json()["breaker_open"] is True
+    breaker.worked()
+    assert console.get().json()["breaker_open"] is False

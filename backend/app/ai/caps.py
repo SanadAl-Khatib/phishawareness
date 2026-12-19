@@ -179,9 +179,10 @@ def _now() -> datetime:
 
 
 def _until_midnight(now: datetime) -> int:
-    """Whole seconds, rounded up, to the next midnight UTC - when the day's counts start again."""
+    """Whole seconds, rounded up, to the next midnight UTC - when the day's counts start again (at least 1:
+    the next midnight is always ahead)."""
     tomorrow = datetime.combine(provider.utc_day(now) + timedelta(days=1), time.min, tzinfo=timezone.utc)
-    return max(1, math.ceil((tomorrow - now).total_seconds()))
+    return math.ceil((tomorrow - now).total_seconds())
 
 
 def _insert(db: Session):

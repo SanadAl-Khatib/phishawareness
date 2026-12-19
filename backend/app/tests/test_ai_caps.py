@@ -859,3 +859,69 @@ def test_two_drafts_of_one_run_at_once_one_is_refused(run):
 def test_three_calls_at_once_one_is_refused(run):
     results = at_once([caps.Caps] * 3, built(run))
     assert _kinds(results) == sorted(["reserved", "reserved", caps.CALLS_BUSY]) and day_row()[0] == 2
+
+
+# --- what the mutation check showed was not yet held --------------------------------------------------------
+@pytest.mark.parametrize(("retries", "attempts_kept"), [(3, 1), (-1, 0)])
+def test_the_settle_keeps_at_most_one_attempt_for_the_retries_whatever_it_is_told(run, retries,
+                                                                                    attempts_kept):
+    c = _reserved(run)
+    _settle(c, caps.Spent(cost_micro_usd=MEASURED, retries_taken=retries))
+    assert day_row() == (1, MEASURED + attempts_kept * by_hand(built(run).size)[0], 0)
+
+
+def test_a_settle_never_frees_a_run_slot_another_draft_took_since(run, clock):
+    c = _reserved(run)
+    clock[0] = T + caps.STALE + timedelta(seconds=1)       # stale: another draft of the run takes it
+    other = caps.Caps(run_id=run["run"])
+    with base.SessionLocal() as db:
+        other.reserve(db, built(run))
+    _settle(c)
+    assert run_slot(run) == clock[0]
+
+
+def test_a_failure_of_the_code_tells_the_breaker_nothing(run):
+    def broken(key, on_end):
+        raise RuntimeError("a bug")
+    for _ in range(2):
+        write(run, Mock(failure(401, "authentication_error")))
+    with base.SessionLocal() as db, pytest.raises(RuntimeError):
+        caps.guarded(db, built(run), work=broken)
+    write(run, Mock(failure(401, "authentication_error")))
+    assert breaker.is_open(T) is True                 # the bug neither counted nor started the count again
+
+
+def _test_call_worst(max_tokens: int = 16) -> tuple[int, int]:
+    request = {"model": OPUS, "max_tokens": max_tokens, "messages": [{"role": "user", "content": "Say OK."}]}
+    return by_hand(len(json.dumps(request, ensure_ascii=False).encode("utf-8")), max_tokens=max_tokens,
+                   fallback=False)
+
+
+def test_a_test_call_after_the_sdks_retry_keeps_one_attempts_worst_case(run):
+    a_test_call(Mock(timeout, message()))
+    assert day_row() == (1, MEASURED + _test_call_worst()[0], 0)
+
+
+def test_a_test_call_refused_after_the_sdks_retry_keeps_one_attempts_worst_case(run):
+    with pytest.raises(errors.AIError) as failed:
+        a_test_call(Mock(failure(429, "rate_limit_error")))
+    assert failed.value.retries_taken == 1
+    assert day_row() == (1, _test_call_worst()[0], 0)
+
+
+def test_a_call_is_reserved_once(run):
+    c = _reserved(run)
+    with base.SessionLocal() as db, pytest.raises(RuntimeError, match="reserved already"):
+        c.reserve(db, built(run))
+    assert day_row()[0] == 1
+
+
+def test_a_refused_reservation_leaves_nothing_for_the_sessions_next_commit(run):
+    """A caller that goes on with its session after a refusal (to write the simulated draft, say) commits
+    none of the half-made reservation: it was rolled back."""
+    set_day(drafts=50)
+    with base.SessionLocal() as db:
+        with pytest.raises(caps.Refused):
+            caps.Caps(run_id=run["run"]).reserve(db, built(run))
+        db.commit()
+    assert all_free(run) and day_row() == (50, 0, 0)
