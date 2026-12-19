@@ -1,6 +1,6 @@
 """The demo database's seed (Phase 9c, L2 - PLAN_PHASE9C_BUILD.md section 6; decisions 8 (1), 32 (2),
-39 (1), 41 (1); SR-07, N3115; design calls N3180-N3183): backend/scripts/demo_seed.py, which
-Start-Demo.bat runs at every start.
+39 (1), 41 (1); SR-07, SR-13, N3115; design calls N3180-N3183, N3188-N3189): backend/scripts/demo_seed.py,
+which Start-Demo.bat runs at every start.
 
 Its command line writes only the demo database - the SQLite file phishawareness-demo.db in the demo
 folder (<repo>/demo, or DEMO_DIR), compared as resolved paths - in development, under the install's own
@@ -15,6 +15,7 @@ paths of that shape in a scratch folder - so a guard broken by a mutant could on
 file."""
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -25,7 +26,7 @@ from pathlib import Path
 import pytest
 from alembic.script import ScriptDirectory
 from cryptography.fernet import Fernet
-from sqlalchemy import String, create_engine, func, select, text, type_coerce
+from sqlalchemy import String, create_engine, delete, func, select, text, type_coerce
 from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
@@ -33,6 +34,7 @@ from app.db import models as m
 from app.db.base import Base
 from app.db.migrate import alembic_config
 from app.synthetic import generate_dataset
+from app.synthetic.generator import FIRST, LAST
 
 BACKEND = Path(__file__).resolve().parents[2]
 SCRIPT = BACKEND / "scripts" / "demo_seed.py"
@@ -52,7 +54,8 @@ DEMO = "phishawareness-demo.db"
 MANAGER_LEVELS = {"Manager", "Director", "Exec"}
 # what the seed writes, and nothing else (the organisation's own rows; its audit row)
 WRITTEN = {"tenants", "employees", "campaigns", "campaign_targets", "interaction_events",
-           "campaign_scores", "employee_scores", "audit_log"}
+           "campaign_scores", "employee_scores", "company_profiles", "company_events", "audit_log"}
+TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")            # secrets.token_urlsafe(32)
 
 
 @pytest.fixture
@@ -225,6 +228,7 @@ def test_the_command_migrates_the_demo_database_and_seeds_it(demo_dir, capsys):
     assert (demo_dir / DEMO).is_file() and err == ""
     assert f"the demo database is {(demo_dir / DEMO).resolve()}" in out
     assert "added the demo organisation" in out
+    assert "added its profile, its own beacon token, its events" in out
     eng = create_engine(_url(demo_dir / DEMO))
     try:
         with eng.connect() as conn:
@@ -232,8 +236,10 @@ def test_the_command_migrates_the_demo_database_and_seeds_it(demo_dir, capsys):
             assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == head
             assert conn.execute(select(m.Tenant.name).where(m.Tenant.id == ds.DEMO_TENANT_ID)).scalar() \
                 == ds.DEMO_NAME
+            token = conn.execute(select(m.Tenant.ingest_token)).scalar()      # under the command's own key
     finally:
         eng.dispose()
+    assert TOKEN.fullmatch(token) and token not in out    # never said
     assert ds.main([]) == 0                             # at every start: the second adds nothing
     assert "nothing was missing" in capsys.readouterr().out
 
@@ -445,8 +451,10 @@ def test_the_seed_says_what_it_added_in_the_audit_log(scratch):
     assert len(rows) == 1
     row = rows[0]
     assert (row.actor, row.action) == ("demo-seed", "demo_seed")
-    assert row.detail == {"added": ["organisation"], "people": 60, "campaigns": 8,
-                          "interaction_events": done.interaction_events}
+    assert row.detail == {"added": ["organisation", "profile", "beacon token", "company events"],
+                          "people": 60, "campaigns": 8, "interaction_events": done.interaction_events,
+                          "company_events": 4}
+    assert done.added == row.detail["added"]
     ds.seed(scratch)
     assert scratch.query(m.AuditLog).filter_by(tenant_id=ds.DEMO_TENANT_ID).count() == 1
 
@@ -462,4 +470,92 @@ def test_a_failed_seed_writes_nothing(scratch, monkeypatch, breaks):
         ds.seed(scratch)
     assert set(_counts(scratch).values()) == {0}
     monkeypatch.undo()
-    assert ds.seed(scratch).added == ["organisation"]
+    assert ds.seed(scratch).added == ["organisation", "profile", "beacon token", "company events"]
+
+
+# --- its profile, its own beacon token, its events: what Claude is given (decision 39 (1); SR-13) ------
+def test_the_seed_adds_the_organisations_profile(scratch):
+    """Industry, language "en" (CompanyProfile.locale - TR-28) and a sending domain on a reserved domain;
+    nothing of its people (no key contacts)."""
+    assert "profile" in ds.seed(scratch).added
+    profiles = scratch.query(m.CompanyProfile).filter_by(tenant_id=ds.DEMO_TENANT_ID).all()
+    assert len(profiles) == 1
+    profile = profiles[0]
+    assert (profile.org_name, profile.industry, profile.locale) \
+        == (ds.DEMO_NAME, "Wholesale trading and logistics", "en")
+    # RFC 2606's reserved .example, as every address of a run must be (decision 5) - not the people's own
+    assert profile.sending_domain == "northwind-it.example"
+    assert profile.key_contacts is None and profile.logo_url is None and profile.footer_style is None
+
+
+def test_the_organisation_has_a_beacon_token_of_its_own(scratch, monkeypatch):
+    """SR-13: its landing page embeds the organisation's own token, never the server-wide
+    BEACON_INGEST_TOKEN of backend/.env (in development shared_credential_allowed always holds); stored
+    encrypted; kept at a later start."""
+    monkeypatch.setattr(settings, "BEACON_INGEST_TOKEN", "the-server-wide-token-of-backend-env")
+    assert "beacon token" in ds.seed(scratch).added
+    where = m.Tenant.id == ds.DEMO_TENANT_ID
+    stored = scratch.execute(select(type_coerce(m.Tenant.ingest_token, String())).where(where)).scalar()
+    token = scratch.execute(select(m.Tenant.ingest_token).where(where)).scalar()
+    assert stored.startswith("gAAAAA") and token not in stored                  # Fernet, at rest
+    assert TOKEN.fullmatch(token) and token != settings.BEACON_INGEST_TOKEN
+    ds.seed(scratch)
+    assert scratch.execute(select(m.Tenant.ingest_token).where(where)).scalar() == token    # never rotated
+
+
+def test_the_organisations_events_are_made_up_with_no_personal_names(scratch):
+    """Three or four, each with a title, description, tags and a date - the context a draft may use. No
+    person's name (none of the generator's names, nor of the seeded people), no address, no link: their
+    text goes to Claude (4.3)."""
+    done = ds.seed(scratch)
+    events = scratch.query(m.CompanyEvent).filter_by(tenant_id=ds.DEMO_TENANT_ID).all()
+    assert 3 <= len(events) == len(ds.EVENTS) == done.company_events <= 4
+    people = scratch.query(m.Employee.full_name).filter_by(tenant_id=ds.DEMO_TENANT_ID).all()
+    names = {w.lower() for w in FIRST + LAST} | {w.lower() for (full,) in people for w in full.split()}
+    assert len(names) > 25
+    now = datetime.now(timezone.utc)
+    for event in events:
+        assert event.title and event.description and event.tags and event.event_date is not None
+        assert now - timedelta(days=60) < event.event_date < now + timedelta(days=60)
+        words = " ".join([event.title, event.description, *event.tags])
+        assert not set(re.findall(r"[a-z]+", words.lower())) & names, event.title
+        assert "@" not in words and "http" not in words and "www" not in words, event.title
+
+
+def test_a_later_start_adds_only_the_parts_the_organisation_lacks(scratch):
+    """decision 8 (1): what is missing - its profile, its token (none, or ""), an event by its title - and
+    nothing else: the people, the history, the other events stay as they are."""
+    ds.seed(scratch)
+    tid = ds.DEMO_TENANT_ID
+    kept = sorted(scratch.execute(select(m.CompanyEvent.id, m.CompanyEvent.title)
+                                  .where(m.CompanyEvent.tenant_id == tid)).all())
+    gone = kept.pop(1)
+    scratch.execute(delete(m.CompanyProfile).where(m.CompanyProfile.tenant_id == tid))
+    scratch.execute(delete(m.CompanyEvent).where(m.CompanyEvent.id == gone.id))
+    scratch.execute(text("UPDATE tenants SET ingest_token = '' WHERE id = :t"), {"t": tid})
+    scratch.commit()
+    before = _counts(scratch)
+    done = ds.seed(scratch)
+    assert done.added == ["profile", "beacon token", "company events"]
+    after = _counts(scratch)
+    assert after == {**before, "company_profiles": 1, "company_events": 4,
+                     "audit_log": before["audit_log"] + 1}
+    events = scratch.execute(select(m.CompanyEvent.id, m.CompanyEvent.title)
+                             .where(m.CompanyEvent.tenant_id == tid)).all()
+    assert set(kept) < set(events) and {t for _, t in events} == {t for t, *_ in ds.EVENTS}
+    row = scratch.query(m.AuditLog).order_by(m.AuditLog.created_at.desc()).first()
+    assert row.detail == {"added": ["profile", "beacon token", "company events"], "company_events": 1}
+    assert TOKEN.fullmatch(scratch.execute(select(m.Tenant.ingest_token)).scalar())
+
+
+def test_a_token_this_server_cannot_read_is_kept(scratch):
+    """Read from what the column stores, never decrypted (as Integration's _secrets_set): a token under
+    another ENCRYPTION_KEY is a token set - the seed neither fails on it nor replaces it."""
+    ds.seed(scratch)
+    other = Fernet(Fernet.generate_key()).encrypt(b"another install's token").decode()
+    scratch.execute(text("UPDATE tenants SET ingest_token = :s WHERE id = :t"),
+                    {"s": other, "t": ds.DEMO_TENANT_ID})
+    scratch.commit()
+    assert ds.seed(scratch).added == []
+    stored = scratch.execute(select(type_coerce(m.Tenant.ingest_token, String()))).scalar()
+    assert stored == other

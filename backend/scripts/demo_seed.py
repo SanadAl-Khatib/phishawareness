@@ -18,7 +18,13 @@ and adds what is missing:
   organisation (app/synthetic, a fixed seed) on the reserved domain northwind.example, its backdated
   campaigns and events, every Staff member with a manager on file (so Tier 3 is real) and departments
   of at most 10 active people for a department run - and its scores, computed and stored as Recompute
-  does; all in one transaction.
+  does;
+- its profile (decision 39 (1): industry, language "en", a sending domain on a reserved domain), its own
+  beacon token (SR-13: so that its landing page never embeds the server-wide BEACON_INGEST_TOKEN) and its
+  events - made up, with no personal names: the context Claude is given for a draft - each added when the
+  organisation lacks it (an event: by its title).
+
+All in one transaction, or nothing.
 
 Never a console account, a two-step secret, the AI provider's row or a tick (N3115): the super
 administrator sets those up in the console, at the key sitting. The organisation is found by its fixed
@@ -33,16 +39,17 @@ from __future__ import annotations
 
 import argparse
 import os
+import secrets
 import sys
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from sqlalchemy import create_engine, func, select  # noqa: E402
+from sqlalchemy import String, and_, create_engine, func, select, type_coerce, update  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.exc import ArgumentError  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
@@ -66,6 +73,26 @@ PEOPLE, CAMPAIGNS, GENERATOR_SEED = 60, 8, 9302   # the generator's history, wit
 RUN_MAX = 10                                      # people a run may reach at most (decisions 5, 7)
 ACTOR = "demo-seed"                               # its audit rows' actor, as the beacon's "landing-beacon"
 _SQLITE = ("sqlite", "sqlite+pysqlite")
+# its profile (decision 39 (1); CompanyProfile.locale is the language, TR-28): the sending domain is on a
+# reserved domain (.example), as every address of a run must be (decision 5) - a lookalike of the people's
+PROFILE = {"org_name": DEMO_NAME, "industry": "Wholesale trading and logistics", "locale": "en",
+           "sending_domain": "northwind-it.example"}
+# its events - the context Claude may be given for a draft (3.2): made up, no personal names, no address
+# and no real brand; (title, description, tags, days from the day they are added)
+EVENTS = (
+    ("Email system move",
+     "IT moves every mailbox to the new email system over two weekends. Everyone is asked to sign in "
+     "again on the Monday after their move.", ["IT", "email", "sign-in"], 12),
+    ("Benefits enrolment window",
+     "HR opens the yearly window to review health cover and pension choices. Changes are made on the "
+     "HR self-service site until the window closes.", ["HR", "benefits"], 26),
+    ("Quarter-end close",
+     "Finance closes the quarter. Supplier invoices must be approved by the last working day of the "
+     "month; later ones wait for the next payment run.", ["Finance", "invoices", "payments"], 9),
+    ("New travel booking tool",
+     "Operations replaces the travel booking site. Bookings move to the new tool from next month, and "
+     "trips already booked are copied across.", ["Operations", "travel"], 33),
+)
 _SENIOR_FIRST = (S_EXEC, S_DIRECTOR, S_MANAGER)   # the manager-level people, the most senior first
 
 
@@ -117,11 +144,13 @@ def demo_database(url: str, folder: Path) -> Path:
 @dataclass
 class Seeded:
     """What one run added - the parts' names, in order - and the organisation as it stands: its people,
-    campaigns and interaction events, and a department for a department run (name, active people)."""
+    campaigns, interaction events and events (CompanyEvent), and a department for a department run (name,
+    active people)."""
     added: list[str] = field(default_factory=list)
     people: int = 0
     campaigns: int = 0
     interaction_events: int = 0
+    company_events: int = 0
     department: tuple[str, int] | None = None
 
 
@@ -180,6 +209,42 @@ def _add_organisation(db: Session, now: datetime) -> dict:
             "interaction_events": len(made.events)}
 
 
+def _add_profile(db: Session) -> bool:
+    """Its profile, when it has none (by its id alone)."""
+    if db.execute(select(m.CompanyProfile.id).where(m.CompanyProfile.tenant_id == DEMO_TENANT_ID)).first():
+        return False
+    db.add(m.CompanyProfile(tenant_id=DEMO_TENANT_ID, **PROFILE))
+    return True
+
+
+def _add_token(db: Session) -> bool:
+    """Its own beacon token, when it has none (SR-13) - secrets.token_urlsafe(32), as Manage ->
+    Integration's rotation makes one, and written as it writes one: by the organisation's id, encrypted as
+    it is bound, nothing of the row loaded. Whether one is set is read from what the column stores, never
+    decrypted - NULL or "" is none, as Integration judges it (integration._secrets_set) - so a token this
+    server cannot read is a token set, and kept. Never the server-wide BEACON_INGEST_TOKEN."""
+    stored = type_coerce(m.Tenant.ingest_token, String())
+    set_already = select(and_(stored.is_not(None), stored != "")).where(m.Tenant.id == DEMO_TENANT_ID)
+    if db.execute(set_already).scalar():
+        return False
+    db.execute(update(m.Tenant).where(m.Tenant.id == DEMO_TENANT_ID)
+               .values(ingest_token=secrets.token_urlsafe(32)).execution_options(synchronize_session=False))
+    return True
+
+
+def _add_events(db: Session, now: datetime) -> int:
+    """Each of EVENTS whose title the organisation does not have; how many were added."""
+    have = set(db.execute(select(m.CompanyEvent.title).where(m.CompanyEvent.tenant_id == DEMO_TENANT_ID))
+               .scalars())
+    added = 0
+    for title, description, tags, days in EVENTS:
+        if title not in have:
+            db.add(m.CompanyEvent(tenant_id=DEMO_TENANT_ID, title=title, description=description,
+                                  tags=list(tags), event_date=now + timedelta(days=days)))
+            added += 1
+    return added
+
+
 def _department_for_a_run(db: Session) -> tuple[str, int] | None:
     """A department for a department run: at most RUN_MAX active people, a Staff member and a
     manager-level person among them (so its Tier 3 draft is real) - the largest such, then by name."""
@@ -215,6 +280,14 @@ def seed(db: Session, *, now: datetime | None = None) -> Seeded:
         if not _organisation_there(db):
             detail.update(_add_organisation(db, now))
             done.added.append("organisation")
+        if _add_profile(db):
+            done.added.append("profile")
+        if _add_token(db):
+            done.added.append("beacon token")
+        events = _add_events(db, now)
+        if events:
+            done.added.append("company events")
+            detail["company_events"] = events
         if done.added:
             db.add(m.AuditLog(tenant_id=DEMO_TENANT_ID, actor=ACTOR, action="demo_seed",
                               detail={"added": list(done.added), **detail}))
@@ -231,6 +304,7 @@ def seed(db: Session, *, now: datetime | None = None) -> Seeded:
         raise
     done.people, done.campaigns = _count(db, m.Employee), _count(db, m.Campaign)
     done.interaction_events = _count(db, m.InteractionEvent)
+    done.company_events = _count(db, m.CompanyEvent)
     done.department = _department_for_a_run(db)
     db.commit()                                   # the reads' transaction
     return done
@@ -241,6 +315,11 @@ def _say(path: Path, done: Seeded) -> None:
     if "organisation" in done.added:
         print(f"demo seed: added the demo organisation {DEMO_NAME} - {done.people} people, "
               f"{done.campaigns} campaigns, {done.interaction_events} interaction events and their scores")
+    its = [said for part, said in (("profile", "its profile"), ("beacon token", "its own beacon token"),
+                                   ("company events", "its events - the context Claude may be given"))
+           if part in done.added]
+    if its:
+        print(f"demo seed: added {', '.join(its)}")
     if not done.added:
         print("demo seed: nothing was missing")
     if done.department:
