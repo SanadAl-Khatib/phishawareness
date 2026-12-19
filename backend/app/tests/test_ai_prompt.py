@@ -352,7 +352,8 @@ def test_a_tier_two_fallback_of_another_tier_is_refused(full):
 
 
 def test_a_department_run_sends_its_department(full):
-    run = _run(full["tid"], department="Finance", people=[full["people"]["zelda"]])
+    # its own department, even when its one person has moved to another since
+    run = _run(full["tid"], department="Finance", people=[full["people"]["carol"]])
     assert _context(full["tid"], run).department == "Finance"
 
 
@@ -485,3 +486,14 @@ def test_a_very_long_text_is_cut_at_a_space_before_it_is_cleaned(full):
     assert time.monotonic() - started < 2.0
     assert event.description == ("word " * 200).strip()
     assert prompt.RAW_TIMES * prompt.DESCRIPTION_MAX == 16000
+
+
+def test_a_number_cut_in_two_by_the_raw_bound_never_leaves(full):
+    # the raw bound cuts at a space: a hard cut at 16000 would leave "555123" - six digits of a phone number,
+    # under the phone rule - after the address before it was stripped
+    description = "https://x.example/" + "a" * 15975 + " 5551234567 end"
+    with base.SessionLocal() as s:
+        s.add(_event(full["tid"], "Cut", day=23, description=description))
+        s.commit()
+    assert description[:16000].endswith(" 555123")
+    assert _context(full["tid"], full["run"]).events[0].description is None

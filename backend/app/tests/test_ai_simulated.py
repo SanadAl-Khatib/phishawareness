@@ -29,7 +29,9 @@ def test_the_same_answer_every_time(tier, vector):
     first["paragraphs"].append("changed by a caller")
     first["subject"] = "changed"
     assert simulated.draft(tier, vector) == simulated.draft(tier, vector) != first
-    assert simulated.answer(tier, vector) == simulated.answer(tier, vector)
+    raw = simulated.answer(tier, vector)
+    raw["paragraphs"].append("changed by a caller")
+    assert simulated.answer(tier, vector) == simulated.answer(tier, vector) != raw
 
 
 @pytest.mark.parametrize("tier, vector", KINDS)

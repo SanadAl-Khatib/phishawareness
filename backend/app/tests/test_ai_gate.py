@@ -390,7 +390,8 @@ def test_an_address_after_any_run_of_such_characters_is_stripped(text, left):
 
 
 @pytest.mark.parametrize("text", ["the ... part", "a -- b", "e.g., this", "_underscored_ word", "x-ray",
-                                  "metadata:x stays", "re-sign the form", "the T-shirt.", "Q4-2026"])
+                                  "metadata:x stays", "re-sign the form", "the T-shirt.", "Q4-2026",
+                                  "the .NET team", "version 1.25 now", "the -ab flag"])
 def test_punctuation_and_words_that_hold_no_address_stay(text):
     assert gate.clean(text) == text
 

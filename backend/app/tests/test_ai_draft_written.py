@@ -322,6 +322,13 @@ def test_a_failed_call_is_stored_with_its_kind(run):
     assert spend.done() == ["reserve", "settle", "ended"]
 
 
+def test_the_apis_words_are_kept_within_their_columns(run):
+    write(run, Mock(message(stop="s" * 50, model="m" * 80)))
+    (row,) = drafts()
+    assert (row.stop_reason, row.model_served, row.error_kind) == ("s" * 40, "m" * 64, "stop_reason")
+    assert (drafting.STOP_MAX, drafting.MODEL_MAX) == (40, 64)
+
+
 def test_the_tier_two_draft_of_a_tier_three_run(run):
     with base.SessionLocal() as s:
         s.execute(text("UPDATE campaigns SET tier = 3 WHERE id = :c"), {"c": run["run"]})
