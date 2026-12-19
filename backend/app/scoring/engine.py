@@ -468,18 +468,21 @@ def lift_to_floor(es: EmployeeScore, floor) -> bool:
     It only ever raises a score, never lowers it, and is superseded once real behaviour produces a higher
     HRS: an HRS below it, as shown (one decimal), becomes the floor (one decimal), with its band, its
     organisation risk and its summary - whose first words then state the floored HRS, that the floor holds it
-    and what the campaigns alone give (score_of's figure as shown); with no campaign scored, the floored HRS
-    in place of NO_CAMPAIGNS's words (Phase 9c, C3). A floor of None or 0 is none. True when it lifted the
-    score."""
+    and what the campaigns alone give (score_of's figure as shown); NO_CAMPAIGNS's words become the floored
+    HRS and "no campaigns scored yet"; any other words - not score_of's, or no longer starting with the HRS
+    held - are kept whole, the floored HRS before them (Phase 9c, C3; N3252). A floor of None or 0 is none.
+    True when it lifted the score."""
     if floor and es.hrs < float(floor):
         was, before = said_hrs(es.hrs, es.hrs_band), es.hrs
         es.hrs = round(float(floor), 1)
         es.hrs_band = band_for(es.hrs)
         es.org_risk = round(es.hrs * es.role_sensitivity, 1)
         held = f"{said_hrs(es.hrs, es.hrs_band)}, {HELD_AT_THE_FLOOR}"
-        if es.summary.startswith(was):      # score_of's words of a scored person: their HRS first
-            es.summary = f"{held} - {before:.1f} from their campaigns{es.summary[len(was):]}"
-        else:                               # its only other words: NO_CAMPAIGNS
+        if es.summary == NO_CAMPAIGNS:      # score_of's words of no campaign scored
             es.summary = f"{held}; no campaigns scored yet."
+        elif es.summary.startswith(was):    # score_of's words of a scored person: their HRS first
+            es.summary = f"{held} - {before:.1f} from their campaigns{es.summary[len(was):]}"
+        else:                               # any other words are kept whole, the floored HRS before them
+            es.summary = f"{held}; {es.summary}" if es.summary else f"{held}."
         return True
     return False

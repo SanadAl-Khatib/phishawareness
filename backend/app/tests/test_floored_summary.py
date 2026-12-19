@@ -83,6 +83,38 @@ def test_the_figures_said_are_the_score_as_shown():
     assert (ex.hrs, ex.hrs_before_floor, ex.risk_floor) == (es.hrs, 15.0, 25.04)
 
 
+# --- any other words are kept (the manager's read of 9fdcca4: design call N3252) ---------------------------
+HELD = "HRS 35.0/100 (Moderate), held at the remediation portal's baseline floor"
+
+
+def _made_by_hand(summary, campaigns_scored):
+    """An EmployeeScore not made by score_of: HRS 10.0, Low, with the words given."""
+    return engine.EmployeeScore(hrs=10.0, hrs_band="Low", susceptibility_index=0.0, org_risk=10.0,
+                                role_sensitivity=1.0, campaigns_scored=campaigns_scored, summary=summary)
+
+
+@pytest.mark.parametrize("campaigns_scored", [0, 2])
+def test_words_of_another_kind_are_kept_after_the_floored_hrs(campaigns_scored):
+    es = _made_by_hand("Imported from the old system.", campaigns_scored)
+    assert engine.lift_to_floor(es, 35.0) is True
+    assert es.summary == f"{HELD}; Imported from the old system."
+
+
+def test_no_words_at_all_get_the_floored_hrs_alone():
+    es = _made_by_hand("", 2)
+    assert engine.lift_to_floor(es, 35.0) is True
+    assert es.summary == f"{HELD}."
+
+
+def test_a_scored_persons_words_that_do_not_start_with_their_hrs_are_kept_never_called_no_campaigns():
+    """A score whose figure and words disagree (15.0 said, 14.9 held - a rounding or band change made after
+    score_of wrote them): the words are kept whole, the floored HRS before them."""
+    es = _clicked_once()
+    es.hrs = 14.9
+    assert engine.lift_to_floor(es, 35.0) is True
+    assert es.summary == f"{HELD}; {NINE_B}"
+
+
 # --- stored by a Recompute, served by the person API -----------------------------------------------------
 @pytest.fixture
 def client(fresh_db):
