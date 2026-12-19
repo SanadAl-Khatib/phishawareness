@@ -89,6 +89,7 @@ def lines(monkeypatch, caplog):
     (429, "rate_limit_error", "enforced_spend_limit_reached", errors.SPEND_LIMIT),   # the monthly cap
     (429, "rate_limit_error", "contract_spend_limit_reached", errors.SPEND_LIMIT),
     (429, "rate_limit_error", "a_code_not_known_yet", errors.RATE_LIMITED),          # an unknown code
+    (400, "invalid_request_error", "enforced_spend_limit_reached", errors.BAD_REQUEST),   # the code on a 400
     (500, "api_error", None, errors.SERVER),
     (503, "api_error", None, errors.SERVER),
     (504, "timeout_error", None, errors.SERVER),
@@ -211,10 +212,12 @@ def test_a_day_is_the_utc_day(lines):
     errors.note(errors.AIError(errors.SERVER, status=500), now=late)
     errors.note(errors.AIError(errors.SERVER, status=500), now=late + timedelta(minutes=2))   # the next day
     assert len(lines()) == 2
-    local = timezone(timedelta(hours=3))      # this PC's zone: 02:58 on the 20th is still the 19th in UTC
-    errors.note(errors.AIError(errors.NETWORK), now=datetime(2026, 12, 20, 2, 0, tzinfo=local))
-    errors.note(errors.AIError(errors.NETWORK), now=datetime(2026, 12, 20, 2, 58, tzinfo=local))
-    assert len(lines()) == 3
+    local = timezone(timedelta(hours=3))      # this PC's zone: one local day, two UTC days
+    errors.note(errors.AIError(errors.NETWORK), now=datetime(2026, 12, 20, 2, 30, tzinfo=local))  # the 19th
+    errors.note(errors.AIError(errors.NETWORK), now=datetime(2026, 12, 20, 3, 30, tzinfo=local))  # the 20th
+    assert len(lines()) == 4
+    errors.note(errors.AIError(errors.NETWORK), now=datetime(2026, 12, 21, 2, 0, tzinfo=local))   # the 20th
+    assert len(lines()) == 4
 
 
 def test_the_line_names_the_kind_and_the_apis_codes_never_its_text(lines):

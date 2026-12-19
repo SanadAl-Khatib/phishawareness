@@ -115,6 +115,14 @@ def test_a_rescued_draft_is_priced_over_both_attempts():
     assert cost.total(attempts) == 33_300
 
 
+def test_a_fallback_entry_without_its_model_is_priced_at_the_model_that_served():
+    # the API names it; else the model that served: 1,000 x 5 + 400 x 25 (not 1,000 x 4 + 400 x 20)
+    served = usage(input_tokens=1_000, output_tokens=400, iterations=[entry("fallback_message", 1_000, 400)])
+    attempts = cost.attempts(served, model_asked=OPUS, model_served="claude-opus-4-8")
+    assert attempts == (cost.Attempt("fallback_message", "claude-opus-4-8", 1_000, 400),)
+    assert cost.total(attempts) == 15_000
+
+
 def test_an_entry_that_names_its_model_is_priced_at_it():
     # a declined hop of a chain on Claude Sonnet 5: 1,000 x 2 + 100 x 10 = 3,000; then Claude Opus 5 served:
     # 1,000 x 5 + 400 x 25 = 15,000

@@ -103,8 +103,7 @@ KINDS: dict[str, Kind] = {
     ANSWER: Kind("Claude's answer could not be read.", "the answer could not be read", keeps=True),
 }
 
-SPEND_CODES = ("enforced_spend_limit_reached", "contract_spend_limit_reached")
-_SPEND_CLASSES = (anthropic.EnforcedSpendLimitReachedError, anthropic.ContractSpendLimitReachedError)
+SPEND_CODES = ("enforced_spend_limit_reached", "contract_spend_limit_reached")    # the 429's spend limits
 _RETRY_COUNT = "x-stainless-retry-count"          # the SDK numbers each attempt it sends (0 = the first)
 
 
@@ -146,7 +145,7 @@ class AIError(Exception):
 
 
 def _by_status(exc: anthropic.APIStatusError) -> str:
-    if isinstance(exc, _SPEND_CLASSES) or (exc.status_code == 429 and exc.error_code in SPEND_CODES):
+    if exc.status_code == 429 and exc.error_code in SPEND_CODES:
         return SPEND_LIMIT
     if isinstance(exc, anthropic.RateLimitError):
         return RATE_LIMITED
@@ -199,12 +198,11 @@ _said: dict[str, list] = {}        # the kind -> [the UTC day it was last said, 
 
 
 def scrub(text: str, key: str | None = None) -> str:
-    """`text` without the key - nor what follows its kind, nor any other `sk-ant-` value."""
+    """`text` without the key: what follows its kind (`sk-ant-api03-`), alone or in the whole key - or the
+    whole value when it has no kind - and without any other `sk-ant-` value."""
     if key:
-        text = text.replace(key, "<the key>")
-        body = key.split("-", 3)[3] if key.count("-") >= 3 else ""
-        if len(body) >= 8:
-            text = text.replace(body, "<the key>")
+        body = key.split("-", 3)[3] if key.count("-") >= 3 else key
+        text = text.replace(body or key, "<the key>")
     return _ANY_KEY.sub("<a key>", text)
 
 
