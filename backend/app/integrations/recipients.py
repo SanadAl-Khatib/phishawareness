@@ -9,7 +9,11 @@ recipient here: the launch result, the sync, and the signed webhook.
 
 The rid is GoPhish's random per-recipient id (it appears in the landing-page
 URL as ?rid=). It is the ONLY key the public beacon may use: knowing a
-colleague's email is no longer enough to put events on their record.
+colleague's email is no longer enough to put events on their record. For a
+local run (Phase 9c) the rid is OUR random per-recipient id, made when the run
+is created (api/sim_runs.create_run - decision 20), the `?rid=` of the run's
+traced link; a local run's events are recorded only while it runs
+(local_run_recording - R4, R5).
 
 The vector and tier stored on a target are a record of the send; scoring
 reads the campaign's CURRENT vector and tier (scoring.service), so an edit in
@@ -20,6 +24,8 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import and_, select
 
 from app.db import models as m
 
@@ -168,12 +174,40 @@ def upsert_recipient(db, campaign: m.Campaign, employee: m.Employee,
     return target
 
 
+def local_run_recording():
+    """The rule of a local run whose links record (Phase 9c, R4-R5; 4.5, 4.7,
+    decision 43): its campaign running AND its own sim_runs row sent and
+    neither halted nor completed. The run's own row as well as the campaign's
+    status: Manage's edit can put a campaign's status back (until R7 guards a
+    local run), and the kill switch must hold whatever it says - a draft set
+    running by hand, or a halted or completed run put back, records nothing
+    (design call N3210). A SQL clause over Campaign and SimRun - the landing
+    route's lookup and the beacon's check (records_landing) use this one."""
+    c, r = m.Campaign, m.SimRun
+    return and_(c.status == m.CampaignStatus.running, r.sent_at.is_not(None),
+                r.halted_at.is_(None), r.completed_at.is_(None))
+
+
+def records_landing(db, campaign_id: str) -> bool:
+    """Whether landing-page events for this campaign's recipients are
+    recorded: for a campaign that is not a local run (no sim_runs row - a
+    GoPhish campaign's), always, as before; for a local run only while
+    local_run_recording() holds (R5). One query."""
+    c, r = m.Campaign, m.SimRun
+    row = db.execute(select(local_run_recording().label("recording")).select_from(r)
+                     .join(c, c.id == r.campaign_id).where(r.campaign_id == campaign_id)).first()
+    return row is None or bool(row.recording)
+
+
 def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
-                          occurred_at: datetime) -> int:
-    """Store beacon events for a recipient - each only once (audit M4): a
-    flag already recorded (by the beacon or by GoPhish) is skipped, and a
-    dwell time is kept only when it beats the longest one so far. Returns how
-    many rows were added."""
+                          occurred_at: datetime, *, source: str = "beacon") -> int:
+    """Store landing-page events for a recipient - each only once (audit M4):
+    a flag already recorded (by the beacon, the landing route or GoPhish) is
+    skipped, and a dwell time is kept only when it beats the longest one so
+    far. `source` - where they came from, kept in each row's metadata: the
+    beacon (its events, and those that waited for their rid), or "landing",
+    the local runs' landing route (N3112, TR-01). Returns how many rows were
+    added."""
     stored = 0
     for ev in events:
         kind = ev["type"]
@@ -192,7 +226,7 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
             employee_id=target.employee_id, event_type=m.EventType(kind),
             value=seconds if kind == "dwell" else None, breached=None,
             occurred_at=occurred_at,
-            event_metadata={"source": "beacon"}))      # provenance only
+            event_metadata={"source": source}))      # provenance only
         db.flush()   # the rest of this batch must see it
         stored += 1
     return stored
