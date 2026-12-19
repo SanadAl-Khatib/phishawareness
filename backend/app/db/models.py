@@ -872,3 +872,83 @@ class AuditLog(Base):
     session_id: Mapped[str | None] = mapped_column(String(36), index=True)
     ip: Mapped[str | None] = mapped_column(String(45))
     user_agent: Mapped[str | None] = mapped_column(String(300))
+
+
+# --- the AI provider (Phase 9c, S1 - PLAN_PHASE9C_BUILD.md section 3; migration e9f0a1b2c3d4) ---------
+AI_PROVIDER_ROW = "install"                 # the one row's id, always (SR-12) - as SETUP_CODE_ROW
+AI_DEFAULT_MODEL = "claude-opus-5-5"        # the model a new row starts with (decision 13)
+
+
+class AIProviderKind(str, enum.Enum):
+    """The install's AI provider (decision 13): Claude, through Anthropic's API - this version's only one."""
+    anthropic = "anthropic"
+
+
+class AIProvider(Base):
+    """The install's AI provider (Phase 9c; decisions 5-7, 12, 13, 45): ONE row for the whole install, its id
+    always AI_PROVIDER_ROW - a second first save meets the primary key instead of making a second row (SR-12).
+    Made by the super admin's first save; no row: no key, the defaults.
+
+    `api_key`: the super admin's Claude key, write-only - stored encrypted, and re-keyed with the other
+    secrets (app/crypto.py walks the models and reads each table's rows by `id`). Deferred WITH raiseload, in
+    the model (a query's defer() is undone by a rollback - TR-19): a row loaded for its status never decrypts
+    it, and reading `row.api_key` on it raises, so no status read, serialiser or audit diff can decrypt it
+    unseen (SR-12). The client factory reads it alone - `select(AIProvider.api_key)`; the status asks only
+    whether it is set - `type_coerce(AIProvider.api_key, String())`. Who set it (an email, as the audit log
+    names actors) and when.
+
+    The model; the caps - people per run, drafts a (UTC) day, US cents a day (decision 7, N3106); who saved
+    the form last. The last Test: when, whether it answered, how long it took, with which model, and a status
+    word - never the key or the API's text (K7). `call_slot_a_at`, `call_slot_b_at`: the install's two Claude
+    calls in flight - each taken with its start time by a conditional UPDATE of this row, free when NULL or
+    older than 5 minutes (K6; N3128, SR-08)."""
+    __tablename__ = "ai_provider"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=AI_PROVIDER_ROW)
+    provider: Mapped[AIProviderKind] = mapped_column(
+        Enum(AIProviderKind, native_enum=False, length=20), nullable=False,
+        default=AIProviderKind.anthropic, server_default=AIProviderKind.anthropic.value)
+    model: Mapped[str] = mapped_column(String(64), nullable=False, default=AI_DEFAULT_MODEL,
+                                       server_default=AI_DEFAULT_MODEL)
+    api_key: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True,
+                                                deferred_raiseload=True)
+    key_set_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    key_set_by: Mapped[str | None] = mapped_column(String(200))     # actor, like AuditLog.actor
+    per_run_cap: Mapped[int] = mapped_column(Integer, nullable=False, default=10, server_default=text("10"))
+    daily_draft_cap: Mapped[int] = mapped_column(Integer, nullable=False, default=50,
+                                                 server_default=text("50"))
+    daily_cost_cap_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=500,
+                                                      server_default=text("500"))
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    updated_by: Mapped[str | None] = mapped_column(String(200))     # actor, like AuditLog.actor
+    last_test_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean)
+    last_test_ms: Mapped[int | None] = mapped_column(Integer)
+    last_test_model: Mapped[str | None] = mapped_column(String(64))
+    last_test_detail: Mapped[str | None] = mapped_column(String(120))     # a status word
+    call_slot_a_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    call_slot_b_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+class AIProviderTenant(Base):
+    """An organisation the super admin allowed to draft with Claude (Phase 9c, decision 5): no row - not
+    allowed; none by default (the demo seed ticks nothing, N3115). Who ticked it (an email) and when. It goes
+    with its organisation (ON DELETE CASCADE): a tick never holds an organisation back."""
+    __tablename__ = "ai_provider_tenants"
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    ticked_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    ticked_by: Mapped[str] = mapped_column(String(200), nullable=False)     # actor, like AuditLog.actor
+
+
+class AIDay(Base):
+    """One day (UTC, as the country lookup's - N3108) of Claude's use (Phase 9c, decision 7): the drafts
+    counted - Test calls and sample drafts too (decision 45) - the settled cost, and the worst cases reserved
+    for the calls in flight, in millionths of a US dollar. The caps reserve here before each call and settle
+    after it (K6, N3107). Rows go after 90 days, with the upkeep's daily cleanup (R7)."""
+    __tablename__ = "ai_days"
+    day: Mapped[date] = mapped_column(Date(), primary_key=True)
+    drafts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    cost_micro_usd: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0,
+                                                server_default=text("0"))
+    reserved_micro_usd: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0,
+                                                    server_default=text("0"))

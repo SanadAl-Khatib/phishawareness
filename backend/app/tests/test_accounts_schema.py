@@ -126,6 +126,62 @@ def test_the_count_of_campaigns_engaged_starts_unknown_and_its_downgrade_drops_o
     cases.the_count_of_campaigns_engaged_starts_unknown_and_its_downgrade_drops_only_it(eng)
 
 
+def test_the_ai_provider_tables_and_their_downgrade_drop_only_them(eng):
+    cases.the_ai_provider_tables_and_their_downgrade_drop_only_them(eng)
+
+
+def _built_and_migrated_alike(eng, tmp_path, tables):
+    """A database built from the models (create_all - tests and tools) against a migrated one, for `tables`:
+    each column with its type, its being optional and its server default, the keys with their ON DELETE rules
+    and the indexes as SQLite writes them - what `alembic check` leaves out (its defaults, a key's rule, an
+    index's WHERE). Returns the migrated database's shapes."""
+    from sqlalchemy import inspect, text
+
+    from app.db.base import Base
+    migrate_to_head(eng)
+    built = create_engine(f"sqlite:///{tmp_path / 'built.db'}")
+    try:
+        Base.metadata.create_all(built)
+
+        def shape(engine, table):
+            found = inspect(engine)
+            columns = sorted((c["name"], str(c["type"]), c["nullable"], c["default"],
+                              bool(c["primary_key"])) for c in found.get_columns(table))
+            keys = sorted((tuple(k["constrained_columns"]), k["referred_table"],
+                           tuple(k["referred_columns"]), k["options"].get("ondelete"))
+                          for k in found.get_foreign_keys(table))
+            with engine.connect() as c:
+                indexes = sorted(" ".join(sql.split()) for sql in c.execute(text(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = :t "
+                    "AND sql IS NOT NULL"), {"t": table}).scalars())
+            return columns, keys, indexes
+        shapes = {}
+        for table in tables:
+            shapes[table] = shape(eng, table)
+            assert shape(built, table) == shapes[table], table
+        return shapes
+    finally:
+        built.dispose()
+
+
+def test_the_models_and_the_migration_build_the_same_ai_provider_tables(eng, tmp_path):
+    """Phase 9c, S1: the AI provider's three tables, built or migrated, are the same - and as section 3 has
+    them: the key a TEXT that may be empty (it holds the encrypted key), the model and the caps with their
+    defaults, the day a DATE, every time a TIMESTAMP, the tick going with its organisation."""
+    shapes = _built_and_migrated_alike(eng, tmp_path, cases.AI_TABLES)
+    columns = {name: (kind, empty, default) for name, kind, empty, default, _ in shapes["ai_provider"][0]}
+    assert columns["api_key"] == ("TEXT", True, None)
+    assert columns["model"] == ("VARCHAR(64)", False, "'claude-opus-5-5'")
+    assert [columns[cap][2] for cap in ("per_run_cap", "daily_draft_cap", "daily_cost_cap_cents")] == [
+        "10", "50", "500"]
+    assert all(columns[at][:2] == ("DATETIME", True) for at in (
+        "key_set_at", "last_test_at", "call_slot_a_at", "call_slot_b_at"))
+    assert columns["updated_at"][:2] == ("DATETIME", False)
+    assert shapes["ai_days"][0][0][:3] == ("cost_micro_usd", "BIGINT", False)
+    assert [c[:2] for c in shapes["ai_days"][0] if c[0] == "day"] == [("day", "DATE")]
+    assert shapes["ai_provider_tenants"][1] == [(("tenant_id",), "tenants", ("id",), "CASCADE")]
+
+
 def test_the_models_and_the_migration_build_the_same_new_device_tables(eng, tmp_path):
     """Phase 7a: a database built from the models (create_all - tests and
     tools) holds the device, sign-in event and session network tables, and

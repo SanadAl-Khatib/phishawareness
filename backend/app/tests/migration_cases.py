@@ -30,6 +30,7 @@ COUNTRY_LOOKUP_DAYS = "a5b6c7d8e9f0"
 PORTAL_READS = "b6c7d8e9f0a1"
 CAMPAIGN_ALERTS_SEEN = "c7d8e9f0a1b2"
 SCORES_ENGAGED = "d8e9f0a1b2c3"
+AI_PROVIDER = "e9f0a1b2c3d4"          # Phase 9c, S1: the AI provider's three tables
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -743,3 +744,92 @@ def the_count_of_campaigns_engaged_starts_unknown_and_its_downgrade_drops_only_i
     with eng.connect() as c:
         assert c.execute(text("SELECT campaigns_engaged FROM employee_scores")).scalar() is None
         assert "uq_employee_scores_tenant_employee" in _index_names(c, "employee_scores")
+
+
+# --- Phase 9c, S1: the AI provider (PLAN_PHASE9C_BUILD.md section 3, migration 1) ---------------------
+def _foreign_keys(c, table):
+    return sorted((tuple(k["constrained_columns"]), k["referred_table"], tuple(k["referred_columns"]),
+                   k["options"].get("ondelete")) for k in inspect(c).get_foreign_keys(table))
+
+
+def _counts(c, *tables):
+    return [c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in tables]
+
+
+def _under_another_key(value: str) -> str:
+    """`value` encrypted under a key this server does not hold - as a test's key or an older install's
+    leaves it."""
+    from cryptography.fernet import Fernet
+    return Fernet(Fernet.generate_key()).encrypt(value.encode()).decode()
+
+
+AI_TABLES = ("ai_provider", "ai_provider_tenants", "ai_days")
+
+
+def the_ai_provider_tables_and_their_downgrade_drop_only_them(eng):
+    """Phase 9c, S1 (section 3; SR-12, BD-25): ai_provider - one row for the whole install, whose id is always
+    "install" (a second first save meets the primary key), with the model and the three caps as its defaults;
+    ai_provider_tenants - one tick an organisation, of an organisation that exists, gone with it; ai_days -
+    one row a (UTC) day, its counts starting at 0. downgrade(): the three tables go - without decrypting the
+    key, stored here under a key this server does not hold (a decrypting downgrade stopped the cycle on rows
+    saved under a test key)
+    - and every organisation, account, campaign and stored score stays; it upgrades again, empty."""
+    from datetime import date
+
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, SCORES_ENGAGED)
+    with eng.begin() as c:
+        _add_tenant(c)                                                    # t1
+        _insert(c, "tenants", {"id": "t2", "name": "Beta", "created_at": _NOW})
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _insert(c, "campaigns", {"id": "c1", "tenant_id": "t1", "name": "Spring", "tier": 2,
+                                 "status": "running",
+                                 "attack_vector": "credential_harvest", "created_at": _NOW})
+        _insert(c, "employees", {"id": "e1", "tenant_id": "t1", "full_name": "Ann", "email": "ann@acme.test",
+                                 "department": "Finance", "job_title": "Clerk", "created_at": _NOW})
+        _insert(c, "employee_scores", {"id": "s1", "tenant_id": "t1", "employee_id": "e1", "hrs": 60.0,
+                                       "hrs_band": "High", "susceptibility_index": 40.0, "org_risk": 60.0,
+                                       "campaigns_scored": 3, "campaigns_engaged": 2, "computed_at": _NOW})
+    _upgrade(eng, AI_PROVIDER)
+    with eng.connect() as c:
+        assert set(AI_TABLES) <= set(inspect(c).get_table_names())
+        assert [inspect(c).get_pk_constraint(t)["constrained_columns"] for t in AI_TABLES] == [
+            ["id"], ["tenant_id"], ["day"]]
+        assert _foreign_keys(c, "ai_provider") == [] and _foreign_keys(c, "ai_days") == []
+        assert _foreign_keys(c, "ai_provider_tenants") == [(("tenant_id",), "tenants", ("id",), "CASCADE")]
+    key = _under_another_key("sk-ant-api03-" + "k" * 90)
+    with eng.begin() as c:
+        _insert(c, "ai_provider", {"id": "install", "api_key": key, "updated_at": _NOW})
+        for tenant in ("t1", "t2"):
+            _insert(c, "ai_provider_tenants", {"tenant_id": tenant, "ticked_at": _NOW,
+                                               "ticked_by": "root@acme.test"})
+        _insert(c, "ai_days", {"day": date(2026, 12, 19)})
+    with eng.connect() as c:
+        row = c.execute(text("SELECT provider, model, per_run_cap, daily_draft_cap, daily_cost_cap_cents, "
+                             "api_key, key_set_at, last_test_at, call_slot_a_at, call_slot_b_at "
+                             "FROM ai_provider")).one()
+        assert tuple(row) == ("anthropic", "claude-opus-5-5", 10, 50, 500, key, None, None, None, None)
+        day = c.execute(text("SELECT drafts, cost_micro_usd, reserved_micro_usd FROM ai_days")).one()
+        assert tuple(day) == (0, 0, 0)
+    tick = {"ticked_at": _NOW, "ticked_by": "x"}
+    for table, cols in (("ai_provider", {"id": "install", "updated_at": _NOW}),      # one row, the install's
+                        ("ai_provider_tenants", {"tenant_id": "t1", **tick}),          # one tick a tenant
+                        ("ai_provider_tenants", {"tenant_id": "gone", **tick}),        # of a real one
+                        ("ai_days", {"day": date(2026, 12, 19)})):                           # one row a day
+        with pytest.raises(IntegrityError), eng.begin() as c:
+            _insert(c, table, cols)
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM tenants WHERE id = 't2'"))             # its tick goes with it
+    with eng.connect() as c:
+        assert c.execute(text("SELECT tenant_id FROM ai_provider_tenants")).scalars().all() == ["t1"]
+    _downgrade(eng, SCORES_ENGAGED)
+    with eng.connect() as c:
+        assert not set(AI_TABLES) & set(inspect(c).get_table_names())
+        assert _counts(c, "tenants", "users", "campaigns", "employees") == [1, 1, 1, 1]
+        kept = c.execute(text("SELECT id, hrs, campaigns_scored, campaigns_engaged "
+                              "FROM employee_scores")).one()
+        assert tuple(kept) == ("s1", 60.0, 3, 2)
+    _upgrade(eng, AI_PROVIDER)
+    with eng.connect() as c:
+        assert _counts(c, *AI_TABLES) == [0, 0, 0]
