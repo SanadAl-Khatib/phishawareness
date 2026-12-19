@@ -33,15 +33,20 @@ settled by then fails the draft as "unstable"). One pass, in order:
 - every address stripped, with what follows it up to the next space: a scheme without `//` of those a link
   can open (mailto, tel, sms, data, javascript, file, ... - only when something follows its colon, so "the
   data: figures" stays); any scheme `[a-z][a-z0-9+.-]*:` followed by a slash or a backslash (a browser reads
-  `http:/x` and `http:\\x` as `http://x`); `www.`; a token holding an "@" (every email address); an IPv6
+  `http:/x` and `http:\\x` as `http://x`) - each scheme with any run of digits, `.`, `+` and `-` before it
+  (N3339: "...javascript:", "-mailto:"); `www.`; a token holding an "@" (every email address); an IPv6
   literal (with "::" or eight groups, bracketed or not, with its port) and an IPv4 one (four short numbers,
-  which slip under the phone rule); a domain - labels of letters (any script's - an IDN written in its own
-  letters is a domain too, N3331), digits, `-` and `_`, then a TLD of two or more letters or an `xn--` label;
-  a phone-like number - a run of digits (any script's) and the separators space ( ) . + - holding 7 or more
-  digits;
+  which slip under the phone rule); a domain - a run of letters (any script's - an IDN written in its own
+  letters is a domain too, N3331), digits, `.`, `-` and `_` in which a part between two dots, or after the
+  last, is a TLD (two to 63 letters, or an `xn--` label) and the part before it ends in a letter or a digit:
+  stripped from where the run starts, whatever starts it (N3339: "...evil.com", "_dmarc.example.com",
+  "x-.evil.com"); a phone-like number - a run of digits (any script's) and the separators space ( ) . + -
+  holding 7 or more digits;
 - spaces collapsed, the ends trimmed.
 
-The patterns are written so that each tries only where a token starts, so a long text costs linear time.
+A long text costs linear time (N3339 kept it): each pattern tries only where a run of the characters it reads
+starts - a scheme's run of letters, digits, `+`, `.` and `-` once, whatever leads it - and the domain rule is
+no pattern but one pass over each token's runs, split at their dots.
 """
 from __future__ import annotations
 
@@ -96,19 +101,42 @@ _BRACES = re.compile(r"\{\{|\}\}|\{%|%\}")
 _NOT_IN_A_SCHEME = r"(?<![a-z0-9+.\-])"
 NAMED_SCHEMES = ("mailto", "tel", "sms", "data", "javascript", "file", "vbscript", "callto", "sip", "sips",
                  "im", "xmpp", "skype", "facetime", "whatsapp", "intent", "blob", "magnet", "geo")
-_SCHEME_NAMED = re.compile(_NOT_IN_A_SCHEME + r"(?:" + "|".join(NAMED_SCHEMES) + r"):\S+", re.IGNORECASE)
-_SCHEME_SLASH = re.compile(_NOT_IN_A_SCHEME + r"[a-z][a-z0-9+.\-]*:[/\\]\S*", re.IGNORECASE)
+_LEADING = r"[0-9+.\-]*"               # what may lead a scheme in its own run, stripped with it (N3339)
+_SCHEME_NAMED = re.compile(_NOT_IN_A_SCHEME + _LEADING + r"(?:" + "|".join(NAMED_SCHEMES) + r"):\S+",
+                           re.IGNORECASE)
+_SCHEME_SLASH = re.compile(_NOT_IN_A_SCHEME + _LEADING + r"[a-z][a-z0-9+.\-]*:[/\\]\S*", re.IGNORECASE)
 _WWW = re.compile(r"www\.\S*", re.IGNORECASE)
 _AT = re.compile(r"(?<!\S)[^\s@]*@\S*")
 _IPV6 = re.compile(r"\[?(?<![0-9a-z:.])[0-9a-f:.]*(?:::|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})[0-9a-f:.]*\]?"
                    r"(?::[0-9]{1,5})?", re.IGNORECASE)
 _IPV4 = re.compile(r"(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?!\d)")
-_LABEL = r"[^\W_](?:[\w-]*[^\W_])?"
-_DOMAIN = re.compile(r"(?<![\w.\-])(?:" + _LABEL + r"\.)+(?:xn--[a-z0-9\-]+|[^\W\d_]{2,63})(?![\w\-])\S*",
-                     re.IGNORECASE)
+_TOKEN = re.compile(r"\S+")
+_RUN = re.compile(r"[\w.\-]+")
+_XN = re.compile(r"xn--[a-z0-9\-]+", re.IGNORECASE)
+TLD_LETTERS = (2, 63)
 _PHONE = re.compile(r"[+(]?\d(?:[ ().+\-]*\d)*")
 PHONE_DIGITS = 7
 _SPACES = re.compile(r"\s+")
+
+
+def _is_tld(part: str) -> bool:
+    return TLD_LETTERS[0] <= len(part) <= TLD_LETTERS[1] and part.isalpha() or _XN.fullmatch(part) is not None
+
+
+def _holds_domain(run: str) -> bool:
+    """A run of letters, digits, ".", "-" and "_" holds a domain: some part after a dot is a TLD and the part
+    before that dot ends in a letter or a digit (the last character of a label)."""
+    parts = run.split(".")
+    return any(_is_tld(parts[n]) and parts[n - 1][-1:].isalnum() for n in range(1, len(parts)))
+
+
+def _no_domain(match: re.Match) -> str:
+    """The token without its first run that holds a domain, nor anything after it."""
+    token = match.group()
+    for run in _RUN.finditer(token):
+        if _holds_domain(run.group()):
+            return token[:run.start()]
+    return token
 
 
 def _phone(match: re.Match) -> str:
@@ -121,8 +149,9 @@ def _one_pass(text: str) -> str:
     text = _ANGLE.sub("", _TAG.sub("", text))
     text = _REFERENCE.sub("", text)
     text = _BRACES.sub("", text)
-    for pattern in (_SCHEME_NAMED, _SCHEME_SLASH, _WWW, _AT, _IPV6, _IPV4, _DOMAIN):
+    for pattern in (_SCHEME_NAMED, _SCHEME_SLASH, _WWW, _AT, _IPV6, _IPV4):
         text = pattern.sub("", text)
+    text = _TOKEN.sub(_no_domain, text)
     text = _PHONE.sub(_phone, text)
     return _SPACES.sub(" ", text).strip()
 

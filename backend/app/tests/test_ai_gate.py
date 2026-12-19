@@ -351,6 +351,50 @@ def test_an_address_split_by_what_is_stripped_is_stripped_too(text):
     assert cleaned(text) == "Keep this"
 
 
+
+# --- an address directly after ".", "-" or "_" (the manager's finding on aad7844, chat 69; N3339) -----------
+@pytest.mark.parametrize("text, left", [
+    ("Visit ...evil.com now", "Visit now"),
+    ("Visit ..evil.com/a", "Visit"),
+    ("Visit '.evil.com'", "Visit '"),
+    ("Visit _evil.com now", "Visit now"),
+    ("Visit -evil.com now", "Visit now"),
+    ("Visit --evil.com now", "Visit now"),
+    ("Visit ._evil.com", "Visit"),
+    ("Visit -.evil.com", "Visit"),
+    ("see _dmarc.example.com", "see"),
+    ("see _evil.com/login?x", "see"),
+    ("see ._a.b.example.org", "see"),
+    ("see ...javascript:alert(1)", "see"),
+    ("see -mailto:boss", "see"),
+])
+def test_an_address_after_a_dot_a_hyphen_or_an_underscore_is_stripped(text, left):
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text, left", [
+    ("see x-.evil.com now", "see now"),
+    ("see a..evil.com", "see"),
+    ("see a._evil.com", "see"),
+    ("see (..evil.com)", "see ("),
+    ("see foo,_evil.com", "see foo,"),
+    ("see ...https://evil now", "see now"),
+    ("see -http://x", "see"),
+    ("see 1https://evil now", "see now"),
+    ("see .+tel:5550", "see"),
+    ("see _sms:555", "see _"),
+    ("see --data:text/html,hi", "see"),
+])
+def test_an_address_after_any_run_of_such_characters_is_stripped(text, left):
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text", ["the ... part", "a -- b", "e.g., this", "_underscored_ word", "x-ray",
+                                  "metadata:x stays", "re-sign the form", "the T-shirt.", "Q4-2026"])
+def test_punctuation_and_words_that_hold_no_address_stay(text):
+    assert gate.clean(text) == text
+
+
 def test_the_rules_are_repeated_until_nothing_changes():
     # the domain rule runs before the phone rule: only a second pass sees the domain the phone rule left
     assert cleaned("evil.exa1234567mple") == "Keep this"
@@ -402,7 +446,9 @@ def test_a_field_far_over_its_cap_fails_before_any_cleaning():
 def test_the_longest_text_the_gate_cleans_is_cleaned_quickly():
     # within the raw bound, texts made to make the patterns go back and forth end in well under a second
     for text in ("a." * 1199 + "1", "a-" * 1200, "1 " * 1200, "a:" * 1200, "aa." * 799 + "1", "<" * 2400,
-                 "&#" * 1200, "x" * 2399 + ".", "1." * 1200):
+                 "&#" * 1200, "x" * 2399 + ".", "1." * 1200, "." * 2400, "-a" * 1200, "_." * 1200,
+                 "a._" * 800, ".-" * 1195 + "javascript:", "-" * 2399 + "x", "0." * 1199 + "a",
+                 "+" * 2399 + "h", "a" * 2398 + ":/", ".a" * 1199 + ".b", "a.b-" * 600, "x.y_" * 600):
         started = time.monotonic()
         try:
             gate.check(with_(paragraphs=[text[:2400]]))
