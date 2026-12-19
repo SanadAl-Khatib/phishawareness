@@ -1794,3 +1794,90 @@ def test_the_query_that_finds_a_kept_nul_finds_it_and_nothing_else():
     finally:
         with base.engine.begin() as c:
             c.execute(text("DELETE FROM audit_log WHERE action = :action"), {"action": action})
+
+
+# --- Phase 9c, K6 (K-f): the caps' reservation at the edge, two at once (5.5's race; SR-03, SR-08) ---------
+@pytest.mark.parametrize("case", ["drafts", "dollars", "run", "calls"])
+def test_reservations_at_the_edge_at_once_one_is_refused_on_postgres(monkeypatch, case):
+    """Claude's calls reserved at the same moment in sessions of their own (app/ai/caps.Caps.reserve), each
+    case at its edge - one place left under the daily draft cap, room for one worst case under the daily
+    dollar cap, two drafts of one run, three calls for the install's two slots: one is refused, the counts and
+    the slots are the winners' alone. On Postgres the second transaction waits for the first's row lock and
+    reads the row again (READ COMMITTED) - never a count taken twice."""
+    import threading
+    import uuid
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import date
+
+    from sqlalchemy import delete, select, text, update
+
+    from app.ai import caps, cost, prompt
+
+    p, d, row_id = m.AIProvider, m.AIDay, m.AI_PROVIDER_ROW
+    day, when = date(2032, 5, 6), datetime(2032, 5, 6, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(caps, "_now", lambda: when)
+    built = prompt.Prompt(system="s" * 1_000, user="u" * 1_000, schema={}, events_used=(), tier=2,
+                          vector="credential_harvest")
+    worst = cost.worst_case(built.size, max_tokens=8_000, attempts=2, fallback=True).call
+    with base.SessionLocal() as s:
+        before = s.execute(select(p.daily_draft_cap, p.daily_cost_cap_cents, p.call_slot_a_at,
+                                  p.call_slot_b_at).where(p.id == row_id)).first()
+        if before is None:
+            s.add(m.AIProvider(id=row_id))
+            s.flush()
+        s.execute(update(p).where(p.id == row_id).values(daily_draft_cap=50, daily_cost_cap_cents=500,
+                                                         call_slot_a_at=None, call_slot_b_at=None))
+        s.execute(delete(d).where(d.day == day))                   # the scratch database outlives a run
+        tenant = m.Tenant(name=f"K6 race {uuid.uuid4().hex[:8]}")
+        s.add(tenant)
+        s.flush()
+        campaign = m.Campaign(tenant_id=tenant.id, name="K6 race", tier=2,
+                              attack_vector=m.AttackVector.credential_harvest)
+        s.add(campaign)
+        s.flush()
+        s.add(m.SimRun(campaign_id=campaign.id, tenant_id=tenant.id, created_by="k6@race.test"))
+        if case == "drafts":
+            s.add(m.AIDay(day=day, drafts=49))
+        elif case == "dollars":
+            s.add(m.AIDay(day=day, cost_micro_usd=500 * 10_000 - worst))
+        s.commit()
+        tid, run = tenant.id, campaign.id
+    makers = {"drafts": [caps.Caps] * 2, "dollars": [caps.Caps] * 2,
+              "run": [lambda: caps.Caps(run_id=run)] * 2, "calls": [caps.Caps] * 3}[case]
+    barrier = threading.Barrier(len(makers))
+
+    def one(make):
+        reservation = make()
+        with base.SessionLocal() as db:
+            barrier.wait(10)
+            try:
+                reservation.reserve(db, built)
+                return "reserved"
+            except caps.Refused as refused:
+                return refused.kind
+    try:
+        with ThreadPoolExecutor(max_workers=len(makers)) as pool:
+            got = sorted(f.result(60) for f in [pool.submit(one, make) for make in makers])
+        with base.SessionLocal() as s:
+            counts = tuple(s.execute(select(d.drafts, d.cost_micro_usd, d.reserved_micro_usd)
+                                     .where(d.day == day)).one())
+            held = sum(slot is not None for slot in s.execute(select(p.call_slot_a_at, p.call_slot_b_at)
+                                                              .where(p.id == row_id)).one())
+    finally:
+        with base.SessionLocal() as s:
+            s.execute(delete(d).where(d.day == day))
+            s.execute(text("DELETE FROM campaigns WHERE id = :c"), {"c": run})      # its sim_runs row with it
+            s.execute(text("DELETE FROM tenants WHERE id = :t"), {"t": tid})
+            if before is None:
+                s.execute(delete(p).where(p.id == row_id))
+            else:
+                s.execute(update(p).where(p.id == row_id).values(
+                    daily_draft_cap=before[0], daily_cost_cap_cents=before[1], call_slot_a_at=before[2],
+                    call_slot_b_at=before[3]))
+            s.commit()
+    assert (got, counts, held) == {
+        "drafts": (["drafts_cap", "reserved"], (50, 0, worst), 1),
+        "dollars": (["cost_cap", "reserved"], (1, 500 * 10_000 - worst, worst), 1),
+        "run": (["reserved", "run_busy"], (1, 0, worst), 1),
+        "calls": (["calls_busy", "reserved", "reserved"], (2, 0, 2 * worst), 2),
+    }[case]
