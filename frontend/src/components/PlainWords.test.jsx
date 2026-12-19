@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
 import { fakeServer, sections, signIn } from "../test/server.js";
+import { noExplanation } from "../test/explanation.js";  // Phase 9c (C4): the drawer's explanation read
 import { shortDay } from "../time.js";
 import Trends from "./Trends.jsx";
 
@@ -38,7 +39,7 @@ function console_(profile = {}, routes = {}) {
     [`GET ${D}/departments`]: { body: [] }, [`GET ${D}/campaigns`]: { body: [] },
     [`GET ${D}/trend`]: { body: { points: [POINT(2, 40), POINT(9, 42)] } },
     [`GET ${D}/employees`]: { body: [ROW] }, [`GET ${D}/employees/e1`]: { body: PERSON },
-    [`GET ${D}/employees/e1/trend`]: NOT_HERE, ...routes,
+    [`GET ${D}/employees/e1/trend`]: NOT_HERE, ...noExplanation("t1", "e1"), ...routes,
   });
   render(<App />);
   return userEvent.setup();

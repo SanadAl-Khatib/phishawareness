@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "../App.jsx";
 import { CODE, LOGIN, accountBlock, deferred, fakeServer, signIn } from "../test/server.js";
+import { EXPLANATION_READ } from "../test/explanation.js";  // Phase 9c (C4): the drawer's explanation read
 import { localTime } from "../time.js";
 
 // "Still there?" (Phase 6a-1, WCAG 2.2.1): while signed in the console asks
@@ -202,6 +203,7 @@ describe("two minutes before the idle end", () => {
       hrs_band: "Moderate", susceptibility_index: 1, org_risk: 1, campaigns_scored: 1 }] });
     server.on("GET /api/v1/tenants/t1/dashboard/employees/e1", never);
     server.on("GET /api/v1/tenants/t1/dashboard/employees/e1/trend", never);
+    server.on(EXPLANATION_READ("t1", "e1"), never);
     await open();
     fireEvent.click(screen.getByRole("link", { name: "People" }));
     await wait(0);

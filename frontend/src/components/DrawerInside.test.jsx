@@ -10,6 +10,7 @@ import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
 import { declsOf, outside } from "../test/css.js";
 import { deferred, fakeServer, sections, signIn } from "../test/server.js";
+import { noExplanation } from "../test/explanation.js";  // Phase 9c (C4): the drawer's explanation read
 
 const EMPLOYEES = "GET /api/v1/tenants/t1/dashboard/employees";
 const PERSON_READ = "GET /api/v1/tenants/t1/dashboard/employees/e1";
@@ -34,7 +35,7 @@ async function drawer(routes = {}) {
   fakeServer({
     ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
       (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, NOT_HERE])),
-    [EMPLOYEES]: { body: [ROW] }, [PERSON_READ]: { body: PERSON }, [TREND_READ]: { body: TREND }, ...routes,
+    [EMPLOYEES]: { body: [ROW] }, [PERSON_READ]: { body: PERSON }, [TREND_READ]: { body: TREND }, ...noExplanation("t1", "e1"), ...routes,
   });
   render(<App />);
   const user = userEvent.setup();

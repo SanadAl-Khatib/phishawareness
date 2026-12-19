@@ -10,6 +10,7 @@ import App from "./App.jsx";
 import { expectAccessible } from "./test/axe.js";
 import { rulesFor } from "./test/css.js";
 import { fakeServer, sections, signIn } from "./test/server.js";
+import { noExplanation } from "./test/explanation.js";  // Phase 9c (C4): the drawer's explanation read
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const ROW = (id, name) => ({ employee_id: id, full_name: name, department: "Finance", job_title: "Clerk",
@@ -25,6 +26,7 @@ async function people() {
     "GET /api/v1/tenants/t1/dashboard/employees": { body: [ROW("e1", "Ana Lima"), ROW("e2", "Bo Chen")] },
     "GET /api/v1/tenants/t1/dashboard/employees/e1": { body: PERSON },
     "GET /api/v1/tenants/t1/dashboard/employees/e1/trend": { body: { employee_id: "e1", points: [] } },
+    ...noExplanation("t1", "e1"),
   });
   render(<App />);
   const user = userEvent.setup();

@@ -17,6 +17,7 @@ import App from "./App.jsx";
 import { THEME_KEY, showTheme } from "./theme.js";
 import { AXE_TEST_MS, expectAccessible } from "./test/axe.js";
 import { accountBlock, fakeServer, sections, signIn } from "./test/server.js";
+import { NOT_EXPLAINED, noExplanation } from "./test/explanation.js";
 import { ALERT_JO } from "./test/signInCountries.jsx";
 import { windowAt } from "./test/window.js";
 
@@ -314,9 +315,13 @@ describe.each(PALETTES)("axe on every screen - the %s palette (O3)", { timeout: 
       [`GET ${D}/employees/e1`]: { body: { employee_id: "e1", full_name: "Ana Lima", email: "ana@example.test",
         department: "Finance", job_title: "Clerk", seniority_level: "Junior", hrs: 62, hrs_band: "High",
         susceptibility_index: 30, org_risk: 20, summary: "Clicked twice in a month.", campaigns: [] } },
-      [`GET ${D}/employees/e1/trend`]: { body: { employee_id: "e1", points: [] } } }, "#/people");
+      [`GET ${D}/employees/e1/trend`]: { body: { employee_id: "e1", points: [] } }, ...noExplanation("t1", "e1") },
+    "#/people");
     await user.click(await screen.findByRole("button", { name: "Ana Lima" }));
-    await screen.findByRole("dialog", { name: "Ana Lima" });
+    const drawer = await screen.findByRole("dialog", { name: "Ana Lima" });
+    // 9b's parts are checked: the explanation read (Phase 9c, C4) fails here, so its new parts - Phase 10's to check
+    // (A1) - draw only their one line
+    await within(drawer).findByText(`Couldn't load how this score adds up: ${NOT_EXPLAINED}`);
     await expectAccessible(document);
   });
 

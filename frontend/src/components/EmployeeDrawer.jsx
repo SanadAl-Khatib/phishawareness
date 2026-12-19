@@ -1,19 +1,27 @@
 import React, { useEffect, useId, useState } from "react";
 import { getEmployee, getEmployeeTrend } from "../api.js";
+import { getExplanation } from "../explainApi.js";
 import Dialog from "./Dialog.jsx";
 import { Icon } from "./icons.jsx";
+import ScoreExplanation from "./ScoreExplanation.jsx";
 import { BandChip, Meter, DepthLadder, TrendSparkline } from "./shared.jsx";
 
 // A person's drill-down (Phase 8, P1): a real dialog at the side (Dialog `side`) - named by its heading, the
 // person's name, known from the row before the answer comes; the focus on its Close button; the page behind it
 // inert and Tab kept inside; Escape, Close or a click beside it closes it and the focus goes back to the row's
 // button. A read that fails says so where its part would be (12.3) - the person's, or the trend's.
-export default function EmployeeDrawer({ tenantId, employeeId, name, onClose }) {
+// Phase 9c (C4): under the campaigns, how the score adds up live now (ScoreExplanation), from a read of its own
+// (explainApi.getExplanation) - the parts above draw whatever it answers: while it is read, one line says so; a
+// failure is one line, with no heading or link (N3258) - and the link to "How this score is calculated" for the
+// person calls `onCalculation(personId)` (App's: the drawer is a dialog, so the console makes the move - TR-08).
+export default function EmployeeDrawer({ tenantId, employeeId, name, onClose, onCalculation }) {
   const nameId = useId();
   const [emp, setEmp] = useState(null);
   const [err, setErr] = useState("");
   const [trend, setTrend] = useState(null);
   const [trendErr, setTrendErr] = useState("");
+  const [explained, setExplained] = useState(null);
+  const [explainErr, setExplainErr] = useState("");
 
   useEffect(() => {
     let live = true;
@@ -21,12 +29,17 @@ export default function EmployeeDrawer({ tenantId, employeeId, name, onClose }) 
     setTrend(null);
     setErr("");           // a previous person's error must not stick (audit H18)
     setTrendErr("");
+    setExplained(null);
+    setExplainErr("");
     getEmployee(tenantId, employeeId)
       .then((e) => live && setEmp(e))
       .catch((e) => live && setErr(e.message));
     getEmployeeTrend(tenantId, employeeId, 8)
       .then((t) => live && setTrend(t.points))
       .catch((e) => live && setTrendErr(e.message));
+    getExplanation(tenantId, employeeId)
+      .then((x) => live && setExplained(x))
+      .catch((e) => live && setExplainErr(e.message));
     return () => { live = false; };
   }, [tenantId, employeeId]);
 
@@ -126,6 +139,13 @@ export default function EmployeeDrawer({ tenantId, employeeId, name, onClose }) 
             </div>
           ))}
           {!emp.campaigns.length && <div className="faint">No campaign activity recorded.</div>}
+
+          <div style={{ marginTop: 16 }}>
+            {explainErr ? <div className="faint">Couldn't load how this score adds up: {explainErr}</div>
+              : !explained ? <div className="faint">Working out how this score adds up...</div>
+              : <ScoreExplanation explanation={explained}
+                                  onCalculation={onCalculation && (() => onCalculation(employeeId))} />}
+          </div>
         </div>
       )}
     </Dialog>

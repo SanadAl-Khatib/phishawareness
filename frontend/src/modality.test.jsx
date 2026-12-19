@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
 import { fakeServer, sections, signIn } from "./test/server.js";
+import { noExplanation } from "./test/explanation.js";  // Phase 9c (C4): the drawer's explanation read
 import { fakeMedia } from "./test/window.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
@@ -46,6 +47,7 @@ describe("a dialog under the code question keeps the page out of reach (X1)", ()
       (p) => [`GET ${D}/${p}`, NOT_HERE])),
       [`GET ${D}/employees`]: { body: [ROW] }, [`GET ${D}/employees/e1`]: { body: PERSON },
       [`GET ${D}/employees/e1/trend`]: { body: { employee_id: "e1", points: [] } },
+      ...noExplanation("t1", "e1"),
       "POST /api/v1/auth/session/confirm": { body: { status: "confirmed" } } });
     render(<App />);
     const user = userEvent.setup();
@@ -71,7 +73,8 @@ describe("a dialog under the code question keeps the page out of reach (X1)", ()
     fakeServer({ ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
       (p) => [`GET ${D}/${p}`, NOT_HERE])),
       [`GET ${D}/employees`]: { body: [ROW] }, [`GET ${D}/employees/e1`]: { body: PERSON },
-      [`GET ${D}/employees/e1/trend`]: { body: { employee_id: "e1", points: [] } } });
+      [`GET ${D}/employees/e1/trend`]: { body: { employee_id: "e1", points: [] } },
+      ...noExplanation("t1", "e1") });
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
