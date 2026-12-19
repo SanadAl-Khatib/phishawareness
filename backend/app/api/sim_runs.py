@@ -15,6 +15,14 @@ lists the organisation's runs, GET /sim/runs/{id} answers one - found by its id 
 together (find_run) - and GET /sim/context answers what the run's form needs: the tick, the newest company
 profile and the events. No answer carries a rid.
 
+R3 - the send (decisions 2, 4, 42; SR-04, SR-05; N3109): POST /sim/runs/{id}/send, with the "authorised"
+tick, puts each person's message, in our fixed frame (frame()), into the demo inbox - nothing leaves this PC.
+Every person needs the approved draft of their kind - the run's own, or the Tier 2 draft for a Tier 3 run's
+person with no manager on file at the send - each kind's NEWEST draft, approved, for the run's vector and
+the kind's tier; the refusal names who. The organisation still ticked and with a profile, each person still
+active and on a reserved domain - checked again. A run is sent once: its row's sent_at is written only while
+empty, so two sends never both store.
+
 R3's link (N3110): a message's only link is message_link(rid) - `<base>/sim/l?rid=<rid>`, our own landing
 page on this PC. The base, landing_base(), is SIM_LANDING_BASE when it is http://127.0.0.1:<port> or
 http://[::1]:<port>, else http://127.0.0.1:8000 - never localhost (the console's cookies' host, SR-06) and
@@ -25,11 +33,12 @@ from __future__ import annotations
 import re
 import secrets
 import threading
+import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
@@ -39,6 +48,7 @@ from app.api.security import CurrentUser, enforce_tenant, require_roles
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
+from app.db.maintenance import normalise_email
 from app.integrations.recipients import effective_tier
 from app.logging_config import get_logger
 
@@ -59,6 +69,10 @@ LANDING_DEFAULT = "http://127.0.0.1:8000"
 LANDING_FORM = re.compile(r"http://(?:127\.0\.0\.1|\[::1\]):[1-9][0-9]{0,4}")
 LANDING_NOT_TAKEN = ("SIM_LANDING_BASE is not http://127.0.0.1:<port> or http://[::1]:<port>, so it is not "
                      "used: a local run's links point at http://127.0.0.1:8000, this PC's own API")
+# a Tier 1-2 message's made-up From address (N3109)
+LOCAL_MAX = 64             # an address's local part at most (RFC 5321)
+ADDRESS_MAX = 200          # sim_messages.sender_address's length
+NO_REPLY = "no-reply"      # the local part when the sender role has no ASCII letter or digit
 
 NOT_TICKED = ("The super administrator has not allowed this organisation to draft with Claude (the AI "
               "provider screen), so it cannot have a local run. Nothing was made.")
@@ -74,8 +88,36 @@ DEPARTMENT_TOO_BIG = ("The department has {n} active people, and a run takes at 
                       "instead. Nothing was made.")
 DEPARTMENT_EMPTY = "The department has no active people on this organisation's roster. Nothing was made."
 RUN_NOT_FOUND = "run not found"
+# the send (R3)
+NOT_AUTHORISED = ("Sending needs the authorised tick - that this run is an authorised exercise, as a GoPhish "
+                  "launch asks. Nothing was sent.")
+SENT_ONCE = "A run is sent once, from its draft, and this one is {status}. Nothing was sent."
+SENT_ALREADY = "This run was sent already - a run is sent once. Nothing was sent."
+NOT_TICKED_TO_SEND = ("The super administrator no longer allows this organisation to draft with Claude (the "
+                      "AI provider screen), so its run cannot be sent. Nothing was sent.")
+NO_PROFILE_TO_SEND = ("This organisation has no company profile, so its messages have no sending domain. "
+                      "Nothing was sent.")
+LEFT_TO_SEND = ("A run is sent to active people only, and these have left since it was made: {names}. "
+                "Nothing was sent.")
+OFF_TO_SEND = ("A local run reaches made-up people only - every address must be on a reserved domain "
+               "(.example, .test, .invalid or .localhost), and these are not now: {names}. Nothing was sent.")
+NOT_APPROVED = ("Each person needs the approved draft of their kind - the newest draft of that kind, "
+                "approved, for this run's tier and vector - and these have none: {who}. Nothing was sent.")
+KIND_LABELS = {m.DraftKind.main: "the run's draft",
+               m.DraftKind.tier2_fallback: "the Tier 2 draft, for people with no manager on file"}
 
 _READ_REFUSALS = s.refusals(401, 403, 404)
+_SEND_REFUSALS = {
+    **s.refusals(401, 403, 404),
+    409: {"model": s.ErrorOut,
+          "description": "The run cannot be sent: it is not a draft (a run is sent once), the super "
+                         "administrator no longer allows the organisation, it has no company profile, or "
+                         "someone has no approved draft of their kind (named). Nothing was sent."},
+    422: {"description": "A body of the wrong shape (FastAPI's list: `authorized` is true or false, nothing "
+                         "else) - or a sentence (`detail`): the authorised tick not given, someone who left "
+                         "since the run was made, an address off the reserved domains (named). Nothing was "
+                         "sent."},
+}
 _CREATE_REFUSALS = {
     **s.refusals(401, 403, 404),
     409: {"model": s.ErrorOut,
@@ -212,9 +254,28 @@ def _audience(db: Session, tenant_id: str, body: ss.RunCreate) -> list[m.Employe
     return people
 
 
+def _drafts(db: Session, campaign: m.Campaign) -> list[m.AIDraft]:
+    """The run's drafts, the oldest first - by when each was made, then by id."""
+    d = m.AIDraft
+    return (db.query(d).filter(d.tenant_id == campaign.tenant_id, d.campaign_id == campaign.id)
+            .order_by(d.created_at, d.id).all())
+
+
+def _draft_out(d: m.AIDraft) -> ss.DraftRowOut:
+    """The plan's `DraftRow`; its content the gated fields, `red_flags` empty when none were given (5.6)."""
+    content = None if d.content is None else ss.DraftOut(**{**d.content,
+                                                            "red_flags": d.content.get("red_flags") or []})
+    return ss.DraftRowOut(
+        id=d.id, kind=_value(d.kind), tier=d.tier, provider=_value(d.provider), status=_value(d.status),
+        model_asked=d.model_asked, model_served=d.model_served, cost_micro_usd=d.cost_micro_usd,
+        elapsed_ms=d.elapsed_ms, stop_reason=d.stop_reason, refusal_category=d.refusal_category,
+        error_kind=d.error_kind, content=content, kept_from_at=d.kept_from_at, created_at=d.created_at,
+        created_by=d.created_by, approved_at=d.approved_at, approved_by=d.approved_by)
+
+
 def _run_out(db: Session, campaign: m.Campaign, run: m.SimRun) -> ss.RunOut:
     """The plan's `Run`: its people by name (each with their department now and their target's tier); its
-    drafts and the kept drafts on offer are empty until R2."""
+    drafts, the oldest first; the kept drafts on offer are empty until R2."""
     t, e = m.CampaignTarget, m.Employee
     people = (db.query(t.employee_id, e.full_name, e.department, t.effective_tier)
               .join(e, e.id == t.employee_id)
@@ -228,7 +289,93 @@ def _run_out(db: Session, campaign: m.Campaign, run: m.SimRun) -> ss.RunOut:
                                 effective_tier=p.effective_tier) for p in people],
         created_at=run.created_at, created_by=run.created_by, sent_at=run.sent_at, sent_by=run.sent_by,
         halted_at=run.halted_at, halted_by=run.halted_by, completed_at=run.completed_at,
-        completed_by=run.completed_by, drafting_since=run.drafting_since, drafts=[], kept=[])
+        completed_by=run.completed_by, drafting_since=run.drafting_since,
+        drafts=[_draft_out(d) for d in _drafts(db, campaign)], kept=[])
+
+
+# --- our fixed frame (R3; N3109, TR-28) -------------------------------------------------------------------
+def first_name(full_name: str) -> str:
+    """The greeting's name: the first word of the person's full name - there is no first-name column
+    (TR-28). Empty when the name has no word."""
+    words = full_name.split()
+    return words[0] if words else ""
+
+
+def greeting_for(greeting: str, full_name: str) -> str:
+    """The draft's greeting - written without a name (5.4's schema) - with the person's first name: before
+    the greeting's closing punctuation ("Hello," -> "Hello Ann,"), or after its last word when it has none
+    ("Dear" -> "Dear Ann"). The greeting as it is when the name has no word."""
+    name = first_name(full_name)
+    if not name:
+        return greeting
+    words = greeting.rstrip()
+    end = len(words)
+    while end and unicodedata.category(words[end - 1]) == "Po":     # , . ! ? : ; and their kin
+        end -= 1
+    words, closing = words[:end].rstrip(), words[end:]
+    return f"{words} {name}{closing}" if words else f"{name}{closing}"
+
+
+def made_up_address(sender_role: str, sending_domain: str) -> str:
+    """A Tier 1-2 message's From address (N3109): made up from the draft's sender role - its letters and
+    digits as ASCII, lower case, its words joined by dots ("IT Service Desk" -> it.service.desk; NO_REPLY when
+    it has none) - on the profile's sending domain. The local part at most LOCAL_MAX characters, and short
+    enough for the whole to fit ADDRESS_MAX (the column's length) - cut there when even NO_REPLY does not."""
+    domain = sending_domain.strip().lower()
+    plain = unicodedata.normalize("NFKD", sender_role).encode("ascii", "ignore").decode("ascii").lower()
+    room = max(0, min(LOCAL_MAX, ADDRESS_MAX - 1 - len(domain)))
+    local = ".".join(re.findall(r"[a-z0-9]+", plain))[:room].strip(".") or NO_REPLY
+    return f"{local}@{domain}"[:ADDRESS_MAX]
+
+
+def frame(content: dict, full_name: str, sending_domain: str, manager: tuple[str, str] | None = None) -> dict:
+    """One person's message in our fixed frame (R3) - the columns of its sim_messages row. The From line:
+    `manager` - their own manager's name and address - for a Tier 3 message, else the draft's sender role at
+    a made-up address on the sending domain (N3109). The draft's subject. The body: the greeting with the
+    person's first name (TR-28), the draft's paragraphs, button label and sign-off - Claude's text as plain
+    text, nothing added or taken. No link: a message's one link is made on read from its target's rid
+    (message_link)."""
+    role = content["sender_role"]
+    sender_name, sender_address = manager or (role, made_up_address(role, sending_domain))
+    return {"sender_name": sender_name, "sender_address": sender_address, "subject": content["subject"],
+            "body": {"greeting": greeting_for(content["greeting"], full_name),
+                     "paragraphs": list(content["paragraphs"]), "button_label": content["button_label"],
+                     "sign_off": content["sign_off"]}}
+
+
+def _managers(db: Session, tenant_id: str, people: list[m.Employee]) -> dict[str, tuple[str, str]]:
+    """The From line of each Tier 3 message (N3109), by the person's manager_email as the platform spells
+    it (normalise_email): the manager's name and address from this organisation's roster - still active or
+    not - or, when the manager is not on it, the address in both places."""
+    wanted = {normalise_email(p.manager_email) for p in people}
+    if not wanted:
+        return {}
+    e = m.Employee
+    named = dict(db.query(e.email, e.full_name).filter(e.tenant_id == tenant_id, e.email.in_(wanted)).all())
+    return {address: (named.get(address, address), address) for address in wanted}
+
+
+def _kind(run_tier: int, tier: int) -> m.DraftKind:
+    """Whose draft a person's message is (decision 4 (1), N3120): a Tier 3 run's person at Tier 2 - no
+    manager on file - gets the Tier 2 draft; everyone else the run's own."""
+    return m.DraftKind.tier2_fallback if run_tier == 3 and tier == 2 else m.DraftKind.main
+
+
+def _sendable(draft: m.AIDraft | None, kind: m.DraftKind, campaign: m.Campaign) -> bool:
+    """Whether a kind's newest draft may be sent (SR-04): approved, with its content, written for the run's
+    vector and the kind's tier - the run's own, 2 for the Tier 2 draft."""
+    tier = 2 if kind is m.DraftKind.tier2_fallback else campaign.tier
+    return (draft is not None and draft.status == m.DraftStatus.approved and draft.content is not None
+            and draft.tier == tier and draft.vector == campaign.attack_vector)
+
+
+def _people(db: Session, campaign: m.Campaign) -> list[tuple[m.CampaignTarget, m.Employee]]:
+    """The run's people - its targets, each with its person - by name."""
+    t, e = m.CampaignTarget, m.Employee
+    return (db.query(t, e).join(e, e.id == t.employee_id)
+            .filter(t.tenant_id == campaign.tenant_id, t.campaign_id == campaign.id,
+                    e.tenant_id == campaign.tenant_id)
+            .order_by(e.full_name, e.id).all())
 
 
 @router.post("/runs", response_model=ss.RunOut, status_code=201, responses=_CREATE_REFUSALS)
@@ -257,6 +404,61 @@ def create_run(tenant_id: str, body: ss.RunCreate, db: Session = Depends(get_db)
     _audit(db, tenant_id, user.email, "create_sim_run",
            {"run": campaign.id, "name": body.name, "tier": body.tier, "vector": body.vector,
             "department": body.department, "people": sorted(p.id for p in people)})
+    db.commit()
+    return _run_out(db, campaign, run)
+
+
+@router.post("/runs/{run_id}/send", response_model=ss.RunOut, responses=_SEND_REFUSALS)
+def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends(get_db),
+             user: CurrentUser = Depends(_MANAGERS)):
+    """Send the run (R3): each person's message in our frame, from the newest approved draft of their kind,
+    into the demo inbox - nothing leaves this PC - and the run is running from now on."""
+    enforce_tenant(user, tenant_id)
+    campaign, run = find_run(db, tenant_id, run_id)
+    if not body.authorized:
+        raise HTTPException(422, NOT_AUTHORISED)
+    if campaign.status != m.CampaignStatus.draft:
+        raise HTTPException(409, SENT_ONCE.format(status=_value(campaign.status)))
+    if not is_ticked(db, tenant_id):
+        raise HTTPException(409, NOT_TICKED_TO_SEND)
+    profile = newest_profile(db, tenant_id)
+    if profile is None:
+        raise HTTPException(409, NO_PROFILE_TO_SEND)
+    people = _people(db, campaign)
+    left = [e for _, e in people if not e.active]
+    if left:
+        raise HTTPException(422, LEFT_TO_SEND.format(names=_names(left)))
+    off = [e for _, e in people if not is_reserved_address(e.email)]
+    if off:
+        raise HTTPException(422, OFF_TO_SEND.format(names=_names(off)))
+    tiers = {target.id: effective_tier(campaign.tier, e) for target, e in people}      # at the send
+    kinds = {target.id: _kind(campaign.tier, tiers[target.id]) for target, _ in people}
+    newest = {d.kind: d for d in _drafts(db, campaign)}      # the oldest first: each kind's last, its newest
+    lacking: dict[m.DraftKind, list[m.Employee]] = {}
+    for target, e in people:
+        if not _sendable(newest.get(kinds[target.id]), kinds[target.id], campaign):
+            lacking.setdefault(kinds[target.id], []).append(e)
+    if lacking:
+        raise HTTPException(409, NOT_APPROVED.format(who="; ".join(
+            f"{_names(lacking[kind])} ({KIND_LABELS[kind]})" for kind in m.DraftKind if kind in lacking)))
+    managers = _managers(db, tenant_id, [e for target, e in people if tiers[target.id] == 3])
+    now = _now()
+    claimed = db.execute(update(m.SimRun)
+                         .where(m.SimRun.campaign_id == campaign.id, m.SimRun.sent_at.is_(None))
+                         .values(sent_at=now, sent_by=user.email))
+    if claimed.rowcount != 1:            # the run's own row says it was sent - by another send meanwhile too
+        raise HTTPException(409, SENT_ALREADY)
+    for target, e in people:
+        target.effective_tier = tiers[target.id]
+        sent = newest[kinds[target.id]]
+        sender = managers[normalise_email(e.manager_email)] if tiers[target.id] == 3 else None
+        db.add(m.SimMessage(tenant_id=tenant_id, campaign_id=campaign.id, target_id=target.id,
+                            employee_id=e.id, draft_id=sent.id, sent_at=now,
+                            **frame(sent.content, e.full_name, profile.sending_domain, sender)))
+    campaign.status = m.CampaignStatus.running
+    _audit(db, tenant_id, user.email, "send_sim_run",
+           {"run": campaign.id, "people": sorted(e.id for _, e in people),
+            "drafts": {kind.value: newest[kind].id for kind in m.DraftKind if kind in kinds.values()}})
     db.commit()
     return _run_out(db, campaign, run)
 

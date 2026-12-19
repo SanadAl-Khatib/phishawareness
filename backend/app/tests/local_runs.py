@@ -1,9 +1,11 @@
 """Area R's test helpers (Phase 9c - PLAN_PHASE9C_BUILD.md section 7): an organisation as a local run needs it
 (ticked by the super admin on the AI provider screen, with a company profile), its made-up people, a signed-in
-console account of a role, and the counts of what a create leaves behind. R's own module (2.3: accounts.py is
-nobody's to edit); every database is the test's own fresh_db file."""
+console account of a role, and the counts of what a create leaves behind; a run made, its drafts written as R2
+stores them (R2's endpoint is a later batch), its send and its messages (R3). R's own module (2.3: accounts.py
+is nobody's to edit); every database is the test's own fresh_db file."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from itertools import count
 
 from fastapi.testclient import TestClient
@@ -79,3 +81,72 @@ def made() -> dict:
 
 
 NOTHING = {"campaigns": 0, "runs": 0, "targets": 0, "audit": 0}
+
+
+# --- a run's drafts and its send (R3; R2's draft endpoint is a later batch, so a test writes the row) ------
+T_DRAFTS = datetime(2026, 12, 19, 9, 0, tzinfo=timezone.utc)
+APPROVED_BY = "approver@accounts.test"
+
+# a draft's content as K5's output gate stores it - the gated fields of 5.4's schema (red_flags optional)
+CONTENT = {"subject": "Your December payslip is ready", "sender_role": "Payroll Team", "greeting": "Hello,",
+           "paragraphs": ["Your payslip for December is ready to view.",
+                          "Please check your details before Friday."],
+           "button_label": "View payslip", "sign_off": "Kind regards,",
+           "red_flags": ["A request to sign in from an email", "A deadline that rushes you"]}
+
+
+def make_run(client, tenant_id: str, auth: dict, people: list[str], *, tier: int = 2,
+             vector: str = "credential_harvest", name: str = "Spring check") -> dict:
+    """A new local run of picked people through R1's route: its `Run`."""
+    r = client.post(runs_path(tenant_id), headers=auth,
+                    json={"name": name, "tier": tier, "vector": vector, "employee_ids": people})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def draft(run_id: str, kind: str = "main", *, status: str = "approved", provider: str = "simulated",
+          tier: int | None = None, vector: str | None = None, content: dict | None = CONTENT,
+          at: datetime | None = None, **kw) -> str:
+    """A draft of the run as R2 stores one (an ai_drafts row): of `kind`, for the run's own tier - 2 for the
+    Tier 2 draft - and its vector unless told otherwise, made `at` (by default each later than the one
+    before), approved unless told otherwise. Its id."""
+    n = next(_n)
+    with base.SessionLocal() as s:
+        campaign = s.get(m.Campaign, run_id)
+        made_at = at or T_DRAFTS + timedelta(minutes=n)
+        approved = status == "approved"
+        row = m.AIDraft(
+            tenant_id=campaign.tenant_id, campaign_id=run_id, kind=m.DraftKind(kind),
+            tier=tier if tier is not None else 2 if kind == "tier2_fallback" else campaign.tier,
+            vector=m.AttackVector(vector) if vector else campaign.attack_vector,
+            provider=m.DraftProvider(provider), status=m.DraftStatus(status),
+            content=None if content is None else dict(content), created_at=made_at, created_by=TICKED_BY,
+            approved_at=made_at + timedelta(seconds=30) if approved else None,
+            approved_by=APPROVED_BY if approved else None, **kw)
+        s.add(row)
+        s.commit()
+        return row.id
+
+
+def send(client, tenant_id: str, run_id: str, auth: dict, *, authorized=True):
+    """POST .../sim/runs/{id}/send with the authorised tick (or the value given)."""
+    return client.post(runs_path(tenant_id, f"/{run_id}/send"), headers=auth, json={"authorized": authorized})
+
+
+def sent_run(client, tenant_id: str, auth: dict, people: list[str], **kw) -> dict:
+    """A run made, its draft of each kind approved (the Tier 2 one only in a Tier 3 run) and sent: its
+    `Run`."""
+    run = make_run(client, tenant_id, auth, people, **kw)
+    draft(run["id"])
+    if run["tier"] == 3:
+        draft(run["id"], "tier2_fallback")
+    r = send(client, tenant_id, run["id"], auth)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def messages(run_id: str) -> dict[str, dict]:
+    """The run's sim_messages rows, by person: each row's columns."""
+    with base.SessionLocal() as s:
+        return {row.employee_id: {c.name: getattr(row, c.name) for c in m.SimMessage.__table__.columns}
+                for row in s.query(m.SimMessage).filter_by(campaign_id=run_id)}

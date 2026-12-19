@@ -2,8 +2,9 @@
 
 Area R's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it,
 so the console's shape checks (simApi.js, R10) code against the plan: `Run` (RunOut), its list row
-(RunRowOut) and the run form's context (ContextOut). A refusal is ErrorOut ({detail: a sentence}) - or
-FastAPI's own 422 for a body of the wrong shape, which never echoes what was sent (main.py's handler).
+(RunRowOut) and the run form's context (ContextOut). The send's body is SendIn. A refusal is ErrorOut
+({detail: a sentence}) - or FastAPI's own 422 for a body of the wrong shape, which never echoes what was sent
+(main.py's handler).
 """
 from __future__ import annotations
 
@@ -59,6 +60,12 @@ class RunCreate(BaseModel):
         return self
 
 
+class SendIn(BaseModel):
+    """POST .../sim/runs/{id}/send: the "authorised" tick, as a GoPhish launch asks it (decision 42 (1)) - a
+    strict true or false: "true", 1 and null are not a tick."""
+    authorized: Annotated[bool, Field(strict=True)]
+
+
 class RunPersonOut(BaseModel):
     """One person of a run: who, their department now, and the tier their message is written at (the run's,
     through the Tier-3 fallback - recipients.effective_tier)."""
@@ -111,8 +118,8 @@ class KeptOut(BaseModel):
 
 class RunOut(BaseModel):
     """The plan's `Run`: the campaign's name, tier, vector and status; the sim_runs row's department, who and
-    when; its people; its drafts and the kept drafts on offer (both empty until R2). Never a rid: the rid is
-    the traced link's, shown only in a sent message's link (R3)."""
+    when; its people; its drafts, the oldest first, and the kept drafts on offer (empty until R2). Never a
+    rid: the rid is the traced link's, shown only in a sent message's link (R3)."""
     id: str
     name: str
     tier: int
