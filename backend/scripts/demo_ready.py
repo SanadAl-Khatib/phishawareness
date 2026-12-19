@@ -12,6 +12,9 @@ names the settings, never their values.
 With --wait, after the launcher has started the demo's API and console: until both answer (at most
 WAIT_S), so that the console is opened once it is there.
 
+Its question about the ports alone is also the keep and reset steps' (demo_kept.py, L4): the settings are
+read only when the keys are asked about, so those steps never load them (nor backend/.env).
+
 Exit status: 0 = ready (with --wait: both answer), 1 = not - the message says why.
 """
 
@@ -24,8 +27,6 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from app.config import settings  # noqa: E402
 
 PORTS = (8000, 5173)              # the demo's API (uvicorn) and its console (Vite's dev server)
 HOSTS = ("127.0.0.1", "::1")      # both loopbacks: Vite's "localhost" may be either
@@ -77,6 +78,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[!] Nothing answers on port {port} after {WAIT_S} seconds - read the demo's windows.",
                   file=sys.stderr)
         return 1 if left else 0
+    # imported here: the ports' question alone (the keep and reset steps' too) reads no setting (L4)
+    from app.config import settings
     problems = settings.key_problems()           # names the settings, never their values (SR-15)
     for problem in problems:
         print(f"[ERROR] {problem}.", file=sys.stderr)
