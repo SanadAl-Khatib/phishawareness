@@ -26,11 +26,33 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from app.timeutil import as_utc
 
 from . import constants as C
+
+# The report rule a campaign's depth went through (CampaignScore.report_rule; Phase 9c, C1)
+PROTECTIVE = "protective"           # reported without engaging: CD 0, r PROTECTIVE_CREDIT_R (HRS) and 0 (SI)
+PARTIAL_CREDIT = "partial_credit"   # reported after engaging: CD x REPORTED_AFTER_CLICK_MULTIPLIER
+BREACHED = "breached"               # the stage of the breached password's step: 0 points, a reason of its own
+
+
+class Step(NamedTuple):
+    """One step of a campaign's depth (Phase 9c, C1): its stage (a CD_POINTS key, or BREACHED), the points it
+    added - the chatbot's turns after CHATBOT_TURN_CAP - and its words: the reason the engine gives for it,
+    word for word. Recorded where the points are added, beside the reasons, so the two cannot drift."""
+    stage: str
+    points: float
+    words: str
+
+
+class Cap(NamedTuple):
+    """A cap that held a figure back (Phase 9c, C1): what it capped ("chatbot_turn" - all turns' points;
+    "depth" - the steps' sum), its limit and the figure before it."""
+    what: str
+    limit: float
+    before: float
 
 
 # --------------------------------------------------------------------------
@@ -84,6 +106,12 @@ class CampaignScore:
     breached: bool
     campaign_date: datetime
     reasons: list[str] = field(default_factory=list)
+    # Phase 9c, C1 (decision 29 (1)): each step of the depth beside the word reasons, which stay as 9b wrote
+    # them (its drawer reads them); the caps that held a figure back, in the order applied; the report rule
+    # the depth went through (PROTECTIVE, PARTIAL_CREDIT or None). Kept in memory only - never stored.
+    steps: tuple[Step, ...] = ()
+    caps: tuple[Cap, ...] = ()
+    report_rule: Optional[str] = None
 
 
 @dataclass
@@ -140,11 +168,19 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
 
     # --- raw compromise depth (each stage counts once, except chatbot turns)
     cd = 0.0
+    steps: list[Step] = []
+    caps: list[Cap] = []
+
+    def step(stage: str, points: float, label: str):
+        """Every point the depth gets comes through here: to the depth, its words to the reasons, and both as
+        one step (C1) - so the steps and the reasons cannot drift."""
+        nonlocal cd
+        cd += points
+        reasons.append(label)
+        steps.append(Step(stage, points, label))
 
     def add(evt_key: str, label: str):
-        nonlocal cd
-        cd += C.CD_POINTS[evt_key]
-        reasons.append(label)
+        step(evt_key, C.CD_POINTS[evt_key], label)
 
     if "opened" in types:
         add("opened", "opened the email")
@@ -166,7 +202,7 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
         add("submitted", "submitted the fake form")
         breached = any(e.event_type == "submitted" and e.breached for e in events)
         if breached:
-            reasons.append("submitted password was found in a breach corpus")
+            step(BREACHED, 0, "submitted password was found in a breach corpus")
 
     if "download" in types:
         add("download", "opened/downloaded the lure attachment")
@@ -174,23 +210,28 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
     # chatbot: per-turn points capped, plus disclosure bonus
     turns = sum(1 for t in types if t == "chatbot_turn")
     if turns:
-        pts = min(turns * C.CD_POINTS["chatbot_turn"], C.CHATBOT_TURN_CAP)
-        cd += pts
-        reasons.append(f"engaged the chatbot for {turns} turn(s)")
+        earned = turns * C.CD_POINTS["chatbot_turn"]
+        if earned > C.CHATBOT_TURN_CAP:
+            caps.append(Cap("chatbot_turn", C.CHATBOT_TURN_CAP, earned))
+        step("chatbot_turn", min(earned, C.CHATBOT_TURN_CAP), f"engaged the chatbot for {turns} turn(s)")
     if "chatbot_disclosure" in types:
-        cd += C.CD_POINTS["chatbot_disclosure"]
-        reasons.append("disclosed a secret/OTP to the chatbot")
+        add("chatbot_disclosure", "disclosed a secret/OTP to the chatbot")
 
     # cap raw depth
+    if cd > C.CD_CAP:
+        caps.append(Cap("depth", C.CD_CAP, cd))
     cd = min(cd, C.CD_CAP)
 
     # --- protective / reporting adjustments
+    report_rule = None
     if reported_without_engagement:
         cd = 0.0
         reasons = ["reported the simulation without engaging with it (protective)"]
+        report_rule = PROTECTIVE
     elif reported:  # reported, but also engaged -> dampen
         cd *= C.REPORTED_AFTER_CLICK_MULTIPLIER
         reasons.append("reported the simulation, but had also engaged with it (partial credit)")
+        report_rule = PARTIAL_CREDIT
 
     # --- Layer 2: tier coefficients
     t_sev = C.TIER_SEVERITY.get(ctx.tier, 1.0)
@@ -226,6 +267,9 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
         breached=breached,
         campaign_date=_as_utc(ctx.campaign_date),
         reasons=reasons,
+        steps=tuple(steps),
+        caps=tuple(caps),
+        report_rule=report_rule,
     )
 
 
