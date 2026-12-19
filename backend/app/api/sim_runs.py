@@ -53,7 +53,9 @@ TOO_MANY = "A run takes at most {cap} people, and {n} were picked. Nothing was m
 DEPARTMENT_TOO_BIG = ("The department has {n} active people, and a run takes at most {cap} - pick people "
                       "instead. Nothing was made.")
 DEPARTMENT_EMPTY = "The department has no active people on this organisation's roster. Nothing was made."
+RUN_NOT_FOUND = "run not found"
 
+_READ_REFUSALS = s.refusals(401, 403, 404)
 _CREATE_REFUSALS = {
     **s.refusals(401, 403, 404),
     409: {"model": s.ErrorOut,
@@ -107,6 +109,18 @@ def newest_profile(db: Session, tenant_id: str):
     return db.execute(select(p.org_name, p.industry, p.locale, p.sending_domain)
                       .where(p.tenant_id == tenant_id)
                       .order_by(p.created_at.desc(), p.id.desc()).limit(1)).first()
+
+
+def find_run(db: Session, tenant_id: str, run_id: str) -> tuple[m.Campaign, m.SimRun]:
+    """A local run of the organisation in the path - its campaign and its sim_runs row - by its id AND the
+    organisation, in one query: another organisation's run, or a campaign that is not a local run, is 404
+    (SR-05)."""
+    c, r = m.Campaign, m.SimRun
+    found = (db.query(c, r).join(r, r.campaign_id == c.id)
+             .filter(r.campaign_id == run_id, r.tenant_id == tenant_id, c.tenant_id == tenant_id).first())
+    if found is None:
+        raise HTTPException(404, RUN_NOT_FOUND)
+    return found[0], found[1]
 
 
 def _names(people) -> str:
@@ -189,4 +203,29 @@ def create_run(tenant_id: str, body: ss.RunCreate, db: Session = Depends(get_db)
            {"run": campaign.id, "name": body.name, "tier": body.tier, "vector": body.vector,
             "department": body.department, "people": sorted(p.id for p in people)})
     db.commit()
+    return _run_out(db, campaign, run)
+
+
+@router.get("/runs", response_model=list[ss.RunRowOut], responses=_READ_REFUSALS)
+def list_runs(tenant_id: str, db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGERS)):
+    """The organisation's local runs, the newest first - two queries, whatever their number (audit M7)."""
+    enforce_tenant(user, tenant_id)
+    _require_tenant(db, tenant_id)
+    c, r, t = m.Campaign, m.SimRun, m.CampaignTarget
+    people = dict(db.query(t.campaign_id, func.count(t.id)).join(r, r.campaign_id == t.campaign_id)
+                  .filter(r.tenant_id == tenant_id, t.tenant_id == tenant_id).group_by(t.campaign_id))
+    rows = (db.query(c, r).join(r, r.campaign_id == c.id)
+            .filter(r.tenant_id == tenant_id, c.tenant_id == tenant_id)
+            .order_by(r.created_at.desc(), c.id.desc()).all())
+    return [ss.RunRowOut(id=camp.id, name=camp.name, tier=camp.tier, vector=_value(camp.attack_vector),
+                         status=_value(camp.status), people=people.get(camp.id, 0),
+                         created_at=run.created_at, sent_at=run.sent_at) for camp, run in rows]
+
+
+@router.get("/runs/{run_id}", response_model=ss.RunOut, responses=_READ_REFUSALS)
+def get_run(tenant_id: str, run_id: str, db: Session = Depends(get_db),
+            user: CurrentUser = Depends(_MANAGERS)):
+    """One local run (`Run`, as the create answered it)."""
+    enforce_tenant(user, tenant_id)
+    campaign, run = find_run(db, tenant_id, run_id)
     return _run_out(db, campaign, run)

@@ -1,9 +1,9 @@
 """The local runs' request and answer shapes (Phase 9c, area R - PLAN_PHASE9C_BUILD.md section 7; BD-03).
 
 Area R's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it,
-so the console's shape checks (simApi.js, R10) code against the plan: `Run` (RunOut). A refusal is ErrorOut
-({detail: a sentence}) - or FastAPI's own 422 for a body of the wrong shape, which never echoes what was
-sent (main.py's handler).
+so the console's shape checks (simApi.js, R10) code against the plan: `Run` (RunOut) and its list row
+(RunRowOut). A refusal is ErrorOut ({detail: a sentence}) - or FastAPI's own 422 for a body of the wrong
+shape, which never echoes what was sent (main.py's handler).
 """
 from __future__ import annotations
 
@@ -131,3 +131,16 @@ class RunOut(BaseModel):
     drafting_since: Optional[datetime] = None
     drafts: list[DraftRowOut]
     kept: list[KeptOut]
+
+
+class RunRowOut(BaseModel):
+    """One run of the organisation's list: the campaign's name, tier, vector and status, how many people it
+    has, and when it was made and sent."""
+    id: str
+    name: str
+    tier: int
+    vector: str
+    status: str
+    people: int
+    created_at: datetime
+    sent_at: Optional[datetime] = None
