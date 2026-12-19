@@ -1,20 +1,23 @@
-"""The AI provider's API shapes (Phase 9c, area K - PLAN_PHASE9C_BUILD.md 5.3; BD-03): the answers exactly
-as the plan writes them, so the console's view (K8) codes against them. Kept here, beside schemas.py, which
-takes no new models (2.3); every refusal is the house's ErrorOut - or, where a code is typed,
+"""The AI provider's API shapes (Phase 9c, area K - PLAN_PHASE9C_BUILD.md 5.3 and 5.6; BD-03): the answers
+exactly as the plan writes them, so the console's view (K8) codes against them. Kept here, beside schemas.py,
+which takes no new models (2.3); every refusal is the house's ErrorOut - or, where a code is typed,
 ErrorOrStepRefused - and a route's `responses=` come from the house's refusals() (all three re-exported for
-the area's routes).
+the area's routes). The sample's `Draft` is the local runs' own DraftOut (sim_schemas.py - the plan's 5.6
+`Draft`, one shape for both): imported, never copied.
 """
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.ai import provider
 from app.api.schemas import ErrorOrStepRefused, ErrorOut, refusals
+from app.api.sim_schemas import DraftOut
 
-__all__ = ["AIKeyRemoveIn", "AIModelOut", "AIProviderIn", "AIProviderOut", "ErrorOrStepRefused", "ErrorOut",
+__all__ = ["AIKeyRemoveIn", "AIKeyTestIn", "AIKeyTestOut", "AIModelOut", "AIProviderIn", "AIProviderOut",
+           "AISampleIn", "AISampleOut", "AIUsageOut", "DraftOut", "ErrorOrStepRefused", "ErrorOut",
            "LastTestOut", "TickedOut", "TodayOut", "refusals"]
 
 _OFFERED = tuple(model for model, _ in provider.MODELS)
@@ -112,3 +115,64 @@ class AIProviderOut(BaseModel):
     breaker_open: bool
     updated_at: Optional[datetime]
     updated_by: Optional[str]
+
+
+# --- K7: the Test call and the sample draft (PLAN_PHASE9C_BUILD.md 5.6) -------------------------------------
+class AIKeyTestIn(BaseModel):
+    """The Test call's body: `{}` - nothing to choose: the saved model is what is tested."""
+    model_config = ConfigDict(extra="forbid")
+
+
+class AIKeyTestOut(BaseModel):
+    """A Test call that reached Anthropic: whether Claude answered (any 200 answer), how long the call took,
+    the model asked and the status word - "ok", or the failure's kind (errors.py: authentication,
+    overloaded, timeout, ...) - never the key or the API's text."""
+    ok: bool
+    ms: int
+    model: str
+    status: str
+
+
+class AISampleIn(BaseModel):
+    """The sample draft's body: the model (one of those offered; none - the saved one) and `use` - "claude"
+    (the default) or "simulated", the simulated provider offered in Claude's place (N3376: never used
+    silently - asked for by name)."""
+    model_config = ConfigDict(extra="forbid")
+    model: Optional[str] = Field(default=None, max_length=64)
+    use: Literal["claude", "simulated"] = "claude"
+
+    @field_validator("model")
+    @classmethod
+    def _offered(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v not in _OFFERED:
+            raise ValueError(f"not a model this server offers ({' or '.join(_OFFERED)})")
+        return v
+
+
+class AIUsageOut(BaseModel):
+    """One attempt of a call, as `usage.iterations` reports it: its type (message, fallback_message, ...),
+    the model it ran on and its tokens."""
+    type: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+
+
+class AISampleOut(BaseModel):
+    """A sample draft (decision 38's smoke call, N3104): who wrote it (`provider` anthropic or simulated), the
+    model asked and the one that served, the gated draft (none when Claude's was not ready), the usage per
+    attempt, the estimated cost in millionths of a US dollar, the time, the stop reason, the refusal's
+    category and the failure's kind. `label`: "Simulated - not written by Claude" when the simulated
+    provider wrote it, else null (N3376 - a field beside the plan's 5.6 shape). Every field is always sent;
+    the `?` ones of 5.6 may be null."""
+    provider: str
+    model_asked: str
+    model_served: Optional[str]
+    draft: Optional[DraftOut]
+    usage: list[AIUsageOut]
+    cost_micro_usd: int
+    ms: int
+    stop_reason: Optional[str]
+    refusal_category: Optional[str]
+    error_kind: Optional[str]
+    label: Optional[str]

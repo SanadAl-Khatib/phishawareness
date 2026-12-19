@@ -48,7 +48,8 @@ SDK_ALIASES = ("app.ai.sdk.anthropic",)            # app.ai.sdk re-exports the S
 CLIENT_FILES = {"app/ai/client.py", "eval/claude_guard.py"}
 
 # what the scan must find today - rule 2's places, rule 1's chain: (file, the function it is in, the sender)
-GUARDED = {("app/ai/drafting.py", "write", "app.ai.drafting.produce")}
+GUARDED = {("app/ai/drafting.py", "write", "app.ai.drafting.produce"),
+           ("app/api/routes_ai_provider.py", "key_test", "app.ai.claude.call")}         # K7's Test call
 CHAIN = {("app/ai/claude.py", "draft", "app.ai.claude.call"),
          ("app/ai/claude.py", "call", "app.ai.claude._send"),
          ("app/ai/claude.py", "_send", "app.ai.client.built"),

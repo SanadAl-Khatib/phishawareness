@@ -24,9 +24,19 @@ corrected key's Test is not refused for five minutes by them; no other save touc
 
 The removal (POST /key/remove) empties the key's column with the remover's fresh code too, writing it by the
 row's id: nothing reads the key it removes.
+
+The Test call (POST /test, K7) and the sample draft (POST /sample, K7 - decision 38's smoke call, N3104) are
+calls to Claude, made through the caps' one entry point (caps.guarded - the switch, the key read first, the
+breaker, one draft and its worst case reserved, an install call slot, the connection given back, the
+settle): each counts like a draft. With the two-step session alone, no code (5.6). A call refused before
+anything left this PC (the caps' refusals; no key, a key this server cannot read, the environment, every
+worker busy - N3377) is answered as a refusal, and nothing is stored or recorded. A call that left is
+answered whatever it came to: the Test's last test stored and recorded ("key tested", CP-07); the sample
+stores nothing but the day's counts and its record. `ms` is the route's own stopwatch around the call.
 """
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -34,7 +44,7 @@ from sqlalchemy import String, and_, delete, func, select, text, type_coerce, up
 from sqlalchemy.orm import Session
 
 from app.accounts import sessions
-from app.ai import breaker, provider
+from app.ai import breaker, caps, claude, drafting, errors, provider, smoke
 from app.api import ai_schemas as a
 from app.api import two_step
 from app.api.manage.common import _audit
@@ -92,10 +102,45 @@ _REMOVE_REFUSALS = {
     409: {"model": a.ErrorOut, "description": "No key is set: nothing to remove, and the code was not used."},
     422: {"description": "No code (missing or empty): nothing removed, nothing counted."},
 }
+_CALL_REFUSALS = {                    # K7: a call refused before anything left this PC - nothing done
+    **a.refusals(401, 403),
+    409: {"model": a.ErrorOut,
+          "description": "No key is set, or the saved key cannot be read with this server's key - enter it "
+                         "again; or this call's worst case alone is more than the daily dollar cap: nothing "
+                         "was sent, reserved or stored."},
+    422: {"description": "A body that is not as described: nothing was sent."},
+    429: {"model": a.ErrorOut,
+          "description": "The daily draft cap or dollar cap (Retry-After: to midnight UTC, or 30 s while a "
+                         "call in flight holds the room), or two calls to Claude in flight (Retry-After 30): "
+                         "nothing was sent, reserved or stored."},
+    503: {"model": a.ErrorOut,
+          "description": "Calls to Claude are off on this server (AI_DRAFTS), the breaker is open "
+                         "(Retry-After: its seconds left), the environment sets ANTHROPIC_CUSTOM_HEADERS, or "
+                         "every worker that calls Claude was busy: nothing was sent, reserved or stored."},
+}
+# a call refused before anything left this PC with one of errors.py's own kinds (N3377)
+_NOT_SENT_STATUS = {errors.NO_KEY: 409, errors.KEY_UNREADABLE: 409, errors.ENVIRONMENT: 503, errors.BUSY: 503}
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _monotonic() -> float:
+    """The calls' stopwatch (K7's `ms`)."""
+    return time.monotonic()
+
+
+def _ms_since(started: float) -> int:
+    return int((_monotonic() - started) * 1000)
+
+
+def _not_sent(refusal) -> HTTPException:
+    """A call refused before anything left this PC, as the route answers it: a refusal of the caps by its own
+    status, sentence and headers; one of errors.py's kinds by _NOT_SENT_STATUS and its sentence."""
+    if isinstance(refusal, caps.Refused):
+        return HTTPException(refusal.status, refusal.message, headers=refusal.headers or None)
+    return HTTPException(_NOT_SENT_STATUS.get(refusal.kind, 503), refusal.message)
 
 
 def _key_stored():
@@ -273,3 +318,38 @@ def remove_ai_key(body: a.AIKeyRemoveIn, db: Session = Depends(get_db),
     if refusal is not None:
         raise two_step.refuse(refusal)
     return _status(db)
+
+
+# --- K7: the Test call and the sample draft ----------------------------------------------------------------
+@router.post("/test", response_model=a.AIKeyTestOut, responses=_CALL_REFUSALS)
+def key_test(body: a.AIKeyTestIn, db: Session = Depends(get_db),
+             user: CurrentUser = Depends(_SUPER_ADMIN)):
+    """Test the saved key: one tiny call to Claude with the saved model (16 max_tokens, one user message -
+    nothing else); any answer passes, a stop at max_tokens included. Counted in the caps like a draft. The
+    answer: whether Claude answered, how long the call took, the model and the status word ("ok", or the
+    failure's kind) - stored as the last test and on the record ("key tested"), never the key or the API's
+    text. A call refused before anything was sent (the switch, the breaker, a cap, two calls in flight, no
+    key, a key this server cannot read) is answered as a refusal: nothing stored. Never sent again by this
+    endpoint beyond the client's one retry. The super administrator only."""
+    model = drafting.model_saved(db)
+    request = smoke.key_test_request(model)
+    started = _monotonic()
+    try:
+        caps.guarded(db, caps.size_of(request), max_tokens=smoke.TEST_MAX_TOKENS, fallback=False,
+                     work=lambda key, on_end: claude.call(key, request, on_end=on_end),
+                     spent=lambda called: caps.Spent.of_called(called, model_asked=model))
+        ok, status = True, smoke.OK
+    except caps.Refused as refused:
+        raise _not_sent(refused) from None
+    except errors.AIError as failed:                           # settled by its kind already (caps.guarded)
+        if not failed.sent:
+            raise _not_sent(failed) from None
+        ok, status = False, failed.kind
+    ms = _ms_since(started)
+    db.execute(update(m.AIProvider).where(m.AIProvider.id == m.AI_PROVIDER_ROW).values(
+        last_test_at=_now(), last_test_ok=ok, last_test_ms=ms, last_test_model=model,
+        last_test_detail=status))
+    _audit(db, None, user.email, "ai_key_tested", {"model": model, "ok": ok, "ms": ms, "status": status})
+    db.commit()
+    return a.AIKeyTestOut(ok=ok, ms=ms, model=model, status=status)
+

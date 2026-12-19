@@ -26,6 +26,8 @@ from app.tests.accounts import code_for, login, make_user
 
 URL = "/api/v1/ai-provider"
 REMOVE = f"{URL}/key/remove"
+TEST = f"{URL}/test"              # K7
+SAMPLE = f"{URL}/sample"
 NOW = datetime(2026, 12, 19, 9, 30, tzinfo=timezone.utc)
 OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-5"
 MODELS = [{"id": OPUS, "name": "Claude Opus 5.5"}, {"id": SONNET, "name": "Claude Sonnet 5.5"}]
@@ -111,6 +113,14 @@ class Console:
 
     def remove(self, **body):
         return self._kept(self.client.post(REMOVE, json=body, headers=self.auth))
+
+    def key_test(self, body=None):
+        """K7's Test call (its body `{}`)."""
+        return self._kept(self.client.post(TEST, json={} if body is None else body, headers=self.auth))
+
+    def sample(self, **body):
+        """K7's sample draft."""
+        return self._kept(self.client.post(SAMPLE, json=body, headers=self.auth))
 
 
 def saved_row(**values) -> None:
