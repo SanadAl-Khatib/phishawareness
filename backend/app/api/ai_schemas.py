@@ -14,8 +14,8 @@ from pydantic import BaseModel, Field, field_validator
 from app.ai import provider
 from app.api.schemas import ErrorOrStepRefused, ErrorOut, refusals
 
-__all__ = ["AIModelOut", "AIProviderIn", "AIProviderOut", "ErrorOrStepRefused", "ErrorOut", "LastTestOut",
-           "TickedOut", "TodayOut", "refusals"]
+__all__ = ["AIKeyRemoveIn", "AIModelOut", "AIProviderIn", "AIProviderOut", "ErrorOrStepRefused", "ErrorOut",
+           "LastTestOut", "TickedOut", "TodayOut", "refusals"]
 
 _OFFERED = tuple(model for model, _ in provider.MODELS)
 
@@ -54,6 +54,11 @@ class AIProviderIn(BaseModel):
         if len(set(v)) != len(v):
             raise ValueError("an organisation is listed twice")
         return v
+
+
+class AIKeyRemoveIn(BaseModel):
+    """The key's removal: the code the remover's authenticator shows now (decision 45 (1))."""
+    code: str = Field(min_length=1, max_length=64)
 
 
 class AIModelOut(BaseModel):

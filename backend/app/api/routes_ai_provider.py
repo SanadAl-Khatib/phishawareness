@@ -19,13 +19,16 @@ step-up, as Sign-in countries' save: a session left open or stolen cannot send t
 widen who may draft). Each change is on the record, never the key. Every refusal of the body comes before
 the code, so a refused save leaves the code unused; a wrong code counts on the saver's account. No call to
 Claude on save (decision 12 (1)) and no mail: nothing waits outside the transaction.
+
+The removal (POST /key/remove) empties the key's column with the remover's fresh code too, writing it by the
+row's id: nothing reads the key it removes.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import String, and_, delete, func, select, text, type_coerce
+from sqlalchemy import String, and_, delete, func, select, text, type_coerce, update
 from sqlalchemy.orm import Session
 
 from app.accounts import sessions
@@ -43,6 +46,7 @@ router = APIRouter(prefix="/api/v1/ai-provider", tags=["ai-provider"])
 _SUPER_ADMIN = require_roles()        # super_admin only
 
 AT_SAVE = "ai_provider"               # the step-up's `at`: a save with a new key or changed organisations
+AT_REMOVE = "ai_provider_key_removal"     # ... and the key's removal
 SAVE_LOCK_KEY = 7_154_302_983         # next to app.accounts.setup's: "the AI provider's save" (Postgres)
 
 CODE_NEEDED = ("A new key, or a change of the organisations allowed, needs the code your authenticator app "
@@ -61,11 +65,12 @@ PUBLISHED_KEY = ("This server's ENCRYPTION_KEY is a value published with PhishAw
                  "(backend/scripts/make_local_secrets.py - Start-PhishAwareness.bat runs it) and start it "
                  "again, then save the key. Nothing was saved.")
 NOT_AN_ORGANISATION = "An organisation in the list does not exist. Nothing was saved."
+NO_KEY = "There is no key to remove."
 
 _CODED_REFUSALS = {
     403: {"model": a.ErrorOrStepRefused,
           "description": "Not the super administrator, or no CSRF value with a cookie (`detail` only) - or "
-                         "the code is not right (`wrong_code`): nothing was saved."},
+                         "the code is not right (`wrong_code`): nothing was done."},
     429: {"model": a.ErrorOrStepRefused,
           "description": "Too many attempts from this address (`detail` only) - or too many wrong codes for "
                          "YOUR account (`locked`, with `until`): nothing was checked or saved."},
@@ -79,6 +84,11 @@ _SAVE_REFUSALS = {
                          "organisation that does not exist or is listed twice, a key not in the API key's "
                          "form (never quoted back), or no code where the save needs one: nothing was saved, "
                          "and no code was used."},
+}
+_REMOVE_REFUSALS = {
+    **a.refusals(401, 503), **_CODED_REFUSALS,
+    409: {"model": a.ErrorOut, "description": "No key is set: nothing to remove, and the code was not used."},
+    422: {"description": "No code (missing or empty): nothing removed, nothing counted."},
 }
 
 
@@ -230,6 +240,31 @@ def save_ai_provider(body: a.AIProviderIn, db: Session = Depends(get_db),
             refusal, _ = two_step.step_up(db, user, body.code, AT_SAVE, changes=changes)
         if refusal is None:
             _write(db, body, key, ticks, user.email, now)
+    db.commit()                                                # a counted miss stays counted
+    if refusal is not None:
+        raise two_step.refuse(refusal)
+    return _status(db)
+
+
+@router.post("/key/remove", response_model=a.AIProviderOut, responses=_REMOVE_REFUSALS)
+def remove_ai_key(body: a.AIKeyRemoveIn, db: Session = Depends(get_db),
+                  user: CurrentUser = Depends(_SUPER_ADMIN)):
+    """Remove the install's Claude key. `code`: the code YOUR authenticator shows now (a wrong one counts on
+    your account). No key set: refused, the code not used. The key is written empty by the row's id, never
+    read - one this server cannot decrypt is removed like any. The model, the caps and the organisations
+    allowed stay. The super administrator only."""
+    now = _now()
+    refusal = None
+    with two_step.short_wait(db):                              # a busy database: 503, nothing done
+        sessions.lock_person(db, user.id)                      # the remover's row first (sessions' order)
+        _one_save_at_a_time(db)
+        if not db.execute(select(_key_stored()).where(m.AIProvider.id == m.AI_PROVIDER_ROW)).scalar():
+            raise HTTPException(409, NO_KEY)
+        refusal, _ = two_step.step_up(db, user, body.code, AT_REMOVE)
+        if refusal is None:
+            db.execute(update(m.AIProvider).where(m.AIProvider.id == m.AI_PROVIDER_ROW).values(
+                api_key=None, key_set_at=None, key_set_by=None, updated_at=now, updated_by=user.email))
+            _audit(db, None, user.email, "ai_key_removed")
     db.commit()                                                # a counted miss stays counted
     if refusal is not None:
         raise two_step.refuse(refusal)

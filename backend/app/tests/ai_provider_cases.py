@@ -109,9 +109,8 @@ class Console:
         form = {"model": OPUS, **CAPS, "tenant_ids": [], **body}
         return self._kept(self.client.put(URL, json=form, headers=self.auth))
 
-    def remove(self, code=None, **body):
-        return self._kept(self.client.post(REMOVE, json={"code": code, **body} if code is not None else body,
-                                           headers=self.auth))
+    def remove(self, **body):
+        return self._kept(self.client.post(REMOVE, json=body, headers=self.auth))
 
 
 def saved_row(**values) -> None:
