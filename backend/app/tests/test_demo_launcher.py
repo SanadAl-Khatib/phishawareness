@@ -8,6 +8,7 @@ block alone is run in cmd under a scratch folder: it sets variables and starts n
 check is asked about ports this test opens itself, never 8000 or 5173."""
 import importlib.util
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -154,3 +155,179 @@ def test_the_readiness_check_runs_with_docstrings_stripped():
                          capture_output=True, text=True, timeout=60)
     assert run.returncode == 0 and "ports 8000 and 5173" in run.stdout, run.stderr
 
+
+# --- Start-Demo.bat: its text --------------------------------------------------------------------------
+LAUNCHER = ROOT / "Start-Demo.bat"
+seed = _load("demo_seed_for_the_launcher", BACKEND / "scripts" / "demo_seed.py")
+BEGIN, END = "REM --- the demo's own environment (begin) ---", "REM --- the demo's own environment (end) ---"
+# the demo's own process environment (BD-05, SR-15, TR-10, N3129, N3185): each as the launcher sets it
+SETTINGS = {
+    "ENV": "development",
+    "DATABASE_URL": "sqlite:///%DEMO_DIR:\\=/%/phishawareness-demo.db",
+    "NIGHTLY_RECOMPUTE": "0",
+    "USE_ALEMBIC": "0",                          # a USE_ALEMBIC=1 in backend/.env would leave it unmigrated
+    "SIGN_IN_COUNTRIES": "off",
+    "MAIL_OUTBOX_DIR": "%DEMO_DIR%\\mail_outbox",
+    "DEV_OUTBOX_VIEWER": "1",
+    "CONSOLE_URL": "http://localhost:5173",
+}
+
+
+def _lines() -> list[str]:
+    """The launcher as cmd reads it: ASCII, each line ended by CR LF (TR-23)."""
+    data = LAUNCHER.read_bytes()
+    assert data.count(b"\n") == data.count(b"\r\n") > 0 and data.endswith(b"\r\n")
+    return data.decode("ascii").split("\r\n")
+
+
+def _index(lines, text, start=0):
+    hits = [i for i, line in enumerate(lines) if text in line and i >= start]
+    assert hits, text
+    return hits[0]
+
+
+def _commands(lines):
+    """Its lines that do something: no comment, no echo, no label."""
+    return [line.strip() for line in lines if line.strip() and not line.strip().upper().startswith(
+        ("REM", "ECHO", ":", "@ECHO"))]
+
+
+def test_the_launcher_is_ascii_with_crlf_line_endings():
+    assert _lines()[0] == "@echo off"
+
+
+def test_the_launcher_sets_the_demos_own_environment_before_anything_runs():
+    """In its own process (setlocal), before the readiness check, the seed and the first window; the demo
+    folder is <repo>\\demo unless DEMO_DIR (the dry run's) names another; backend\\.env is not switched off
+    (its keys are this install's) and nothing writes to it."""
+    lines = _lines()
+    begin, end = lines.index(BEGIN), lines.index(END)
+    block = lines[begin + 1:end]
+    assert block[:2] == ['if not defined DEMO_DIR set "DEMO_DIR=%~dp0demo"',
+                         'if "%DEMO_DIR:~-1%"=="\\" set "DEMO_DIR=%DEMO_DIR:~0,-1%"']
+    assert block[2:] == [f'set "{name}={value}"' for name, value in SETTINGS.items()]
+    assert lines[1] == "setlocal" and end < _index(lines, "demo_ready.py") < _index(lines, "demo_seed.py")
+    assert _index(lines, "demo_seed.py") < _index(lines, 'start "')
+    assert "USE_DOTENV" not in "\r\n".join(lines)
+    assert not [c for c in _commands(lines) if ">" in c]       # it writes no file - backend\.env least of all
+    # the name the seed takes, and only it (SR-07)
+    assert SETTINGS["DATABASE_URL"].endswith("/" + seed.DEMO_DB_NAME)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe")
+@pytest.mark.parametrize("demo_dir", [None, "dry", "dry\\"])
+def test_the_environment_block_gives_the_seed_its_demo_database(tmp_path, demo_dir):
+    """The block alone, run by cmd in a scratch folder (its %~dp0): the address it makes is the demo
+    folder's phishawareness-demo.db, as the seed's guard takes it - with the path's spaces and
+    backslashes; DEMO_DIR (the dry run's) moves the folder, a trailing backslash or not."""
+    folder = tmp_path / "launcher folder"
+    folder.mkdir()
+    lines = _lines()
+    block = lines[lines.index(BEGIN):lines.index(END) + 1]
+    shown = [f"echo {name}=[%{name}%]" for name in ("DEMO_DIR", *SETTINGS)]
+    bat = folder / "environment.bat"
+    bat.write_bytes("\r\n".join(["@echo off", "setlocal", *block, *shown, ""]).encode("ascii"))
+    env = {k: v for k, v in os.environ.items() if k.upper() != "DEMO_DIR"}
+    if demo_dir is not None:
+        env["DEMO_DIR"] = str(tmp_path / "dry") + demo_dir.removeprefix("dry")      # "\\" kept, as typed
+    run = subprocess.run(["cmd", "/d", "/c", str(bat)], env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0 and run.stderr == "", run.stdout + run.stderr
+    got = dict(line.split("=", 1) for line in run.stdout.splitlines())
+    got = {name: value.removeprefix("[").removesuffix("]") for name, value in got.items()}
+    expected = folder / "demo" if demo_dir is None else tmp_path / "dry"
+    assert got["DEMO_DIR"] == str(expected)
+    assert got["DATABASE_URL"] == f"sqlite:///{expected.as_posix()}/phishawareness-demo.db"
+    assert seed.demo_database(got["DATABASE_URL"], seed.demo_folder({"DEMO_DIR": got["DEMO_DIR"]})) \
+        == (expected / "phishawareness-demo.db").resolve()
+    assert got["MAIL_OUTBOX_DIR"] == str(expected / "mail_outbox")
+    assert {name: got[name] for name in SETTINGS if "%" not in SETTINGS[name]} \
+        == {name: value for name, value in SETTINGS.items() if "%" not in value}
+    assert not (expected / "phishawareness-demo.db").exists()     # it set variables and nothing more
+
+
+def _failure_labels(lines, upto):
+    """Every `goto` before line `upto`: its label's block ends the launcher (exit /b 1) and starts nothing."""
+    for jump in lines[:upto]:
+        if " goto " in f" {jump.strip()} ":
+            label = jump.strip().rsplit(" ", 1)[1]
+            at = lines.index(f":{label}")
+            block = [line.strip() for line in lines[at + 1:at + 5]]
+            assert any(line.endswith("exit /b 1") for line in block), label
+            assert not any(line.lower().startswith("start ") for line in block), label
+            yield label
+
+
+def test_the_launcher_checks_the_keys_and_ports_then_seeds_at_every_start():
+    """The readiness check (keys, ports 8000 and 5173 - SR-15) and the seed, each before the first window
+    and stopping the launcher when it fails; nothing before the seed can jump past it, so it runs at every
+    start (CP-03)."""
+    lines = _lines()
+    ready_at, seed_at = _index(lines, "demo_ready.py"), _index(lines, "demo_seed.py")
+    assert lines[ready_at].strip() == '"%PYEXE%" scripts\\demo_ready.py'
+    assert lines[ready_at + 1].strip() == "if errorlevel 1 goto NOTREADY"
+    assert lines[seed_at].strip() == '"%PYEXE%" scripts\\demo_seed.py'
+    assert lines[seed_at + 1].strip() == "if errorlevel 1 goto SEEDFAIL"
+    assert sorted(_failure_labels(lines, seed_at + 2)) == ["NONODE", "NOTREADY", "NOVENV", "SEEDFAIL"]
+    assert lines[_index(lines, 'set "PYEXE=')].strip() \
+        == 'set "PYEXE=%~dp0backend\\.venv\\Scripts\\python.exe"'
+    assert _index(lines, 'cd /d "%~dp0backend"') < ready_at
+
+
+def test_the_launcher_starts_the_api_and_the_console_and_nothing_else():
+    """The API on 127.0.0.1:8000; the console with `npm run dev` itself - Vite, never --host, never
+    run_web.bat (its npm ci); no GoPhish, no portal; the console opened on http://localhost:5173, never
+    127.0.0.1 (decision 18)."""
+    lines = _lines()
+    starts = [line.strip() for line in lines
+              if line.strip().lower().startswith(("start ", "if not errorlevel 1 start"))]
+    assert starts == [
+        'start "PhishAwareness demo - API" /d "%~dp0backend" cmd /k ".venv\\Scripts\\python.exe -m uvicorn '
+        'app.main:app --host 127.0.0.1 --port 8000"',
+        'start "PhishAwareness demo - console" /d "%~dp0frontend" cmd /k "npm run dev -- --strictPort"',
+        'if not errorlevel 1 start "" http://localhost:5173',
+    ]
+    wait = _index(lines, "demo_ready.py --wait")
+    assert _index(lines, 'start "PhishAwareness demo - console"') < wait < _index(lines, 'start "" http://')
+    commands = " ".join(_commands(lines)).lower()
+    for never in ("gophish", "portal", "8100", "3333", "run_web", "run_api", "0.0.0.0", "127.0.0.1:5173"):
+        assert never not in commands, never
+    assert "--host" not in starts[1]
+
+
+def test_the_launcher_installs_nothing_and_names_no_real_database():
+    """No pip, no npm ci or install, no venv made, no keys written (BD-21); no database but the demo's -
+    neither the real install's nor the portal's (SR-07); nothing deleted."""
+    lines = _lines()
+    text = "\r\n".join(lines).lower()
+    for never in ("pip", "npm ci", "npm install", "-m venv", "make_local_secrets", "setup.ps1",
+                  "run_web.bat"):
+        assert never not in text, never
+    assert set(re.findall(r"[\w.-]+\.db\b", text)) == {"phishawareness-demo.db"}
+    assert not [c for c in _commands(lines) if c.lower().startswith(("del ", "rmdir ", "rd ", "erase "))]
+
+
+def test_the_launcher_tells_how_to_read_the_setup_link():
+    """TR-10: the setup screen's own link arrives same-site, which the viewer refuses (routes_dev.py) -
+    the address is typed; with SMTP_HOST in backend/.env the link is in the mailbox instead."""
+    text = "\r\n".join(_lines())
+    assert "http://localhost:8000/dev/outbox" in text and "TYPING" in text and "SMTP server" in text
+    assert "SETUP CODE" in text and "never on 127.0.0.1" in text
+
+
+def test_the_real_install_launcher_is_left_as_it_was():
+    """Start-PhishAwareness.bat is not changed: its test refuses the word demo (test_install_scripts)."""
+    assert "demo" not in LAUNCHER.with_name("Start-PhishAwareness.bat").read_text(encoding="ascii").lower()
+
+
+def test_nothing_of_the_demo_folder_is_ever_committed():
+    """N3187: demo/ holds the user's password hash, two-step secret and Claude key - its database, the
+    copies startup and the reset take, the kept copy, the outbox: the whole folder is git-ignored."""
+    import shutil
+    if not shutil.which("git"):
+        pytest.skip("git is not available")
+    for rel in ("demo/phishawareness-demo.db", "demo/phishawareness-demo.db-wal",
+                "demo/phishawareness-demo.db-shm", "demo/phishawareness-demo.kept.db",
+                "demo/phishawareness-demo.db.pre-f0a1b2c3d4e5-20261219T120000Z.bak",
+                "demo/mail_outbox/20261219-setup.eml", "demo/notes.txt", "demo/any/thing"):
+        run = subprocess.run(["git", "check-ignore", "-q", "--no-index", rel], cwd=ROOT)
+        assert run.returncode == 0, f"{rel} is not git-ignored"

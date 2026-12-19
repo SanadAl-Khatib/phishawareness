@@ -9,6 +9,9 @@ venv/
 *.db.*
 # dev outbox: account email saved instead of sent (holds live links)
 mail_outbox/
+# the judges' demo (Phase 9c, Start-Demo.bat): its database, the copies taken of it and its outbox
+# hold the user's password hash, two-step secret and Claude key - nothing of it is ever committed
+/demo/
 # the registries' country data, downloaded or imported (Phase 7b)
 country_data/
 # the portal's uploaded policy files (routes_admin.py _POLICY_DIR, under the portal's folder)
