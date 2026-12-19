@@ -17,3 +17,4 @@ ldap3
 cryptography
 segno
 tzdata             # the time-zone database zoneinfo needs on Windows (Phase 7b: an organisation's day ends at its midnight)
+anthropic>=2.23,<3 # Claude's official SDK, one major pinned (Phase 9c: the AI provider's drafts); it runs on httpx2
