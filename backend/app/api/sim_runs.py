@@ -21,7 +21,8 @@ Every person needs the approved draft of their kind - the run's own, or the Tier
 person with no manager on file at the send - each kind's NEWEST draft, approved, for the run's vector and
 the kind's tier; the refusal names who. The organisation still ticked and with a profile, each person still
 active and on a reserved domain - checked again. A run is sent once: its row's sent_at is written only while
-empty, so two sends never both store.
+empty, so two sends never both store. POST .../halt - the kill switch - and .../complete end a running run
+(running -> halted, running -> completed), once, each with its audit row; neither asks the tick (N3201).
 
 R3's link (N3110): a message's only link is message_link(rid) - `<base>/sim/l?rid=<rid>`, our own landing
 page on this PC. The base, landing_base(), is SIM_LANDING_BASE when it is http://127.0.0.1:<port> or
@@ -105,6 +106,11 @@ NOT_APPROVED = ("Each person needs the approved draft of their kind - the newest
                 "approved, for this run's tier and vector - and these have none: {who}. Nothing was sent.")
 KIND_LABELS = {m.DraftKind.main: "the run's draft",
                m.DraftKind.tier2_fallback: "the Tier 2 draft, for people with no manager on file"}
+# halt and complete (R3)
+HALTS_WHEN_RUNNING = "A run halts only while it is running, and this one is {status}. Nothing was changed."
+COMPLETES_WHEN_RUNNING = ("A run completes only while it is running, and this one is {status}. Nothing was "
+                          "changed.")
+ENDED_ALREADY = "This run was halted or completed already. Nothing was changed."
 
 _READ_REFUSALS = s.refusals(401, 403, 404)
 _SEND_REFUSALS = {
@@ -117,6 +123,12 @@ _SEND_REFUSALS = {
                          "else) - or a sentence (`detail`): the authorised tick not given, someone who left "
                          "since the run was made, an address off the reserved domains (named). Nothing was "
                          "sent."},
+}
+_END_REFUSALS = {
+    **s.refusals(401, 403, 404),
+    409: {"model": s.ErrorOut,
+          "description": "The run is not running - it was never sent, or it was halted or completed "
+                         "already. Nothing was changed."},
 }
 _CREATE_REFUSALS = {
     **s.refusals(401, 403, 404),
@@ -461,6 +473,43 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
             "drafts": {kind.value: newest[kind].id for kind in m.DraftKind if kind in kinds.values()}})
     db.commit()
     return _run_out(db, campaign, run)
+
+
+def _end(db: Session, tenant_id: str, run_id: str, user: CurrentUser, ended: m.CampaignStatus,
+         refusal: str, action: str) -> ss.RunOut:
+    """A running run ended - `ended` halted or completed: its who and when written only while its row says
+    it has not ended (two ends at once never both store), the campaign's status, and one audit row (who,
+    when, the run - CP-08). The tick is not asked (N3201)."""
+    enforce_tenant(user, tenant_id)
+    campaign, run = find_run(db, tenant_id, run_id)
+    if campaign.status != m.CampaignStatus.running:
+        raise HTTPException(409, refusal.format(status=_value(campaign.status)))
+    at, by = f"{ended.value}_at", f"{ended.value}_by"
+    done = db.execute(update(m.SimRun)
+                      .where(m.SimRun.campaign_id == campaign.id, m.SimRun.halted_at.is_(None),
+                             m.SimRun.completed_at.is_(None))
+                      .values({at: _now(), by: user.email}))
+    if done.rowcount != 1:               # the run's own row says it ended - by another end meanwhile too
+        raise HTTPException(409, ENDED_ALREADY)
+    campaign.status = ended
+    _audit(db, tenant_id, user.email, action, {"run": campaign.id})
+    db.commit()
+    return _run_out(db, campaign, run)
+
+
+@router.post("/runs/{run_id}/halt", response_model=ss.RunOut, responses=_END_REFUSALS)
+def halt_run(tenant_id: str, run_id: str, db: Session = Depends(get_db),
+             user: CurrentUser = Depends(_MANAGERS)):
+    """The kill switch (R3; 4.5, 4.7, decision 43): a running run halted - it never runs again."""
+    return _end(db, tenant_id, run_id, user, m.CampaignStatus.halted, HALTS_WHEN_RUNNING, "halt_sim_run")
+
+
+@router.post("/runs/{run_id}/complete", response_model=ss.RunOut, responses=_END_REFUSALS)
+def complete_run(tenant_id: str, run_id: str, db: Session = Depends(get_db),
+                 user: CurrentUser = Depends(_MANAGERS)):
+    """A running run completed (R3)."""
+    return _end(db, tenant_id, run_id, user, m.CampaignStatus.completed, COMPLETES_WHEN_RUNNING,
+                "complete_sim_run")
 
 
 @router.get("/runs", response_model=list[ss.RunRowOut], responses=_READ_REFUSALS)
