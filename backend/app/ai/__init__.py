@@ -1,5 +1,7 @@
 """Claude, the install's AI provider (Phase 9c, area K - PLAN_PHASE9C_BUILD.md section 5).
 
-`provider`: what the code knows of the provider without any call to it (K3-K4) - for now the switch AI_DRAFTS.
-The client that calls Claude is built here and nowhere else (K5).
+`provider`: what the code knows of the provider without any call to it (K3-K4) - the models offered, the
+form's defaults, the UTC day of the day counts, the switch AI_DRAFTS. `breaker`: whether failures in a row
+stop the calls now (K6 builds it; the status asks it). The client that calls Claude is built here and nowhere
+else (K5).
 """

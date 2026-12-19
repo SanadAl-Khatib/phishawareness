@@ -1,0 +1,70 @@
+"""The AI provider's API shapes (Phase 9c, area K - PLAN_PHASE9C_BUILD.md 5.3; BD-03): the answers exactly
+as the plan writes them, so the console's view (K8) codes against them. Kept here, beside schemas.py, which
+takes no new models (2.3); every refusal is the house's ErrorOut - or, where a code is typed,
+ErrorOrStepRefused - and a route's `responses=` come from the house's refusals() (all three re-exported for
+the area's routes).
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Optional
+
+from pydantic import BaseModel
+
+from app.api.schemas import ErrorOrStepRefused, ErrorOut, refusals
+
+__all__ = ["AIModelOut", "AIProviderOut", "ErrorOrStepRefused", "ErrorOut", "LastTestOut", "TickedOut",
+           "TodayOut", "refusals"]
+
+
+class AIModelOut(BaseModel):
+    """A model the super administrator may choose (decision 6): its API id and its name."""
+    id: str
+    name: str
+
+
+class TickedOut(BaseModel):
+    """An organisation allowed to draft with Claude (decision 5)."""
+    id: str
+    name: str
+
+
+class LastTestOut(BaseModel):
+    """The last Test call (K7): when, whether Claude answered, how long it took, with which model, and a
+    status word - never the key or the API's text."""
+    at: datetime
+    ok: bool
+    ms: int
+    model: str
+    status: str
+
+
+class TodayOut(BaseModel):
+    """Today's counts (the UTC day - N3108): the drafts counted (Test calls and sample drafts too), the
+    settled cost and the worst cases reserved for calls in flight, in millionths of a US dollar."""
+    day: date
+    drafts: int
+    cost_micro_usd: int
+    reserved_micro_usd: int
+
+
+class AIProviderOut(BaseModel):
+    """The install's AI provider as its screen shows it. Never the key, nor any part of it: `key_set` only,
+    read without decrypting, with when and by whom. Every field is always sent; `?` ones may be null: no
+    key, no Test yet, no save yet."""
+    provider: str
+    key_set: bool
+    key_set_at: Optional[datetime]
+    key_set_by: Optional[str]
+    model: str
+    models: list[AIModelOut]
+    per_run_cap: int
+    daily_draft_cap: int
+    daily_cost_cap_cents: int
+    ticked: list[TickedOut]
+    last_test: Optional[LastTestOut]
+    today: TodayOut
+    drafts_off: bool
+    breaker_open: bool
+    updated_at: Optional[datetime]
+    updated_by: Optional[str]
