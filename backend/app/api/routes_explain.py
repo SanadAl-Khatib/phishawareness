@@ -14,8 +14,10 @@ An organisation's: `/api/v1/tenants/{tenant_id}/...`, each with enforce_tenant:
   (C6), so it authenticates with security.require_roles_quiet and a poll never keeps a session alive (SR-02).
   The run found by its id and the organisation together (sim_runs.find_run): another organisation's run, or
   a campaign that is not a local run, 404 (SR-05).
-
-C's next commit adds the scoring model (`/scoring/model`) here.
+- `GET /scoring/model` - today's constants, read live from constants.py, each by its name there (N3350); the
+  organisation's mode and alpha, read by their two columns alone - never its row, whose load decrypts its six
+  secrets (SR-05); and Saad's learned values from the frozen scoring/learned.py (N3351). Any role of the
+  organisation - wider than Settings' managers-only read of the mode and alpha (N3125).
 """
 from __future__ import annotations
 
@@ -31,7 +33,9 @@ from app.api.security import CurrentUser, dept_filter_for, enforce_tenant, requi
 from app.api.sim_runs import find_run
 from app.db import models as m
 from app.db.base import get_db
-from app.scoring.service import load_tenant_inputs
+from app.scoring import constants as C
+from app.scoring import learned
+from app.scoring.service import load_tenant_inputs, resolve_scoring_settings
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["explain"])
 
@@ -127,3 +131,48 @@ def run_explanation(tenant_id: str, run_id: str, db: Session = Depends(get_db),
             band_now=current.hrs_band, hrs_without_run=apart.hrs,
             run_share=round(current.hrs - apart.hrs, 1)))
     return xs.RunExplanationOut(run_id=campaign.id, started_at=started, people=people)
+
+
+# --- the scoring model -----------------------------------------------------------------------------------
+def _a_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def constants_now() -> dict:
+    """Today's constants, read from constants.py now - never a copy (N3350): each number and each table of
+    numbers by its name there (a table's keys as text: TIER_SEVERITY's tiers "1", "2", "3"); BANDS as each
+    band's lower bound by its name - band_for's own rule, which reads no upper bound. The names, the vectors
+    and the events each vector reaches are words, not numbers: not served."""
+    served: dict = {}
+    for name, value in vars(C).items():
+        if not name.isupper():
+            continue
+        if name == "BANDS":
+            served[name] = {label: low for low, _high, label in value}
+        elif _a_number(value):
+            served[name] = value
+        elif isinstance(value, dict) and value and all(_a_number(v) for v in value.values()):
+            served[name] = {str(k): v for k, v in value.items()}
+    return served
+
+
+def _plain(values) -> dict:
+    """A frozen mapping of learned.py as JSON takes it: plain dicts, keys as text."""
+    return {str(k): _plain(v) if hasattr(v, "items") else v for k, v in values.items()}
+
+
+@router.get("/scoring/model", response_model=xs.ScoringModelOut, responses=s.refusals(401, 403, 404))
+def scoring_model(tenant_id: str, db: Session = Depends(get_db), user: CurrentUser = Depends(_ANY_ROLE)):
+    """The scoring model as the organisation's scores use it (C2; decision 30 (1)): today's constants, its
+    mode and alpha, and Saad's learned values."""
+    enforce_tenant(user, tenant_id)
+    # its two scoring settings by their columns alone (SR-05) - None: no such organisation
+    row = db.execute(select(m.Tenant.hrs_aggregation, m.Tenant.hrs_blend_alpha)
+                     .where(m.Tenant.id == tenant_id)).first()
+    if row is None:
+        raise HTTPException(404, "tenant not found")
+    mode, alpha = resolve_scoring_settings(row)
+    return xs.ScoringModelOut(
+        constants=constants_now(), mode=mode, alpha=alpha,
+        learned=xs.LearnedOut(source=learned.SOURCE, date=learned.DATE, units=learned.UNITS,
+                              caveats=list(learned.CAVEATS), values=_plain(learned.VALUES)))

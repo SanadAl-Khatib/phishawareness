@@ -3,16 +3,20 @@ section 8; BD-03).
 
 Area C's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it, so
 the console's shape checks (explainApi.js, CC-a) code against the plan: a person's explanation
-(PersonExplanationOut, each campaign's CampaignExplanationOut with its steps) and a run's
-(RunExplanationOut). Where the plan's shape could not hold what is served, the difference is a design call:
-a campaign's `caps` beside the plan's `cap` (N3253). A refusal is ErrorOut ({detail: a sentence}).
+(PersonExplanationOut, each campaign's CampaignExplanationOut with its steps), a run's (RunExplanationOut)
+and the scoring model (ScoringModelOut, Saad's learned values in LearnedOut). Where the plan's shape could
+not hold what is served, the difference is a design call: a campaign's `caps` beside the plan's `cap`
+(N3253), and the learned values by column (N3351). A refusal is ErrorOut ({detail: a sentence}).
 """
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
+from typing import Optional, Union
 
 from pydantic import BaseModel
+
+# a number, or a table of numbers by key (constants.py's CD_POINTS, TIER_SEVERITY by tier, ...)
+Number = Union[float, dict[str, float]]
 
 
 class StepOut(BaseModel):
@@ -105,3 +109,23 @@ class RunExplanationOut(BaseModel):
     run_id: str
     started_at: Optional[dt.datetime]
     people: list[RunPersonScoreOut]
+
+
+class LearnedOut(BaseModel):
+    """Saad's study of the weights, frozen (scoring/learned.py): its source, date, units and caveats, and its
+    values by column - "engages" and "gives_secret" (his logistic regression's, in points) and "searched" (his
+    searched formula) - each a mapping of the weights it has (N3351)."""
+    source: str
+    date: dt.date
+    units: str
+    caveats: list[str]
+    values: dict[str, dict[str, Number]]
+
+
+class ScoringModelOut(BaseModel):
+    """The scoring model (GET .../scoring/model): today's constants, each by its name in constants.py and read
+    live; the organisation's mode and alpha as its scores use them; and Saad's learned values."""
+    constants: dict[str, Number]
+    mode: str
+    alpha: float
+    learned: LearnedOut
