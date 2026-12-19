@@ -29,22 +29,25 @@ settled by then fails the draft as "unstable"). One pass, in order:
   grapheme joiner, the Khmer inherent vowels, the Hangul fillers (N3331: wider than the plan's named ranges
   - the safe side; N3360); a combining mark that follows no letter is removed too (N3361);
 - HTML tags (`<` then a letter, `/`, `!` or `?`, up to the next `>`) stripped, then any angle bracket left;
-  character references (`&name;`, `&#64;`, `&#x40;`, the numeric ones with or without their `;`) stripped,
-  never decoded - so none can make an address;
+  character references (`&name;`, `&#64;`, `&#x40;`, the numeric ones with or without their `;`) and
+  percent-escapes (`%2E`, `%E3%80%82` - "%" and two hex digits, N3365) stripped, never decoded - so none can
+  make an address;
 - template braces `{{`, `}}`, `{%`, `%}` stripped;
-- every address stripped, with what follows it up to the next space: a scheme without `//` of those a link
-  can open (mailto, tel, sms, data, javascript, file, ... - only when something follows its colon, so "the
-  data: figures" stays); any scheme `[a-z][a-z0-9+.-]*:` followed by a slash or a backslash (a browser reads
+- every address stripped, with what follows it up to the next space: a scheme without `//` of those a link can
+  open (http, https, ws, wss and ftp - a browser reads `https:host` as `https://host`, N3365 -, mailto, tel,
+  sms, data, javascript, file, ... - only when something follows its colon, so "the data: figures" and "the
+  https: prefix" stay); any scheme `[a-z][a-z0-9+.-]*:` followed by a slash or a backslash (a browser reads
   `http:/x` and `http:\\x` as `http://x`) - each scheme with any run of digits, `.`, `+` and `-` before it
-  (N3339: "...javascript:", "-mailto:"); `www.`; a token holding an "@" (every email address); an IPv6
-  literal (with "::" or eight groups, bracketed or not, with its port) and an IPv4 one (four short numbers,
-  which slip under the phone rule); a domain - a run of letters (any script's, with their marks - an IDN
-  written in its own letters is a domain too, N3331, N3362), digits, `.`, `-` and `_` in which a part between
-  two dots, or after the last, reads as a TLD (it starts with a label of two to 63 letters, digits and marks
-  that starts with a letter - "com", "xn--p1ai", and "com-", "com2", "c0m" too) and the last part before it
-  that is not empty holds a letter or a digit (N3363: "evil-.com", "evil..com"): stripped from where the run
-  starts, whatever starts it (N3339: "...evil.com", "_dmarc.example.com", "x-.evil.com"); a phone-like
-  number - a run of digits (any script's) and the separators space ( ) . + - holding 7 or more digits;
+  (N3339: "...javascript:", "-mailto:"); `www.`; a token holding an "@" (every email address); an IPv6 literal
+  (with "::" or eight groups, bracketed or not, with its port) and an IPv4 one (four short numbers, which slip
+  under the phone rule); a domain - a run of letters (any script's, with their marks - an IDN written in its
+  own letters is a domain too, N3331, N3362), digits, `.`, `-` and `_` in which a part between two dots, or
+  after the last, reads as a TLD (it starts with a label of two to 63 letters, digits and marks that starts
+  with a letter - "com", "xn--p1ai", and "com-", "com2", "c0m" too) and the last part before it that is not
+  empty holds a letter or a digit (N3363: "evil-.com", "evil..com"): stripped from where the run starts,
+  whatever starts it (N3339: "...evil.com", "_dmarc.example.com", "x-.evil.com"); a phone-like number - a run
+  of digits (any script's) and separators holding 7 or more digits: a space ( ) . + as before, every dash and
+  underscore, the minus signs, the slashes, the middle dots (PHONE_SEPARATORS, N3364);
 - spaces collapsed, the ends trimmed.
 
 A long text costs linear time (N3339 kept it): each pattern tries only where a run of the characters it reads
@@ -127,10 +130,14 @@ def _visible(text: str) -> str:
 _TAG = re.compile(r"<[A-Za-z/!?][^<>]*>")
 _ANGLE = re.compile(r"[<>]")
 _REFERENCE = re.compile(r"&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;)")
+_PERCENT = re.compile(r"%[0-9A-Fa-f]{2}")
 _BRACES = re.compile(r"\{\{|\}\}|\{%|%\}")
 
 _NOT_IN_A_SCHEME = r"(?<![a-z0-9+.\-])"
-NAMED_SCHEMES = ("mailto", "tel", "sms", "data", "javascript", "file", "vbscript", "callto", "sip", "sips",
+# the WHATWG special schemes first (N3365): a browser reads "https:host" as "https://host", and decodes its
+# host
+NAMED_SCHEMES = ("http", "https", "ws", "wss", "ftp",
+                 "mailto", "tel", "sms", "data", "javascript", "file", "vbscript", "callto", "sip", "sips",
                  "im", "xmpp", "skype", "facetime", "whatsapp", "intent", "blob", "magnet", "geo")
 _LEADING = r"[0-9+.\-]*"               # what may lead a scheme in its own run, stripped with it (N3339)
 _SCHEME_NAMED = re.compile(_NOT_IN_A_SCHEME + _LEADING + r"(?:" + "|".join(NAMED_SCHEMES) + r"):\S+",
@@ -143,7 +150,20 @@ _IPV6 = re.compile(r"\[?(?<![0-9a-z:.])[0-9a-f:.]*(?:::|(?:[0-9a-f]{1,4}:){7}[0-
 _IPV4 = re.compile(r"(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?!\d)")
 _TOKEN = re.compile(r"\S+")
 TLD_LETTERS = (2, 63)
-_PHONE = re.compile(r"[+(]?\d(?:[ ().+\-]*\d)*")
+# what a reader takes for a gap between a number's digit groups (N3364): a space, a bracket, "." and "+" as
+# before; every dash (Unicode's Pd - UnicodeData.txt 15.0.0, this Python's, and 16.0's U+10D6E) and every
+# connector (Pc - the underscores); the minus signs, the slashes and the middle dots that NFKC leaves as they
+# are (it maps U+207B, U+208B to U+2212, U+FF0F to "/", U+0387 to U+00B7, U+FF65 to U+30FB). Never a comma
+# ("1,250,000 dollars") nor a colon (a time).
+PHONE_SEPARATORS = frozenset(" ().+" + "".join(map(chr, (
+    0x002D, 0x058A, 0x05BE, 0x1400, 0x1806, 0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2E17,   # Pd
+    0x2E1A, 0x2E3A, 0x2E3B, 0x2E40, 0x2E5D, 0x301C, 0x3030, 0x30A0, 0xFE31, 0xFE32, 0xFE58, 0xFE63,
+    0xFF0D, 0x10D6E, 0x10EAD,
+    0x005F, 0x203F, 0x2040, 0x2054, 0xFE33, 0xFE34, 0xFE4D, 0xFE4E, 0xFE4F, 0xFF3F,                   # Pc
+    0x2212, 0x02D7, 0x2796,                                                          # the minus signs
+    0x002F, 0x2044, 0x2215, 0x29F8,                                                  # the slashes
+    0x00B7, 0x2022, 0x2027, 0x2219, 0x22C5, 0x30FB))))                               # the middle dots
+_PHONE = re.compile(r"[+(]?\d(?:[" + "".join(map(re.escape, sorted(PHONE_SEPARATORS))) + r"]*\d)*")
 PHONE_DIGITS = 7
 _SPACES = re.compile(r"\s+")
 
@@ -217,6 +237,7 @@ def _one_pass(text: str) -> str:
     text = _visible(text)
     text = _ANGLE.sub("", _TAG.sub("", text))
     text = _REFERENCE.sub("", text)
+    text = _PERCENT.sub("", text)
     text = _BRACES.sub("", text)
     for pattern in (_SCHEME_NAMED, _SCHEME_SLASH, _WWW, _AT, _IPV6, _IPV4):
         text = pattern.sub("", text)

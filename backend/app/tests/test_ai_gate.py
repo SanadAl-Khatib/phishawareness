@@ -520,6 +520,94 @@ def test_ordinary_dotted_words_near_the_new_edges_stay(text):
     assert gate.clean(text) == text
 
 
+# finding 3 (N3364): the dashes (Unicode's Pd, as UnicodeData.txt 15.0.0 has it - this Python's), the minus
+# signs, the slashes, the middle dots and the underscores between a number's digit groups
+DASHES = [0x002D, 0x058A, 0x05BE, 0x1400, 0x1806, 0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2E17,
+          0x2E1A, 0x2E3A, 0x2E3B, 0x2E40, 0x2E5D, 0x301C, 0x3030, 0x30A0, 0xFE31, 0xFE32, 0xFE58, 0xFE63,
+          0xFF0D, 0x10EAD]
+MINUS_SIGNS = [0x2212, 0x02D7, 0x2796, 0x207B, 0x208B]
+SLASHES = [0x002F, 0x2044, 0x2215, 0x29F8, 0xFF0F]
+MIDDLE_DOTS = [0x00B7, 0x0387, 0x2022, 0x2027, 0x2219, 0x22C5, 0x30FB, 0xFF65]
+UNDERSCORES = [0x005F, 0x203F, 0x2040, 0x2054, 0xFE33, 0xFE34, 0xFE4D, 0xFE4E, 0xFE4F, 0xFF3F]
+SEPARATORS = DASHES + MINUS_SIGNS + SLASHES + MIDDLE_DOTS + UNDERSCORES
+
+
+def test_the_dashes_are_every_dash_this_python_knows_and_the_gate_takes_each_dash_and_underscore():
+    import sys
+    import unicodedata
+    categories = {c: unicodedata.category(chr(c)) for c in range(sys.maxunicode + 1)}
+    assert DASHES == [c for c, kind in categories.items() if kind == "Pd"]
+    assert UNDERSCORES == [c for c, kind in categories.items() if kind == "Pc"]
+    assert [f"U+{c:04X}" for c in SEPARATORS
+            if unicodedata.normalize("NFKC", chr(c)) not in gate.PHONE_SEPARATORS] == []
+
+
+@pytest.mark.parametrize("code", SEPARATORS, ids=[f"U+{c:04X}" for c in SEPARATORS])
+@pytest.mark.parametrize("form", ["555{s}123{s}4567", "020{s}7946{s}0958", "+44{s}20{s}7946{s}0958",
+                                  "555 {s} 123 {s} 4567", "(555){s}123{s}4567"])
+def test_a_phone_number_with_any_dash_minus_slash_dot_or_underscore_is_stripped(code, form):
+    assert gate.clean("call " + form.format(s=chr(code)) + " today") == "call today"
+
+
+@pytest.mark.parametrize("text", [
+    "call us on 020" + chr(0x2013) + "7946" + chr(0x2013) + "0958",
+    "call us on 020" + chr(0x2011) + "7946" + chr(0x2011) + "0958",
+    "call us on 555" + chr(0x2212) + "123" + chr(0x2212) + "4567",
+    "call us on +44" + chr(0x2014) + "20" + chr(0x2014) + "7946" + chr(0x2014) + "0958",
+    "call us on 555/123/4567",
+], ids=["en-dash", "non-breaking-hyphen", "minus", "em-dash", "slash"])
+def test_the_checks_phone_forms_are_stripped(text):
+    assert gate.clean(text) == "call us on"
+
+
+def test_a_whole_draft_with_an_en_dashed_phone_number_keeps_none():
+    gated = gate.check(with_(paragraphs=["Call 020" + chr(0x2013) + "7946" + chr(0x2013) + "0958 today.",
+                                         "Or 555/123/4567."]))
+    assert gated["paragraphs"] == ["Call today.", "Or ."]
+
+
+@pytest.mark.parametrize("text", ["pages 120" + chr(0x2013) + "135", "the 2025" + chr(0x2013) + "26 season",
+                                  "open 24/7", "a 50/50 split", "3/4 of them", "1,250,000 dollars",
+                                  "at 10:30" + chr(0x2013) + "11:00", "item 3" + chr(0x00B7) + "4",
+                                  "Q4_2026 plan", "a 5" + chr(0x2212) + "3 score"])
+def test_a_number_of_fewer_than_seven_digits_stays_whatever_its_separators(text):
+    assert gate.clean(text) == text
+
+
+# finding 4 (N3365): a WHATWG special scheme with no slash after its colon - a browser reads "https:host" as
+# "https://host" and percent-decodes the host; and a percent-escape, stripped like a reference, never decoded
+@pytest.mark.parametrize("text", [
+    "go https:evil%2Ecom now", "go HTTPS:evil%2ecom now", "go ws:evil%2Ecom now", "go wss:evil%2Ecom now",
+    "go ftp:evil%2Ecom now", "go http:evil%E3%80%82com now", "go http:127.1 now", "go http:0x7f000001 now",
+    "go http:localhost:8080 now", "go https:evil now", "go http:%2F%2Fevil now", "go ...https:evil now",
+    "go -wss:x now",
+])
+def test_a_special_scheme_without_a_slash_is_stripped(text):
+    assert gate.clean(text) == "go now"
+
+
+@pytest.mark.parametrize("text", ["the https: prefix", "use http: or https: here", "ws: the shortcut",
+                                  "the ftp: way", "Answer: yes", "Https: secure"])
+def test_a_special_schemes_word_and_its_colon_stay(text):
+    assert gate.clean(text) == text
+
+
+@pytest.mark.parametrize("text, left", [
+    ("visit evil%2Ecom now", "visit evilcom now"), ("visit evil%2ecom now", "visit evilcom now"),
+    ("visit evil%E3%80%82com now", "visit evilcom now"), ("visit evil%EF%BC%8Ecom now", "visit evilcom now"),
+    ("visit evil.%63om now", "visit now"), ("visit evil%2Ecom%2Fx now", "visit evilcomx now"),
+    ("visit 10%2E0%2E0%2E1 now", "visit 10001 now"),
+])
+def test_a_percent_escape_is_stripped_never_decoded(text, left):
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text", ["a 50% rise", "100%", "5%-10%", "the %ZZ code", "50%OFF", "20% A grade",
+                                  "a 7% fee"])
+def test_a_percent_sign_that_is_no_escape_stays(text):
+    assert gate.clean(text) == text
+
+
 def test_the_rules_are_repeated_until_nothing_changes():
     # the domain rule runs before the phone rule: only a second pass sees the domain the phone rule left
     assert cleaned("evil.exa1234567mple") == "Keep this"
@@ -582,7 +670,12 @@ def test_the_longest_text_the_gate_cleans_is_cleaned_quickly():
                  "a" + chr(0x0301) * 2399, "5" + chr(0x20E3) * 2399, (CGJ + ".") * 1200, "a.." * 800,
                  "a-." * 800, ".-_" * 800, "ab.cd-" * 400, ("1" + chr(0x0332)) * 1200, ("a" * 64 + ".") * 40,
                  "x." + chr(0x0301) * 2398, (chr(0x0915) + chr(0x093E) + ".") * 800, "-.ab" * 600,
-                 "a.b," * 600, ("." + chr(0x0915) + chr(0x094D)) * 800):
+                 "a.b," * 600, ("." + chr(0x0915) + chr(0x094D)) * 800,
+                 # N3364-N3365: the phone's separators, the special schemes, the percent-escapes
+                 ("1" + chr(0x2013)) * 1200, "1" + chr(0x2013) * 2399, "1/" * 1200,
+                 ("1" + chr(0x00B7)) * 1200, "1_" * 1200, "%2E" * 800, "%" * 2400, "%2" * 1200,
+                 "https:" * 400, "ws:" * 800,
+                 "-" * 2394 + "https:", "1 " + chr(0x2212) + " " * 2397 + "1"):
         started = time.monotonic()
         try:
             gate.check(with_(paragraphs=[text[:2400]]))
