@@ -18,7 +18,9 @@ change of the organisations allowed needs the saver's own authenticator code too
 step-up, as Sign-in countries' save: a session left open or stolen cannot send the prompts elsewhere or
 widen who may draft). Each change is on the record, never the key. Every refusal of the body comes before
 the code, so a refused save leaves the code unused; a wrong code counts on the saver's account. No call to
-Claude on save (decision 12 (1)) and no mail: nothing waits outside the transaction.
+Claude on save (decision 12 (1)) and no mail: nothing waits outside the transaction. A new key saved starts
+Claude's breaker again (breaker.reset - K-f-4, N3372): a wrong key's three 401s opened it, and the
+corrected key's Test is not refused for five minutes by them; no other save touches it.
 
 The removal (POST /key/remove) empties the key's column with the remover's fresh code too, writing it by the
 row's id: nothing reads the key it removes.
@@ -243,6 +245,8 @@ def save_ai_provider(body: a.AIProviderIn, db: Session = Depends(get_db),
     db.commit()                                                # a counted miss stays counted
     if refusal is not None:
         raise two_step.refuse(refusal)
+    if key is not None:
+        breaker.reset()        # the old key's failures are not the new key's (K-f-4, N3372)
     return _status(db)
 
 

@@ -34,6 +34,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import crypto
+from app.ai import breaker
 from app.config import settings
 from app.main import app
 from app.tests import ai_provider_cases as cases
@@ -430,6 +431,43 @@ def test_a_key_that_is_not_text_is_refused(install):
     root = Console(install["root"])
     r = root.put(key=12345, code=root.code())
     assert r.status_code == 422 and [e["loc"][-1] for e in r.json()["detail"]] == ["key"], r.text
+
+
+# --- a new key closes Claude's breaker (K-f-4, N3372) -------------------------------------------------------
+def _breaker_opened() -> None:
+    """Claude's breaker opened as three failed calls open it (a wrong key's three 401s)."""
+    for _ in range(breaker.AFTER):
+        breaker.failed(NOW)
+    assert breaker.is_open(NOW)
+
+
+def test_a_new_key_saved_closes_claudes_breaker(install):
+    """K-f-4: the wrong key's three 401s opened the breaker; the corrected key's Test is not refused for five
+    minutes by them - the save of a new key starts the breaker again."""
+    _breaker_opened()
+    root = Console(install["root"])
+    assert root.get().json()["breaker_open"] is True
+    r = root.put(key=made_up_key(), code=root.code())
+    assert r.status_code == 200 and r.json()["breaker_open"] is False, r.text
+    assert breaker.is_open(NOW) is False
+
+
+@pytest.mark.parametrize("save", ["model", "caps", "ticks", "a blank key", "a wrong code", "a malformed key",
+                                  "the key removed"])
+def test_a_save_without_a_new_key_leaves_the_breaker_as_it_is(install, save):
+    root = Console(install["root"])
+    saved_row(api_key=made_up_key())
+    _breaker_opened()
+    r = {"model": lambda: root.put(model=SONNET),
+         "caps": lambda: root.put(daily_draft_cap=20),
+         "ticks": lambda: root.put(tenant_ids=[install["tid"]], code=root.code()),
+         "a blank key": lambda: root.put(key="", model=SONNET),
+         "a wrong code": lambda: root.put(key=made_up_key(), code="000000"),
+         "a malformed key": lambda: root.put(key="sk-ant-api03-short", code=root.code()),
+         "the key removed": lambda: root.remove(code=root.code())}[save]()
+    assert r.status_code == (200 if save in ("model", "caps", "ticks", "a blank key", "the key removed")
+                             else 403 if save == "a wrong code" else 422), r.text
+    assert breaker.is_open(NOW) is True
 
 
 # --- a published ENCRYPTION_KEY ---------------------------------------------------------------------------

@@ -75,7 +75,8 @@ def seconds_left(now: datetime) -> int:
 
 
 def reset() -> None:
-    """Closed, the count and the day said forgotten (the tests: the breaker is the process's)."""
+    """Closed, the count and the day said forgotten: a new key saved (routes_ai_provider - K-f-4, N3372: the
+    old key's failures are not the new key's), and the tests (the breaker is the process's)."""
     global _in_row, _open_until, _said_on
     with _lock:
         _in_row, _open_until, _said_on = 0, None, None
