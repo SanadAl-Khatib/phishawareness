@@ -1877,7 +1877,8 @@ def test_reservations_at_the_edge_at_once_one_is_refused_on_postgres(monkeypatch
             s.commit()
     assert (got, counts, held) == {
         "drafts": (["drafts_cap", "reserved"], (50, 0, worst), 1),
-        "dollars": (["cost_cap", "reserved"], (1, 500 * 10_000 - worst, worst), 1),
+        # the one refused sees the other in flight, holding the room (K-f-5, N3373)
+        "dollars": (["cost_in_flight", "reserved"], (1, 500 * 10_000 - worst, worst), 1),
         "run": (["reserved", "run_busy"], (1, 0, worst), 1),
         "calls": (["calls_busy", "reserved", "reserved"], (2, 0, 2 * worst), 2),
     }[case]

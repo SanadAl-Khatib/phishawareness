@@ -358,6 +358,68 @@ def test_the_dollar_cap_refuses_a_call_whose_worst_case_would_pass_it(run, settl
     assert all_free(run)
 
 
+def test_a_call_refused_while_another_in_flight_holds_todays_room_is_told_to_try_again_soon(run):
+    """K-f-5 (N3373): settled + this worst case within the cap, settled + reserved + worst not, and another
+    call in flight (the install's other slot held): its reservation is released at its settle - in a minute,
+    not at midnight."""
+    worst = by_hand(built(run).size)[1]
+    set_day(cost_=500 * 10_000 - worst, reserved=1)
+    set_provider(call_slot_b_at=T - timedelta(minutes=1))           # another call in flight
+    mock = Mock()
+    with pytest.raises(caps.Refused) as refused:
+        write(run, mock)
+    r = refused.value
+    assert (r.kind, r.status, r.headers) == (caps.COST_IN_FLIGHT, 429, {"Retry-After": "30"})
+    assert r.message == ("A call to Claude in flight holds today's room under the daily dollar cap - nothing "
+                         "was sent. Try again in a minute.")
+    assert (mock.requests, day_row(), run_slot(run)) == ([], (0, 500 * 10_000 - worst, 1), None)
+    assert call_slots() == (None, T - timedelta(minutes=1))          # the slot it took went back
+    set_day(cost_=500 * 10_000 - worst, reserved=0)                 # the other call settled
+    set_provider(call_slot_b_at=None)
+    assert write(run, Mock()).outcome.status == "ready"
+
+
+@pytest.mark.parametrize("other", [None, T - caps.STALE - timedelta(seconds=1)], ids=["free", "stale"])
+def test_a_reservation_no_call_in_flight_holds_is_kept_to_midnight(run, other):
+    """A reservation left by a call that crashed (K-f-1, not freed - the safe side) with no call in flight:
+    the honest answer is midnight UTC."""
+    worst = by_hand(built(run).size)[1]
+    set_day(cost_=500 * 10_000 - worst, reserved=1)
+    set_provider(call_slot_b_at=other)
+    with pytest.raises(caps.Refused) as refused:
+        write(run, Mock())
+    assert (refused.value.kind, refused.value.headers) == (caps.COST_CAP, {"Retry-After": str(10 * 3600)})
+
+
+def test_a_call_whose_worst_case_alone_passes_the_dollar_cap_is_told_so(run):
+    """K-f-5 with K-f-2 (N3373): a call whose worst case is more than the whole cap fits no day - no
+    Retry-After, the sentence says to raise the cap. A prompt of 60,000 bytes: 920,000 + 20 x 60,000 =
+    2,120,000 millionths, over the lowest cap's 2,000,000."""
+    set_provider(daily_cost_cap_cents=200)
+    assert cost.worst_case(60_000, max_tokens=8000, attempts=2, fallback=True).call == 2_120_000
+    for day in ((0, 0, 0), (3, 1_500_000, 0), (3, 0, 900_000)):
+        set_day(*day)
+        with base.SessionLocal() as db, pytest.raises(caps.Refused) as refused:
+            caps.Caps(run_id=run["run"]).reserve(db, caps.Size(60_000))
+        r = refused.value
+        assert (r.kind, r.status, r.headers) == (caps.COST_OVER_CAP, 409, {})
+        assert r.message == ("This call's worst case alone is more than the daily dollar cap, so no day can "
+                             "take it - nothing was sent. Raise the cap on the AI provider screen.")
+        assert day_row() == day and all_free(run)
+    set_day()
+    with base.SessionLocal() as db:                                  # 54,000 bytes: exactly the cap - made
+        caps.Caps().reserve(db, caps.Size(54_000))
+    assert day_row() == (1, 0, 2_000_000)
+
+
+def test_the_draft_cap_is_told_before_the_worst_case_alone(run):
+    set_provider(daily_cost_cap_cents=200)
+    set_day(drafts=50)
+    with base.SessionLocal() as db, pytest.raises(caps.Refused) as refused:
+        caps.Caps().reserve(db, caps.Size(60_000))
+    assert refused.value.kind == caps.DRAFTS_CAP
+
+
 def test_a_call_whose_worst_case_reaches_the_dollar_cap_exactly_is_made(run):
     worst = by_hand(built(run).size)[1]
     set_day(cost_=500 * 10_000 - worst)
@@ -891,7 +953,9 @@ def test_two_reservations_at_the_edge_one_is_refused(run, edge):
     else:
         set_day(cost_=500 * 10_000 - worst)
     results = at_once([caps.Caps, caps.Caps], b)
-    assert _kinds(results) == sorted(["reserved", caps.DRAFTS_CAP if edge == "drafts" else caps.COST_CAP])
+    # at the dollar edge the one refused sees the other in flight, holding the room (K-f-5, N3373)
+    refused = caps.DRAFTS_CAP if edge == "drafts" else caps.COST_IN_FLIGHT
+    assert _kinds(results) == sorted(["reserved", refused])
     assert day_row()[0] == (50 if edge == "drafts" else 1) and day_row()[2] == worst
     assert sum(slot is not None for slot in call_slots()) == 1        # the refused one's slot went back
 

@@ -67,8 +67,14 @@ call and the sample draft hold an install slot like a draft (Caps(run_id=None)).
 
 REFUSED (Refused - before anything is sent; nothing held, the transaction rolled back): OFF 503; BREAKER 503
 with Retry-After; CALLS_BUSY 429 with Retry-After (BUSY_RETRY_S); RUN_BUSY 409 "A draft is being written for
-this run."; DRAFTS_CAP and COST_CAP 429 with Retry-After until the next midnight UTC (N3345). `status`,
-`message` and `headers` are what the routes answer (R2's, K7's).
+this run."; DRAFTS_CAP 429 with Retry-After until the next midnight UTC (N3345); and the dollar cap's three
+(K-f-5, N3373), told in this order after the draft cap: COST_OVER_CAP 409, no Retry-After - this call's worst
+case alone is more than the whole cap, so no day can take it (raise the cap); COST_IN_FLIGHT 429 with
+Retry-After BUSY_RETRY_S - settled + this worst case is within the cap, settled + reserved + it is not, and
+another call is in flight (the install's other slot held): its reservation goes at its settle, in a minute;
+COST_CAP 429 with Retry-After until the next midnight UTC - the rest (a reservation no call in flight holds is
+a crashed call's, kept to its day's end - the safe side). `status`, `message` and `headers` are what the
+routes answer (R2's, K7's).
 
 PEOPLE PER RUN (5.5's third point): checked at the run's create (R1, sim_runs.people_cap - never past 10); a
 draft is one per run whatever its people, and nothing of them reaches Claude, so the caps check nothing of
@@ -104,6 +110,7 @@ END_WAIT_S = 1.0                           # the settle's wait for the call's wo
 
 OFF, BREAKER, CALLS_BUSY, RUN_BUSY, DRAFTS_CAP, COST_CAP = (
     "off", "breaker", "calls_busy", "run_busy", "drafts_cap", "cost_cap")
+COST_IN_FLIGHT, COST_OVER_CAP = "cost_in_flight", "cost_over_cap"       # K-f-5 (N3373)
 
 
 @dataclass(frozen=True)
@@ -123,6 +130,10 @@ REFUSALS: dict[str, Refusal] = {
                              "starts again at midnight UTC."),
     COST_CAP: Refusal(429, "This call could take today's estimated spend past the daily dollar cap - nothing "
                            "was sent. The spend starts again at midnight UTC."),
+    COST_IN_FLIGHT: Refusal(429, "A call to Claude in flight holds today's room under the daily dollar cap - "
+                                 "nothing was sent. Try again in a minute."),
+    COST_OVER_CAP: Refusal(409, "This call's worst case alone is more than the daily dollar cap, so no day "
+                                "can take it - nothing was sent. Raise the cap on the AI provider screen."),
 }
 
 
@@ -236,7 +247,7 @@ class Caps:
             if self.run_id is not None:
                 self._take_run_slot(db, now)
             day = provider.utc_day(now)
-            self._take_day(db, day, worst.call, saved, now)
+            self._take_day(db, day, worst.call, saved, now, slot)
             db.commit()
         except BaseException:
             db.rollback()
@@ -267,20 +278,33 @@ class Caps:
             raise prompt.NotALocalRun("no local run of this organisation has this id")
         raise Refused(RUN_BUSY)
 
-    def _take_day(self, db: Session, day, worst: int, saved, now: datetime) -> None:
+    def _take_day(self, db: Session, day, worst: int, saved, now: datetime, slot: str) -> None:
         d = m.AIDay
+        cap = saved.daily_cost_cap_cents * MICRO_PER_CENT
         db.execute(_insert(db)(d.__table__).values(day=day, drafts=0, cost_micro_usd=0, reserved_micro_usd=0)
                    .on_conflict_do_nothing())
         took = db.execute(update(d).where(
             d.day == day, d.drafts < saved.daily_draft_cap,
-            d.cost_micro_usd + d.reserved_micro_usd + worst <= saved.daily_cost_cap_cents * MICRO_PER_CENT,
+            d.cost_micro_usd + d.reserved_micro_usd + worst <= cap,
         ).values(drafts=d.drafts + 1, reserved_micro_usd=d.reserved_micro_usd + worst)
             .execution_options(synchronize_session=False))
         if took.rowcount == 1:
             return
-        drafts = db.execute(select(d.drafts).where(d.day == day)).scalar_one()
-        raise Refused(DRAFTS_CAP if drafts >= saved.daily_draft_cap else COST_CAP,
-                      retry_after=_until_midnight(now))
+        row = db.execute(select(d.drafts, d.cost_micro_usd).where(d.day == day)).one()
+        if row.drafts >= saved.daily_draft_cap:
+            raise Refused(DRAFTS_CAP, retry_after=_until_midnight(now))
+        if worst > cap:
+            raise Refused(COST_OVER_CAP)
+        if row.cost_micro_usd + worst <= cap and self._another_in_flight(db, now, slot):
+            raise Refused(COST_IN_FLIGHT, retry_after=BUSY_RETRY_S)
+        raise Refused(COST_CAP, retry_after=_until_midnight(now))
+
+    @staticmethod
+    def _another_in_flight(db: Session, now: datetime, slot: str) -> bool:
+        """Whether the install's other call slot is held now (not free, not stale) - a call in flight."""
+        other = getattr(m.AIProvider, next(name for name in CALL_SLOTS if name != slot))
+        since = db.execute(select(other).where(m.AIProvider.id == m.AI_PROVIDER_ROW)).scalar()
+        return since is not None and since >= now - STALE
 
     # --- the slots' release ---------------------------------------------------------------------------------
     def _release_due(self, *, at_once: bool = False) -> bool:
