@@ -192,6 +192,24 @@ describe("the page, from the scoring model read", () => {
     ]);
   });
 
+  test("... from whatever the constants are: r counted at most 100 when added up, the evidence floor, the mode, a "
+    + "score on a band's bound", async () => {
+    // Tier 2 at x2 and an evidence floor of 2, the average: r = 55 x 2 = 110 (Critical), added up as 100; x 0.5 = 50;
+    // the average 50 / max(0.5, 2) = 25, the peak 50, the blend 0.5 x 50 + 0.5 x 25 = 37.5; the HRS, the average's
+    // 25 - shown 25.0, on Moderate's lower bound; the fallback 57 x 2 = 114 (Critical)
+    const now = modelNow({ mode: "average" });
+    await page({ ...now, constants: { ...now.constants, TIER_SEVERITY: { ...now.constants.TIER_SEVERITY, 2: 2 },
+      EVIDENCE_FLOOR: 2 } });
+    expect(paragraphs("A worked example").slice(1)).toEqual([
+      "On a Tier 2 campaign: r = 55 x 2 = 110 (Critical); for the Susceptibility Index 55 x 1.2 = 66.0.",
+      "After 180 days, one half-life: w = 0.5^(180 / 180) = 0.5, and its residual r x w = 100 x 0.5 = 50.",
+      "Alone, it gives an average of 50 / max(0.5, 2) = 25 and a peak of 50, so the blend (alpha 0.5) gives 37.5. "
+        + "This organisation's HRS, the average: 25, shown as 25.0 (Moderate).",
+      "With an open too (+2), CD 57. On Tier 3, for a person with a manager on file: 57 x 1.6 = 91.2 (Critical). "
+        + "Without a manager on file it is weighed as Tier 2: 57 x 2 = 114 (Critical).",
+    ]);
+  });
+
   test("the bands, from their lower bounds", async () => {
     await page();
     expect(paragraphs("The bands")).toEqual(["A score's band is read from it as shown, to one decimal: 24.9 is Low, "

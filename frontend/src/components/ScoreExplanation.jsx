@@ -13,8 +13,9 @@ import { BandChip } from "./shared.jsx";
 // organisation risk; "live now" beside the stored scores' "as of"; and the link to "How this score is calculated"
 // (`onCalculation`, when given). Built from the drawer's own parts (A1: its accessibility is Phase 10's).
 
-// a figure as the explanation gives it, to at most `places` decimals and no trailing zero: 35.75, 0.5, 160, -10
-export const figure = (value, places = 2) => String(Number(value.toFixed(places)) || 0);
+// a figure as the explanation gives it, to at most `places` decimals and no trailing zero: 35.75, 0.5, 160, -10 (and
+// never "-0": String(-0) is "0")
+export const figure = (value, places = 2) => String(Number(value.toFixed(places)));
 const spoken = (name) => name.replace(/_/g, " ");
 const days = (age) => {
   const n = Math.round(age);

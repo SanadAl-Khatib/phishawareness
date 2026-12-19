@@ -26,7 +26,8 @@ const campaignShaped = (c) => ["campaign_id", "campaign_name", "vector"].every((
   && Number.isInteger(c.effective_tier) && listOf(stepShaped)(c.steps) && noneOr(c.cap, aNumber)
   && listOf(capShaped)(c.caps) && noneOr(c.report_rule, (r) => RULES.includes(r))
   && numbers(c, ["cd", "tier_weight_hrs", "tier_weight_si", "r", "age_days", "w", "rw", "share"]);
-const explanationShaped = (x) => aRecord(x) && aText(x.employee_id) && aTime(x.live_at)
+// (its `employee_id` is held to the person asked for, below - a text of itself)
+const explanationShaped = (x) => aRecord(x) && aTime(x.live_at)
   && noneOr(x.scores_as_of, aTime) && listOf(campaignShaped)(x.campaigns)
   && numbers(x, ["sum_w", "evidence_floor", "average", "peak", "alpha", "blend", "hrs", "band_low", "band_high", "si",
                  "org_risk"])

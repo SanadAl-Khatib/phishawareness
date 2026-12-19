@@ -114,7 +114,8 @@ describe("each campaign: its steps with points, x tier, x weight = today's resid
 
   test("a cap of the Susceptibility Index's r, one the drawer has no words for, a campaign with no name, a day",
     async () => {
-      const odd = { ...CAMPAIGNS[1], campaign_name: "", age_days: 1.2, w: 0.995,
+      // 0.6 days old: about a day - rounded, never cut down to 0
+      const odd = { ...CAMPAIGNS[1], campaign_name: "", age_days: 0.6, w: 0.998,
         caps: [{ what: "risk_si", limit: 100, before: 140 }, { what: "something_new", limit: 5, before: 6 }] };
       const { dialog } = await drawer({ [EXPLAIN]: { body: explained({ campaigns: [CAMPAIGNS[0], odd] }) } });
       const [, block] = campaignBlocks(await addsUp(dialog));
@@ -123,7 +124,7 @@ describe("each campaign: its steps with points, x tier, x weight = today's resid
         ["CD 55 x Tier 2's weight 1.3", "= r 71.5"],
         ["the Susceptibility Index's r as it is added up: at most 100", "was 140"],
         ["something new: at most 5", "was 6"],
-        ["x weight 0.995 (1 day old)", "= 35.75 today"], ["its part of the average", "11.54"],
+        ["x weight 0.998 (1 day old)", "= 35.75 today"], ["its part of the average", "11.54"],
       ]);
     });
 });
@@ -155,6 +156,15 @@ describe("the person's lines", () => {
         ["the Susceptibility Index 41.5", "org-risk 60"],
       ]);
     });
+
+  test("the blend at another alpha: alpha x the peak + (1 - alpha) x the average", async () => {
+    const { peak, average } = explained();
+    // 0.7 x 70.71 + 0.3 x 44.30 = 62.79: HRS 62.8, still High
+    const { dialog } = await drawer({ [EXPLAIN]: { body: explained({ alpha: 0.7, blend: 0.7 * peak + 0.3 * average,
+      hrs: 62.8, org_risk: 62.8 }) } });
+    expect(lines(campaignBlocks(await addsUp(dialog)).at(-1)).slice(2, 4)).toEqual([
+      ["the blend: 0.7 x 70.71 + 0.3 x 44.3", "= 62.79"], ["scored by the blend", "HRS 62.8"]]);
+  });
 
   test("the peak: scored by it", async () => {
     const { dialog } = await drawer({ [EXPLAIN]: { body: explained({ mode: "peak", hrs: 70.7, org_risk: 70.7 }) } });
