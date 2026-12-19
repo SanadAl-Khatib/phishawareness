@@ -9,9 +9,13 @@ An organisation's: `/api/v1/tenants/{tenant_id}/...`, each with enforce_tenant:
   (routes_dashboard.employee_detail): everyone who sees People; a person who left, or who is not the
   organisation's, 404; one outside a department viewer's department 403. With "live now" (`live_at`), the
   stored scores' "as of" (`scores_as_of`: when their events were read).
+- `GET /sim/runs/{run_id}/explanation` - each person of a local run: the HRS before the run, now, and now
+  without it (N3254). The managers only, as every local run's route (decision 42); polled by the run's view
+  (C6), so it authenticates with security.require_roles_quiet and a poll never keeps a session alive (SR-02).
+  The run found by its id and the organisation together (sim_runs.find_run): another organisation's run, or
+  a campaign that is not a local run, 404 (SR-05).
 
-C's later commits add the run's explanation (`/sim/runs/{run_id}/explanation`) and the scoring model
-(`/scoring/model`) here.
+C's next commit adds the scoring model (`/scoring/model`) here.
 """
 from __future__ import annotations
 
@@ -23,7 +27,8 @@ from sqlalchemy.orm import Session
 
 from app.api import explain_schemas as xs
 from app.api import schemas as s
-from app.api.security import CurrentUser, dept_filter_for, enforce_tenant, require_roles
+from app.api.security import CurrentUser, dept_filter_for, enforce_tenant, require_roles, require_roles_quiet
+from app.api.sim_runs import find_run
 from app.db import models as m
 from app.db.base import get_db
 from app.scoring.service import load_tenant_inputs
@@ -32,6 +37,8 @@ router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["explain"])
 
 # everyone who sees People - the person API's own roles (routes_dashboard._ANY_ROLE; the super admin always)
 _ANY_ROLE = require_roles("org_admin", "operator", "dept_viewer")
+# a local run's people: the managers (decision 42), never counting as activity - the run's view polls (SR-02)
+_MANAGERS_QUIET = require_roles_quiet("org_admin", "operator")
 
 NOT_FOUND = "employee not found"
 OUTSIDE = "outside your department scope"
@@ -91,3 +98,32 @@ def person_explanation(tenant_id: str, employee_id: str, db: Session = Depends(g
         risk_floor=ex.risk_floor, hrs=ex.hrs, band=ex.band, band_low=ex.band_low, band_high=ex.band_high,
         si=ex.si, org_risk=ex.org_risk)
 
+
+# --- a local run's people -----------------------------------------------------------------------------------
+@router.get("/sim/runs/{run_id}/explanation", response_model=xs.RunExplanationOut,
+            responses=s.refusals(401, 403, 404))
+def run_explanation(tenant_id: str, run_id: str, db: Session = Depends(get_db),
+                    user: CurrentUser = Depends(_MANAGERS_QUIET)):
+    """Each person of a local run (C2, for C6): the HRS before the run, now, and now without it - one load of
+    the run's people's inputs, scored three times (N3254)."""
+    enforce_tenant(user, tenant_id)
+    campaign, run = find_run(db, tenant_id, run_id)
+    t = m.CampaignTarget
+    inputs = load_tenant_inputs(db, tenant_id, select(t.employee_id).where(t.tenant_id == tenant_id,
+                                                                           t.campaign_id == campaign.id))
+    without = inputs.without(campaign.id)
+    now = _now()
+    scores_now, _ = inputs.score(now)
+    scores_without, _ = without.score(now)
+    started = run.sent_at
+    # before the run: as of its send, the events until then - and never the run's own campaign
+    scores_before = without.score(started, until=started)[0] if started is not None else {}
+    people = []
+    for e in sorted(inputs.employees, key=lambda e: (e.full_name, e.id)):    # the active only (N3113)
+        before, current, apart = scores_before.get(e.id), scores_now[e.id], scores_without[e.id]
+        people.append(xs.RunPersonScoreOut(
+            employee_id=e.id, hrs_before=None if before is None else before.hrs,
+            band_before=None if before is None else before.hrs_band, hrs_now=current.hrs,
+            band_now=current.hrs_band, hrs_without_run=apart.hrs,
+            run_share=round(current.hrs - apart.hrs, 1)))
+    return xs.RunExplanationOut(run_id=campaign.id, started_at=started, people=people)

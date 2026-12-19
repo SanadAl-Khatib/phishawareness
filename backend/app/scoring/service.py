@@ -215,6 +215,16 @@ class TenantScoringInputs:
                        aggregation=self.aggregation, blend_alpha=self.blend_alpha,
                        risk_floor=getattr(emp, "risk_floor", None))
 
+    def without(self, campaign_id: str) -> TenantScoringInputs:
+        """The same inputs with one campaign left out: each person's score as it would be without it (Phase
+        9c, C2 - a local run's explanation: the HRS without the run, and before it). The same people, mode and
+        alpha; this load's campaign scores and event times are shared - the groups kept are the same, and
+        score alike."""
+        return TenantScoringInputs(aggregation=self.aggregation, blend_alpha=self.blend_alpha,
+                                   employees=self.employees,
+                                   groups={k: v for k, v in self.groups.items() if k[1] != campaign_id},
+                                   _campaign_scores=self._campaign_scores, _times=self._times)
+
 
 def _seniority(emp):
     """A person's seniority as the engine takes it: the enum's value, or the text as it is."""

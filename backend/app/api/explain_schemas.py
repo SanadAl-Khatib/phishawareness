@@ -3,9 +3,9 @@ section 8; BD-03).
 
 Area C's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it, so
 the console's shape checks (explainApi.js, CC-a) code against the plan: a person's explanation
-(PersonExplanationOut, each campaign's CampaignExplanationOut with its steps). Where the plan's shape could
-not hold what is served, the difference is a design call: a campaign's `caps` beside the plan's `cap`
-(N3253). A refusal is ErrorOut ({detail: a sentence}).
+(PersonExplanationOut, each campaign's CampaignExplanationOut with its steps) and a run's
+(RunExplanationOut). Where the plan's shape could not hold what is served, the difference is a design call:
+a campaign's `caps` beside the plan's `cap` (N3253). A refusal is ErrorOut ({detail: a sentence}).
 """
 from __future__ import annotations
 
@@ -84,3 +84,24 @@ class PersonExplanationOut(BaseModel):
     si: float
     org_risk: float
 
+
+class RunPersonScoreOut(BaseModel):
+    """One person of a local run, as the service scores them (the portal's floor included): the HRS and band
+    before the run - as of its send, its events until then, the run's own campaign left out (none before the
+    send) -, now, and now without the run's campaign; the run's share is the HRS now less the HRS without
+    it."""
+    employee_id: str
+    hrs_before: Optional[float]
+    band_before: Optional[str]
+    hrs_now: float
+    band_now: str
+    hrs_without_run: float
+    run_share: float
+
+
+class RunExplanationOut(BaseModel):
+    """A local run's explanation (GET .../sim/runs/{id}/explanation): when it started (its send; none before)
+    and each of its people who has not left."""
+    run_id: str
+    started_at: Optional[dt.datetime]
+    people: list[RunPersonScoreOut]
