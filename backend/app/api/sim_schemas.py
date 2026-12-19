@@ -2,9 +2,9 @@
 
 Area R's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it,
 so the console's shape checks (simApi.js, R10) code against the plan: `Run` (RunOut), its list row
-(RunRowOut) and the run form's context (ContextOut). The send's body is SendIn. A refusal is ErrorOut
-({detail: a sentence}) - or FastAPI's own 422 for a body of the wrong shape, which never echoes what was sent
-(main.py's handler).
+(RunRowOut), the run form's context (ContextOut) and `Message` (MessageOut). The send's body is SendIn. A
+refusal is ErrorOut ({detail: a sentence}) - or FastAPI's own 422 for a body of the wrong shape, which never
+echoes what was sent (main.py's handler).
 """
 from __future__ import annotations
 
@@ -151,6 +151,36 @@ class RunRowOut(BaseModel):
     people: int
     created_at: datetime
     sent_at: Optional[datetime] = None
+
+
+class MessageBodyOut(BaseModel):
+    """A message's body in our frame (R3): the greeting with the person's first name, then the draft's
+    paragraphs, button label and sign-off - plain text, drawn by the inbox as text, never as HTML."""
+    greeting: str
+    paragraphs: list[str]
+    button_label: str
+    sign_off: str
+
+
+class MessageOut(BaseModel):
+    """The plan's `Message` - one person's message of a run as the demo inbox shows it (R3): who it is for,
+    our frame's From line, subject and body, and its link, made on read from the landing base and the
+    person's target's rid - the only link it has. `simulated`: the simulated provider wrote its draft
+    ("Simulated - not written by Claude"); `kept_from_at`: its draft was kept from an earlier run's
+    (decision 34). `opened_at`, `reported_at`: the inbox's open and report, null until R8."""
+    id: str
+    employee_id: str
+    full_name: str
+    sender_name: str
+    sender_address: str
+    subject: str
+    body: MessageBodyOut
+    link: str
+    simulated: bool
+    kept_from_at: Optional[datetime] = None
+    sent_at: datetime
+    opened_at: Optional[datetime] = None
+    reported_at: Optional[datetime] = None
 
 
 class ContextProfileOut(BaseModel):

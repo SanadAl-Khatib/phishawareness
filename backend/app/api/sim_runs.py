@@ -23,6 +23,7 @@ the kind's tier; the refusal names who. The organisation still ticked and with a
 active and on a reserved domain - checked again. A run is sent once: its row's sent_at is written only while
 empty, so two sends never both store. POST .../halt - the kill switch - and .../complete end a running run
 (running -> halted, running -> completed), once, each with its audit row; neither asks the tick (N3201).
+GET .../messages answers the run's messages as the demo inbox shows them, each with its link made on read.
 
 R3's link (N3110): a message's only link is message_link(rid) - `<base>/sim/l?rid=<rid>`, our own landing
 page on this PC. The base, landing_base(), is SIM_LANDING_BASE when it is http://127.0.0.1:<port> or
@@ -510,6 +511,30 @@ def complete_run(tenant_id: str, run_id: str, db: Session = Depends(get_db),
     """A running run completed (R3)."""
     return _end(db, tenant_id, run_id, user, m.CampaignStatus.completed, COMPLETES_WHEN_RUNNING,
                 "complete_sim_run")
+
+
+@router.get("/runs/{run_id}/messages", response_model=list[ss.MessageOut], responses=_READ_REFUSALS)
+def run_messages(tenant_id: str, run_id: str, db: Session = Depends(get_db),
+                 user: CurrentUser = Depends(_MANAGERS)):
+    """The run's messages as the demo inbox shows them (R3; BD-16), by name - none before the send: each in
+    our frame as the send stored it, with its link made here from the landing base and the person's target's
+    rid (sim_messages stores no link), whether the simulated provider wrote its draft, and, until R8, no open
+    or report. The messages in one query, whatever their number."""
+    enforce_tenant(user, tenant_id)
+    campaign, _ = find_run(db, tenant_id, run_id)
+    sm, t, e, d = m.SimMessage, m.CampaignTarget, m.Employee, m.AIDraft
+    rows = (db.query(sm, t.gophish_rid, e.full_name, d.provider, d.kept_from_at)
+            .join(t, t.id == sm.target_id).join(e, e.id == sm.employee_id)
+            .outerjoin(d, d.id == sm.draft_id)
+            .filter(sm.tenant_id == tenant_id, sm.campaign_id == campaign.id, t.tenant_id == tenant_id,
+                    e.tenant_id == tenant_id)
+            .order_by(e.full_name, e.id).all())
+    return [ss.MessageOut(
+        id=msg.id, employee_id=msg.employee_id, full_name=full_name, sender_name=msg.sender_name,
+        sender_address=msg.sender_address, subject=msg.subject, body=ss.MessageBodyOut(**msg.body),
+        link=message_link(rid), simulated=provider == m.DraftProvider.simulated, kept_from_at=kept_from_at,
+        sent_at=msg.sent_at, opened_at=None, reported_at=None)
+        for msg, rid, full_name, provider, kept_from_at in rows]
 
 
 @router.get("/runs", response_model=list[ss.RunRowOut], responses=_READ_REFUSALS)
