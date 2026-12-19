@@ -702,3 +702,91 @@ def test_a_failure_names_its_rule_and_field():
 
 def test_clean_is_the_gates_own_cleaning():
     assert gate.clean("  See <b>https://evil.example</b> " + chr(0x200B) + "today ") == "See today"
+
+
+# --- the second adversarial check (chat 69, D/c69_adv2_findings.md K-e2-1..9; design calls N3380-N3389) -----
+FDFA, KM = chr(0xFDFA), chr(0x3316)         # NFKC writes them as 18 and as 6 characters
+
+
+def nested(layers: int) -> str:
+    """A reference nested `layers` deep - one pass of the old gate stripped only its innermost "&amp;"."""
+    return "&" * layers + "amp;" * layers
+
+
+def alternation(levels: int) -> str:
+    """A phone number whose stripping makes a reference, whose stripping makes the next phone number: each
+    level one more pass, however the markup is stripped within a pass."""
+    text = ""
+    for _ in range(levels):
+        text = "&a123-" + text + "4567mp;"
+    return text
+
+
+def quickest(fn, *args) -> float:
+    """The best of three runs, in seconds - a loaded machine slows one run, not all three."""
+    times = []
+    for _ in range(3):
+        started = time.perf_counter()
+        try:
+            fn(*args)
+        except gate.GateFailed:
+            pass
+        times.append(time.perf_counter() - started)
+    return min(times)
+
+
+def at_pass_twenty(cap: int, filler: str) -> str:
+    """The check's field: all of it stripped only once the nest is gone ("www." is whole then)."""
+    head = "Ok www" + nested(19) + "."
+    return head + filler * ((4 * cap - len(head)) // len(filler))
+
+
+def draft_of(text_for) -> dict:
+    """A whole draft, every field at its raw bound, the most items of each list."""
+    return {name: ([text_for(CAPS[name])] * (4 if name == "paragraphs" else 5) if name in schema.LISTS
+                   else text_for(CAPS[name])) for name in schema.FIELDS}
+
+
+def test_a_nested_reference_is_stripped_in_one_pass():
+    assert gate._one_pass("Keep " + nested(19) + " this") == "Keep this"
+    assert gate._one_pass("Keep " + nested(480) + " this") == "Keep this"
+
+
+def test_nested_markup_of_every_kind_is_stripped_in_one_pass():
+    # a reference, a percent-escape and a template brace, each made whole by stripping the one inside it ("}"
+    # beside "%" is no brace pair, so none is stripped before its turn)
+    text = ""
+    for n in range(60):
+        text = ("&a" + text + "mp;", "%" + text + "2E", "}" + text + "}")[n % 3]
+    assert gate._one_pass("Keep " + text + " this") == "Keep this"
+    assert gate.clean("Keep " + text + " this") == "Keep this"
+
+
+def test_the_alternation_takes_a_pass_a_level():
+    assert gate.clean("Keep " + alternation(3) + " this") == "Keep this"
+    # one pass strips the innermost level's number, which makes "&amp;" of what was around it
+    assert gate._one_pass("Keep " + alternation(3) + " this") == "Keep &a123-&a123-&amp;4567mp;4567mp; this"
+
+
+def test_a_text_whose_nfkc_form_is_far_over_its_cap_fails_before_any_cleaning():
+    # the raw bound read on the NFKC form too: U+3316 is 6 characters there, U+FDFA 18 (N3380) - the text
+    # stripped would fit the cap, its NFKC form does not fit the bound
+    assert failed(with_(subject="Ok www." + KM * 80)) == "gate_length:subject"     # 7 + 480 > 4 x 120
+    assert gate.check(with_(subject="Ok www." + KM * 78))["subject"] == "Ok"       # 7 + 468 <= 480
+    assert failed(with_(paragraphs=["Ok www." + KM * 399])) == "gate_length:paragraphs"     # 7 + 2394
+    assert gate.check(with_(paragraphs=["Ok www." + KM * 398]))["paragraphs"] == ["Ok"]   # 7 + 2388
+    assert failed(with_(paragraphs=[FDFA * 134])) == "gate_length:paragraphs"              # 2412 > 2400
+
+
+@pytest.mark.parametrize("text_for", [
+    lambda cap: nested(19) + FDFA * (4 * cap - 95),
+    lambda cap: at_pass_twenty(cap, KM),
+    lambda cap: at_pass_twenty(cap, "x"),
+    lambda cap: at_pass_twenty(cap, FDFA),
+    lambda cap: ("Ok " + alternation(18) + " https://x" * cap)[:4 * cap],
+    lambda cap: ("Ok " + alternation(3) + " https://x" * cap)[:4 * cap],
+    lambda cap: ("Ok " + nested(4 * cap // 5 - 1))[:4 * cap],
+], ids=["nest-fdfa", "www-km", "www-x", "www-fdfa", "alternation-18", "alternation-3", "deepest-nest"])
+def test_the_checks_slowest_drafts_are_gated_in_well_under_a_tenth_of_a_second(text_for):
+    # D/c69_adv2_findings.md K-e2-7: 1.8 s for a whole draft before (N3380, N3381)
+    assert quickest(gate.check, draft_of(text_for)) < 0.1

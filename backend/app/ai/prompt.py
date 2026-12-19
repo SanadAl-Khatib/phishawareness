@@ -41,6 +41,7 @@ end it too (N3366).
 from __future__ import annotations
 
 import json
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -225,8 +226,11 @@ def build(context: Context) -> Prompt:
 # --- a local run's context ----------------------------------------------------------------------------------
 NAME_MAX, INDUSTRY_MAX, LANGUAGE_MAX, DEPARTMENT_MAX = 200, 120, 20, 120
 TITLE_MAX, DESCRIPTION_MAX, TAG_MAX, TAGS_MAX = 200, 1000, 60, 10
+TAGS_READ = 2 * TAGS_MAX        # an event's tags read at most, kept or emptied (N3382)
 EVENTS_MAX = 10                 # events a draft is given at most
-RAW_TIMES = 16                  # what is cleaned of a text at most: this many times its cap, cut at a space
+RAW_TIMES = gate.RAW_TIMES      # what is cleaned of a text at most: this many times its cap - its NFKC form
+                                # too -, cut at a space; the gate's own bound (N3380: 16 let the stripping
+                                # of one nested text take 190 ms)
 
 
 class NotALocalRun(LookupError):
@@ -251,16 +255,20 @@ class TooManyEvents(ValueError):
 
 def _text(value, cap: int) -> str | None:
     """What an organisation typed, as it may leave: cleaned by the output gate's own stripping and cut to
-    `cap` characters - or None when nothing is left. A text far over its cap is cut at a space BEFORE the
-    cleaning (it bounds the work, and a number or an address cut in two could slip under the rules), and
+    `cap` characters - or None when nothing is left. A text far over its cap - RAW_TIMES its cap, or its NFKC
+    form so (N3380) - is cut at a space BEFORE the cleaning (it bounds the work, and a number or an address
+    cut in two could slip under the rules), and
     what it ends in after the cleaning loses its last digits and separators - the part of a phone number
     written with spaces that the cut may have split from the rest ("555 123" of "555 123 4567", N3366); one
     cut after the cleaning is cleaned again."""
     if not isinstance(value, str):
         return None
-    cut = len(value) > RAW_TIMES * cap
+    bound = RAW_TIMES * cap
+    cut = len(value) > bound
+    value = unicodedata.normalize("NFKC", value[:bound])        # its NFKC form bounded too (N3380)
+    cut = cut or len(value) > bound
     if cut:
-        head = value[:RAW_TIMES * cap].rsplit(maxsplit=1)
+        head = value[:bound].rsplit(maxsplit=1)
         value = head[0] if len(head) == 2 else ""
     try:
         value = gate.clean(value)
@@ -282,8 +290,10 @@ def _no_number_at_the_end(text: str) -> str:
 
 
 def _tags(value) -> tuple[str, ...]:
+    """At most TAGS_MAX of the first TAGS_READ items, each cleaned and cut - an emptied one counts as read
+    (N3382: a list of tags all emptied had no bound)."""
     tags = []
-    for item in value if isinstance(value, list) else []:
+    for item in value[:TAGS_READ] if isinstance(value, list) else []:
         tag = _text(item, TAG_MAX)
         if tag:
             tags.append(tag)

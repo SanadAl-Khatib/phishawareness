@@ -10,7 +10,8 @@ red_flags an empty list when none were given) - or GateFailed. In this order:
    (an answer's own key is never named in the kind: "extra");
 2. the counts (schema.PARAGRAPHS, schema.RED_FLAGS): no item is ever dropped - an emptied one fails the draft
    (5.) - so the counts on what is left are the counts given, checked first;
-3. a text far over its cap - more than RAW_TIMES its cap - fails before any cleaning (it bounds the work);
+3. a text far over its cap - more than RAW_TIMES its cap, or its NFKC form so (N3380: U+FDFA is 18
+   characters there) - fails before any cleaning (it bounds the work);
 4. NUL anywhere fails the draft (Postgres cannot store it);
 5. each text cleaned (`clean`) - and a text emptied by it fails the draft;
 6. the length caps (schema.CAPS), on what is left.
@@ -31,8 +32,8 @@ settled by then fails the draft as "unstable"). One pass, in order:
 - HTML tags (`<` then a letter, `/`, `!` or `?`, up to the next `>`) stripped, then any angle bracket left;
   character references (`&name;`, `&#64;`, `&#x40;`, the numeric ones with or without their `;`) and
   percent-escapes (`%2E`, `%E3%80%82` - "%" and two hex digits, N3365) stripped, never decoded - so none can
-  make an address;
-- template braces `{{`, `}}`, `{%`, `%}` stripped;
+  make an address -, and template braces `{{`, `}}`, `{%`, `%}`: these three again until none is left, within
+  the pass (N3381: a reference nested 19 deep took 19 passes);
 - every address stripped, with what follows it up to the next space: a scheme without `//` of those a link can
   open (http, https, ws, wss and ftp - a browser reads `https:host` as `https://host`, N3365 -, mailto, tel,
   sms, data, javascript, file, ... - only when something follows its colon, so "the data: figures" and "the
@@ -50,9 +51,13 @@ settled by then fails the draft as "unstable"). One pass, in order:
   underscore, the minus signs, the slashes, the middle dots (PHONE_SEPARATORS, N3364);
 - spaces collapsed, the ends trimmed.
 
-A long text costs linear time (N3339 kept it): each pattern tries only where a run of the characters it reads
-starts - a scheme's run of letters, digits, `+`, `.` and `-` once, whatever leads it - and the domain rule is
-no pattern but one pass over each token's runs, split at their dots, each part's label read once.
+The time (N3339, N3381): each pattern tries only where a run of the characters it reads starts - a scheme's
+run of letters, digits, `+`, `.` and `-` once, whatever leads it -, a scheme's letters are folded in ASCII
+alone, and no Python loop reads a text character by character: each character's kind is read once and kept
+(`_Table`), and the domain rule is one pattern over the kinds, each part read from its start once. So a pass
+is linear; the markup's rounds within a pass are (depth) x (length), and the passes at most MAX_PASSES - a
+text at most RAW_TIMES its cap (its NFKC form too) costs a few milliseconds at worst (the tests' slowest
+drafts: well under a tenth of a second).
 """
 from __future__ import annotations
 
@@ -63,8 +68,8 @@ from app.ai import schema
 
 SCHEMA, COUNT, LENGTH, NUL, EMPTIED, UNSTABLE = "schema", "count", "length", "nul", "emptied", "unstable"
 EXTRA = "extra"                 # a field not in the schema, never named by its own key
-RAW_TIMES = 4                   # a text longer than this many times its cap fails before any cleaning
-MAX_PASSES = 20                 # passes of the stripping before a text that keeps changing fails
+RAW_TIMES = 4                   # a text (or its NFKC form) over this many times its cap fails uncleaned
+MAX_PASSES = 5                  # passes of the stripping before a text that keeps changing fails (N3381)
 
 
 class GateFailed(Exception):
@@ -95,35 +100,77 @@ IGNORABLE_RANGES = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115
                     (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
                     (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
 _IGNORABLE = frozenset(chr(c) for low, high in IGNORABLE_RANGES for c in range(low, high + 1))
+CACHE_MAX = 20_000              # characters whose value a table keeps (past it, each is worked out each time)
 
 
-def _is_mark(ch: str) -> bool:
-    return unicodedata.category(ch)[0] == "M"
+class _Table(dict):
+    """A str.translate table that fills itself as it is read: each character's value is worked out once by
+    `value` and kept (up to CACHE_MAX characters), so a pass reads a text's characters in C, never in a
+    Python loop of its own (N3381)."""
+
+    def __init__(self, value):
+        super().__init__()
+        self._value = value
+
+    def __missing__(self, code: int) -> str | None:
+        value = self._value(chr(code))
+        if len(self) < CACHE_MAX:
+            self[code] = value
+        return value
+
+
+def _seen(ch: str) -> str | None:
+    """What is left of a character that can be seen: a line break or a tab is a space; a control, format,
+    unassigned, private-use or surrogate character, or a Default_Ignorable one, is removed (None)."""
+    if ch in _AS_SPACE:
+        return " "
+    if ch in _IGNORABLE or unicodedata.category(ch)[0] == "C":
+        return None
+    return ch
+
+
+def _kind(ch: str) -> str:
+    """A character's kind, one ASCII character the rules' patterns read (N3381): "a" a letter, "9" a decimal
+    digit, "n" another number (a circled or a Roman one, ...), "m" a combining mark, "s" a symbol or a
+    punctuation mark that is not ASCII, " " a space, "c" anything else (none is left after `_visible`); an
+    ASCII symbol or punctuation mark is its own kind."""
+    if ch.isspace():
+        return " "
+    if ch.isalpha():
+        return "a"
+    if ch.isdecimal():
+        return "9"
+    if ch.isnumeric():
+        return "n"
+    if ch.isascii():
+        return ch if ch.isprintable() else "c"
+    family = unicodedata.category(ch)[0]
+    return "m" if family == "M" else "s" if family in "SP" else "c"
+
+
+_SEEN, _KINDS = _Table(_seen), _Table(_kind)
+_LONE_MARKS = re.compile(r"(?<![am])m+")       # marks after no letter (nor after a letter's own marks)
+
+
+def _cut(text: str, spans) -> str:
+    """`text` without the spans (start, end) given, in order and apart."""
+    pieces, at = [], 0
+    for start, end in spans:
+        pieces.append(text[at:start])
+        at = end
+    pieces.append(text[at:])
+    return "".join(pieces)
 
 
 def _visible(text: str) -> str:
     """`text` without what cannot be seen - and without a combining mark that follows no letter (N3361): after
     a digit, a dot, a space or at the start a mark can only hide what is around it (a keycap's U+20E3 on each
     digit of a phone number)."""
-    out = []
-    after_letter = False                    # the last character kept is a letter (or one of its marks)
-    for ch in text:
-        if ch in _AS_SPACE:
-            out.append(" ")
-            after_letter = False
-            continue
-        if ch in _IGNORABLE:
-            continue
-        kind = unicodedata.category(ch)[0]
-        if kind == "C":
-            continue
-        if kind == "M":
-            if after_letter:
-                out.append(ch)
-            continue
-        out.append(ch)
-        after_letter = ch.isalpha()
-    return "".join(out)
+    text = text.translate(_SEEN)
+    kinds = text.translate(_KINDS)
+    if "m" not in kinds:
+        return text
+    return _cut(text, (found.span() for found in _LONE_MARKS.finditer(kinds)))
 
 
 # --- the patterns -------------------------------------------------------------------------------------------
@@ -133,22 +180,24 @@ _REFERENCE = re.compile(r"&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*
 _PERCENT = re.compile(r"%[0-9A-Fa-f]{2}")
 _BRACES = re.compile(r"\{\{|\}\}|\{%|%\}")
 
-_NOT_IN_A_SCHEME = r"(?<![a-z0-9+.\-])"
+# A scheme's and a host literal's letters are ASCII (a browser reads no other), so their case is folded in
+# ASCII alone (N3381: the Unicode folding cost a third of a pass on a text that is not ASCII).
+_NOT_IN_A_SCHEME = r"(?<![A-Za-z0-9+.\-])"
 # the WHATWG special schemes first (N3365): a browser reads "https:host" as "https://host", and decodes its
 # host
 NAMED_SCHEMES = ("http", "https", "ws", "wss", "ftp",
                  "mailto", "tel", "sms", "data", "javascript", "file", "vbscript", "callto", "sip", "sips",
                  "im", "xmpp", "skype", "facetime", "whatsapp", "intent", "blob", "magnet", "geo")
 _LEADING = r"[0-9+.\-]*"               # what may lead a scheme in its own run, stripped with it (N3339)
-_SCHEME_NAMED = re.compile(_NOT_IN_A_SCHEME + _LEADING + r"(?:" + "|".join(NAMED_SCHEMES) + r"):\S+",
-                           re.IGNORECASE)
-_SCHEME_SLASH = re.compile(_NOT_IN_A_SCHEME + _LEADING + r"[a-z][a-z0-9+.\-]*:[/\\]\S*", re.IGNORECASE)
-_WWW = re.compile(r"www\.\S*", re.IGNORECASE)
+_SCHEME_NAMED = re.compile(_NOT_IN_A_SCHEME + _LEADING + r"(?ai:" + "|".join(NAMED_SCHEMES) + r"):\S+")
+_SCHEME_SLASH = re.compile(_NOT_IN_A_SCHEME + _LEADING + r"[A-Za-z][A-Za-z0-9+.\-]*:[/\\]\S*")
+_WWW = re.compile(r"(?ai:www)\.\S*")
 _AT = re.compile(r"(?<!\S)[^\s@]*@\S*")
-_IPV6 = re.compile(r"\[?(?<![0-9a-z:.])[0-9a-f:.]*(?:::|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})[0-9a-f:.]*\]?"
-                   r"(?::[0-9]{1,5})?", re.IGNORECASE)
+_IPV6 = re.compile(r"\[?(?<![0-9A-Za-z:.])[0-9A-Fa-f:.]*(?:::|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})"
+                   r"[0-9A-Fa-f:.]*\]?(?::[0-9]{1,5})?")
 _IPV4 = re.compile(r"(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?!\d)")
-_TOKEN = re.compile(r"\S+")
+# each pattern with what a text must hold for it to match - a text without it is not scanned
+_ADDRESSES = ((_SCHEME_NAMED, ":"), (_SCHEME_SLASH, ":"), (_WWW, "."), (_AT, "@"), (_IPV6, ":"), (_IPV4, "."))
 TLD_LETTERS = (2, 63)
 # what a reader takes for a gap between a number's digit groups (N3364): a space, a bracket, "." and "+" as
 # before; every dash (Unicode's Pd - UnicodeData.txt 15.0.0, this Python's, and 16.0's U+10D6E) and every
@@ -168,80 +217,59 @@ PHONE_DIGITS = 7
 _SPACES = re.compile(r"\s+")
 
 
-def _in_run(ch: str) -> bool:
-    """A domain's character: a letter, a digit, ".", "-", "_" - or a combining mark, which `_visible` leaves
-    only after a letter (a vowel sign, a virama, an accent NFKC cannot compose - N3362)."""
-    return ch.isalnum() or ch in "._-" or _is_mark(ch)
+# The domain rule, read on the text's kinds (`_kind`; N3381 - one pattern, no Python loop of its own). A
+# domain's run: letters, digits, combining marks (which `_visible` leaves only after a letter - a vowel sign,
+# a virama, an accent NFKC cannot compose, N3362), ".", "-" and "_". It holds a domain when a part after a dot
+# reads as a TLD - its label (letters, digits and marks from its start) is 2 to 63 long and starts with a
+# letter, whatever follows it ("com", "xn--p1ai", a script's own letters with their marks - and "com-",
+# "com_", "com2", "c0m") - and the last part before it that is not empty holds a letter or a digit
+# ("evil.com", "evil-.com", "evil_.com", "evil..com"; not ".NET", "-.com" - N3363). The match starts where its
+# run starts, whatever starts it (N3339: "...evil.com", "_dmarc.example.com"); the token is cut from there.
+# Each part is read from its start once (the atomic group), so the time is linear.
+_DOMAIN = re.compile(
+    r"(?<![a9nm._\-])[a9nm._\-]*?"                     # from where the run starts
+    r"(?<![a9nm_\-])(?>[m_\-]*[a9n][a9nm_\-]*)"        # a part, whole, that holds a letter or a digit
+    r"\.+"                                             # its dot, and any empty parts after it
+    r"a[a9nm]{%d,%d}(?![a9nm])" % (TLD_LETTERS[0] - 1, TLD_LETTERS[1] - 1))   # the TLD's label
 
 
-def _runs(token: str):
-    """(start, run) for each run of a domain's characters in `token`, in order."""
-    start = None
-    for i, ch in enumerate(token):
-        if _in_run(ch):
-            if start is None:
-                start = i
-        elif start is not None:
-            yield start, token[start:i]
-            start = None
-    if start is not None:
-        yield start, token[start:]
-
-
-def _label(part: str) -> int:
-    """How long the label that leads `part` is: its letters, digits and marks from the start - 0 when it does
-    not start with a letter."""
-    if not part[:1].isalpha():
-        return 0
-    n = 1
-    while n < len(part) and (part[n].isalnum() or _is_mark(part[n])):
-        n += 1
-    return n
-
-
-def _is_tld(part: str) -> bool:
-    """A part after a dot that reads as a TLD: a label of 2 to 63 that starts with a letter, whatever follows
-    it ("com", "xn--p1ai", a script's own letters with their marks - and "com-", "com_", "com2", "c0m" -
-    N3363)."""
-    return TLD_LETTERS[0] <= _label(part) <= TLD_LETTERS[1]
-
-
-def _holds_domain(run: str) -> bool:
-    """A run of a domain's characters holds a domain: some part after a dot reads as a TLD and the last part
-    before it that is not empty holds a letter or a digit ("evil.com", "evil-.com", "evil_.com", "evil..com";
-    not ".NET", "-.com" - N3363)."""
-    before = None                           # the last part that is not empty
-    for n, part in enumerate(run.split(".")):
-        if n and before is not None and _is_tld(part) and any(ch.isalnum() for ch in before):
-            return True
-        if part:
-            before = part
-    return False
-
-
-def _no_domain(match: re.Match) -> str:
-    """The token without its first run that holds a domain, nor anything after it."""
-    token = match.group()
-    for start, run in _runs(token):
-        if _holds_domain(run):
-            return token[:start]
-    return token
+def _no_domains(text: str) -> str:
+    """`text` with each token that holds a domain cut where the domain's run starts."""
+    kinds = text.translate(_KINDS)
+    spans, end = [], 0
+    for found in _DOMAIN.finditer(kinds):
+        if found.start() < end:
+            continue                                   # in a token already cut
+        end = kinds.find(" ", found.end())
+        end = len(kinds) if end < 0 else end
+        spans.append((found.start(), end))
+    return _cut(text, spans) if spans else text
 
 
 def _phone(match: re.Match) -> str:
     return "" if sum(ch.isdecimal() for ch in match.group()) >= PHONE_DIGITS else match.group()
 
 
+def _markup(text: str) -> str:
+    """`text` without HTML tags and angle brackets, then without character references, percent-escapes and
+    template braces until none is left (N3381): stripping one can make another whole ("&&amp;amp;", "%%2E2E",
+    "&a%2Emp;"), and each round is a pattern's scan, not a pass of the gate. No tag can be made again: no
+    angle bracket is left."""
+    text = _ANGLE.sub("", _TAG.sub("", text))
+    while True:
+        after = _BRACES.sub("", _PERCENT.sub("", _REFERENCE.sub("", text)))
+        if after == text:
+            return text
+        text = after
+
+
 def _one_pass(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).translate(_DOTS)
-    text = _visible(text)
-    text = _ANGLE.sub("", _TAG.sub("", text))
-    text = _REFERENCE.sub("", text)
-    text = _PERCENT.sub("", text)
-    text = _BRACES.sub("", text)
-    for pattern in (_SCHEME_NAMED, _SCHEME_SLASH, _WWW, _AT, _IPV6, _IPV4):
-        text = pattern.sub("", text)
-    text = _TOKEN.sub(_no_domain, text)
+    text = _markup(_visible(text))
+    for pattern, needs in _ADDRESSES:
+        if needs in text:
+            text = pattern.sub("", text)
+    text = _no_domains(text)
     text = _PHONE.sub(_phone, text)
     return _SPACES.sub(" ", text).strip()
 
@@ -312,8 +340,9 @@ def check(content) -> dict:
         if name in content:
             _counted(name, content[name])
     for name, text in _texts(content):
-        if len(text) > RAW_TIMES * schema.CAPS[name]:
-            raise GateFailed(LENGTH, name)
+        bound = RAW_TIMES * schema.CAPS[name]
+        if len(text) > bound or len(unicodedata.normalize("NFKC", text)) > bound:
+            raise GateFailed(LENGTH, name)          # the NFKC form too: U+FDFA is 18 characters (N3380)
     for name, text in _texts(content):
         if "\x00" in text:
             raise GateFailed(NUL, name)

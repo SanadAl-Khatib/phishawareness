@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import secrets
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -30,7 +31,7 @@ import pytest
 from sqlalchemy import text
 
 import app.db.base as base
-from app.ai import prompt, schema
+from app.ai import gate, prompt, schema
 from app.db import models as m
 from app.tests.ai_provider_cases import holds_any, made_up_key, own_key  # noqa: F401 (a fixture)
 
@@ -485,29 +486,31 @@ def test_a_very_long_text_is_cut_at_a_space_before_it_is_cleaned(full):
     event = _context(full["tid"], full["run"]).events[0]
     assert time.monotonic() - started < 2.0
     assert event.description == ("word " * 200).strip()
-    assert prompt.RAW_TIMES * prompt.DESCRIPTION_MAX == 16000
+    assert prompt.RAW_TIMES * prompt.DESCRIPTION_MAX == 4000          # the gate's own bound (N3380)
 
 
 def test_a_number_cut_in_two_by_the_raw_bound_never_leaves(full):
-    # the raw bound cuts at a space: a hard cut at 16000 would leave "555123" - six digits of a phone number,
-    # under the phone rule - after the address before it was stripped
-    description = "https://x.example/" + "a" * 15975 + " 5551234567 end"
+    # the raw bound cuts at a space: a hard cut at the bound would leave "555123" - six digits of a phone
+    # number, under the phone rule - after the address before it was stripped
+    bound = prompt.RAW_TIMES * prompt.DESCRIPTION_MAX
+    description = "https://x.example/" + "a" * (bound - 25) + " 5551234567 end"
     with base.SessionLocal() as s:
         s.add(_event(full["tid"], "Cut", day=23, description=description))
         s.commit()
-    assert description[:16000].endswith(" 555123")
+    assert description[:bound].endswith(" 555123")
     assert _context(full["tid"], full["run"]).events[0].description is None
 
 
 # --- the adversarial check of K-e (chat 69, D/c69_ke_adversarial_findings.md, finding 6; N3366) ----------
 def test_a_number_written_with_spaces_cut_by_the_raw_bound_never_leaves(full):
-    # the check's own case: the 16,000th character falls in the last group of "555 123 4567" - the cut at a
-    # space left "555 123", six digits, under the phone rule
-    description = "https://x.example/" + "a" * 15971 + " 555 123 4567 end"
+    # the check's own case: the bound's last character falls in the last group of "555 123 4567" - the cut at
+    # a space left "555 123", six digits, under the phone rule
+    bound = prompt.RAW_TIMES * prompt.DESCRIPTION_MAX
+    description = "https://x.example/" + "a" * (bound - 29) + " 555 123 4567 end"
     with base.SessionLocal() as s:
         s.add(_event(full["tid"], "Cut", day=24, description=description))
         s.commit()
-    assert description[:16000].endswith("a 555 123 45")
+    assert description[:bound].endswith("a 555 123 45")
     assert _context(full["tid"], full["run"]).events[0].description is None
 
 
@@ -546,3 +549,73 @@ def test_a_text_within_the_raw_bound_keeps_its_last_number():
     # only a cut can split a number: a text the raw bound does not cut keeps a number of six digits at its end
     assert prompt._text("Room 123 456", prompt.DESCRIPTION_MAX) == "Room 123 456"
     assert prompt._text("Read it. Room 12 34", prompt.DESCRIPTION_MAX) == "Read it. Room 12 34"
+
+
+# --- the second adversarial check (chat 69, D/c69_adv2_findings.md K-e2-7 and K-e2-8; N3380-N3389) ---------
+FDFA = chr(0xFDFA)                  # NFKC writes it as 18 characters, three of them spaces
+
+
+def nested(layers: int) -> str:
+    return "&" * layers + "amp;" * layers
+
+
+def alternation(levels: int) -> str:
+    text = ""
+    for _ in range(levels):
+        text = "&a123-" + text + "4567mp;"
+    return text
+
+
+def quickest(fn, *args) -> float:
+    times = []
+    for _ in range(3):
+        started = time.perf_counter()
+        fn(*args)
+        times.append(time.perf_counter() - started)
+    return min(times)
+
+
+def test_the_raw_bound_is_read_on_the_nfkc_form_too():
+    # a text within the raw bound whose NFKC form is far over it is cut there, at a space (N3380) - what is
+    # left is the text's start, as when its raw form is cut
+    cap = prompt.TITLE_MAX
+    text = FDFA * (prompt.RAW_TIMES * cap)
+    assert len(text) == prompt.RAW_TIMES * cap
+    assert prompt._text(text, cap) == gate.clean(unicodedata.normalize("NFKC", text)[:cap])
+    assert prompt._text("Ok " + FDFA * 2, cap) == "Ok " + unicodedata.normalize("NFKC", FDFA * 2)
+
+
+@pytest.mark.parametrize("value, cap", [
+    (nested(19) + FDFA * (16000 - 95), prompt.DESCRIPTION_MAX),
+    (nested(19) + FDFA * (3200 - 95), prompt.TITLE_MAX),
+    (("Ok " + alternation(3) + " https://x" * 2000)[:prompt.RAW_TIMES * prompt.DESCRIPTION_MAX],
+     prompt.DESCRIPTION_MAX),
+    (("Ok " + nested(799) + " https://x" * 2000)[:prompt.RAW_TIMES * prompt.DESCRIPTION_MAX],
+     prompt.DESCRIPTION_MAX),
+], ids=["description", "title", "alternation", "deepest-nest"])
+def test_the_checks_slowest_texts_leave_in_well_under_a_tenth_of_a_second(value, cap):
+    # D/c69_adv2_findings.md K-e2-7: the description took 7 s, the title 1.3 s (N3380, N3381)
+    assert quickest(prompt._text, value, cap) < 0.1
+
+
+EMPTIED_TAG = "www" + nested(19) + "." + chr(0x3316) * 23      # "www." whole only once the nest is gone
+
+
+def test_tags_are_read_to_a_bound_whatever_is_emptied():
+    # 50 tags each emptied only at the last pass took 5 s; a tag list is read to TAGS_READ items (N3382)
+    emptied = EMPTIED_TAG
+    assert prompt._text(emptied, prompt.TAG_MAX) is None
+    assert quickest(prompt._tags, [emptied] * 50) < 0.1
+    assert prompt.TAGS_READ == 2 * prompt.TAGS_MAX
+    kept = [f"t{n}" for n in range(prompt.TAGS_READ + 5)]
+    assert prompt._tags([emptied] * (prompt.TAGS_READ - 1) + kept) == ("t0",)
+    assert prompt._tags([emptied] * prompt.TAGS_READ + kept) == ()
+
+
+def test_a_whole_context_of_the_slowest_events_is_built_in_well_under_a_second(full):
+    with base.SessionLocal() as s:
+        for n in range(prompt.EVENTS_MAX):
+            s.add(_event(full["tid"], nested(19) + FDFA * (3200 - 95), day=n + 1,
+                         description=nested(19) + FDFA * (16000 - 95), tags=[EMPTIED_TAG] * 50))
+        s.commit()
+    assert quickest(_context, full["tid"], full["run"]) < 1.0
