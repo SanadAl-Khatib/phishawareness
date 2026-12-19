@@ -396,16 +396,144 @@ def test_punctuation_and_words_that_hold_no_address_stay(text):
     assert gate.clean(text) == text
 
 
+# --- the adversarial check of K-e (chat 69, D/c69_ke_adversarial_findings.md; design calls N3360-N3369) -----
+CGJ = chr(0x034F)          # COMBINING GRAPHEME JOINER: category Mn, invisible, Default_Ignorable
+# Unicode's Default_Ignorable_Code_Point, as DerivedCoreProperties.txt 15.0.0 lists it (this Python's
+# unicodedata is 15.0.0; 16.0 and 17.0 list the same ranges): every one invisible by definition, whatever its
+# category
+IGNORABLE = [(0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+             (0x180B, 0x180D), (0x180E, 0x180E), (0x180F, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E),
+             (0x2060, 0x2064), (0x2065, 0x2065), (0x2066, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F),
+             (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A),
+             (0xE0000, 0xE0000), (0xE0001, 0xE0001), (0xE0002, 0xE001F), (0xE0020, 0xE007F),
+             (0xE0080, 0xE00FF), (0xE0100, 0xE01EF), (0xE01F0, 0xE0FFF)]
+# the seven the check found kept next to a dot (each one a browser drops from a host): all marks (Mn)
+NEXT_TO_A_DOT = [0x034F, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F]
+
+
+def test_the_cited_ranges_are_unicodes_4174():
+    assert sum(high - low + 1 for low, high in IGNORABLE) == 4174      # the file's "Total code points"
+
+
+def test_every_default_ignorable_code_point_is_removed():
+    kept = [f"U+{c:04X}" for low, high in IGNORABLE for c in range(low, high + 1)
+            if gate.clean("a" + chr(c) + "b") != "ab"]
+    assert kept == []
+
+
+@pytest.mark.parametrize("code", NEXT_TO_A_DOT, ids=[f"U+{c:04X}" for c in NEXT_TO_A_DOT])
+@pytest.mark.parametrize("form", ["portal-login{x}.com", "evil{x}.example", "10{x}.0{x}.0{x}.5",
+                                  "192.168{x}.1.1", "555{x}123{x}4567", "555 123{x} 4567"])
+def test_an_invisible_mark_hides_no_domain_ip_or_phone(code, form):
+    assert gate.clean("visit " + form.format(x=chr(code)) + " now") == "visit now"
+
+
+def test_a_whole_draft_with_invisible_marks_keeps_no_address():
+    gated = gate.check(with_(paragraphs=["Sign in at portal-login" + CGJ + ".com today.",
+                                         "Or open 10" + CGJ + ".0" + CGJ + ".0" + CGJ + ".5 now.",
+                                         "Or call 555" + CGJ + "123" + CGJ + "4567 today."]))
+    assert gated["paragraphs"] == ["Sign in at today.", "Or open now.", "Or call today."]
+
+
+KEYCAP = chr(0xFE0F) + chr(0x20E3)          # a digit, VS-16 and COMBINING ENCLOSING KEYCAP: a keycap digit
+
+
+@pytest.mark.parametrize("text", [
+    "call " + "".join(digit + KEYCAP for digit in "5551234567") + " now",
+    "call " + "".join(digit + chr(0x20E3) for digit in "5551234567") + " now",
+    "call 555" + chr(0x0332) + "123" + chr(0x0332) + "4567 now",
+    "call 555 " + chr(0x0301) + "123 " + chr(0x0301) + "4567 now",
+    "call 10" + chr(0x0301) + ".0.0.1 now",
+    "call evil." + chr(0x0301) + "com now",
+])
+def test_a_mark_after_no_letter_hides_no_address(text):
+    assert gate.clean(text) == "call now"
+
+
+@pytest.mark.parametrize("text, left", [
+    ("one " + chr(0x0301) + "two", "one two"),
+    (chr(0x0301) + "one", "one"),
+    ("5" + chr(0x0301) + " items", "5 items"),
+    ("the end." + chr(0x0332), "the end."),
+])
+def test_a_mark_after_no_letter_is_removed(text, left):
+    assert gate.clean(text) == left
+
+
+HINDI_HELLO = "".join(map(chr, (0x0928, 0x092E, 0x0938, 0x094D, 0x0924, 0x0947)))
+ARABIC_HELLO = "".join(map(chr, (0x0645, 0x064E, 0x0631, 0x0652, 0x062D, 0x064E, 0x0628, 0x064B, 0x0627)))
+THAI_EXAMPLE = "".join(map(chr, (0x0E15, 0x0E31, 0x0E27, 0x0E2D, 0x0E22, 0x0E48, 0x0E32, 0x0E07)))
+
+
+@pytest.mark.parametrize("text", [HINDI_HELLO, HINDI_HELLO + ".", ARABIC_HELLO, THAI_EXAMPLE,
+                                  "x" + chr(0x0332) + " marks the spot", "a" + chr(0x20DD) + " circled"])
+def test_a_mark_after_a_letter_stays(text):
+    assert gate.clean(text) == text
+
+
+EXAMPLE_HI = "".join(map(chr, (0x0909, 0x0926, 0x093E, 0x0939, 0x0930, 0x0923)))    # IANA's Hindi example
+BHARAT_HI = "".join(map(chr, (0x092D, 0x093E, 0x0930, 0x0924)))                       # the Hindi .bharat
+HINDI_HI = "".join(map(chr, (0x0939, 0x093F, 0x0902, 0x0926, 0x0940)))
+COM_HI = "".join(map(chr, (0x0915, 0x0949, 0x092E)))                                  # the Hindi .com
+TAMIL = "".join(map(chr, (0x0BA4, 0x0BAE, 0x0BBF, 0x0BB4, 0x0BCD)))
+INDIA_TA = "".join(map(chr, (0x0B87, 0x0BA8, 0x0BCD, 0x0BA4, 0x0BBF, 0x0BAF, 0x0BBE)))
+BANGLA = "".join(map(chr, (0x09AC, 0x09BE, 0x0982, 0x09B2, 0x09BE)))
+BHARAT_BN = "".join(map(chr, (0x09AD, 0x09BE, 0x09B0, 0x09A4)))
+THAI_TLD = "".join(map(chr, (0x0E44, 0x0E17, 0x0E22)))
+
+
+@pytest.mark.parametrize("address", [
+    EXAMPLE_HI + "." + BHARAT_HI, HINDI_HI + ".com", "example." + COM_HI, TAMIL + "." + INDIA_TA,
+    BANGLA + "." + BHARAT_BN, THAI_EXAMPLE + "." + THAI_TLD, "evil" + chr(0x0332) + ".com",
+    "evil" + chr(0x20DD) + ".com", "login." + HINDI_HI + "." + COM_HI, "a" + chr(0x0301) * 3 + ".com",
+], ids=["hi-example.bharat", "hindi.com", "example.kom", "tamil.india", "bangla.bharat", "thai.thai",
+        "low-line", "enclosing-circle", "login.hindi.kom", "three-marks"])
+def test_a_domain_in_a_script_with_marks_is_stripped(address):
+    assert gate.clean("visit " + address + " now") == "visit now"
+
+
+def test_a_whole_draft_with_a_domain_in_a_script_with_marks_keeps_none():
+    gated = gate.check(with_(paragraphs=["Open " + EXAMPLE_HI + "." + BHARAT_HI + " today.",
+                                         "Or " + HINDI_HI + ".com now."]))
+    assert gated["paragraphs"] == ["Open today.", "Or now."]
+
+
+@pytest.mark.parametrize("text, left", [
+    ("visit evil.com- now", "visit now"), ("visit evil.com_ now", "visit now"),
+    ("visit evil.com2 now", "visit now"), ("visit evil.com-today", "visit"),
+    ("visit evil-.com now", "visit now"), ("visit evil_.com now", "visit now"),
+    ("visit evil..com now", "visit now"), ("visit evil...com now", "visit now"),
+    ("visit evil--.com now", "visit now"), ("visit evil.c0m now", "visit now"),
+    ("visit evil.co_uk now", "visit now"), ("visit evil.x9 now", "visit now"),
+    ("Go to portal-login.com- it takes a minute", "Go to it takes a minute"),
+    ("visit 1..ab now", "visit now"),
+])
+def test_a_domain_with_a_ragged_label_is_stripped(text, left):
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text", ["at 9.30 a.m.", "version 2.0 now", "the U.S.-based team", "Fig. 3a",
+                                  "the No.1 pick", "the 2.0b release", "the U.K./U.S. offices",
+                                  "wait... what", "COVID-19.", "Ph.D. holders", "the .NET-based tool",
+                                  "e.g., x-ray", "the -.com part", "a _.co thing", "3.5x faster", "p.m.-ish"])
+def test_ordinary_dotted_words_near_the_new_edges_stay(text):
+    assert gate.clean(text) == text
+
+
 def test_the_rules_are_repeated_until_nothing_changes():
     # the domain rule runs before the phone rule: only a second pass sees the domain the phone rule left
     assert cleaned("evil.exa1234567mple") == "Keep this"
     assert cleaned("evil.exa1234567mple.c5550123om") == "Keep this"
+    assert cleaned("evil.1234567com") == "Keep this"
+    assert gate._one_pass("Keep evil.1234567com this") == "Keep evil.com this"
 
 
 def test_a_text_that_never_settles_fails_the_draft(monkeypatch):
     monkeypatch.setattr(gate, "MAX_PASSES", 2)
     assert cleaned("evil.example") == "Keep this"                       # one change, then the same
-    assert failed(with_(subject="evil.exa1234567mple")) == "gate_unstable:subject"
+    # two changes (the phone rule leaves "evil.com", the next pass strips it), then the same: unsettled at 2
+    # ("evil.exa1234567mple" settles in one pass since N3363 - "exa1234567mple" reads as a TLD's label)
+    assert failed(with_(subject="evil.1234567com")) == "gate_unstable:subject"
 
 
 # --- a field emptied by the stripping fails the draft -------------------------------------------------------
@@ -449,7 +577,12 @@ def test_the_longest_text_the_gate_cleans_is_cleaned_quickly():
     for text in ("a." * 1199 + "1", "a-" * 1200, "1 " * 1200, "a:" * 1200, "aa." * 799 + "1", "<" * 2400,
                  "&#" * 1200, "x" * 2399 + ".", "1." * 1200, "." * 2400, "-a" * 1200, "_." * 1200,
                  "a._" * 800, ".-" * 1195 + "javascript:", "-" * 2399 + "x", "0." * 1199 + "a",
-                 "+" * 2399 + "h", "a" * 2398 + ":/", ".a" * 1199 + ".b", "a.b-" * 600, "x.y_" * 600):
+                 "+" * 2399 + "h", "a" * 2398 + ":/", ".a" * 1199 + ".b", "a.b-" * 600, "x.y_" * 600,
+                 # N3360-N3363: invisible characters, marks, empty and ragged labels
+                 "a" + chr(0x0301) * 2399, "5" + chr(0x20E3) * 2399, (CGJ + ".") * 1200, "a.." * 800,
+                 "a-." * 800, ".-_" * 800, "ab.cd-" * 400, ("1" + chr(0x0332)) * 1200, ("a" * 64 + ".") * 40,
+                 "x." + chr(0x0301) * 2398, (chr(0x0915) + chr(0x093E) + ".") * 800, "-.ab" * 600,
+                 "a.b," * 600, ("." + chr(0x0915) + chr(0x094D)) * 800):
         started = time.monotonic()
         try:
             gate.check(with_(paragraphs=[text[:2400]]))

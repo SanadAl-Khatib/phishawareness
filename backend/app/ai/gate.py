@@ -24,8 +24,10 @@ settled by then fails the draft as "unstable"). One pass, in order:
 - control, bidi and zero-width characters removed: a line break or a tab becomes a space, every other
   character of Unicode's categories Cc (control), Cf (format - the bidi controls U+202A-202E, U+2066-2069,
   U+200E-200F and U+061C, the zero-width U+200B-200D, U+2060 and U+FEFF, the soft hyphen, the tag
-  characters), Cs (a lone surrogate), Co (private use) and Cn (unassigned) is removed, and so are the
-  variation selectors (N3331: wider than the plan's named ranges - the safe side);
+  characters), Cs (a lone surrogate), Co (private use) and Cn (unassigned) is removed, and so is every
+  Default_Ignorable_Code_Point - the variation selectors, the Mongolian free ones included, the combining
+  grapheme joiner, the Khmer inherent vowels, the Hangul fillers (N3331: wider than the plan's named ranges
+  - the safe side; N3360); a combining mark that follows no letter is removed too (N3361);
 - HTML tags (`<` then a letter, `/`, `!` or `?`, up to the next `>`) stripped, then any angle bracket left;
   character references (`&name;`, `&#64;`, `&#x40;`, the numeric ones with or without their `;`) stripped,
   never decoded - so none can make an address;
@@ -36,17 +38,18 @@ settled by then fails the draft as "unstable"). One pass, in order:
   `http:/x` and `http:\\x` as `http://x`) - each scheme with any run of digits, `.`, `+` and `-` before it
   (N3339: "...javascript:", "-mailto:"); `www.`; a token holding an "@" (every email address); an IPv6
   literal (with "::" or eight groups, bracketed or not, with its port) and an IPv4 one (four short numbers,
-  which slip under the phone rule); a domain - a run of letters (any script's - an IDN written in its own
-  letters is a domain too, N3331), digits, `.`, `-` and `_` in which a part between two dots, or after the
-  last, is a TLD (two to 63 letters, or an `xn--` label) and the part before it ends in a letter or a digit:
-  stripped from where the run starts, whatever starts it (N3339: "...evil.com", "_dmarc.example.com",
-  "x-.evil.com"); a phone-like number - a run of digits (any script's) and the separators space ( ) . + -
-  holding 7 or more digits;
+  which slip under the phone rule); a domain - a run of letters (any script's, with their marks - an IDN
+  written in its own letters is a domain too, N3331, N3362), digits, `.`, `-` and `_` in which a part between
+  two dots, or after the last, reads as a TLD (it starts with a label of two to 63 letters, digits and marks
+  that starts with a letter - "com", "xn--p1ai", and "com-", "com2", "c0m" too) and the last part before it
+  that is not empty holds a letter or a digit (N3363: "evil-.com", "evil..com"): stripped from where the run
+  starts, whatever starts it (N3339: "...evil.com", "_dmarc.example.com", "x-.evil.com"); a phone-like
+  number - a run of digits (any script's) and the separators space ( ) . + - holding 7 or more digits;
 - spaces collapsed, the ends trimmed.
 
 A long text costs linear time (N3339 kept it): each pattern tries only where a run of the characters it reads
 starts - a scheme's run of letters, digits, `+`, `.` and `-` once, whatever leads it - and the domain rule is
-no pattern but one pass over each token's runs, split at their dots.
+no pattern but one pass over each token's runs, split at their dots, each part's label read once.
 """
 from __future__ import annotations
 
@@ -79,16 +82,44 @@ class GateFailed(Exception):
 # --- the characters -----------------------------------------------------------------------------------------
 _DOTS = {0x3002: ".", 0xFF61: "."}
 _AS_SPACE = frozenset(["\t", "\n", "\x0b", "\x0c", "\r", chr(0x85), chr(0x2028), chr(0x2029)])
-_VARIATION = frozenset([*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))])
+# Unicode's Default_Ignorable_Code_Point (DerivedCoreProperties.txt 15.0.0, the version of this Python's
+# unicodedata; 16.0 and 17.0 list the same ranges): invisible by definition, whatever their category - the
+# variation selectors (FE00-FE0F, E0100-E01EF and the Mongolian free ones, 180B-180D and 180F), the combining
+# grapheme joiner (034F), the Khmer inherent vowels (17B4-17B5), the Hangul fillers, ... A browser drops them
+# from a host, so they could hide a domain, an IP literal or a phone number from the rules (N3360).
+IGNORABLE_RANGES = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+                    (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+                    (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
+                    (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+_IGNORABLE = frozenset(chr(c) for low, high in IGNORABLE_RANGES for c in range(low, high + 1))
+
+
+def _is_mark(ch: str) -> bool:
+    return unicodedata.category(ch)[0] == "M"
 
 
 def _visible(text: str) -> str:
+    """`text` without what cannot be seen - and without a combining mark that follows no letter (N3361): after
+    a digit, a dot, a space or at the start a mark can only hide what is around it (a keycap's U+20E3 on each
+    digit of a phone number)."""
     out = []
+    after_letter = False                    # the last character kept is a letter (or one of its marks)
     for ch in text:
         if ch in _AS_SPACE:
             out.append(" ")
-        elif unicodedata.category(ch)[0] != "C" and ch not in _VARIATION:
-            out.append(ch)
+            after_letter = False
+            continue
+        if ch in _IGNORABLE:
+            continue
+        kind = unicodedata.category(ch)[0]
+        if kind == "C":
+            continue
+        if kind == "M":
+            if after_letter:
+                out.append(ch)
+            continue
+        out.append(ch)
+        after_letter = ch.isalpha()
     return "".join(out)
 
 
@@ -111,31 +142,69 @@ _IPV6 = re.compile(r"\[?(?<![0-9a-z:.])[0-9a-f:.]*(?:::|(?:[0-9a-f]{1,4}:){7}[0-
                    r"(?::[0-9]{1,5})?", re.IGNORECASE)
 _IPV4 = re.compile(r"(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?!\d)")
 _TOKEN = re.compile(r"\S+")
-_RUN = re.compile(r"[\w.\-]+")
-_XN = re.compile(r"xn--[a-z0-9\-]+", re.IGNORECASE)
 TLD_LETTERS = (2, 63)
 _PHONE = re.compile(r"[+(]?\d(?:[ ().+\-]*\d)*")
 PHONE_DIGITS = 7
 _SPACES = re.compile(r"\s+")
 
 
+def _in_run(ch: str) -> bool:
+    """A domain's character: a letter, a digit, ".", "-", "_" - or a combining mark, which `_visible` leaves
+    only after a letter (a vowel sign, a virama, an accent NFKC cannot compose - N3362)."""
+    return ch.isalnum() or ch in "._-" or _is_mark(ch)
+
+
+def _runs(token: str):
+    """(start, run) for each run of a domain's characters in `token`, in order."""
+    start = None
+    for i, ch in enumerate(token):
+        if _in_run(ch):
+            if start is None:
+                start = i
+        elif start is not None:
+            yield start, token[start:i]
+            start = None
+    if start is not None:
+        yield start, token[start:]
+
+
+def _label(part: str) -> int:
+    """How long the label that leads `part` is: its letters, digits and marks from the start - 0 when it does
+    not start with a letter."""
+    if not part[:1].isalpha():
+        return 0
+    n = 1
+    while n < len(part) and (part[n].isalnum() or _is_mark(part[n])):
+        n += 1
+    return n
+
+
 def _is_tld(part: str) -> bool:
-    return TLD_LETTERS[0] <= len(part) <= TLD_LETTERS[1] and part.isalpha() or _XN.fullmatch(part) is not None
+    """A part after a dot that reads as a TLD: a label of 2 to 63 that starts with a letter, whatever follows
+    it ("com", "xn--p1ai", a script's own letters with their marks - and "com-", "com_", "com2", "c0m" -
+    N3363)."""
+    return TLD_LETTERS[0] <= _label(part) <= TLD_LETTERS[1]
 
 
 def _holds_domain(run: str) -> bool:
-    """A run of letters, digits, ".", "-" and "_" holds a domain: some part after a dot is a TLD and the part
-    before that dot ends in a letter or a digit (the last character of a label)."""
-    parts = run.split(".")
-    return any(_is_tld(parts[n]) and parts[n - 1][-1:].isalnum() for n in range(1, len(parts)))
+    """A run of a domain's characters holds a domain: some part after a dot reads as a TLD and the last part
+    before it that is not empty holds a letter or a digit ("evil.com", "evil-.com", "evil_.com", "evil..com";
+    not ".NET", "-.com" - N3363)."""
+    before = None                           # the last part that is not empty
+    for n, part in enumerate(run.split(".")):
+        if n and before is not None and _is_tld(part) and any(ch.isalnum() for ch in before):
+            return True
+        if part:
+            before = part
+    return False
 
 
 def _no_domain(match: re.Match) -> str:
     """The token without its first run that holds a domain, nor anything after it."""
     token = match.group()
-    for run in _RUN.finditer(token):
-        if _holds_domain(run.group()):
-            return token[:run.start()]
+    for start, run in _runs(token):
+        if _holds_domain(run):
+            return token[:start]
     return token
 
 
