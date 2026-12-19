@@ -1,0 +1,861 @@
+"""Phase 9c, K6 (PLAN_PHASE9C_BUILD.md 5.5 - every cap its test; section 12's row "the caps reserved before
+each call; the dollar cap; the breaker; AI_DRAFTS; the worst case per attempt and the settle's day; in
+flight"; decision 7; SR-03, SR-08, SR-10, CP-13, N3107, N3127, N3128): every call to Claude goes through ONE
+entry point, caps.guarded - a run's draft (drafting.write), the AI provider's Test call and its sample draft
+(K7).
+
+* The switch first (AI_DRAFTS off - an off word or any value not known, "of" too: no call at all, nothing
+  read, reserved or sent); then the key (one that cannot be read reserves and sends nothing - CP-13); then the
+  breaker; then the reservation, one short transaction: one of the install's two call slots, the run's own
+  slot, the day's draft and the call's worst case - refused when the day's drafts would pass the daily draft
+  cap, or settled + reserved + the worst case would pass the daily dollar cap.
+* The worst case (SR-03): per attempt, max_tokens at the table's highest output price and the prompt's bound -
+  its UTF-8 bytes plus a fixed framing margin - at the highest input price; doubled when a fallback may run,
+  the fallback's input holding the declined partial too; two attempts (the SDK's one retry).
+* The settle, on the UTC day the call was reserved: the cost measured from usage.iterations, plus one
+  attempt's worst case when the SDK's retry ran; a call with no answer keeps its whole reservation; a refusal
+  before any work releases it; a call that never left this PC gives its draft back too.
+* In flight (SR-08): one draft a run (a second: 409), two calls for the install (a third: 429 with
+  Retry-After), the Test call and the sample draft counted among the two; the run's slot freed at the settle,
+  the install's when the call's worker has ended too, in whichever order the two come; a slot older than five
+  minutes is free.
+* drafting.write(spend=None) - K-e's default - goes through the real caps (the gap K-e left, closed).
+
+Every client is built on the tests' mock HTTP client (K2's guard); every key is a made-up value of the right
+form built in the test. The races of two reservations at once are here on SQLite and in test_postgres.py.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
+
+import httpx2
+import pytest
+from sqlalchemy import select, text, update
+
+import app.db.base as base
+from app.ai import breaker, caps, claude, client, cost, drafting, errors, prompt, provider
+from app.config import settings
+from app.db import models as m
+from app.logging_config import LOGGER_NAME
+from app.tests.ai_provider_cases import made_up_key, own_key, under_another_key  # noqa: F401 (a fixture)
+from eval import claude_guard
+
+OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-5"
+ACTOR = "op@accounts.test"
+T = datetime(2026, 12, 19, 14, 0, tzinfo=timezone.utc)
+DAY = date(2026, 12, 19)
+BOUND = 5.0                    # every wait in these tests ends within this many seconds
+MEASURED = 1_000 * 4 + 500 * 20                 # the default answer's usage at Claude Opus 5.5's rates
+ANSWER = {"subject": "Your staff portal password expires on Friday", "sender_role": "IT Service Desk",
+          "greeting": "Hello,", "paragraphs": ["Our records show that your password expires this week."],
+          "button_label": "Keep my access", "sign_off": "Thank you, IT Service Desk"}
+
+
+def message(*, stop="end_turn", model=OPUS, usage=None, stop_details=None) -> dict:
+    return {"id": "msg_test", "type": "message", "role": "assistant", "model": model,
+            "content": [{"type": "text", "text": json.dumps(ANSWER)}], "stop_reason": stop,
+            "stop_sequence": None, "stop_details": stop_details,
+            "usage": usage or {"input_tokens": 1_000, "output_tokens": 500}}
+
+
+def failure(status: int, type_: str, *, retry: bool = True) -> httpx2.Response:
+    """The API's error answer; `retry` False: the SDK is told not to try again (x-should-retry)."""
+    headers = {"retry-after-ms": "1"} if retry else {"x-should-retry": "false"}
+    return httpx2.Response(status, json={"type": "error", "error": {"type": type_, "message": "x"}},
+                           headers=headers)
+
+
+def timeout(request):
+    raise httpx2.ReadTimeout("timed out", request=request)
+
+
+def unreachable(request):
+    raise httpx2.ConnectError("no route", request=request)
+
+
+class Mock:
+    """The tests' mock HTTP client (K2's guard): each request answered in turn from `answers` - a message's
+    JSON, an httpx2.Response or a function of the request - the last one again after the end; `during` runs
+    first, inside the call."""
+
+    def __init__(self, *answers, during=None):
+        self.answers = list(answers) or [message()]
+        self.during = during
+        self.requests: list[httpx2.Request] = []
+        self.http = claude_guard.mock_http_client(self._handle)
+
+    def _handle(self, request):
+        self.requests.append(request)
+        if self.during is not None:
+            self.during()
+        answer = self.answers[min(len(self.requests), len(self.answers)) - 1]
+        if callable(answer):
+            answer = answer(request)
+        return answer if isinstance(answer, httpx2.Response) else httpx2.Response(200, json=answer)
+
+
+class Blocked:
+    """A call that waits inside itself until released (`inside` is set once it is there)."""
+
+    def __init__(self, answer=None):
+        self.inside, self.release = threading.Event(), threading.Event()
+        self.answer = answer if answer is not None else message()
+        self.mock = Mock(self._wait)
+
+    def _wait(self, request):
+        self.inside.set()
+        self.release.wait(BOUND)
+        answer = self.answer
+        return answer if isinstance(answer, httpx2.Response) else httpx2.Response(200, json=answer)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The caps' clock (caps._now) at [the moment the test sets], T at first."""
+    now = [T]
+    monkeypatch.setattr(caps, "_now", lambda: now[0])
+    return now
+
+
+@pytest.fixture
+def claude_on(monkeypatch):
+    """AI_DRAFTS on (the suite's own is off - K2)."""
+    monkeypatch.setattr(settings, "AI_DRAFTS", True)
+    monkeypatch.setattr(settings, "AI_DRAFTS_NOT_KNOWN", None)
+
+
+@pytest.fixture
+def heard(monkeypatch, caplog):
+    monkeypatch.setattr(logging.getLogger(LOGGER_NAME), "propagate", True)
+    monkeypatch.setattr(errors, "_said", {})
+    caplog.set_level(logging.DEBUG)
+    return caplog
+
+
+@pytest.fixture
+def run(fresh_db, own_key, clock, claude_on):  # noqa: F811
+    """A ticked organisation with a profile and an event, two Tier 2 credential_harvest local runs of two
+    made-up people each, and the Claude key saved (the caps at a new row's: 50 drafts, 500 cents a day)."""
+    key = made_up_key()
+    with base.SessionLocal() as s:
+        tenant = m.Tenant(name="Northwind")
+        s.add(tenant)
+        s.flush()
+        tid = tenant.id
+        s.add(m.AIProviderTenant(tenant_id=tid, ticked_by="root@accounts.test"))
+        s.add(m.CompanyProfile(tenant_id=tid, org_name="Northwind Trading", industry="Logistics",
+                               sending_domain="mail.northwind.test", locale="en"))
+        s.add(m.CompanyEvent(tenant_id=tid, title="Warehouse system migration",
+                             event_date=datetime(2026, 12, 1, tzinfo=timezone.utc)))
+        runs = []
+        for name in ("December run", "January run"):
+            campaign = m.Campaign(tenant_id=tid, name=name, tier=2,
+                                  attack_vector=m.AttackVector.credential_harvest)
+            s.add(campaign)
+            s.flush()
+            s.add(m.SimRun(campaign_id=campaign.id, tenant_id=tid, created_by=ACTOR))
+            for n in (1, 2):
+                person = m.Employee(tenant_id=tid, full_name=f"Person {name[0]}{n}",
+                                    email=f"p{name[0]}{n}@northwind.test", department="Finance",
+                                    job_title="Clerk")
+                s.add(person)
+                s.flush()
+                s.add(m.CampaignTarget(tenant_id=tid, campaign_id=campaign.id, employee_id=person.id,
+                                       assigned_vector=m.AttackVector.credential_harvest, effective_tier=2,
+                                       gophish_rid=secrets.token_urlsafe(16)))
+            runs.append(campaign.id)
+        s.add(m.AIProvider(id=m.AI_PROVIDER_ROW, api_key=key))
+        s.commit()
+    return {"tid": tid, "run": runs[0], "run2": runs[1], "key": key}
+
+
+def write(run, mock=None, *, which="run", **options) -> drafting.Stored:
+    with base.SessionLocal() as db:
+        return drafting.write(db, tenant_id=run["tid"], campaign_id=run[which], actor=ACTOR,
+                              http_client=None if mock is None else mock.http, **options)
+
+
+def built(run, which="run") -> prompt.Prompt:
+    with base.SessionLocal() as s:
+        return prompt.build(prompt.context_for_run(s, run["tid"], run[which]))
+
+
+def a_test_call(mock, *, max_tokens=16):
+    """A Test call as K7 makes it: a few max_tokens, no fallback, through the one entry point."""
+    request = {"model": OPUS, "max_tokens": max_tokens, "messages": [{"role": "user", "content": "Say OK."}]}
+    with base.SessionLocal() as db:
+        return caps.guarded(db, caps.size_of(request), max_tokens=max_tokens, fallback=False,
+                            work=lambda key, on_end: claude.call(key, request, http_client=mock.http,
+                                                                 on_end=on_end),
+                            spent=lambda called: caps.Spent.of_called(called, model_asked=OPUS))
+
+
+def by_hand(size: int, *, max_tokens: int = 8000, fallback: bool = True) -> tuple[int, int]:
+    """One attempt's worst case and the call's, from the rule: the table's highest rates ($5 in, $25 out per
+    million tokens: 5 and 25 millionths of a dollar a token), the prompt's bytes plus 2,000 tokens of framing;
+    the fallback's run on the same request, its input holding the declined partial (max_tokens) too; two
+    attempts."""
+    prompt_tokens = size + 2_000
+    first = max_tokens * 25 + prompt_tokens * 5
+    rescue = max_tokens * 25 + (prompt_tokens + max_tokens) * 5 if fallback else 0
+    return first + rescue, 2 * (first + rescue)
+
+
+def day_row(day: date = DAY):
+    """The day's counts as stored: (drafts, cost_micro_usd, reserved_micro_usd), None with no row."""
+    with base.SessionLocal() as s:
+        row = s.execute(select(m.AIDay.drafts, m.AIDay.cost_micro_usd, m.AIDay.reserved_micro_usd)
+                        .where(m.AIDay.day == day)).first()
+        return None if row is None else tuple(row)
+
+
+def set_day(drafts: int = 0, cost_: int = 0, reserved: int = 0, day: date = DAY) -> None:
+    with base.SessionLocal() as s:
+        s.merge(m.AIDay(day=day, drafts=drafts, cost_micro_usd=cost_, reserved_micro_usd=reserved))
+        s.commit()
+
+
+def set_provider(**values) -> None:
+    with base.SessionLocal() as s:
+        s.execute(update(m.AIProvider).where(m.AIProvider.id == m.AI_PROVIDER_ROW).values(**values))
+        s.commit()
+
+
+def call_slots() -> tuple:
+    with base.SessionLocal() as s:
+        return tuple(s.execute(select(m.AIProvider.call_slot_a_at, m.AIProvider.call_slot_b_at)).one())
+
+
+def run_slot(run, which="run"):
+    with base.SessionLocal() as s:
+        return s.execute(select(m.SimRun.drafting_since).where(m.SimRun.campaign_id == run[which])).scalar()
+
+
+def eventually(check, bound: float = BOUND) -> bool:
+    """`check()` true within `bound` seconds (a call's worker ends after its caller has its answer)."""
+    deadline = time.monotonic() + bound
+    while not check():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+def all_free(run) -> bool:
+    return call_slots() == (None, None) and run_slot(run) is None and run_slot(run, "run2") is None
+
+
+def drafts_stored() -> int:
+    with base.SessionLocal() as s:
+        return s.execute(text("SELECT count(*) FROM ai_drafts")).scalar()
+
+
+# --- the worst case (SR-03) ---------------------------------------------------------------------------------
+def test_the_worst_case_by_its_parts():
+    worst = cost.worst_case(10_000, max_tokens=8_000, attempts=2, fallback=True)
+    # the first model's run: 8,000 x 25 + (10,000 + 2,000) x 5 = 200,000 + 60,000
+    # the fallback's run: 8,000 x 25 + (12,000 + 8,000) x 5 = 200,000 + 100,000
+    assert (worst.first, worst.rescue, worst.attempt, worst.call) == (260_000, 300_000, 560_000, 1_120_000)
+
+
+def test_the_worst_case_with_no_fallback_and_one_attempt():
+    assert cost.worst_case(10_000, max_tokens=8_000, attempts=2, fallback=False).call == 520_000
+    worst = cost.worst_case(10, max_tokens=16, attempts=1, fallback=False)
+    assert (worst.rescue, worst.attempt, worst.call) == (0, 16 * 25 + 2_010 * 5, 16 * 25 + 2_010 * 5)
+
+
+def test_the_worst_case_is_at_the_tables_highest_rates_and_its_margin():
+    assert (cost.HIGHEST.input, cost.HIGHEST.output) == (5, 25)          # Claude Opus 4.8 / Claude Opus 5's
+    assert cost.FRAMING_TOKENS == 2_000
+    assert caps.ATTEMPTS == 2 == 1 + client.MAX_RETRIES                 # the SDK's one retry (decision 13)
+
+
+def test_the_prompts_bound_is_its_utf8_bytes():
+    assert cost.worst_case(len(chr(0xE9).encode()), max_tokens=1, attempts=1, fallback=False).call == (
+        1 * 25 + (2 + 2_000) * 5)
+
+
+def test_a_drafts_reservation_is_its_worst_case_whatever_the_model(run):
+    set_provider(model=SONNET)                       # $2 / $10 - the reservation still at the highest rates
+    seen = []
+    write(run, Mock(during=lambda: seen.append(day_row())))
+    assert seen == [(1, 0, by_hand(built(run).size)[1])]
+
+
+def test_the_size_of_a_request_is_its_jsons_utf8_bytes():
+    request = {"model": OPUS, "messages": [{"role": "user", "content": "Say OK - " + chr(0xE9)}]}
+    assert caps.size_of(request).size == len(json.dumps(request, ensure_ascii=False).encode("utf-8"))
+
+
+# --- the reservation and the settle -------------------------------------------------------------------------
+def test_a_call_reserves_one_draft_and_its_worst_case_and_settles_to_its_measured_cost(run):
+    seen = []
+    write(run, Mock(during=lambda: seen.append((day_row(), call_slots(), run_slot(run)))))
+    worst = by_hand(built(run).size)[1]
+    assert seen == [((1, 0, worst), (T, None), T)]       # during the call: reserved, both slots held
+    assert day_row() == (1, MEASURED, 0)                            # after it: settled, nothing reserved
+    assert eventually(lambda: all_free(run))
+
+
+def test_a_draft_written_with_no_spend_given_goes_through_the_caps(run):
+    """K-e's drafting.write(spend=None) - the default - lets no Claude call past the caps (K-e's gap)."""
+    set_day(drafts=50)
+    mock = Mock()
+    with pytest.raises(caps.Refused) as refused:
+        write(run, mock)                             # no spend given
+    assert refused.value.kind == caps.DRAFTS_CAP
+    assert (mock.requests, drafts_stored(), day_row()) == ([], 0, (50, 0, 0))
+
+
+def test_the_51st_draft_of_a_day_is_refused(run):
+    set_day(drafts=50, cost_=20_000)
+    mock = Mock()
+    with pytest.raises(caps.Refused) as refused:
+        write(run, mock)
+    r = refused.value
+    assert (r.kind, r.status, r.headers) == (caps.DRAFTS_CAP, 429, {"Retry-After": str(10 * 3600)})
+    assert "draft" in r.message and "midnight UTC" in r.message
+    assert (mock.requests, day_row(), drafts_stored()) == ([], (50, 20_000, 0), 0)
+    assert all_free(run)                              # the slots it took went back with the refusal
+
+
+def test_the_50th_draft_of_a_day_is_written(run):
+    set_day(drafts=49)
+    write(run, Mock())
+    assert day_row() == (50, MEASURED, 0)
+
+
+def test_the_draft_cap_is_the_saved_one(run):
+    set_provider(daily_draft_cap=3)
+    set_day(drafts=3)
+    with pytest.raises(caps.Refused) as refused:
+        write(run, Mock())
+    assert refused.value.kind == caps.DRAFTS_CAP
+    set_day(drafts=2)
+    write(run, Mock())
+    assert day_row()[0] == 3
+
+
+@pytest.mark.parametrize(("settled", "reserved"), [(1, 0), (0, 1)], ids=["settled", "reserved"])
+def test_the_dollar_cap_refuses_a_call_whose_worst_case_would_pass_it(run, settled, reserved):
+    worst = by_hand(built(run).size)[1]
+    over = 500 * 10_000 - worst + 1                   # 500 cents: 5,000,000 millionths of a dollar
+    set_day(cost_=over if settled else 0, reserved=over if reserved else 0)
+    mock = Mock()
+    with pytest.raises(caps.Refused) as refused:
+        write(run, mock)
+    r = refused.value
+    assert (r.kind, r.status, r.headers) == (caps.COST_CAP, 429, {"Retry-After": str(10 * 3600)})
+    assert "dollar cap" in r.message
+    assert (mock.requests, day_row()) == ([], (0, over * settled, over * reserved))
+    assert all_free(run)
+
+
+def test_a_call_whose_worst_case_reaches_the_dollar_cap_exactly_is_made(run):
+    worst = by_hand(built(run).size)[1]
+    set_day(cost_=500 * 10_000 - worst)
+    write(run, Mock())
+    assert day_row() == (1, 500 * 10_000 - worst + MEASURED, 0)
+
+
+def test_the_dollar_cap_is_the_saved_one(run):
+    worst = by_hand(built(run).size)[1]
+    set_provider(daily_cost_cap_cents=1_000)
+    set_day(cost_=1_000 * 10_000 - worst)
+    write(run, Mock())                                # $10.00 a day: it fits
+    set_day(cost_=1_000 * 10_000 - worst + 1)
+    with pytest.raises(caps.Refused) as refused:
+        write(run, Mock())
+    assert refused.value.kind == caps.COST_CAP
+
+
+def test_the_draft_cap_is_told_before_the_dollar_cap(run):
+    set_day(drafts=50, cost_=500 * 10_000)
+    with pytest.raises(caps.Refused) as refused:
+        write(run, Mock())
+    assert refused.value.kind == caps.DRAFTS_CAP
+
+
+@pytest.mark.parametrize(("now", "left"), [
+    (datetime(2026, 12, 19, 23, 59, 30, tzinfo=timezone.utc), 30),
+    (datetime(2026, 12, 19, 23, 59, 59, 600_000, tzinfo=timezone.utc), 1),        # 0.4 s: rounded up
+    (datetime(2026, 12, 20, 1, 30, tzinfo=timezone(timedelta(hours=3))), 5_400),  # 22:30 UTC on the 19th
+])
+def test_a_caps_retry_after_is_the_next_midnight_utc(run, clock, now, left):
+    clock[0] = now
+    set_day(drafts=50, day=provider.utc_day(now))
+    with pytest.raises(caps.Refused) as refused:
+        write(run, Mock())
+    assert refused.value.retry_after == left
+
+
+def test_a_timeout_then_a_success_keeps_one_attempts_worst_case_beyond_the_measured_cost(run):
+    mock = Mock(timeout, message())
+    stored = write(run, mock)
+    assert len(mock.requests) == 2 and stored.outcome.retries_taken == 1
+    attempt, _ = by_hand(built(run).size)
+    assert day_row() == (1, MEASURED + attempt, 0)
+
+
+def test_two_timeouts_keep_the_whole_reservation(run):
+    mock = Mock(timeout)
+    stored = write(run, mock)
+    assert len(mock.requests) == 2 and stored.outcome.error_kind == errors.TIMEOUT
+    assert day_row() == (1, by_hand(built(run).size)[1], 0)
+    assert eventually(lambda: all_free(run))
+
+
+@pytest.mark.parametrize("answer", [failure(500, "api_error"), failure(529, "overloaded_error"), unreachable],
+                         ids=["5xx", "529", "the network"])
+def test_a_call_with_no_answer_keeps_the_whole_reservation(run, answer):
+    stored = write(run, Mock(answer))
+    assert stored.outcome.error.keeps_reservation
+    assert day_row() == (1, by_hand(built(run).size)[1], 0)
+
+
+@pytest.mark.parametrize(("status", "type_"), [
+    (400, "invalid_request_error"), (401, "authentication_error"), (402, "billing_error"),
+    (403, "permission_error"), (404, "not_found_error"), (429, "rate_limit_error")])
+def test_a_refusal_before_any_work_releases_the_reservation(run, status, type_):
+    stored = write(run, Mock(failure(status, type_, retry=False)))
+    assert stored.outcome.error is not None and not stored.outcome.error.keeps_reservation
+    assert stored.outcome.retries_taken == 0
+    assert day_row() == (1, 0, 0)                     # the draft counted, nothing kept
+    assert eventually(lambda: all_free(run))
+
+
+def test_a_refusal_after_the_sdks_retry_keeps_one_attempts_worst_case(run):
+    """A 429 the SDK tried again: the first attempt may have been billed (conservative after a 429)."""
+    mock = Mock(failure(429, "rate_limit_error"))
+    stored = write(run, mock)
+    assert len(mock.requests) == 2 and stored.outcome.retries_taken == 1
+    assert day_row() == (1, by_hand(built(run).size)[0], 0)
+
+
+@pytest.mark.parametrize("answer", [
+    message(stop="refusal", stop_details={"type": "refusal", "category": "cyber"}),
+    message(stop="max_tokens")], ids=["refused", "max_tokens"])
+def test_an_answer_that_is_no_draft_is_settled_at_its_measured_cost(run, answer):
+    write(run, Mock(answer))
+    assert day_row() == (1, MEASURED, 0)
+
+
+def test_a_rescued_draft_is_settled_over_both_of_its_iterations(run):
+    usage = {"input_tokens": 1_000, "output_tokens": 500,
+             "iterations": [{"type": "message", "model": OPUS, "input_tokens": 1_000, "output_tokens": 50},
+                            {"type": "fallback_message", "model": "claude-opus-4-8", "input_tokens": 1_000,
+                             "output_tokens": 500}]}
+    write(run, Mock(message(model="claude-opus-4-8", usage=usage)))
+    assert day_row() == (1, (1_000 * 4 + 50 * 20) + (1_000 * 5 + 500 * 25), 0)
+
+
+def test_a_call_reserved_before_midnight_utc_settles_on_that_day(run, clock):
+    clock[0] = datetime(2026, 12, 19, 23, 59, 59, 900_000, tzinfo=timezone.utc)
+
+    def midnight_passes():
+        clock[0] = datetime(2026, 12, 20, 0, 0, 5, tzinfo=timezone.utc)
+    write(run, Mock(during=midnight_passes))
+    assert (day_row(DAY), day_row(date(2026, 12, 20))) == ((1, MEASURED, 0), None)
+
+
+def test_a_call_that_never_left_this_pc_gives_its_draft_back(run, monkeypatch):
+    """Every worker busy until the call's deadline (K-d's kind `busy`, sent False): nothing was sent - it is
+    no draft, and nothing is kept."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(claude, "_POOL", pool)
+    release = threading.Event()
+    pool.submit(release.wait, BOUND)
+    mock = Mock()
+    try:
+        stored = write(run, mock, deadline_s=0.2)
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+    assert (stored.outcome.error_kind, mock.requests) == (errors.BUSY, [])
+    assert day_row() == (0, 0, 0) and all_free(run)
+
+
+def test_a_failure_of_the_code_keeps_the_whole_reservation_and_frees_its_slots(run):
+    def broken(key, on_end):
+        raise RuntimeError("a bug")
+    b = built(run)
+    with base.SessionLocal() as db, pytest.raises(RuntimeError):
+        caps.guarded(db, b, run_id=run["run"], work=broken)
+    assert day_row() == (1, by_hand(b.size)[1], 0) and all_free(run)
+    assert breaker.is_open(T) is False
+
+
+def test_a_failed_settle_leaves_the_reservation_kept(run, monkeypatch):
+    """The settle's own transaction fails: rolled back - the worst case stays reserved for its day (the safe
+    side), and the error reaches the caller."""
+    def no_database(*args, **kwargs):
+        raise RuntimeError("the database went away")
+    monkeypatch.setattr(caps.Caps, "_settle_day", no_database)
+    with pytest.raises(RuntimeError):
+        write(run, Mock())
+    assert day_row() == (1, 0, by_hand(built(run).size)[1]) and drafts_stored() == 0
+
+
+# --- in flight (SR-08, N3128) -------------------------------------------------------------------------------
+def _meanwhile(fn, *args, **kwargs):
+    """`fn` in a thread of its own; its future."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    future = pool.submit(fn, *args, **kwargs)
+    pool.shutdown(wait=False)
+    return future
+
+
+def test_a_second_draft_of_the_same_run_during_the_first_is_refused(run):
+    first = Blocked()
+    writing = _meanwhile(write, run, first.mock)
+    try:
+        assert first.inside.wait(BOUND)
+        second = Mock()
+        with pytest.raises(caps.Refused) as refused:
+            write(run, second)
+        r = refused.value
+        assert (r.kind, r.status, r.message, r.headers) == (
+            caps.RUN_BUSY, 409, "A draft is being written for this run.", {})
+        assert second.requests == [] and day_row()[0] == 1          # the second reserved nothing
+        assert call_slots()[1] is None                                # ... and gave back the slot it took
+    finally:
+        first.release.set()
+    assert writing.result(BOUND).outcome.status == "ready"
+    assert eventually(lambda: all_free(run)) and day_row() == (1, MEASURED, 0)
+
+
+def test_another_runs_draft_meanwhile_is_written(run):
+    first = Blocked()
+    writing = _meanwhile(write, run, first.mock)
+    try:
+        assert first.inside.wait(BOUND)
+        assert write(run, Mock(), which="run2").outcome.status == "ready"
+    finally:
+        first.release.set()
+    writing.result(BOUND)
+    assert day_row()[0] == 2
+
+
+def test_a_third_call_is_refused_and_the_test_call_counts_among_the_two(run):
+    draft, tested = Blocked(), Blocked()
+    writing, testing = _meanwhile(write, run, draft.mock), _meanwhile(a_test_call, tested.mock)
+    try:
+        assert draft.inside.wait(BOUND) and tested.inside.wait(BOUND)
+        assert None not in call_slots()                               # the two: a draft and a Test call
+        third = Mock()
+        with pytest.raises(caps.Refused) as refused:
+            write(run, third, which="run2")
+        r = refused.value
+        assert (r.kind, r.status, r.headers) == (caps.CALLS_BUSY, 429, {"Retry-After": "30"})
+        with pytest.raises(caps.Refused) as refused_too:
+            a_test_call(third)                                        # a Test call or a sample: the same
+        assert refused_too.value.kind == caps.CALLS_BUSY
+        assert third.requests == [] and run_slot(run, "run2") is None and day_row()[0] == 2
+    finally:
+        draft.release.set()
+        tested.release.set()
+    writing.result(BOUND)
+    testing.result(BOUND)
+    assert eventually(lambda: all_free(run))
+
+
+@pytest.mark.parametrize("answer", [failure(401, "authentication_error"), timeout],
+                         ids=["an error", "timeouts"])
+def test_both_kinds_of_slot_are_freed_after_a_failed_call(run, answer):
+    write(run, Mock(answer))
+    assert run_slot(run) is None                                      # at the settle
+    assert eventually(lambda: call_slots() == (None, None))           # when the worker has ended too
+
+
+def test_past_the_overall_deadline_the_runs_slot_is_free_and_the_installs_held_until_the_worker_ends(run):
+    late = Blocked()
+    stored = write(run, late.mock, deadline_s=0.3)
+    try:
+        assert stored.outcome.error_kind == errors.TIMEOUT
+        assert run_slot(run) is None                                  # the run may be drafted again
+        assert call_slots() == (T, None)                              # the worker still runs: its slot held
+        assert day_row() == (1, by_hand(built(run).size)[1], 0)       # no answer: the whole reservation kept
+    finally:
+        late.release.set()
+    assert eventually(lambda: call_slots() == (None, None))           # ... until it ends
+
+
+def _reserved(run, **options) -> caps.Caps:
+    c = caps.Caps(run_id=run["run"], **options)
+    with base.SessionLocal() as db:
+        c.reserve(db, built(run))
+    return c
+
+
+def _settle(c: caps.Caps, outcome=None) -> None:
+    with base.SessionLocal() as db:
+        c.settle(db, outcome or caps.Spent(cost_micro_usd=MEASURED))
+        db.commit()
+
+
+def test_the_worker_ending_before_the_settle_frees_the_installs_slot_at_the_settle(run):
+    c = _reserved(run)
+    c.ended()
+    assert call_slots() == (T, None) and run_slot(run) == T          # not settled yet: both held
+    _settle(c)
+    assert all_free(run) and day_row() == (1, MEASURED, 0)
+
+
+def test_the_worker_ending_after_the_settle_frees_the_installs_slot_then(run):
+    c = _reserved(run)
+    _settle(c)
+    assert call_slots() == (T, None) and run_slot(run) is None        # the worker still runs
+    c.ended()
+    assert call_slots() == (None, None)
+
+
+def test_a_settle_and_an_end_said_twice_count_once(run):
+    c = _reserved(run)
+    _settle(c)
+    _settle(c)
+    c.ended()
+    c.ended()
+    assert day_row() == (1, MEASURED, 0) and all_free(run)
+
+
+def test_a_late_end_never_frees_a_slot_another_call_took_since(run, clock):
+    c = _reserved(run)
+    _settle(c)
+    clock[0] = T + caps.STALE + timedelta(seconds=1)                  # stale: another call takes it
+    other = caps.Caps()
+    with base.SessionLocal() as db:
+        other.reserve(db, built(run))
+    assert call_slots() == (clock[0], None)
+    c.ended()                                                         # the first call's worker ends at last
+    assert call_slots() == (clock[0], None)
+
+
+def _left_since(run, which: str, since: datetime) -> None:
+    """The slots of `which` held since `since` - as a call that crashed left them."""
+    if which == "call slots":
+        set_provider(call_slot_a_at=since, call_slot_b_at=since)
+        return
+    with base.SessionLocal() as s:
+        s.execute(update(m.SimRun).where(m.SimRun.campaign_id == run["run"]).values(drafting_since=since))
+        s.commit()
+
+
+@pytest.mark.parametrize(("which", "kind"), [("call slots", caps.CALLS_BUSY), ("run slot", caps.RUN_BUSY)])
+def test_a_slot_left_by_a_crash_is_free_after_five_minutes(run, which, kind):
+    assert caps.STALE == timedelta(minutes=5)
+    _left_since(run, which, T - timedelta(minutes=5))
+    with pytest.raises(caps.Refused) as refused:                      # five minutes exactly: still held
+        write(run, Mock())
+    assert refused.value.kind == kind
+    _left_since(run, which, T - timedelta(minutes=5, microseconds=1))
+    assert write(run, Mock()).outcome.status == "ready"               # older than five minutes: free
+
+
+def test_a_run_gone_before_its_reservation_is_no_local_run(run):
+    c = caps.Caps(run_id="no-such-run")
+    with base.SessionLocal() as db, pytest.raises(prompt.NotALocalRun):
+        c.reserve(db, built(run))
+    assert day_row() is None and all_free(run)
+
+
+def test_a_reservation_with_changes_pending_is_refused_before_anything_is_written(run):
+    c = caps.Caps(run_id=run["run"])
+    with base.SessionLocal() as db:
+        db.add(m.AIDay(day=date(2030, 1, 1)))
+        with pytest.raises(RuntimeError, match="changes pending"):
+            c.reserve(db, built(run))
+        db.rollback()
+    assert day_row() is None and all_free(run)
+
+
+# --- the switch (SR-10, N3127) ------------------------------------------------------------------------------
+def test_the_switch_off_refuses_every_call_before_anything_is_read_reserved_or_sent(run, monkeypatch):
+    monkeypatch.setattr(settings, "AI_DRAFTS", False)
+    under_another_key(made_up_key())                 # were the key read first, it would say so instead
+    mock = Mock()
+    for call in (lambda: write(run, mock), lambda: a_test_call(mock)):
+        with pytest.raises(caps.Refused) as refused:
+            call()
+        r = refused.value
+        assert (r.kind, r.status, r.headers) == (caps.OFF, 503, {})
+        assert "AI_DRAFTS" in r.message
+    assert (mock.requests, day_row(), drafts_stored()) == ([], None, 0) and all_free(run)
+
+
+def test_ai_drafts_of_refuses_a_call(run, monkeypatch, heard):
+    """AI_DRAFTS=of - as a backend reads it (test_ai_drafts_switch.py): off, and kept as not known."""
+    monkeypatch.setattr(settings, "AI_DRAFTS", False)
+    monkeypatch.setattr(settings, "AI_DRAFTS_NOT_KNOWN", "of")
+    monkeypatch.setattr(provider, "_switch_said", False)
+    mock = Mock()
+    with pytest.raises(caps.Refused) as refused:
+        write(run, mock)
+    assert refused.value.kind == caps.OFF and mock.requests == [] and day_row() is None
+    assert any("AI_DRAFTS='of'" in r.getMessage() for r in heard.records)
+
+
+def test_the_simulated_draft_is_written_with_the_switch_off(run, monkeypatch):
+    monkeypatch.setattr(settings, "AI_DRAFTS", False)
+    stored = write(run, Mock(), use="simulated")
+    assert stored.outcome.provider == "simulated" and day_row() is None
+
+
+# --- the key first (CP-13) ----------------------------------------------------------------------------------
+def test_a_key_that_cannot_be_read_reserves_nothing_and_the_days_counts_stay_as_they_were(run):
+    under_another_key(made_up_key())
+    set_day(drafts=7, cost_=70_000, reserved=0)
+    mock = Mock()
+    for call in (lambda: write(run, mock), lambda: a_test_call(mock)):
+        with pytest.raises(errors.AIError) as refused:
+            call()
+        assert refused.value.kind == errors.KEY_UNREADABLE
+    assert (mock.requests, day_row(), drafts_stored()) == ([], (7, 70_000, 0), 0) and all_free(run)
+
+
+def test_no_key_reserves_nothing(run):
+    set_provider(api_key=None)
+    mock = Mock()
+    with pytest.raises(errors.AIError) as refused:
+        write(run, mock)
+    assert refused.value.kind == errors.NO_KEY and (mock.requests, day_row()) == ([], None)
+
+
+# --- the breaker through the calls (TR-13) ------------------------------------------------------------------
+def test_three_failed_calls_open_the_breaker_and_the_next_is_refused_until_its_five_minutes_end(run, clock):
+    for _ in range(3):
+        stored = write(run, Mock(failure(401, "authentication_error")))
+        assert stored.outcome.error_kind == errors.AUTHENTICATION
+    assert breaker.is_open(T)
+    clock[0] = T + timedelta(minutes=2)
+    mock = Mock()
+    for call in (lambda: write(run, mock), lambda: a_test_call(mock)):
+        with pytest.raises(caps.Refused) as refused:
+            call()
+        r = refused.value
+        assert (r.kind, r.status, r.headers) == (caps.BREAKER, 503, {"Retry-After": "180"})
+    assert mock.requests == [] and day_row() == (3, 0, 0)
+    clock[0] = T + timedelta(minutes=5)
+    assert write(run, Mock()).outcome.status == "ready"               # tried again - and its answer closes it
+    assert breaker.is_open(clock[0]) is False
+
+
+def test_answers_that_are_no_draft_are_not_failures(run):
+    refusal = message(stop="refusal", stop_details={"type": "refusal", "category": "cyber"})
+    for answer in (failure(401, "authentication_error"), failure(401, "authentication_error"), refusal,
+                   failure(401, "authentication_error"), failure(401, "authentication_error")):
+        write(run, Mock(answer))
+    assert breaker.is_open(T) is False                # the refusal answered: the count started again
+
+
+def test_a_kind_that_never_left_this_pc_is_neither_a_failure_nor_an_answer(run):
+    def never_sent(key, on_end):
+        on_end()
+        raise errors.AIError(errors.BUSY)
+    b = built(run)
+    for _ in range(2):
+        write(run, Mock(failure(401, "authentication_error")))
+    for _ in range(3):
+        with base.SessionLocal() as db, pytest.raises(errors.AIError):
+            caps.guarded(db, b, work=never_sent)
+    assert breaker.is_open(T) is False                # not counted ...
+    write(run, Mock(failure(401, "authentication_error")))
+    assert breaker.is_open(T) is True                 # ... and the count not started again either
+
+
+# --- the entry point K7 calls (Test and Sample draft) -------------------------------------------------------
+def test_a_test_call_is_counted_like_a_draft_at_its_own_worst_case(run):
+    request = {"model": OPUS, "max_tokens": 16, "messages": [{"role": "user", "content": "Say OK."}]}
+    seen = []
+    called = a_test_call(Mock(during=lambda: seen.append(day_row())))
+    size = len(json.dumps(request, ensure_ascii=False).encode("utf-8"))
+    assert seen == [(1, 0, by_hand(size, max_tokens=16, fallback=False)[1])]
+    assert isinstance(called, claude.Called) and day_row() == (1, MEASURED, 0)
+    assert eventually(lambda: call_slots() == (None, None))
+
+
+def test_a_failed_test_call_is_settled_by_its_kind_and_raised(run):
+    with pytest.raises(errors.AIError) as failed:
+        a_test_call(Mock(failure(529, "overloaded_error")))
+    assert failed.value.kind == errors.OVERLOADED
+    request = {"model": OPUS, "max_tokens": 16, "messages": [{"role": "user", "content": "Say OK."}]}
+    size = len(json.dumps(request, ensure_ascii=False).encode("utf-8"))
+    assert day_row() == (1, by_hand(size, max_tokens=16, fallback=False)[1], 0)
+    assert eventually(lambda: call_slots() == (None, None))
+
+
+def test_a_sample_draft_through_the_entry_point(run):
+    b = built(run)
+    mock = Mock()
+    with base.SessionLocal() as db:
+        outcome = caps.guarded(db, b, work=lambda key, on_end: drafting.produce(
+            b, use="claude", key=key, model=OPUS, http_client=mock.http, on_end=on_end))
+    assert outcome.status == "ready" and day_row() == (1, MEASURED, 0)
+
+
+def test_the_entry_point_gives_the_connection_back_during_the_call(run, one_connection_pool):
+    had = []
+
+    def other_writes():
+        from sqlalchemy.exc import TimeoutError as NoConnection
+        try:
+            with base.SessionLocal() as other:
+                other.execute(text("UPDATE tenants SET name = 'Renamed meanwhile'"))
+                other.commit()
+            had.append(True)
+        except NoConnection:
+            had.append(False)
+    write(run, Mock(during=other_writes))
+    assert had == [True]
+
+
+# --- two reservations at the edge, at once (SQLite; test_postgres.py has Postgres's) ------------------------
+def at_once(makers, b) -> list:
+    """Each of `makers` (a function making a Caps) reserves for `b` in a session of its own, all at the same
+    moment; the Caps that reserved, or the refusal."""
+    barrier = threading.Barrier(len(makers))
+
+    def one(make):
+        c = make()
+        with base.SessionLocal() as db:
+            barrier.wait(BOUND)
+            try:
+                c.reserve(db, b)
+                return c
+            except caps.Refused as refused:
+                return refused
+    with ThreadPoolExecutor(max_workers=len(makers)) as pool:
+        return [f.result(BOUND * 6) for f in [pool.submit(one, make) for make in makers]]
+
+
+def _kinds(results) -> list:
+    return sorted("reserved" if isinstance(r, caps.Caps) else r.kind for r in results)
+
+
+@pytest.mark.parametrize("edge", ["drafts", "dollars"])
+def test_two_reservations_at_the_edge_one_is_refused(run, edge):
+    b = built(run)
+    worst = by_hand(b.size)[1]
+    if edge == "drafts":
+        set_day(drafts=49)
+    else:
+        set_day(cost_=500 * 10_000 - worst)
+    results = at_once([caps.Caps, caps.Caps], b)
+    assert _kinds(results) == sorted(["reserved", caps.DRAFTS_CAP if edge == "drafts" else caps.COST_CAP])
+    assert day_row()[0] == (50 if edge == "drafts" else 1) and day_row()[2] == worst
+    assert sum(slot is not None for slot in call_slots()) == 1        # the refused one's slot went back
+
+
+def test_two_drafts_of_one_run_at_once_one_is_refused(run):
+    results = at_once([lambda: caps.Caps(run_id=run["run"])] * 2, built(run))
+    assert _kinds(results) == sorted(["reserved", caps.RUN_BUSY]) and day_row()[0] == 1
+
+
+def test_three_calls_at_once_one_is_refused(run):
+    results = at_once([caps.Caps] * 3, built(run))
+    assert _kinds(results) == sorted(["reserved", "reserved", caps.CALLS_BUSY]) and day_row()[0] == 2

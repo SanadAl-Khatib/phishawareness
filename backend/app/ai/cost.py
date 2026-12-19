@@ -15,7 +15,15 @@ the attempt that served, so it is used only when the answer has no iterations - 
 `attempt_cost(attempt)`, `total(attempts)`: input and cache reads at the input rate, cache writes at twice it
 (the dearer of the two write rates - never under the bill), output at the output rate (N3306).
 
-K6's worst case (K-f) prices each attempt at HIGHEST; its fixed margin for the API's framing goes here too.
+`worst_case(size, max_tokens=, attempts=, fallback=)`: K6's worst case of a call, reserved before it is sent
+(PLAN_PHASE9C_BUILD.md 5.5; SR-03, N3107). The prompt's tokens are bounded by `size`, its UTF-8 bytes (a token
+covers at least one byte), plus FRAMING_TOKENS for the API's own framing of the request (the schema's grammar,
+the turns' markers); every run of a model on the request at the table's HIGHEST rates - `max_tokens` at the
+dearest output price (thinking is output too), the prompt at the dearest input price. One attempt (the request
+sent once) is the first model's run, plus - when a fallback may run - the fallback model's run on the same
+request, whose input holds the declined partial too (at most `max_tokens` - the skill's "the partial's text
+blocks are passed to the fallback model as continuation context"; N3341); the call is every attempt (the
+first and the SDK's one retry).
 """
 from __future__ import annotations
 
@@ -44,6 +52,27 @@ PRICES: dict[str, Price] = {
 }
 HIGHEST = Price(max(p.input for p in PRICES.values()), max(p.output for p in PRICES.values()))
 CACHE_WRITE_TIMES = 2                       # a cache write at twice the input rate (the 1-hour write's)
+FRAMING_TOKENS = 2_000                      # the API's own framing of a request, beyond the prompt's bytes
+
+
+@dataclass(frozen=True)
+class Worst:
+    """A call's worst case, in millionths of a US dollar: the first model's run on the request (`first`),
+    the fallback's run on it (`rescue`; 0 when no fallback may run), one attempt (`attempt` - both) and the
+    whole call (`call` - every attempt)."""
+    first: int
+    rescue: int
+    attempt: int
+    call: int
+
+
+def worst_case(size: int, *, max_tokens: int, attempts: int, fallback: bool) -> Worst:
+    """The worst case of a call whose prompt is `size` UTF-8 bytes (module docstring)."""
+    prompt_tokens = size + FRAMING_TOKENS
+    first = max_tokens * HIGHEST.output + prompt_tokens * HIGHEST.input
+    rescue = max_tokens * HIGHEST.output + (prompt_tokens + max_tokens) * HIGHEST.input if fallback else 0
+    attempt = first + rescue
+    return Worst(first, rescue, attempt, attempt * attempts)
 
 
 @dataclass(frozen=True)

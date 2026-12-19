@@ -1,37 +1,39 @@
 """A local run's draft, made and stored - with no transaction open during the call (Phase 9c, K5 -
 PLAN_PHASE9C_BUILD.md 5.4's "no transaction during the call"; the gate's 3.2 and 4.2; TR-18, CP-13, SR-03,
-N3128).
+N3128; K6's caps - 5.5).
 
 `write(db, tenant_id=, campaign_id=, actor=, kind=, use=, event_ids=, spend=, then=) -> Stored`, in this order
 (N3337):
 
 1. the run's context read (prompt.context_for_run: the run, the tick, the newest profile, the events - each
    refused there) and the request built (prompt.build);
-2. for Claude, the key read (client.key_for_call) and the model saved - BEFORE any reservation, so a key that
-   cannot be read, or none, reserves, sends and stores nothing (CP-13: its AIError goes to the caller);
-3. the caps' reservation (`spend.reserve(db, built)`, K6 - K-f fills it in): its own short transaction,
-   committed by it;
-4. `give_back(db)` (db/base.py): no connection is held and no transaction stays open while the call runs - a
-   reservation left uncommitted refuses it (RuntimeError) and nothing is sent;
-5. the call (`produce`), under claude.py's overall deadline; `spend.ended` - K6's in-flight slot - runs when
-   the call's worker ends (claude.draft's `on_end`), which may be after this returns;
-6. the settle (`spend.settle(db, outcome)`), a new short transaction of its own - it stands whatever the
-   store does: the call's cost was spent;
-7. the draft stored, a new short transaction that reads the run again (gone meanwhile - its campaign deleted
+2. for Claude, the model saved, then the call through the caps' ONE entry point, caps.guarded (K6): the
+   switch AI_DRAFTS, the key (client.key_for_call - BEFORE any reservation, so a key that cannot be read, or
+   none, reserves, sends and stores nothing: CP-13, its AIError goes to the caller), the breaker, the caps'
+   reservation and the slots in their own short transaction (`spend.reserve(db, built)`, committed), then
+   `give_back(db)` (db/base.py) - no connection is held and no transaction stays open while the call runs;
+   then the call (`produce`), under claude.py's overall deadline - `spend.ended`, the slot's release, runs
+   when the call's worker ends (claude.draft's `on_end`), which may be after this returns; then the settle
+   (`spend.settle(db, outcome)`), a new short transaction of its own - it stands whatever the store does: the
+   call's cost was spent. `spend`: the caps' own (caps.Caps of the run) when none is given - a Claude call
+   never runs outside the caps (the gap K-e left, closed by K-f: N3342); the tests may give their own. A
+   refusal of the caps (caps.Refused: the switch, the breaker, a cap, a slot) goes to the caller, nothing
+   reserved, sent or stored; for the simulated provider, `give_back(db)` alone;
+3. the draft stored, a new short transaction that reads the run again (gone meanwhile - its campaign deleted
    -: RunGone, nothing stored) and runs `then(db, row)` before it commits - the caller's own reads and audit
    row (R2's "who generated what"); a `then` that raises stores nothing.
 
 `use`: CLAUDE, or SIMULATED - the simulated provider (simulated.py), asked for by name, never used silently
-(decision 15): no key read, nothing reserved, nothing sent; stored with provider "simulated". Every outcome
-is stored (N3338): a ready draft with its gated content; a refusal (its category); a stop or an answer that is
-not JSON (claude.Drafted.failure); a draft the output gate refused (its rule, gate.GateFailed.kind); a call
-that failed after the reservation (its kind, errors.AIError) - each with the provider, the models, the usage
-per attempt, the estimated cost, the time, the events used, the kind, the tier and the vector. `Outcome.
-offers_simulated`: Claude's draft is not ready - the caller offers the labelled simulated draft (and a kept
-one, R2).
+(decision 15): no key read, nothing reserved, nothing sent - also while AI_DRAFTS is off; stored with provider
+"simulated". Every outcome is stored (N3338): a ready draft with its gated content; a refusal (its category);
+a stop or an answer that is not JSON (claude.Drafted.failure); a draft the output gate refused (its rule,
+gate.GateFailed.kind); a call that failed after the reservation (its kind, errors.AIError) - each with the
+provider, the models, the usage per attempt, the estimated cost, the time, the events used, the kind, the
+tier and the vector. `Outcome.offers_simulated`: Claude's draft is not ready - the caller offers the labelled
+simulated draft (and a kept one, R2).
 
-`produce(built, use=, key=, model=, ...) -> Outcome`: steps 5's call alone, with no database - for K7's sample
-draft too (K-g), on a context of its own.
+`produce(built, use=, key=, model=, ...) -> Outcome`: the call alone, with no database - for K7's sample draft
+too (K-g), on a context of its own, through caps.guarded.
 """
 from __future__ import annotations
 
@@ -44,7 +46,7 @@ from typing import Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai import claude, client, errors, gate, prompt, simulated
+from app.ai import caps, claude, errors, gate, prompt, simulated
 from app.db import models as m
 from app.db.base import give_back
 
@@ -57,7 +59,7 @@ _NOT_A_WORD = re.compile(r"[^A-Za-z0-9_.:-]")
 
 
 class Spend(Protocol):
-    """K6's part of a call (K-f): the caps' reservation and the in-flight slots, the settle after."""
+    """K6's part of a call (caps.Caps): the caps' reservation and the in-flight slots, the settle after."""
 
     def reserve(self, db: Session, built: prompt.Prompt) -> None:
         """Reserve the call (its worst case from `built.size`) and take its slots - committed before it
@@ -163,15 +165,6 @@ def produce(built: prompt.Prompt, *, use: str, key: str | None = None, model: st
                         deadline_s=deadline_s, on_end=on_end)
 
 
-def _settle(db: Session, spend: Spend, outcome: Outcome) -> None:
-    try:
-        spend.settle(db, outcome)
-        db.commit()
-    except BaseException:
-        db.rollback()
-        raise
-
-
 def _store(db: Session, *, tenant_id: str, campaign_id: str, kind: str, built: prompt.Prompt, actor: str,
            outcome: Outcome, then: Callable[[Session, m.AIDraft], None] | None) -> str:
     try:
@@ -205,18 +198,14 @@ def write(db: Session, *, tenant_id: str, campaign_id: str, actor: str, kind: st
     if use not in USES:
         raise ValueError(f"a draft is written by {' or '.join(USES)}, not {use!r}")
     built = prompt.build(prompt.context_for_run(db, tenant_id, campaign_id, kind=kind, event_ids=event_ids))
-    key = model = None
-    spending = spend if use == CLAUDE else None
     if use == CLAUDE:
-        key = client.key_for_call(db)
         model = model_saved(db)
-        if spending is not None:
-            spending.reserve(db, built)
-    give_back(db)
-    outcome = produce(built, use=use, key=key, model=model, http_client=http_client, deadline_s=deadline_s,
-                      on_end=None if spending is None else spending.ended)
-    if spending is not None:
-        _settle(db, spending, outcome)
+        outcome = caps.guarded(db, built, run_id=campaign_id, spend=spend, work=lambda key, on_end: produce(
+            built, use=CLAUDE, key=key, model=model, http_client=http_client, deadline_s=deadline_s,
+            on_end=on_end))
+    else:
+        give_back(db)
+        outcome = produce(built, use=SIMULATED)
     draft_id = _store(db, tenant_id=tenant_id, campaign_id=campaign_id, kind=kind, built=built, actor=actor,
                       outcome=outcome, then=then)
     return Stored(draft_id, outcome)

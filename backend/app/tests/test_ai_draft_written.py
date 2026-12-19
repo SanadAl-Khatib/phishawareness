@@ -15,7 +15,9 @@ transaction during the call (4.2)"; TR-18, CP-13, SR-03, N3128): a local run's d
   provider "simulated", no key read and nothing reserved.
 
 Every client is built on the tests' mock HTTP client (K2's guard); every key is a made-up value of the right
-form built in the test.
+form built in the test. AI_DRAFTS is on for these tests (the suite's own is off - K2): a Claude draft goes
+through the caps' one entry point (caps.guarded, K6), the real caps when no spend is given - the caps' own
+tests are test_ai_caps.py.
 """
 from __future__ import annotations
 
@@ -29,7 +31,8 @@ import pytest
 from sqlalchemy import select, text
 
 import app.db.base as base
-from app.ai import drafting, errors, gate, prompt, schema, simulated
+from app.ai import caps, drafting, errors, gate, prompt, schema, simulated
+from app.config import settings
 from app.db import models as m
 from app.tests.ai_provider_cases import made_up_key, own_key, under_another_key  # noqa: F401 (a fixture)
 from eval import claude_guard
@@ -93,13 +96,16 @@ def a_connection(then=None) -> bool:
 class Spend:
     """K6's part, as K-f fills it: here it notes when each step runs and whether the database was free."""
 
-    def __init__(self, *, pending=False):
+    def __init__(self, *, pending=False, commits=True):
         self.steps = []
         self.pending = pending
+        self.commits = commits                # False: it writes and commits nothing - the connection held
         self.settled = None
 
     def reserve(self, db, built):
         self.steps.append("reserve")
+        if not self.commits:
+            return
         db.execute(text("UPDATE ai_provider SET call_slot_a_at = :now"), {"now": datetime.now(timezone.utc)})
         if self.pending:
             db.add(m.AIDay(day=datetime.now(timezone.utc).date()))       # left pending: give_back refuses it
@@ -121,6 +127,13 @@ class Spend:
     def settle(self, db, outcome):
         self.steps.append("settle")
         self.settled = outcome
+
+
+@pytest.fixture(autouse=True)
+def _claude_on(monkeypatch):
+    """AI_DRAFTS on: with it off (the suite's own), caps.guarded refuses every Claude draft first."""
+    monkeypatch.setattr(settings, "AI_DRAFTS", True)
+    monkeypatch.setattr(settings, "AI_DRAFTS_NOT_KNOWN", None)
 
 
 @pytest.fixture
@@ -180,11 +193,13 @@ def test_during_the_call_another_session_can_write(run, one_connection_pool):
 
 
 def test_without_the_connection_given_back_no_other_session_can(run, one_connection_pool, monkeypatch):
-    """The control: the same test would fail if the call held its connection."""
-    monkeypatch.setattr(drafting, "give_back", lambda db: None)
+    """The control: the same test would fail if the call held its connection - give_back taken out of the
+    entry point (caps.guarded gives it back for a Claude draft), and a reservation that commits nothing (a
+    committed one gives the connection back too)."""
+    monkeypatch.setattr(caps, "give_back", lambda db: None)
     had = []
     mock = Mock(during=lambda: had.append(a_connection()))
-    write(run, mock)
+    write(run, mock, spend=Spend(commits=False))
     assert had == [False]
 
 
