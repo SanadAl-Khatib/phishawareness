@@ -1,0 +1,294 @@
+"""
+The demo database's seed (Phase 9c, L2; decisions 8 (1), 32 (2), 39 (1), 41 (1)): what the judges'
+demo organisation needs, added to the demo database at every start of Start-Demo.bat - only what is
+missing.
+
+    Run by Start-Demo.bat, from backend/:   .venv\\Scripts\\python.exe scripts\\demo_seed.py
+
+The demo database only (SR-07): DATABASE_URL must name the SQLite file phishawareness-demo.db in the
+demo folder - <repo>/demo, or DEMO_DIR (the launcher's dry run) - compared as resolved paths. The name
+is fixed, so neither the real install's backend/phishawareness.db nor a preview copy can ever match,
+whatever DATABASE_URL says, and a link in its place (another name for another file) is refused; the
+command takes no option that names a database. Development only, and under this install's own keys
+(settings.key_problems() empty, as every start outside development requires). Every check comes before
+anything is opened. It then brings the demo database to the newest migration, as the API's start does,
+and adds what is missing:
+
+- the demo organisation, once, with its people and their history - the generator's made-up
+  organisation (app/synthetic, a fixed seed) on the reserved domain northwind.example, its backdated
+  campaigns and events, every Staff member with a manager on file (so Tier 3 is real) and departments
+  of at most 10 active people for a department run - and its scores, computed and stored as Recompute
+  does; all in one transaction.
+
+Never a console account, a two-step secret, the AI provider's row or a tick (N3115): the super
+administrator sets those up in the console, at the key sitting. The organisation is found by its fixed
+id, whatever it has been renamed to, and is never read whole (its secrets are not decrypted); nothing
+it already has is changed. One audit row says what was added.
+
+Exit status: 0 = done (or nothing was missing), 1 = refused or failed - the message says why; it never
+names a key's value.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import uuid
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from sqlalchemy import create_engine, func, select  # noqa: E402
+from sqlalchemy.engine import make_url  # noqa: E402
+from sqlalchemy.exc import ArgumentError  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+
+from app.config import settings  # noqa: E402
+from app.crypto import CryptoError  # noqa: E402
+from app.db import models as m  # noqa: E402
+from app.db.base import engine_options  # noqa: E402
+from app.db.migrate import migrate_to_head  # noqa: E402
+from app.scoring.persist import persist_scores  # noqa: E402
+from app.scoring.service import score_tenant_from_db  # noqa: E402
+from app.synthetic import generate_dataset  # noqa: E402
+from app.synthetic.generator import S_DIRECTOR, S_EXEC, S_MANAGER, S_STAFF  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+DEMO_DB_NAME = "phishawareness-demo.db"          # fixed: the only file the seed ever writes (SR-07)
+# the demo organisation's id, the same in every demo database: a later start finds it by it (N3180)
+DEMO_TENANT_ID = str(uuid.uuid5(uuid.NAMESPACE_DNS, "demo.northwind.example"))
+DEMO_NAME = "Northwind Trading Co."               # the generator's made-up organisation (northwind.example)
+PEOPLE, CAMPAIGNS, GENERATOR_SEED = 60, 8, 9302   # the generator's history, with a fixed seed
+RUN_MAX = 10                                      # people a run may reach at most (decisions 5, 7)
+ACTOR = "demo-seed"                               # its audit rows' actor, as the beacon's "landing-beacon"
+_SQLITE = ("sqlite", "sqlite+pysqlite")
+_SENIOR_FIRST = (S_EXEC, S_DIRECTOR, S_MANAGER)   # the manager-level people, the most senior first
+
+
+class Refused(Exception):
+    """Why the seed will not run. It names settings and paths - never a key's value."""
+
+
+def demo_folder(environ=None) -> Path:
+    """The demo folder: DEMO_DIR when it is set (the main session's dry run of the launcher - L1),
+    else <repo>/demo."""
+    given = (os.environ if environ is None else environ).get("DEMO_DIR", "").strip()
+    return Path(given) if given else REPO / "demo"
+
+
+def _resolved(path: Path) -> Path:
+    """`path` as the file system resolves it, symbolic links followed - in one place, so that a test can
+    stand in for a link this machine may not let it make."""
+    return path.resolve()
+
+
+def demo_database(url: str, folder: Path) -> Path:
+    """The demo database's file, resolved - when `url` names it: a plain SQLite file (no host, no query,
+    not in memory, not a "file:" URI) whose path, resolved, is `folder`'s DEMO_DB_NAME, resolved. A file
+    in its place that resolves under another name (a symbolic link) or has another name too (a hard
+    link) could be another database: refused. Refused, too, is every other address - before anything is
+    opened (SR-07; N3183). The address's password, if any, is never said."""
+    try:
+        parsed = make_url(url)
+    except ArgumentError:
+        raise Refused("DATABASE_URL is not a database address") from None
+    if parsed.drivername not in _SQLITE:
+        raise Refused(f"DATABASE_URL names a {parsed.get_backend_name()} database, not the demo's "
+                      "SQLite file")
+    name = parsed.database or ""
+    if (parsed.host or parsed.port or parsed.username or parsed.password or parsed.query
+            or not name or name == ":memory:" or name.startswith("file:")):
+        raise Refused("DATABASE_URL does not name a plain SQLite file")
+    given, demo = Path(name), folder / DEMO_DB_NAME
+    found = _resolved(given)
+    if found != _resolved(demo):
+        raise Refused(f"DATABASE_URL names {given}, not the demo database {demo}")
+    if os.path.normcase(found.name) != os.path.normcase(DEMO_DB_NAME):
+        raise Refused(f"{demo} is a link to {found}, another file")
+    if found.exists() and found.stat().st_nlink > 1:
+        raise Refused(f"{demo} has another name too (a hard link) - it may be another database")
+    return found
+
+
+@dataclass
+class Seeded:
+    """What one run added - the parts' names, in order - and the organisation as it stands: its people,
+    campaigns and interaction events, and a department for a department run (name, active people)."""
+    added: list[str] = field(default_factory=list)
+    people: int = 0
+    campaigns: int = 0
+    interaction_events: int = 0
+    department: tuple[str, int] | None = None
+
+
+def manager_for_every_staff_member(people) -> None:
+    """Every Staff member gets a manager on file, so that Tier 3 is real for each (N3181). The generator
+    gives about 85 % of them one of their department's manager-level people; each of the others gets
+    their department's first manager-level person in the generator's order, else the organisation's most
+    senior (an Exec before a Director before a Manager). `people` are the generator's, changed in place;
+    the history it made is kept as it is (a Tier 3 target it recorded with the Tier 2 fallback keeps it)."""
+    managers = [p for p in people if p.seniority_level in _SENIOR_FIRST]
+    if not managers:
+        raise RuntimeError("the generator made no manager-level person - the demo organisation would have "
+                           "no Tier 3")
+    senior = min(managers, key=lambda p: _SENIOR_FIRST.index(p.seniority_level))
+    for person in people:
+        if person.seniority_level == S_STAFF and not person.manager_email:
+            person.manager_email = next((p for p in managers if p.department == person.department),
+                                        senior).email
+
+
+def _organisation_there(db: Session) -> bool:
+    """By its id alone: the row is never loaded, so none of its secrets is decrypted (F1)."""
+    return db.execute(select(m.Tenant.id).where(m.Tenant.id == DEMO_TENANT_ID)).first() is not None
+
+
+def _add_organisation(db: Session, now: datetime) -> dict:
+    """The demo organisation with its people and the generator's backdated history (as "Load sample
+    data" writes one, api/routes.py), flushed; what was added, counted."""
+    made = generate_dataset(n_employees=PEOPLE, n_campaigns=CAMPAIGNS, seed=GENERATOR_SEED,
+                            tenant_name=DEMO_NAME, now=now)
+    manager_for_every_staff_member(made.employees)
+    db.add(m.Tenant(id=DEMO_TENANT_ID, name=made.tenant_name))
+    db.flush()
+    people = {}
+    for e in made.employees:
+        people[e.employee_id] = person = m.Employee(
+            tenant_id=DEMO_TENANT_ID, full_name=e.full_name, email=e.email, department=e.department,
+            job_title=e.job_title, manager_email=e.manager_email, seniority_level=e.seniority_level)
+        db.add(person)
+    runs = {}
+    for c in made.campaigns:
+        runs[c.campaign_id] = campaign = m.Campaign(
+            tenant_id=DEMO_TENANT_ID, name=c.name, tier=c.tier, attack_vector=c.vector,
+            status=m.CampaignStatus.completed, created_at=c.campaign_date)
+        db.add(campaign)
+    db.flush()                                    # their ids (the models' own defaults)
+    for (cid, eid), (vector, tier) in made.assigned.items():
+        db.add(m.CampaignTarget(tenant_id=DEMO_TENANT_ID, campaign_id=runs[cid].id,
+                                employee_id=people[eid].id, assigned_vector=vector, effective_tier=tier))
+    for ev in made.events:
+        db.add(m.InteractionEvent(tenant_id=DEMO_TENANT_ID, campaign_id=runs[ev.campaign_id].id,
+                                  employee_id=people[ev.employee_id].id, event_type=ev.event_type,
+                                  value=ev.value, breached=ev.breached, occurred_at=ev.occurred_at))
+    db.flush()
+    return {"people": len(made.employees), "campaigns": len(made.campaigns),
+            "interaction_events": len(made.events)}
+
+
+def _department_for_a_run(db: Session) -> tuple[str, int] | None:
+    """A department for a department run: at most RUN_MAX active people, a Staff member and a
+    manager-level person among them (so its Tier 3 draft is real) - the largest such, then by name."""
+    e = m.Employee
+    rows = db.execute(select(e.department, e.seniority_level)
+                      .where(e.tenant_id == DEMO_TENANT_ID, e.active.is_(True))).all()
+    sizes = Counter(department for department, _ in rows)
+    levels: dict[str, set] = {}
+    for department, level in rows:
+        levels.setdefault(department, set()).add(getattr(level, "value", level))
+    fits = [d for d, n in sizes.items()
+            if n <= RUN_MAX and S_STAFF in levels[d] and levels[d] & set(_SENIOR_FIRST)]
+    if not fits:
+        return None
+    best = min(fits, key=lambda d: (-sizes[d], d))
+    return best, sizes[best]
+
+
+def _count(db: Session, model) -> int:
+    return db.execute(select(func.count()).select_from(model)
+                      .where(model.tenant_id == DEMO_TENANT_ID)).scalar()
+
+
+def seed(db: Session, *, now: datetime | None = None) -> Seeded:
+    """Add to `db` what the demo organisation lacks (see the module's text), in one transaction - or
+    nothing, when anything fails. Development only. Never a console account, a two-step secret, the AI
+    provider's row or a tick."""
+    if not settings.is_development():
+        raise Refused(f"ENV={settings.ENV.strip()!r} is not development - the demo seed runs only there")
+    now = now or datetime.now(timezone.utc)
+    done, detail = Seeded(), {}
+    try:
+        if not _organisation_there(db):
+            detail.update(_add_organisation(db, now))
+            done.added.append("organisation")
+        if done.added:
+            db.add(m.AuditLog(tenant_id=DEMO_TENANT_ID, actor=ACTOR, action="demo_seed",
+                              detail={"added": list(done.added), **detail}))
+            db.flush()
+        if "organisation" in done.added:
+            # its scores, as Recompute stores them (N3182) - in the same transaction, which this commits
+            read_at = m._now()
+            employees, campaigns = score_tenant_from_db(db, DEMO_TENANT_ID)
+            persist_scores(db, DEMO_TENANT_ID, employees, campaigns, read_at=read_at)
+        else:
+            db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    done.people, done.campaigns = _count(db, m.Employee), _count(db, m.Campaign)
+    done.interaction_events = _count(db, m.InteractionEvent)
+    done.department = _department_for_a_run(db)
+    db.commit()                                   # the reads' transaction
+    return done
+
+
+def _say(path: Path, done: Seeded) -> None:
+    print(f"demo seed: the demo database is {path}")
+    if "organisation" in done.added:
+        print(f"demo seed: added the demo organisation {DEMO_NAME} - {done.people} people, "
+              f"{done.campaigns} campaigns, {done.interaction_events} interaction events and their scores")
+    if not done.added:
+        print("demo seed: nothing was missing")
+    if done.department:
+        print(f"demo seed: for a department run - {done.department[0]}, {done.department[1]} active people")
+
+
+# not __doc__: python -OO strips docstrings
+_DESCRIPTION = (
+    "Seed the demo database (Phase 9c): only the SQLite file phishawareness-demo.db in the demo folder "
+    "(<repo>/demo, or DEMO_DIR), in development, under this install's own keys. It adds what is missing, "
+    "and never a console account, a two-step secret or the AI provider's key."
+)
+
+
+def _engine(path: Path):
+    """Its own engine on the checked file, never showing SQL parameters (in development the app's
+    does: a failed statement would print the encrypted values and the people's addresses)."""
+    url = f"sqlite:///{path.as_posix()}"
+    return create_engine(url, **{**engine_options(url), "hide_parameters": True})
+
+
+def main(argv: list[str] | None = None) -> int:
+    argparse.ArgumentParser(description=_DESCRIPTION).parse_args(argv)
+    try:
+        path = demo_database(settings.DATABASE_URL, demo_folder())
+        if not settings.is_development():
+            raise Refused(f"ENV={settings.ENV.strip()!r} is not development - the demo seed runs only there")
+        problems = settings.key_problems()
+        if problems:
+            raise Refused("; ".join(problems) + " - the demo needs this install's own keys in backend/.env "
+                          "(backend/scripts/make_local_secrets.py writes them)")
+    except Refused as e:
+        print(f"demo seed: refused - {e}. Nothing was written.", file=sys.stderr)
+        return 1
+    path.parent.mkdir(exist_ok=True)
+    engine = _engine(path)
+    try:
+        migrate_to_head(engine)
+        with sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)() as db:
+            done = seed(db)
+    except CryptoError as e:                      # its words name the setting, never a key
+        print(f"demo seed: {e}", file=sys.stderr)
+        return 1
+    finally:
+        engine.dispose()
+    _say(path, done)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
