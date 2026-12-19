@@ -19,6 +19,11 @@ export const ICONS = {
   manage: <><rect x="5" y="5" width="14" height="16" rx="1.5" /><path d="M9 3.5h6v3H9zM8.5 11h7M8.5 15h7" /></>,
   organisations: <path d="M4 20.5V6l7-2.5v17M11 9.5l9 2.5v8.5M2.5 20.5h19M7 9h1M7 13h1M7 17h1M15 14.5h1M15 17.5h1" />,
   review: <path d="M10 6.5h10M10 12h10M10 17.5h10M4 6.5l1.3 1.3 2.2-2.6M4 12l1.3 1.3 2.2-2.6M4 17.5l1.3 1.3 2.2-2.6" />,
+  // Phase 9c (S4): a calculator, an envelope, a key
+  calculation: <><rect x="5" y="3.5" width="14" height="17" rx="1.5" />
+    <path d="M8.5 7.5h7M8.5 12h1M11.5 12h1M14.5 12h1M8.5 16h1M11.5 16h1M14.5 16h1" /></>,
+  simulations: <><rect x="3.5" y="6" width="17" height="12" rx="1.5" /><path d="m4 7 8 6 8-6" /></>,
+  aiprovider: <><circle cx="8" cy="12" r="3.5" /><path d="M11.5 12h9M17.5 12v3M20.5 12v2.5" /></>,
   account: <><circle cx="12" cy="8" r="3.8" /><path d="M4.5 20.5c0-4.1 3.4-7.3 7.5-7.3s7.5 3.2 7.5 7.3" /></>,
   signout: <path d="M10 4H5.5v16H10M14 8l4 4-4 4M8.5 12H18" />,
   export: <path d="M12 3.5v11M7.5 10.5 12 15l4.5-4.5M5 20h14" />,

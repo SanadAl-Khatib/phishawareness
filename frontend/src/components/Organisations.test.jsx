@@ -27,7 +27,8 @@ describe("the super admin's organisations", () => {
   test("without a chosen organisation: only the Organisations tab, and no organisation is opened", async () => {
     const { server } = asSuperAdmin();
     expect(await screen.findByRole("heading", { name: "Organisations" })).toBeInTheDocument();
-    expect(tabs()).toEqual(["Organisations", "To review"]);             // "To review" needs none (Phase 7a)
+    expect(tabs()).toEqual(["Organisations", "AI provider", "To review"]);   // "To review" needs none (Phase 7a),
+    // nor "AI provider" (Phase 9c)
     expect(screen.queryByRole("button", { name: /Export|Recompute/ })).toBeNull();
     expect(server.requests.every((r) => !r.path.includes("/tenants/"))).toBe(true);
   });
@@ -47,7 +48,8 @@ describe("the super admin's organisations", () => {
     await user.selectOptions(picker, "o2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(1));
-    expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage", "Organisations", "To review"]);
+    expect(tabs()).toEqual(["Overview", "People", "Trends", "How this score is calculated", "Simulations", "Manage",
+      "Organisations", "AI provider", "To review"]);
     expect(localStorage.getItem("phish_org")).toBe("o2");
     expect(screen.getByRole("button", { name: /Export/ })).toBeInTheDocument();
   });
@@ -345,7 +347,8 @@ describe("everyone else", () => {
     const server = fakeServer(dashboard("t1"));
     render(<App />);
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/t1/dashboard/summary")).toHaveLength(1));
-    expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage", "To review"]);
+    expect(tabs()).toEqual(["Overview", "People", "Trends", "How this score is calculated", "Simulations", "Manage",
+      "To review"]);
     expect(screen.queryByLabelText("Organisation")).toBeNull();
     expect(server.sent(`GET ${ORGS}`)).toHaveLength(0);
   });

@@ -11,7 +11,9 @@
 // - Never in the address: an account link's token, a name, an email, People's search text (N714, G9: it may hold a
 //   name or an email). So People's free words - a department, a seniority - are short, with no "@" and no control
 //   character, read or written.
-export const VIEWS = ["overview", "people", "trends", "manage", "organisations", "review", "account"];
+// Phase 9c (S4): the calculation, the simulations and the AI provider; the calculation's `person` - an id, as `org`
+export const VIEWS = ["overview", "people", "trends", "calculation", "simulations", "manage", "organisations",
+                      "aiprovider", "review", "account"];
 const ID = /^[A-Za-z0-9-]{1,64}$/;
 // eslint-disable-next-line no-control-regex
 const WORD = /^[^\u0000-\u001f\u007f@]{1,80}$/;
@@ -20,6 +22,7 @@ export const SETTINGS = {
             sort: ["name", "department", "seniority", "hrs", "band", "susceptibility", "org_risk", "campaigns"],
             dir: ["asc", "desc"] },
   trends: { weeks: ["8", "12", "26"] },
+  calculation: { person: ID },
   manage: { tab: ["campaigns", "roster", "users", "integration", "settings"] },
 };
 const knows = (rule, value) => typeof value === "string" && (Array.isArray(rule) ? rule.includes(value) : rule.test(value));

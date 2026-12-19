@@ -1384,3 +1384,9 @@ export const getLdapStatus = async (tid) => asShaped(await req(`${mg(tid)}/integ
 export const previewLdap = async (tid) => asShaped(await req(`${mg(tid)}/integration/ldap/preview`), previewShaped);
 export const syncLdap = (tid) => change(`${mg(tid)}/integration/ldap/sync`, { method: "POST" },
   directorySyncShaped, IMPORT_UNREAD);
+
+// What the area modules of Phase 9c (aiApi.js, simApi.js, explainApi.js) build their calls from (S4 - TR-12): the one
+// request function, a JSON POST, a save whose answer may not be read (UNREAD_CHANGE) and a coded save, an answer held
+// to its shape - and the shape checks, so each new answer is checked as the console's own are.
+export { req, post, change, asShaped, withCode, aText, aNumber, aRecord, aBool, aCount, aTime, noneOr, listOf, numbers,
+  texts, bools, textOrNull };

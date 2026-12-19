@@ -78,7 +78,8 @@ describe("the command palette (F8)", () => {
   test("Go to: the views this role may open, Account too; a case-blind contains", async () => {
     const { user } = await console_();
     await user.keyboard("{Control>}k{/Control}");
-    expect(options("Go to")).toEqual(["Overview", "People", "Trends", "Manage", "To review", "Account"]);
+    expect(options("Go to")).toEqual(["Overview", "People", "Trends", "How this score is calculated", "Simulations",
+      "Manage", "To review", "Account"]);
     await user.type(field(), "TRE");
     expect(options("Go to")).toEqual(["Trends"]);
   });
@@ -86,7 +87,7 @@ describe("the command palette (F8)", () => {
   test("a department viewer's Go to has no Manage, no To review", async () => {
     const { user } = await console_({ ...ANA, role: "dept_viewer", department_scope: "Finance" });
     await user.keyboard("{Control>}k{/Control}");
-    expect(options("Go to")).toEqual(["Overview", "People", "Trends", "Account"]);
+    expect(options("Go to")).toEqual(["Overview", "People", "Trends", "How this score is calculated", "Account"]);
     expect(screen.queryByRole("group", { name: "Campaigns" })).toBeNull();
   });
 

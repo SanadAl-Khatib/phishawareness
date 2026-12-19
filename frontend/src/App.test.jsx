@@ -104,7 +104,8 @@ test("the next account starts fresh: no organisations, sample note or tab from t
   };
   await signInAs();                                                      // an org admin
   await waitFor(() => expect(within(page.getByRole("navigation")).getAllByRole("link")
-    .map((b) => b.textContent)).toEqual(["Overview", "People", "Trends", "Manage", "To review"]));
+    .map((b) => b.textContent)).toEqual(["Overview", "People", "Trends", "How this score is calculated",
+      "Simulations", "Manage", "To review"]));
   await signInAs();                                                      // a super admin again
   await waitFor(() => expect(server.sent("GET /api/v1/organisations")).toHaveLength(2));
   expect(page.queryByRole("rowheader", { name: "Contoso" })).toBeNull();     // not the last list

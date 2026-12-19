@@ -11,7 +11,8 @@ import { readRoute, routeHash } from "./route.js";
 const ID = "3f9c2e1a-7b4d-4c8e-9a1f-2b3c4d5e6f70";
 
 describe("reading an address", () => {
-  test.each(["overview", "people", "trends", "manage", "organisations", "review", "account"])("#/%s is that view",
+  test.each(["overview", "people", "trends", "calculation", "simulations", "manage", "organisations", "aiprovider",
+    "review", "account"])("#/%s is that view",
     (view) => {
       expect(readRoute(`#/${view}`)).toEqual({ view, org: null, settings: {} });
     });
@@ -46,6 +47,16 @@ describe("reading an address", () => {
   test("a setting of another view is dropped", () => {
     expect(readRoute("#/trends?tab=users&band=High").settings).toEqual({});
     expect(readRoute("#/overview?weeks=26").settings).toEqual({});
+  });
+
+  test("the calculation's person is an id, as an organisation is - anything else is dropped (Phase 9c, S4)", () => {
+    expect(readRoute(`#/calculation?person=${ID}`)).toEqual({ view: "calculation", org: null,
+                                                               settings: { person: ID } });
+    for (const bad of ["ana%40example.test", "a%20b", "x".repeat(65), ""]) {
+      expect(readRoute(`#/calculation?person=${bad}`).settings, bad).toEqual({});
+    }
+    expect(readRoute(`#/people?person=${ID}`).settings).toEqual({});
+    expect(routeHash({ view: "calculation", settings: { person: ID } })).toBe(`#/calculation?person=${ID}`);
   });
 
   test("never read: People's search text, a value with an @, a control character, a value too long", () => {

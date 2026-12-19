@@ -18,9 +18,9 @@ const dashboard = Object.fromEntries(["summary", "departments", "campaigns", "tr
 
 describe("the drawings", () => {
   test("the map holds what the shell draws", () => {
-    expect(Object.keys(ICONS).sort()).toEqual(["account", "alert", "bell", "check", "chevron", "close", "export",
-      "manage", "menu", "organisations", "overview", "people", "recompute", "review", "search", "signout",
-      "trends"]);                                                                    // +2 in S12; +1 (bell) in F9
+    expect(Object.keys(ICONS).sort()).toEqual(["account", "aiprovider", "alert", "bell", "calculation", "check",
+      "chevron", "close", "export", "manage", "menu", "organisations", "overview", "people", "recompute", "review",
+      "search", "signout", "simulations", "trends"]);     // +2 in S12; +1 (bell) in F9; +3 in Phase 9c (S4)
   });
 
   test.each(Object.keys(ICONS))("%s: inline lines, hidden from screen readers and from the Tab order", (name) => {
