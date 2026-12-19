@@ -1,0 +1,86 @@
+"""How a score is calculated - the answers of C2's three reads (Phase 9c, area C - PLAN_PHASE9C_BUILD.md
+section 8; BD-03).
+
+Area C's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it, so
+the console's shape checks (explainApi.js, CC-a) code against the plan: a person's explanation
+(PersonExplanationOut, each campaign's CampaignExplanationOut with its steps). Where the plan's shape could
+not hold what is served, the difference is a design call: a campaign's `caps` beside the plan's `cap`
+(N3253). A refusal is ErrorOut ({detail: a sentence}).
+"""
+from __future__ import annotations
+
+import datetime as dt
+from typing import Optional
+
+from pydantic import BaseModel
+
+
+class StepOut(BaseModel):
+    """One step of a campaign's depth (engine.Step): its stage - a CD_POINTS key, or "breached" (0 points) -,
+    the points it added (the chatbot's turns after their cap) and its words, the engine's reason word for
+    word."""
+    stage: str
+    points: float
+    words: str
+
+
+class CapOut(BaseModel):
+    """A cap that held a figure back (engine.Cap; N3253): what it capped - "chatbot_turn" (the turns' points
+    together), "depth" (the steps' sum), "risk" (r as it is added into the HRS) or "risk_si" (into the
+    Susceptibility Index) -, its limit and the figure before it, in the order applied."""
+    what: str
+    limit: float
+    before: float
+
+
+class CampaignExplanationOut(BaseModel):
+    """One campaign of a person's score, layers 1 to 3 (explanation.CampaignExplanation): the tier and the
+    concrete vector it was scored on, its steps, the depth's cap (`cap`: its limit when the steps' sum went
+    over it) and every cap (`caps`), the report rule ("protective", "partial_credit" or none), the depth,
+    both tier weights, r, its age in days, its decay weight w, its residual today r x w (r as added up: at
+    most 100) and its share of the average (rw over the person's denominator)."""
+    campaign_id: str
+    campaign_name: str
+    effective_tier: int
+    vector: str
+    steps: list[StepOut]
+    cap: Optional[float]
+    caps: list[CapOut]
+    report_rule: Optional[str]
+    cd: float
+    tier_weight_hrs: float
+    tier_weight_si: float
+    r: float
+    age_days: float
+    w: float
+    rw: float
+    share: float
+
+
+class PersonExplanationOut(BaseModel):
+    """A person's score, live (GET .../dashboard/employees/{id}/explanation): when it was worked out
+    (`live_at`), when their stored scores' events were read (`scores_as_of`, as the Overview's "Scores as of";
+    none before a first Recompute), their campaigns, and layer 3: the sum of the weights and the evidence
+    floor, the average, the peak and its campaign, the organisation's mode and alpha, the blend, the portal's
+    baseline floor when it lifts the score, the HRS, its band and the band's bounds, the Susceptibility Index
+    and the organisation risk - the figures a Recompute at `live_at` would store."""
+    employee_id: str
+    live_at: dt.datetime
+    scores_as_of: Optional[dt.datetime]
+    campaigns: list[CampaignExplanationOut]
+    sum_w: float
+    evidence_floor: float
+    average: float
+    peak: float
+    peak_campaign_id: Optional[str]
+    mode: str
+    alpha: float
+    blend: float
+    risk_floor: Optional[float]
+    hrs: float
+    band: str
+    band_low: float
+    band_high: float
+    si: float
+    org_risk: float
+

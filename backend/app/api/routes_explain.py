@@ -1,13 +1,93 @@
 """How a score is calculated - the explanations (Phase 9c, area C: C2's endpoints, PLAN_PHASE9C_BUILD.md
 section 8; decisions 29-32).
 
-An organisation's: `/api/v1/tenants/{tenant_id}/...` - a person's explanation under the dashboard's path
-(`/dashboard/employees/{employee_id}/explanation`), a run's (`/sim/runs/{run_id}/explanation`, polled: it
-authenticates with security.require_roles_quiet, SR-02) and the scoring model (`/scoring/model`). Mounted by
-the shell (S4) with no route yet: C's batches add them here.
+An organisation's: `/api/v1/tenants/{tenant_id}/...`, each with enforce_tenant:
+
+- `GET /dashboard/employees/{employee_id}/explanation` - one person's score, live and step by step, on the
+  trend's path (service.load_tenant_inputs for that person alone, then TenantScoringInputs.explain): as of
+  now, every event counted, as a Recompute now would count and store them (N3253). Scoped like the person API
+  (routes_dashboard.employee_detail): everyone who sees People; a person who left, or who is not the
+  organisation's, 404; one outside a department viewer's department 403. With "live now" (`live_at`), the
+  stored scores' "as of" (`scores_as_of`: when their events were read).
+
+C's later commits add the run's explanation (`/sim/runs/{run_id}/explanation`) and the scoring model
+(`/scoring/model`) here.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api import explain_schemas as xs
+from app.api import schemas as s
+from app.api.security import CurrentUser, dept_filter_for, enforce_tenant, require_roles
+from app.db import models as m
+from app.db.base import get_db
+from app.scoring.service import load_tenant_inputs
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["explain"])
+
+# everyone who sees People - the person API's own roles (routes_dashboard._ANY_ROLE; the super admin always)
+_ANY_ROLE = require_roles("org_admin", "operator", "dept_viewer")
+
+NOT_FOUND = "employee not found"
+OUTSIDE = "outside your department scope"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# --- one person ------------------------------------------------------------------------------------------
+def _campaign_out(c, names: dict) -> xs.CampaignExplanationOut:
+    """A campaign's explanation as the answer serves it - its steps and caps as objects (engine.Step and Cap
+    are NamedTuples, which JSON would write as lists)."""
+    return xs.CampaignExplanationOut(
+        campaign_id=c.campaign_id, campaign_name=names.get(c.campaign_id, ""),
+        effective_tier=c.effective_tier, vector=c.vector,
+        steps=[xs.StepOut(**step._asdict()) for step in c.steps], cap=c.cap,
+        caps=[xs.CapOut(**cap._asdict()) for cap in c.caps], report_rule=c.report_rule, cd=c.cd,
+        tier_weight_hrs=c.tier_weight_hrs, tier_weight_si=c.tier_weight_si, r=c.r, age_days=c.age_days, w=c.w,
+        rw=c.rw, share=c.share)
+
+
+@router.get("/dashboard/employees/{employee_id}/explanation", response_model=xs.PersonExplanationOut,
+            responses=s.refusals(401, 403, 404))
+def person_explanation(tenant_id: str, employee_id: str, db: Session = Depends(get_db),
+                       user: CurrentUser = Depends(_ANY_ROLE)):
+    """One person's score as of now, step by step (C2; decision 29 (1)): the engine's own explanation of it
+    (scoring/explanation.py), scoped like the person API."""
+    enforce_tenant(user, tenant_id)
+    # a person who left answers as one who does not exist, as the person API and their trend do (N1137)
+    e = db.execute(select(m.Employee.id, m.Employee.department)
+                   .where(m.Employee.tenant_id == tenant_id, m.Employee.id == employee_id,
+                          m.Employee.active.is_(True))).first()
+    if e is None:
+        raise HTTPException(404, NOT_FOUND)
+    dept = dept_filter_for(user)
+    if dept and e.department != dept:
+        raise HTTPException(403, OUTSIDE)
+    live_at = _now()
+    ex = load_tenant_inputs(db, tenant_id, [employee_id]).explain(employee_id, as_of=live_at)
+    if ex is None:                       # left between the two reads
+        raise HTTPException(404, NOT_FOUND)
+    ids = [c.campaign_id for c in ex.campaigns]
+    names = dict(db.execute(select(m.Campaign.id, m.Campaign.name)
+                            .where(m.Campaign.tenant_id == tenant_id, m.Campaign.id.in_(ids))).all())
+    stored = db.execute(select(func.max(m.EmployeeScoreRow.computed_at))
+                        .where(m.EmployeeScoreRow.tenant_id == tenant_id,
+                               m.EmployeeScoreRow.employee_id == employee_id)).scalar()
+    # as the person API lists them: the highest risk first, then the newest, then by id (N3253)
+    campaigns = sorted(ex.campaigns, key=lambda c: c.campaign_id)
+    campaigns.sort(key=lambda c: (c.r, c.campaign_date), reverse=True)
+    return xs.PersonExplanationOut(
+        employee_id=employee_id, live_at=live_at, scores_as_of=stored,
+        campaigns=[_campaign_out(c, names) for c in campaigns], sum_w=ex.sum_w,
+        evidence_floor=ex.evidence_floor, average=ex.average, peak=ex.peak,
+        peak_campaign_id=ex.peak_campaign_id, mode=ex.mode, alpha=ex.alpha, blend=ex.blend,
+        risk_floor=ex.risk_floor, hrs=ex.hrs, band=ex.band, band_low=ex.band_low, band_high=ex.band_high,
+        si=ex.si, org_risk=ex.org_risk)
+
