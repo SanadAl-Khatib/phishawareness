@@ -21,6 +21,7 @@ from app.scoring.engine import (
     CampaignScore,
     EmployeeScore,
     Event,
+    lift_to_floor,
     score_campaign,
     score_employee,
 )
@@ -165,7 +166,6 @@ class TenantScoringInputs:
         score_tenant_from_db. `until` keeps only the events that had
         happened by then - a trend point must not count a later campaign
         (N4); the stored scores use every event."""
-        from app.scoring.engine import band_for
         as_of = as_of or datetime.now(timezone.utc)
         until = as_utc(until)
 
@@ -189,14 +189,12 @@ class TenantScoringInputs:
         # Apply any per-employee baseline floor written by the remediation
         # portal (e.g. a new hire held at Moderate after onboarding). The
         # floor only ever raises a score, never lowers it, and is superseded
-        # once real behaviour produces a higher HRS.
+        # once real behaviour produces a higher HRS - engine.lift_to_floor,
+        # the one rule, which the explanation applies too (Phase 9c, C1).
         for emp in self.employees:
             es = employee_scores.get(emp.id)
-            floor = getattr(emp, "risk_floor", None)
-            if es is not None and floor and es.hrs < float(floor):
-                es.hrs = round(float(floor), 1)
-                es.hrs_band = band_for(es.hrs)
-                es.org_risk = round(es.hrs * es.role_sensitivity, 1)
+            if es is not None:
+                lift_to_floor(es, getattr(emp, "risk_floor", None))
 
         return employee_scores, campaign_scores
 

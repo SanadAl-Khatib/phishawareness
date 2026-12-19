@@ -20,6 +20,10 @@ Pipeline (per the locked spec):
     + Penetration ratio    (secondary)  depth reached / deepest reachable
     + Susceptibility Index (secondary)  same events, inverted tier weighting
     + Org-risk overlay     (dashboard)  HRS * role_sensitivity, kept separate
+
+Each campaign's steps (stage, points, words) are recorded beside its word reasons, and
+explanation.explain shows a person's score step by step through these same functions
+(Phase 9c, C1).
 """
 
 from __future__ import annotations
@@ -49,7 +53,8 @@ class Step(NamedTuple):
 
 class Cap(NamedTuple):
     """A cap that held a figure back (Phase 9c, C1): what it capped ("chatbot_turn" - all turns' points;
-    "depth" - the steps' sum), its limit and the figure before it."""
+    "depth" - the steps' sum; in an explanation also "risk" and "risk_si" - r as added up), its limit and the
+    figure before it."""
     what: str
     limit: float
     before: float
@@ -145,6 +150,16 @@ def band_for(score: float) -> str:
         if shown >= lo:
             label = name
     return label
+
+
+def band_bounds(band: str) -> tuple[float, float]:
+    """A band's bounds by band_for's rule (Phase 9c, C1): from its lower bound up to the next band's - the
+    last band up to its own upper bound, the top of the scale. A score as shown is in its band when
+    low <= score < high, or score == high at the top."""
+    for i, (lo, hi, name) in enumerate(C.BANDS):
+        if name == band:
+            return lo, (C.BANDS[i + 1][0] if i + 1 < len(C.BANDS) else hi)
+    raise ValueError(f"no such band: {band!r}")
 
 
 _as_utc = as_utc    # naive means UTC (audit M8: one rule, app.timeutil)
@@ -276,10 +291,100 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
 # --------------------------------------------------------------------------
 # Layer 3 : decayed aggregate across a target's campaigns
 # --------------------------------------------------------------------------
-def _decay_weight(campaign_date: datetime, as_of: datetime) -> float:
-    age_days = (as_of - _as_utc(campaign_date)).total_seconds() / 86400.0
-    age_days = max(age_days, 0.0)
-    return 0.5 ** (age_days / C.DECAY_HALF_LIFE_DAYS)
+class Term(NamedTuple):
+    """One campaign's part of a person's score today, as weigh() works it out (Phase 9c, C1)."""
+    age_days: float     # days from the campaign's date to as_of, at least 0
+    w: float            # its decay weight, 0.5 ** (age_days / DECAY_HALF_LIFE_DAYS)
+    r: float            # its HRS risk as added up: at most CAMPAIGN_RISK_CAP
+    r_si: float         # its Susceptibility Index risk as added up: at most CAMPAIGN_RISK_CAP
+    rw: float           # r x w: its residual today
+    rw_si: float        # r_si x w
+
+
+class Weighing(NamedTuple):
+    """Layer 3 for one person - how their campaigns weigh as of `as_of` -, the figures before rounding
+    (Phase 9c, C1). Worked out by weigh() alone: score_employee and the explanation both read it."""
+    as_of: datetime
+    sum_w: float
+    denominator: float          # max(sum_w, EVIDENCE_FLOOR)
+    average: float              # sum(r x w) / denominator, held to 0..100
+    peak: float                 # the worst residual, held to 0..100
+    peak_index: Optional[int]   # the campaign it is (the first of equal ones); None with no campaign
+    mode: str                   # the aggregation used: "average", "peak" or "blend"
+    alpha: float                # the blend's alpha, held to 0..1
+    blend: float                # alpha x peak + (1 - alpha) x average
+    hrs: float                  # the mode's figure, held to 0..100
+    si: float                   # sum(r_si x w) / denominator, held to 0..100
+    role_sensitivity: float
+    org_risk: float             # hrs x role_sensitivity
+    terms: Optional[list[Term]]  # each campaign's part, in the order given - when asked for
+
+
+def weigh(
+    campaign_scores: list[CampaignScore],
+    seniority_level: Optional[str] = None,
+    as_of: Optional[datetime] = None,
+    aggregation: str = "average",
+    blend_alpha: float = 0.5,
+    terms: Optional[list[Term]] = None,
+) -> Weighing:
+    """Layer 3 for one person, the one place its formula is written (Phase 9c, C1): each campaign's decay
+    weight w and residual r*w, r capped at 100 (the band scale); the evidence floor; the average, the peak
+    and the blend; the mode's figure as the HRS; the Susceptibility Index; the organisation risk - see
+    score_employee. `terms`: a list to fill with each campaign's Term, in the order given (the explanation's);
+    None, the default, keeps none."""
+    as_of = _as_utc(as_of or datetime.now(timezone.utc))
+    role_sensitivity = C.ROLE_SENSITIVITY.get(
+        seniority_level or "", C.DEFAULT_ROLE_SENSITIVITY
+    )
+
+    num = num_sus = den = 0.0
+    residuals: list[float] = []
+    for cs in campaign_scores:
+        age_days = max((as_of - _as_utc(cs.campaign_date)).total_seconds() / 86400.0, 0.0)
+        w = 0.5 ** (age_days / C.DECAY_HALF_LIFE_DAYS)
+        nr = min(cs.campaign_risk_severity, C.CAMPAIGN_RISK_CAP)
+        ns = min(cs.campaign_risk_susceptibility, C.CAMPAIGN_RISK_CAP)
+        rw, rw_si = nr * w, ns * w
+        residuals.append(rw)              # this campaign's risk *today*
+        num += rw
+        num_sus += rw_si
+        den += w
+        if terms is not None:
+            terms.append(Term(age_days, w, nr, ns, rw, rw_si))
+
+    # Evidence floor: sumw below 1 is treated as 1, so sparse/stale history
+    # fades in absolute terms instead of a lone old failure scoring as if
+    # it happened yesterday (the ratio would otherwise cancel the weight).
+    den_f = max(den, C.EVIDENCE_FLOOR)
+
+    hrs_average = max(0.0, min(num / den_f, 100.0))
+    # Peak = the worst *decayed residual*, i.e. the single most damaging
+    # campaign as it stands today. It fades with age like everything else;
+    # when the worst failure is old and sparse it can sit below the average
+    # - that is intended (the residue is spread, not spiking).
+    if residuals:
+        worst = max(residuals)
+        peak_index = residuals.index(worst)
+        hrs_peak = max(0.0, min(worst, 100.0))
+    else:
+        peak_index, hrs_peak = None, 0.0
+
+    alpha = min(max(blend_alpha, 0.0), 1.0)
+    blend = alpha * hrs_peak + (1 - alpha) * hrs_average
+    mode = (aggregation or "average").lower()
+    if mode == "peak":
+        hrs = hrs_peak
+    elif mode == "blend":
+        hrs = blend
+    else:
+        mode, hrs = "average", hrs_average
+    hrs = max(0.0, min(hrs, 100.0))
+
+    susceptibility = max(0.0, min(num_sus / den_f, 100.0))
+    return Weighing(as_of=as_of, sum_w=den, denominator=den_f, average=hrs_average, peak=hrs_peak,
+                    peak_index=peak_index, mode=mode, alpha=alpha, blend=blend, hrs=hrs, si=susceptibility,
+                    role_sensitivity=role_sensitivity, org_risk=hrs * role_sensitivity, terms=terms)
 
 
 def score_employee(
@@ -303,63 +408,30 @@ def score_employee(
         headline reflects the worst recent behaviour without letting one
         event mask (or be masked by) the track record.
     The susceptibility index always uses the floored weighted mean.
+    The figures are weigh()'s (Phase 9c, C1: the explanation reads the same).
     """
-    as_of = _as_utc(as_of or datetime.now(timezone.utc))
-    role_sensitivity = C.ROLE_SENSITIVITY.get(
-        seniority_level or "", C.DEFAULT_ROLE_SENSITIVITY
-    )
+    return score_of(campaign_scores, weigh(campaign_scores, seniority_level, as_of, aggregation, blend_alpha))
 
+
+def score_of(campaign_scores: list[CampaignScore], weighing: Weighing) -> EmployeeScore:
+    """The EmployeeScore of a person's weighing (weigh() of the same campaign scores): its figures rounded as
+    they are stored, the band read from the HRS as shown, the summary (Phase 9c, C1)."""
     if not campaign_scores:
         return EmployeeScore(
             hrs=0.0, hrs_band=band_for(0.0), susceptibility_index=0.0,
-            org_risk=0.0, role_sensitivity=role_sensitivity,
+            org_risk=0.0, role_sensitivity=weighing.role_sensitivity,
             campaigns_scored=0, campaign_scores=[],
             summary="No campaigns scored yet.", campaigns_engaged=0,
         )
 
-    num = num_sus = den = 0.0
-    residuals: list[float] = []
-    for cs in campaign_scores:
-        w = _decay_weight(cs.campaign_date, as_of)
-        nr = min(cs.campaign_risk_severity, C.CAMPAIGN_RISK_CAP)
-        ns = min(cs.campaign_risk_susceptibility, C.CAMPAIGN_RISK_CAP)
-        residuals.append(nr * w)          # this campaign's risk *today*
-        num += nr * w
-        num_sus += ns * w
-        den += w
-
-    # Evidence floor: sumw below 1 is treated as 1, so sparse/stale history
-    # fades in absolute terms instead of a lone old failure scoring as if
-    # it happened yesterday (the ratio would otherwise cancel the weight).
-    den_f = max(den, C.EVIDENCE_FLOOR)
-
-    hrs_average = max(0.0, min(num / den_f, 100.0))
-    # Peak = the worst *decayed residual*, i.e. the single most damaging
-    # campaign as it stands today. It fades with age like everything else;
-    # when the worst failure is old and sparse it can sit below the average
-    # - that is intended (the residue is spread, not spiking).
-    hrs_peak = max(0.0, min(max(residuals), 100.0))
-
-    mode = (aggregation or "average").lower()
-    if mode == "peak":
-        hrs = hrs_peak
-    elif mode == "blend":
-        a = min(max(blend_alpha, 0.0), 1.0)
-        hrs = a * hrs_peak + (1 - a) * hrs_average
-    else:
-        hrs = hrs_average
-    hrs = max(0.0, min(hrs, 100.0))
-
-    susceptibility = max(0.0, min(num_sus / den_f, 100.0))
-    org_risk = hrs * role_sensitivity
-
+    hrs = weighing.hrs
     band = band_for(hrs)
     # "Most damaging" = the campaign weighing most on the score TODAY (its
     # decayed residual), not the worst raw severity - an old, faded failure
     # must not be named over the recent one actually driving the HRS (M5).
-    worst = campaign_scores[residuals.index(max(residuals))]
+    worst = campaign_scores[weighing.peak_index]
     summary = (
-        f"HRS {hrs:.1f}/100 ({band}); susceptibility {susceptibility:.0f}/100 "
+        f"HRS {hrs:.1f}/100 ({band}); susceptibility {weighing.si:.0f}/100 "
         f"across {len(campaign_scores)} campaign(s). "
         f"Most damaging: Tier-{worst.tier} {worst.vector} "
         f"(depth {worst.compromise_depth:.0f})."
@@ -368,11 +440,25 @@ def score_employee(
     return EmployeeScore(
         hrs=round(hrs, 1),
         hrs_band=band,
-        susceptibility_index=round(susceptibility, 1),
-        org_risk=round(org_risk, 1),
-        role_sensitivity=role_sensitivity,
+        susceptibility_index=round(weighing.si, 1),
+        org_risk=round(weighing.org_risk, 1),
+        role_sensitivity=weighing.role_sensitivity,
         campaigns_scored=len(campaign_scores),
         campaign_scores=list(campaign_scores),
         summary=summary,
         campaigns_engaged=sum(1 for cs in campaign_scores if cs.engaged),
     )
+
+
+def lift_to_floor(es: EmployeeScore, floor) -> bool:
+    """The remediation portal's baseline floor (Employee.risk_floor - e.g. a new hire held at Moderate after
+    onboarding), applied after scoring, by the service and by the explanation from here alone (Phase 9c, C1).
+    It only ever raises a score, never lowers it, and is superseded once real behaviour produces a higher
+    HRS: an HRS below it, as shown (one decimal), becomes the floor (one decimal), with its band and its
+    organisation risk. A floor of None or 0 is none. True when it lifted the score."""
+    if floor and es.hrs < float(floor):
+        es.hrs = round(float(floor), 1)
+        es.hrs_band = band_for(es.hrs)
+        es.org_risk = round(es.hrs * es.role_sensitivity, 1)
+        return True
+    return False
