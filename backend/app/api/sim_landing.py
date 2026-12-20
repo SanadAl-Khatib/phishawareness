@@ -22,9 +22,11 @@ ended - N3210); no match, or more than one (a rid is unique only within an organ
 teaching page and nothing is recorded. GET records "clicked" once (record_landing_events, source "landing" -
 TR-01, N3112) and serves our fixed page - static/sim_landing.html, based on instrumentation/
 example_landing.html, its fields without names so a sent form carries an empty body; a link_only run the
-teaching page at once. POST records "submitted" once by a check of its own, reads no body and refuses one
-(the teaching page, nothing recorded), and answers the teaching page. Each event stored writes an audit row,
-as the beacon's do (N3216). No text of Claude's ever reaches a page: both are fixed files.
+teaching page at once. POST records "submitted" once - record_landing_events asked to store it once -
+reads no body and refuses one (the teaching page, nothing recorded), and answers the teaching page. Each
+"already stored?" read comes after the person's target row is held (recipients.hold_target), so two requests
+at once store one event (R-c-1). Each event stored writes an audit row, as the beacon's do (N3216). No text
+of Claude's ever reaches a page: both are fixed files.
 
 Each page has its own headers (SR-13): the Content-Security-Policy of R4 with a new nonce each answer - the
 nonce alone in script-src, no 'self' - `Referrer-Policy: no-referrer`, `Cache-Control: no-store`
@@ -196,18 +198,16 @@ def landing_page(request: Request, db: Session = Depends(get_db)) -> HTMLRespons
 
 @router.post("/l", response_class=HTMLResponse)
 def landing_form(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
-    """The page's form sent (R4): "submitted" recorded once for a credential_harvest run's person - by a check
-    of its own: record_landing_events adds a "submitted" at every call (TR-01) - and the teaching page. A
+    """The page's form sent (R4): "submitted" recorded once for a credential_harvest run's person - asked of
+    record_landing_events as a kind stored once (it adds a "submitted" at every call otherwise - TR-01), so
+    the check and the store are one step under the person's row lock (R-c-1) - and the teaching page. A
     request with a body, a session's cookie, or a rid that records nothing: the teaching page, nothing
     recorded; a link_only run has no form, and a post for it records nothing (N3218)."""
     found = None if _signed_in(request) or _has_body(request) else _target(db, request)
     if found is not None and found[1] == m.AttackVector.credential_harvest:
-        target, e = found[0], m.InteractionEvent
-        prior = (db.query(e.id).filter(e.campaign_id == target.campaign_id,
-                                       e.employee_id == target.employee_id,
-                                       e.event_type == m.EventType.submitted).first())
-        if prior is None and record_landing_events(db, target, [{"type": "submitted"}], _now(),
-                                                   source="landing"):
+        target = found[0]
+        if record_landing_events(db, target, [{"type": "submitted"}], _now(), source="landing",
+                                 once=("submitted",)):
             _audit(db, target, "submitted")
         db.commit()
     return teaching()

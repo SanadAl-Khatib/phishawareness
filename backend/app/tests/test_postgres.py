@@ -1882,3 +1882,17 @@ def test_reservations_at_the_edge_at_once_one_is_refused_on_postgres(monkeypatch
         "run": (["reserved", "run_busy"], (1, 0, worst), 1),
         "calls": (["calls_busy", "reserved", "reserved"], (2, 0, 2 * worst), 2),
     }[case]
+
+
+# --- Phase 9c, R-d: two landing requests of one person at once store one event (R-c-1; audit M4; TR-01) -----
+from app.tests import landing_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", landing_race_cases.CASES, ids=lambda case: case.__name__)
+def test_two_landing_requests_of_one_person_at_once_record_once_on_postgres(case):
+    """The second adversarial check's R-c-1: two opens of a local run's link, two sends of its form, two
+    beacon posts of a flag or of the same stay, each past every look-up before either asks what is stored -
+    one event and one audit row. recipients.hold_target's UPDATE takes the person's target row lock (FOR NO
+    KEY UPDATE's strength) before the read: the second request waits for the first's commit, and READ
+    COMMITTED's next statement sees its row (landing_race_cases)."""
+    case()

@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, select, update
 
 from app.db import models as m
 
@@ -199,15 +200,41 @@ def records_landing(db, campaign_id: str) -> bool:
     return row is None or bool(row.recording)
 
 
+def hold_target(db, target: m.CampaignTarget) -> bool:
+    """The recipient's target row held until the transaction ends, before
+    anything asks what is stored for them (the second adversarial check's
+    R-c-1; audit M4): a no-op UPDATE of the row. On SQLite it takes the
+    database's write lock - as the transaction's first write: the driver
+    opens the transaction there, so the reads before it do not count; on
+    Postgres the row's lock, of FOR NO KEY UPDATE's strength (no key column
+    changes), so an insert checking a foreign key to the row never waits. A
+    second request for the same person waits here until the first commits,
+    then reads what it stored. False: the row is gone - its campaign or
+    person deleted since it was looked up - and nothing may be stored for it
+    (design calls N3390, N3391)."""
+    t = m.CampaignTarget
+    held = db.execute(update(t).where(t.id == target.id).values(effective_tier=t.effective_tier)
+                      .execution_options(synchronize_session=False))
+    return held.rowcount == 1
+
+
 def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
-                          occurred_at: datetime, *, source: str = "beacon") -> int:
+                          occurred_at: datetime, *, source: str = "beacon",
+                          once: Collection[str] = ()) -> int:
     """Store landing-page events for a recipient - each only once (audit M4):
     a flag already recorded (by the beacon, the landing route or GoPhish) is
     skipped, and a dwell time is kept only when it beats the longest one so
-    far. `source` - where they came from, kept in each row's metadata: the
-    beacon (its events, and those that waited for their rid), or "landing",
-    the local runs' landing route (N3112, TR-01). Returns how many rows were
-    added."""
+    far - under the recipient's row lock (hold_target), taken before the
+    first look at what is stored, so two requests at once never both find a
+    flag "not stored yet" (R-c-1). `source` - where they came from, kept in
+    each row's metadata: the beacon (its events, and those that waited for
+    their rid), or "landing", the local runs' landing route (N3112, TR-01).
+    `once` - kinds also stored at most once, beside the flags: the landing
+    route's "submitted", which is otherwise added at every call (TR-01).
+    Returns how many rows were added - none when the recipient's row is
+    gone."""
+    if not events or not hold_target(db, target):
+        return 0
     stored = 0
     for ev in events:
         kind = ev["type"]
@@ -219,7 +246,7 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
             best = max((e.value or 0 for e in prior), default=None)
             if best is not None and (seconds or 0) <= best:
                 continue
-        elif kind in _FLAG_EVENTS and prior.first() is not None:
+        elif (kind in _FLAG_EVENTS or kind in once) and prior.first() is not None:
             continue
         db.add(m.InteractionEvent(
             tenant_id=target.tenant_id, campaign_id=target.campaign_id,
