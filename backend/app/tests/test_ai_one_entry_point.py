@@ -11,7 +11,8 @@ and `_send`; app.ai.client's `built` (the client factory's build); app.ai.drafti
 `_from_claude`. Any reference to one - a call, the function taken as a value (`f = claude.call`,
 `partial(claude.call, ...)`), or one of its attributes (`claude.call.__call__`) - is allowed only:
 1. inside the body of another sender, in that sender's own module - the chain itself (produce ->
-   _from_claude -> claude.draft -> call -> _send -> client.built);
+   _from_claude -> claude.draft -> call -> _send -> client.built), the def known by its qualified name
+   (N3438, caps-2: a method or a nested def named `draft` or `_from_claude` is no sender);
 2. inside the value of the `work=` keyword of a call to app.ai.caps.guarded (`work=lambda key, on_end:
    ...`);
 3. for drafting.produce, a direct call whose `use=` names the simulated provider ("simulated",
@@ -23,20 +24,33 @@ SDK client class (anthropic.Anthropic, Client, AsyncAnthropic, AnthropicBedrock 
 anthropic._base_client.BaseClient, as eval/claude_guard.install finds them) named only in app/ai/client.py,
 the factory (5.4: "the only place a client is built"), and eval/claude_guard.py, the tests' guard that wraps
 those constructors; the API's address ("anthropic.com") written only in the factory (a docstring sends
-nothing); no star import from the AI package or the SDK (it binds names the scan cannot see). And (N3436,
+nothing) - and, N3438 (caps-1), named only there (app.ai.client.BASE_URL); THE KEY'S COLUMN
+(app.db.models.AIProvider.api_key) named only in the factory's read (client.key_for_call) and in the status's
+"is it set" (routes_ai_provider._key_stored, never decrypted); no star import from the AI package or the SDK
+(it binds names the scan cannot see). And (N3436,
 K-h1): THE PERMIT of one send (app.ai.claude.permitted - its Permit and its context variable too), which
 claude.call needs before it sends anything, granted only in caps.guarded's own body and kept in claude.py.
 
-A name is resolved through the module's imports (`from app.ai import claude [as x]`, `import app.ai.claude
-[as x]`, `from app.ai.claude import call [as y]`, the relative `from . import claude`, `from .drafting import
-produce`, `from .. import ai`) and its own top-level functions and constants; and then BY WHAT IT IS: a dotted
-name of the backend's own modules or the SDK is imported and looked up, so a sender, the key read, the entry
-point or a client class is known under any name a module re-exports it by (`from app.ai.caps import claude`,
-`from app.ai.client import anthropic`, anthropic.Client - the Anthropic class itself). What it cannot see: a
-sender reached through a name bound only to another name at run time (`c = claude; c.call(...)` inside a
-function), through getattr or importlib, or passed in from another function - and a work= whose function is
-defined elsewhere is not allowed by rule 2 (its body is outside the keyword): such a function is reported,
-the safe side.
+A name is resolved through the module's imports anywhere in it (`from app.ai import claude [as x]`, `import
+app.ai.claude [as x]`, `from app.ai.claude import call [as y]`, the relative `from . import claude`, `from
+.drafting import produce`, `from .. import ai`), its own functions and constants, and an alias at its own
+level of a name already known (`c = claude`, inside an if, a try or a with too - in scripts/ and eval/ as in
+app/); a name bound more than once is read under EACH of its bindings, the safe side (N3438, caps-3: a
+function's own import beside another's or a constant of that name). Then BY WHAT IT IS: a dotted name of the
+backend's own modules or the SDK is imported and looked up, so a sender, the key read, the permit, the key's
+column, the API's address, the entry point or a client class is known under any name a module of app/ or the
+SDK re-exports it by (`from app.ai.caps import claude`, `from app.ai.client import anthropic`,
+anthropic.Client - the Anthropic class itself). A work= whose function is defined elsewhere is not allowed by
+rule 2 (its body is outside the keyword): such a function is reported, the safe side.
+
+What it cannot see, declared: a name bound inside a function to another name (`c = claude; c.call(...)` in a
+def); getattr, importlib, `__import__`, exec; a module of scripts/ or eval/ that re-exports a sender (`from
+scripts.helpers import send` - those modules are never imported: they run code at import); a sender passed in
+from another function, or reached on what a call returns (`claude.Quick().draft(...)` - Quick's own body is
+read: its use of `call` is reported there); the key read through a row (`db.get(AIProvider, ...).api_key` -
+the column is deferred with raiseload: it raises); an address built from parts (an f-string). And rule 2 lets
+any sender inside work= through - several sends, a sender kept and called after the settle, a request asking
+for more than was reserved: claude.call's permit refuses those at run time, before anything is sent (N3436).
 
 The tests turn red when a reference is found outside the rules, when the scan no longer finds the places it
 must (GUARDED, CHAIN, FOUND - so it cannot pass by finding nothing), or when its rules stop telling the cases
@@ -60,6 +74,10 @@ GUARD = "app.ai.caps.guarded"
 WRITE = "app.ai.drafting.write"
 KEY_READ = "app.ai.client.key_for_call"
 KEY_READ_AT = {("app/ai/caps.py", "guarded")}                 # where the key is read for a call (N3407)
+KEY_COLUMN = "app.db.models.AIProvider.api_key"                # the key's column (N3438)
+KEY_COLUMN_AT = {("app/ai/client.py", "key_for_call"),         # the factory's read
+                 ("app/api/routes_ai_provider.py", "_key_stored")}   # the status's "is it set" (no decrypt)
+ADDRESS = "app.ai.client.BASE_URL"                             # the API's address (N3438)
 PERMIT = "app.ai.claude.permitted"                             # one send's permit (N3436)
 PERMIT_PARTS = {PERMIT, "app.ai.claude._PERMIT", "app.ai.claude.Permit"}       # what can grant one
 PERMIT_AT = {("app/ai/caps.py", "guarded")}                    # where it is granted
@@ -105,34 +123,69 @@ def _from(node: ast.ImportFrom, package: str) -> str | None:
     return ".".join(part for part in (base, node.module) if part)
 
 
-def _names(tree: ast.Module, rel: str, own: str) -> dict[str, str]:
-    """Each local name the module binds to a module or a module's attribute -> its dotted path."""
-    names: dict[str, str] = {}
+def _module_level(body):
+    """The module's own statements - those inside its if, try, with, for and while blocks too, never a def's
+    or a class's (N3438, caps-3: "if claude: sender = claude" binds at the module's level)."""
+    for node in body:
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                yield from _module_level(getattr(node, field, []))
+
+
+def _bindings(tree: ast.Module, rel: str, own: str) -> dict[str, list[str]]:
+    """Each local name the module binds -> every dotted path it is bound to (N3438, caps-3: a name bound
+    twice - a function's own import, another's, a constant - is read under each, the safe side): the imports
+    anywhere in it, its own functions and constants, and an alias at its level of a name already known (`c =
+    claude` is app.ai.claude - in scripts/ and eval/ too, whose own names are never imported)."""
+    bound: dict[str, list[str]] = {}
+
+    def bind(name: str, path: str) -> None:
+        if path not in bound.setdefault(name, []):
+            bound[name].append(path)
     package = _package(rel, own)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.asname:
-                    names[alias.asname] = alias.name
+                    bind(alias.asname, alias.name)
                 else:
                     top = alias.name.split(".")[0]
-                    names[top] = top
+                    bind(top, top)
         elif isinstance(node, ast.ImportFrom):
             base = _from(node, package)
             for alias in node.names if base else ():
                 if alias.name != "*":
-                    names[alias.asname or alias.name] = f"{base}.{alias.name}"
-    for node in tree.body:                             # the module's own functions and constants
+                    bind(alias.asname or alias.name, f"{base}.{alias.name}")
+    for node in _module_level(tree.body):              # the module's own functions and constants
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            names[node.name] = f"{own}.{node.name}"
+            bind(node.name, f"{own}.{node.name}")
         targets = (node.targets if isinstance(node, ast.Assign)
                    else [node.target] if isinstance(node, ast.AnnAssign) else [])
+        value = getattr(node, "value", None)
         for target in targets:
             for name in ([target] if isinstance(target, ast.Name) else
                          target.elts if isinstance(target, ast.Tuple) else []):
                 if isinstance(name, ast.Name):
-                    names[name.id] = f"{own}.{name.id}"
-    return names
+                    bind(name.id, f"{own}.{name.id}")
+                    if name is target and isinstance(value, (ast.Name, ast.Attribute)):
+                        for path in _all_dotted(value, bound):          # an alias: what it names
+                            bind(name.id, path)
+    return bound
+
+
+def _names(tree: ast.Module, rel: str, own: str) -> dict[str, str]:
+    """Each local name the module binds -> the dotted path it is bound to last (the rules' own reads)."""
+    return {name: paths[-1] for name, paths in _bindings(tree, rel, own).items()}
+
+
+def _all_dotted(node, bound: dict[str, list[str]]) -> list[str]:
+    """Every dotted path a Name or an Attribute names, under each binding of its first name."""
+    if isinstance(node, ast.Name):
+        return list(bound.get(node.id, ()))
+    if isinstance(node, ast.Attribute):
+        return [f"{base}.{node.attr}" for base in _all_dotted(node.value, bound)]
+    return []
 
 
 def _dotted(node, names: dict[str, str]) -> str | None:
@@ -224,12 +277,16 @@ def _docstrings(tree) -> set:
 
 
 def _function(node, parents) -> str | None:
-    """The name of the innermost def the node is in (a lambda is no def)."""
+    """The qualified name of the def the node is in - its classes' and defs' names, the outermost first
+    ("Quick.draft", "write._from_claude"; N3438, caps-2: never the innermost def's bare name) - None at the
+    module's level or in a class's body alone (a lambda is no def)."""
+    names, in_def = [], False
     while node in parents:
         node = parents[node]
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            return node.name
-    return None
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.append(node.name)
+            in_def = in_def or not isinstance(node, ast.ClassDef)
+    return ".".join(reversed(names)) if in_def else None
 
 
 def _in_work(node, parents, names) -> bool:
@@ -275,7 +332,8 @@ def scan(rel: str, source: str) -> tuple[list, list, list, list]:
     module - each (file, a line or the function it is in, what it names)."""
     tree = ast.parse(source)
     own = _module(rel)
-    names = _names(tree, rel, own)
+    bound = _bindings(tree, rel, own)
+    names = {name: paths[-1] for name, paths in bound.items()}
     parents = _parents(tree)
     docstrings = _docstrings(tree)
     wrong, guarded, chain, found = [], [], [], []
@@ -295,37 +353,45 @@ def scan(rel: str, source: str) -> tuple[list, list, list, list]:
             continue
         if isinstance(parents.get(node), ast.Attribute):
             continue                                   # a part of a longer name: the whole is looked at
-        path = _dotted(node, names)
-        if path is None:
-            continue
-        if _client_class(path):
-            if rel not in CLIENT_FILES:
-                wrong.append((rel, node.lineno, path))
-            continue
         inside = _function(node, parents)
-        permit = _watched(path, PERMIT_PARTS)
-        if permit is not None:
-            if permit == PERMIT and (rel, inside) in PERMIT_AT:
-                found.append((rel, inside, PERMIT))
-            elif rel != CLAUDE_FILE:
-                wrong.append((rel, node.lineno, permit))
-            continue
-        if _watched(path, (KEY_READ,)):
-            if (rel, inside) in KEY_READ_AT:
-                found.append((rel, inside, KEY_READ))
-            else:
-                wrong.append((rel, node.lineno, KEY_READ))
-            continue
-        sender = _watched(path, SENDERS)
-        if sender is None:
-            continue
-        if inside is not None and f"{own}.{inside}" in SENDERS:
-            chain.append((rel, inside, sender))
-        elif _in_work(node, parents, names):
-            guarded.append((rel, inside, sender))
-        elif not (sender == PRODUCE and _simulated_call(node, parents, names)):
-            wrong.append((rel, node.lineno, sender))
+        for path in _all_dotted(node, bound):          # under each binding: the first watched one decides
+            kept = _reference(rel, own, path, node, inside, parents, names)
+            if kept is not None:
+                where, entry = kept
+                if entry is not None:
+                    {"wrong": wrong, "guarded": guarded, "chain": chain, "found": found}[where].append(entry)
+                break
     return wrong, guarded, chain, found
+
+
+def _reference(rel, own, path, node, inside, parents, names):
+    """What one reference is - ("wrong" | "guarded" | "chain" | "found", its entry, or None where it is
+    allowed and not recorded) - or None: nothing watched."""
+    if _client_class(path):
+        return ("ok", None) if rel in CLIENT_FILES else ("wrong", (rel, node.lineno, path))
+    permit = _watched(path, PERMIT_PARTS)
+    if permit is not None:
+        if permit == PERMIT and (rel, inside) in PERMIT_AT:
+            return "found", (rel, inside, PERMIT)
+        return ("ok", None) if rel == CLAUDE_FILE else ("wrong", (rel, node.lineno, permit))
+    if _watched(path, (KEY_READ,)):
+        if (rel, inside) in KEY_READ_AT:
+            return "found", (rel, inside, KEY_READ)
+        return "wrong", (rel, node.lineno, KEY_READ)
+    if _watched(path, (KEY_COLUMN,)):                  # N3438, caps-1
+        return ("ok", None) if (rel, inside) in KEY_COLUMN_AT else ("wrong", (rel, node.lineno, KEY_COLUMN))
+    if _watched(path, (ADDRESS,)):
+        return ("ok", None) if rel in CLIENT_FILES else ("wrong", (rel, node.lineno, ADDRESS))
+    sender = _watched(path, SENDERS)
+    if sender is None:
+        return None
+    if inside is not None and f"{own}.{inside}" in SENDERS:
+        return "chain", (rel, inside, sender)
+    if _in_work(node, parents, names):
+        return "guarded", (rel, inside, sender)
+    if sender == PRODUCE and _simulated_call(node, parents, names):
+        return "ok", None
+    return "wrong", (rel, node.lineno, sender)
 
 
 def _sources():
@@ -553,3 +619,85 @@ def test_the_entry_point_grants_the_permit_and_claude_py_keeps_its_own():
     assert len(scan("app/ai/caps.py", guard.replace("def guarded(", "def other("))[0]) == 1
     own = "def permitted():\n    return Permit(1, False, 1), _PERMIT\n"
     assert scan("app/ai/claude.py", own)[0] == []
+
+
+# --- K-h1 (D/c70_adv5_findings.md caps-1..3; design call N3438) ---------------------------------------------
+# caps-2: rule 1 matches the chain by the qualified name - module, class, def - never the bare name
+@pytest.mark.parametrize("rel, source", [
+    ("app/ai/claude.py", "def call(key, r):\n    return _send(key, r)\nclass Quick:\n"
+                         "    def draft(self, key, r):\n        return call(key, r)\n"),
+    ("app/ai/drafting.py", "from app.ai import claude\ndef write(db, key):\n    def _from_claude():\n"
+                           "        return claude.draft(key)\n    return _from_claude\n"),
+    ("app/ai/claude.py", "def _send(k, q):\n    return 1\ndef outer(key, r):\n    def call(k, q):\n"
+                         "        return _send(k, q)\n    return call(key, r)\n"),
+], ids=["a-method-named-draft", "a-nested-def-named-from-claude", "a-nested-def-named-call"])
+def test_a_def_named_like_a_sender_inside_another_is_no_chain(rel, source):
+    # caps-2: "class Quick: def draft" in claude.py was recorded as the chain, and its use from a route unseen
+    wrong, _, chain, _ = scan(rel, source)
+    assert len(wrong) == 1 and all("." not in inside for _, inside, _ in chain), (wrong, chain)
+
+
+def test_the_key_is_read_only_in_guarded_itself_not_a_def_of_that_name_inside_another():
+    source = ("from app.ai import client\nclass Helper:\n    def guarded(self, db):\n"
+              "        return client.key_for_call(db)\n")
+    assert len(scan("app/ai/caps.py", source)[0]) == 1
+
+
+# caps-1: the key's column read outside the factory (and the status's "is it set", which never decrypts it),
+# and the API's address - client.BASE_URL - named outside the factory
+@pytest.mark.parametrize("source", [
+    "from sqlalchemy import select\nfrom app.db import models as m\ndef f(db):\n"
+    "    return db.execute(select(m.AIProvider.api_key)).scalar()\n",
+    "from app.db.models import AIProvider\ndef f(db):\n    return db.query(AIProvider.api_key).scalar()\n",
+    "from app.ai import client\ndef f(http):\n    return http.post(client.BASE_URL + '/v1/messages')\n",
+    "from app.ai.client import BASE_URL as API\ndef f(http):\n    return http.post(API)\n",
+], ids=["the-key-column", "the-column-by-its-class", "the-address", "the-address-renamed"])
+def test_the_key_column_and_the_apis_address_are_named_only_where_they_belong(source):
+    # caps-1: app/api/zz_d.py read the key by its column and posted to client.BASE_URL with httpx2 - not seen
+    assert len(scan("app/api/made_up.py", source)[0]) == 1, scan("app/api/made_up.py", source)[0]
+
+
+def test_the_checks_raw_send_is_reported_whole():
+    # D/c70_adv5_findings.md caps-1's app/api/zz_d.py: 2 passed on the real scan
+    source = ("from sqlalchemy import select\nfrom app.ai import client\nfrom app.ai.sdk import httpx2\n"
+              "from app.db import models as m\ndef send(db, request):\n"
+              "    key = db.execute(select(m.AIProvider.api_key).where(m.AIProvider.id == m.AI_PROVIDER_ROW))"
+              ".scalar()\n    with client.new_http_client() as http:\n"
+              "        return http.post(client.BASE_URL + '/v1/messages', headers={'x-api-key': key}, "
+              "json=request)\n")
+    assert sorted(name for _, _, name in scan("app/api/zz_d.py", source)[0]) == [ADDRESS, KEY_COLUMN]
+
+
+def test_the_factory_reads_the_key_column_and_names_the_address():
+    read = ("from sqlalchemy import select\nfrom app.db import models as m\nBASE_URL = 'x'\n"
+            "def key_for_call(db):\n    return db.execute(select(m.AIProvider.api_key)).scalar()\n")
+    assert scan("app/ai/client.py", read)[0] == []
+    status = "from app.db import models as m\ndef _key_stored():\n    return m.AIProvider.api_key\n"
+    assert scan("app/api/routes_ai_provider.py", status)[0] == []
+    assert len(scan("app/api/routes_ai_provider.py", status.replace("_key_stored", "other"))[0]) == 1
+
+
+# caps-3: every binding of a name is read (the safe side) - a local import shadowed by another binding of the
+# name; a module-level alias bound inside an if, a try or a with, and one in scripts/ or eval/ (an alias of a
+# module is the module)
+@pytest.mark.parametrize("rel, source", [
+    ("app/api/made_up.py", "def send(key, r):\n    from app.ai import claude as svc\n"
+                           "    return svc.call(key, r)\ndef other():\n    import json as svc\n"
+                           "    return svc\n"),
+    ("app/api/made_up.py", "svc = None\ndef send(key, r):\n    from app.ai import claude as svc\n"
+                           "    return svc.call(key, r)\n"),
+    ("app/api/made_up.py", "from app.ai import claude\nif claude:\n    sender = claude\ndef send(key, r):\n"
+                           "    return sender.call(key, r)\n"),
+    ("app/api/made_up.py", "try:\n    from app.ai import claude as sender\nexcept ImportError:\n"
+                           "    sender = None\ndef send(key, r):\n    return sender.call(key, r)\n"),
+    ("scripts/made_up.py", "from app.ai import claude\nc = claude\ndef send(key, r):\n"
+                           "    return c.call(key, r)\n"),
+    ("eval/made_up.py", "from app.ai import drafting\nd = drafting\ndef f(b, key):\n"
+                        "    return d.produce(b, use='claude', key=key)\n"),
+    ("scripts/made_up.py", "from app.ai import claude\nsend = claude.call\ndef f(key, r):\n"
+                           "    return send(key, r)\n"),
+], ids=["shadowed-local-import", "shadowed-by-a-constant", "alias-inside-an-if", "alias-inside-a-try",
+        "module-alias-in-scripts", "module-alias-in-eval", "function-alias-in-scripts"])
+def test_every_binding_of_a_name_and_a_module_level_alias_are_followed(rel, source):
+    # D/c70_adv5_findings.md caps-3: each was [] (zz_b, zz_e, scripts/zz_c), and each sent with AI_DRAFTS off
+    assert scan(rel, source)[0], scan(rel, source)
