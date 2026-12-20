@@ -18,9 +18,10 @@ change of the organisations allowed needs the saver's own authenticator code too
 step-up, as Sign-in countries' save: a session left open or stolen cannot send the prompts elsewhere or
 widen who may draft). Each change is on the record, never the key. Every refusal of the body comes before
 the code, so a refused save leaves the code unused; a wrong code counts on the saver's account. No call to
-Claude on save (decision 12 (1)) and no mail: nothing waits outside the transaction. A new key saved starts
-Claude's breaker again (breaker.reset - K-f-4, N3372): a wrong key's three 401s opened it, and the
-corrected key's Test is not refused for five minutes by them; no other save touches it.
+Claude on save (decision 12 (1)) and no mail: nothing waits outside the transaction. A new key saved, or
+another model, starts Claude's breaker again (breaker.reset - K-f-4, N3372; K-g-3, N3409): a wrong key's
+three 401s, or three 404s for a model the key's organisation is not offered, opened it, and the corrected
+key's or model's Test is not refused for five minutes by them; no other save touches it.
 
 The removal (POST /key/remove) empties the key's column with the remover's fresh code too, writing it by the
 row's id: nothing reads the key it removes.
@@ -213,10 +214,11 @@ def _ticked_ids(db: Session) -> set[str]:
 
 
 def _write(db: Session, body: a.AIProviderIn, key: str | None, ticks: set[str], actor: str,
-           now: datetime) -> None:
+           now: datetime) -> bool:
     """The save's writes, under its locks, with what is stored read again there: each change set and on
     the record (tenant_id NULL - an install-wide action); nothing when nothing changed. The row is made by
-    the first save that changes anything - the organisations too: it says who saved the form last."""
+    the first save that changes anything - the organisations too: it says who saved the form last. Whether
+    it changed the model or the key (the breaker's start again - K-f-4, K-g-3)."""
     row = db.get(m.AIProvider, m.AI_PROVIDER_ROW)             # its key is deferred: never loaded here
     old = (dict(provider.DEFAULTS) if row is None else
            {"model": row.model, **{name: getattr(row, name) for name in provider.CAPS}})
@@ -225,7 +227,7 @@ def _write(db: Session, body: a.AIProviderIn, key: str | None, ticks: set[str], 
     replaced = key is not None and bool(db.execute(
         select(_key_stored()).where(m.AIProvider.id == m.AI_PROVIDER_ROW)).scalar())
     if old == new and ticks == before and key is None:
-        return
+        return False
     if row is None:
         row = m.AIProvider(id=m.AI_PROVIDER_ROW, **old)
         db.add(row)
@@ -249,6 +251,7 @@ def _write(db: Session, body: a.AIProviderIn, key: str | None, ticks: set[str], 
         row.key_set_at, row.key_set_by = now, actor
         _audit(db, None, actor, "ai_key_set", {"replaced": replaced})
     row.updated_at, row.updated_by = now, actor
+    return key is not None or new["model"] != old["model"]
 
 
 @router.put("", response_model=a.AIProviderOut, responses=_SAVE_REFUSALS)
@@ -272,7 +275,7 @@ def save_ai_provider(body: a.AIProviderIn, db: Session = Depends(get_db),
     if known != ticks:
         raise HTTPException(422, NOT_AN_ORGANISATION)          # by id alone: no Tenant row loaded (N2984)
     now = _now()
-    refusal = None
+    refusal, restart = None, False
     with two_step.short_wait(db):                              # a busy database: 503, nothing done
         sessions.lock_person(db, user.id)                      # the saver's row first (sessions' order)
         _one_save_at_a_time(db)
@@ -286,12 +289,12 @@ def save_ai_provider(body: a.AIProviderIn, db: Session = Depends(get_db),
                 raise HTTPException(422, CODE_NEEDED)          # nothing typed: nothing checked or counted
             refusal, _ = two_step.step_up(db, user, body.code, AT_SAVE, changes=changes)
         if refusal is None:
-            _write(db, body, key, ticks, user.email, now)
+            restart = _write(db, body, key, ticks, user.email, now)
     db.commit()                                                # a counted miss stays counted
     if refusal is not None:
         raise two_step.refuse(refusal)
-    if key is not None:
-        breaker.reset()        # the old key's failures are not the new key's (K-f-4, N3372)
+    if restart:
+        breaker.reset()        # the old key's or model's failures are not the new one's (N3372, N3409)
     return _status(db)
 
 
@@ -363,12 +366,14 @@ def sample_draft(body: a.AISampleIn, db: Session = Depends(get_db),
     not ready), the model asked and the one that served, the usage per attempt, the estimated cost, the time,
     the stop reason, the refusal's category, the failure's kind. `use` "simulated": the simulated provider's
     draft instead, labelled "Simulated - not written by Claude" (nothing read, reserved or sent - also while
-    calls to Claude are off). Stores nothing but the day's counts and its record ("sample drafted"). A call
-    refused before anything was sent is answered as a refusal. The super administrator only."""
-    model = body.model or drafting.model_saved(db)
+    calls to Claude are off), asked no model: `model_asked` null, a `model` given let be (K-g-4). Stores
+    nothing but the day's counts and its record ("sample drafted"). A call refused before anything was sent is
+    answered as a refusal. The super administrator only."""
+    simulated_use = body.use == drafting.SIMULATED
+    model = None if simulated_use else body.model or drafting.model_saved(db)
     built = smoke.sample_prompt()
     started = _monotonic()
-    if body.use == drafting.SIMULATED:
+    if simulated_use:
         outcome = drafting.produce(built, use=drafting.SIMULATED)
     else:
         try:

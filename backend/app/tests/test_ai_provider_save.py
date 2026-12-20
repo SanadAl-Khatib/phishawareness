@@ -452,21 +452,35 @@ def test_a_new_key_saved_closes_claudes_breaker(install):
     assert breaker.is_open(NOW) is False
 
 
-@pytest.mark.parametrize("save", ["model", "caps", "ticks", "a blank key", "a wrong code", "a malformed key",
-                                  "the key removed"])
-def test_a_save_without_a_new_key_leaves_the_breaker_as_it_is(install, save):
+def test_a_model_changed_closes_claudes_breaker(install):
+    """K-g-3 (N3409): three 404s - a model the key's organisation is not offered - opened the breaker, and the
+    model the administrator then saves was refused its Test for five minutes: a model change starts the
+    breaker again, as a new key does (both are what a refusal by the API depends on)."""
     root = Console(install["root"])
     saved_row(api_key=made_up_key())
     _breaker_opened()
-    r = {"model": lambda: root.put(model=SONNET),
+    r = root.put(model=SONNET)
+    assert r.status_code == 200 and r.json()["breaker_open"] is False, r.text
+    assert breaker.is_open(NOW) is False
+
+
+@pytest.mark.parametrize("save", ["the same model", "caps", "ticks", "a blank key", "a wrong code",
+                                  "a malformed key", "the key removed", "a model refused"])
+def test_a_save_without_a_new_key_or_model_leaves_the_breaker_as_it_is(install, save):
+    root = Console(install["root"])
+    saved_row(api_key=made_up_key())
+    _breaker_opened()
+    r = {"the same model": lambda: root.put(model=OPUS),
          "caps": lambda: root.put(daily_draft_cap=20),
          "ticks": lambda: root.put(tenant_ids=[install["tid"]], code=root.code()),
-         "a blank key": lambda: root.put(key="", model=SONNET),
+         "a blank key": lambda: root.put(key=""),
          "a wrong code": lambda: root.put(key=made_up_key(), code="000000"),
          "a malformed key": lambda: root.put(key="sk-ant-api03-short", code=root.code()),
-         "the key removed": lambda: root.remove(code=root.code())}[save]()
-    assert r.status_code == (200 if save in ("model", "caps", "ticks", "a blank key", "the key removed")
-                             else 403 if save == "a wrong code" else 422), r.text
+         "the key removed": lambda: root.remove(code=root.code()),
+         "a model refused": lambda: root.put(model=SONNET, key=made_up_key(), code="000000")}[save]()
+    assert r.status_code == (200 if save in ("the same model", "caps", "ticks", "a blank key",
+                                             "the key removed")
+                             else 403 if save in ("a wrong code", "a model refused") else 422), r.text
     assert breaker.is_open(NOW) is True
 
 

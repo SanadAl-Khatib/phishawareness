@@ -358,13 +358,24 @@ def test_the_dollar_cap_refuses_a_call_whose_worst_case_would_pass_it(run, settl
     assert all_free(run)
 
 
+def _test_call_in_flight() -> caps.Caps:
+    """A Test call reserved and in flight (its worker still running): one of the install's slots, its worst
+    case reserved - a call of this process."""
+    request = {"model": OPUS, "max_tokens": 16, "messages": [{"role": "user", "content": "Say OK."}]}
+    c = caps.Caps(max_tokens=16, fallback=False)
+    with base.SessionLocal() as db:
+        c.reserve(db, caps.size_of(request))
+    return c
+
+
 def test_a_call_refused_while_another_in_flight_holds_todays_room_is_told_to_try_again_soon(run):
-    """K-f-5 (N3373): settled + this worst case within the cap, settled + reserved + worst not, and another
-    call in flight (the install's other slot held): its reservation is released at its settle - in a minute,
-    not at midnight."""
+    """K-f-5 (N3373), then K-g-2 (N3408): settled + this worst case within the cap, settled + reserved + worst
+    not, and the room held by the reservation of a call in flight: it is released at that call's settle - in a
+    minute, not at midnight."""
     worst = by_hand(built(run).size)[1]
-    set_day(cost_=500 * 10_000 - worst, reserved=1)
-    set_provider(call_slot_b_at=T - timedelta(minutes=1))           # another call in flight
+    other = _test_call_in_flight()
+    held = other.worst.call
+    set_day(drafts=1, cost_=500 * 10_000 - worst, reserved=held)
     mock = Mock()
     with pytest.raises(caps.Refused) as refused:
         write(run, mock)
@@ -372,11 +383,46 @@ def test_a_call_refused_while_another_in_flight_holds_todays_room_is_told_to_try
     assert (r.kind, r.status, r.headers) == (caps.COST_IN_FLIGHT, 429, {"Retry-After": "30"})
     assert r.message == ("A call to Claude in flight holds today's room under the daily dollar cap - nothing "
                          "was sent. Try again in a minute.")
-    assert (mock.requests, day_row(), run_slot(run)) == ([], (0, 500 * 10_000 - worst, 1), None)
-    assert call_slots() == (None, T - timedelta(minutes=1))          # the slot it took went back
-    set_day(cost_=500 * 10_000 - worst, reserved=0)                 # the other call settled
-    set_provider(call_slot_b_at=None)
+    assert (mock.requests, day_row(), run_slot(run)) == ([], (1, 500 * 10_000 - worst, held), None)
+    assert call_slots() == (T, None)                                 # the slot it took went back
+    other.ended()
+    _settle(other, caps.Spent(cost_micro_usd=0))                     # the other call settled: room again
     assert write(run, Mock()).outcome.status == "ready"
+
+
+def test_the_room_a_crashed_calls_reservation_holds_is_told_midnight_beside_a_call_in_flight(run):
+    """K-g-2 (D/c69_adv3_findings.md): a crashed call's leftover reservation - no call of this process holds
+    it - and a Test call in flight holding a little: the room the leftover holds lasts until midnight, so the
+    draft is told so, not "in a minute" (the Test call's own reservation would not make the room)."""
+    worst = by_hand(built(run).size)[1]
+    other = _test_call_in_flight()
+    leftover = 200_000
+    set_day(drafts=2, cost_=500 * 10_000 - worst - 100_000, reserved=leftover + other.worst.call)
+    with pytest.raises(caps.Refused) as refused:
+        write(run, Mock())
+    assert (refused.value.kind, refused.value.headers) == (caps.COST_CAP, {"Retry-After": str(10 * 3600)})
+    other.ended()
+    _settle(other, caps.Spent(cost_micro_usd=0))
+    with pytest.raises(caps.Refused) as again:
+        write(run, Mock())
+    assert again.value.kind == caps.COST_CAP                         # the same, the Test call gone
+
+
+def test_a_settled_call_whose_worker_still_runs_holds_no_room(run):
+    """K-g-2's second form: a draft that timed out settled with its whole worst case kept as cost - it holds
+    no reservation - while its worker still runs, so its slot is held: the room is gone until midnight."""
+    worst = by_hand(built(run).size)[1]
+    other = caps.Caps(run_id=run["run2"])
+    with base.SessionLocal() as db:
+        other.reserve(db, built(run, "run2"))
+    set_day(drafts=1, cost_=500 * 10_000 - worst - other.worst.call - 1_000,
+            reserved=other.worst.call + 2_000)
+    _settle(other, caps.Spent(error=errors.AIError(errors.TIMEOUT)))  # its worker still runs: slot held
+    assert call_slots()[0] is not None and run_slot(run, "run2") is not None
+    with pytest.raises(caps.Refused) as refused:
+        write(run, Mock())
+    assert (refused.value.kind, refused.value.headers) == (caps.COST_CAP, {"Retry-After": str(10 * 3600)})
+    other.ended()
 
 
 @pytest.mark.parametrize("other", [None, T - caps.STALE - timedelta(seconds=1)], ids=["free", "stale"])

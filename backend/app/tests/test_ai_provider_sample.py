@@ -246,7 +246,8 @@ def test_the_simulated_draft_is_labelled_and_sends_reserves_and_reads_nothing(ke
         breaker.failed(NOW)
     r = Console(keyed["root"]).sample(use="simulated", model=SONNET)
     assert r.status_code == 200, r.text
-    assert r.json() == {"provider": "simulated", "model_asked": SONNET, "model_served": None,
+    # K-g-4 (N3376 amended): the simulated provider is asked no model - a model named is let be, none told
+    assert r.json() == {"provider": "simulated", "model_asked": None, "model_served": None,
                         "draft": dict(simulated.ANSWERS[(2, "credential_harvest")]), "usage": [],
                         "cost_micro_usd": 0, "ms": MS, "stop_reason": None, "refusal_category": None,
                         "error_kind": None, "label": LABEL}
@@ -276,7 +277,7 @@ def test_it_stores_nothing_but_the_days_counts_and_its_record(keyed, claude):
             "provider": "anthropic", "model_asked": SONNET, "model_served": None, "status": "failed",
             "cost_micro_usd": 0, "ms": MS, "error_kind": "overloaded", "refusal_category": None}),
         (None, who, "ai_sample_drafted", {
-            "provider": "simulated", "model_asked": OPUS, "model_served": None, "status": "ready",
+            "provider": "simulated", "model_asked": None, "model_served": None, "status": "ready",
             "cost_micro_usd": 0, "ms": MS, "error_kind": None, "refusal_category": None})]
     assert drafts_stored() == 0 and last_test() == (None,) * 5
     assert audit("ai_key_tested") == []

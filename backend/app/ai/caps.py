@@ -70,11 +70,14 @@ with Retry-After; CALLS_BUSY 429 with Retry-After (BUSY_RETRY_S); RUN_BUSY 409 "
 this run."; DRAFTS_CAP 429 with Retry-After until the next midnight UTC (N3345); and the dollar cap's three
 (K-f-5, N3373), told in this order after the draft cap: COST_OVER_CAP 409, no Retry-After - this call's worst
 case alone is more than the whole cap, so no day can take it (raise the cap); COST_IN_FLIGHT 429 with
-Retry-After BUSY_RETRY_S - settled + this worst case is within the cap, settled + reserved + it is not, and
-another call is in flight (the install's other slot held): its reservation goes at its settle, in a minute;
-COST_CAP 429 with Retry-After until the next midnight UTC - the rest (a reservation no call in flight holds is
-a crashed call's, kept to its day's end - the safe side). `status`, `message` and `headers` are what the
-routes answer (R2's, K7's).
+Retry-After BUSY_RETRY_S - settled + reserved + this worst case is not within the cap, but it would be without
+the reservations of the calls in flight (K-g-2, N3408: this process's calls reserved and not yet settled whose
+slots still hold their start times - LIVE): they go at their settles, in a minute; COST_CAP 429 with
+Retry-After until the next midnight UTC - the rest (a reservation no call in flight holds is a crashed call's,
+kept to its day's end - the safe side - and a call settled whose worker still runs holds none: a timeout kept
+its whole worst case as cost). The server runs one process (uvicorn with no workers), so LIVE holds every call
+in flight; a call of another process would be told midnight (its message alone). `status`, `message` and
+`headers` are what the routes answer (R2's, K7's).
 
 PEOPLE PER RUN (5.5's third point): checked at the run's create (R1, sim_runs.people_cap - never past 10); a
 draft is one per run whatever its people, and nothing of them reaches Claude, so the caps check nothing of
@@ -107,6 +110,11 @@ CALL_SLOTS = ("call_slot_a_at", "call_slot_b_at")      # the install's two calls
 MICRO_PER_CENT = 10_000                    # millionths of a dollar in a US cent
 BUSY_RETRY_S = 30                          # the Retry-After of a third call: a call takes about this long
 END_WAIT_S = 1.0                           # the settle's wait for the call's worker to end (N3370)
+# this process's calls reserved and not yet settled (K-g-2, N3408): id(Caps) -> (its day, its slot, the slot's
+# start time, its worst case) - put in before the reservation commits, so a call refused after that commit
+# sees it; taken out at the settle, or when the reservation does not commit
+LIVE: dict[int, tuple] = {}
+_LIVE_LOCK = threading.Lock()
 
 OFF, BREAKER, CALLS_BUSY, RUN_BUSY, DRAFTS_CAP, COST_CAP = (
     "off", "breaker", "calls_busy", "run_busy", "drafts_cap", "cost_cap")
@@ -247,9 +255,13 @@ class Caps:
             if self.run_id is not None:
                 self._take_run_slot(db, now)
             day = provider.utc_day(now)
-            self._take_day(db, day, worst.call, saved, now, slot)
+            self._take_day(db, day, worst.call, saved, now)
+            with _LIVE_LOCK:
+                LIVE[id(self)] = (day, slot, now, worst.call)
             db.commit()
         except BaseException:
+            with _LIVE_LOCK:
+                LIVE.pop(id(self), None)
             db.rollback()
             raise
         self.worst, self.day, self.at, self.slot, self._bind = worst, day, now, slot, db.get_bind()
@@ -278,7 +290,7 @@ class Caps:
             raise prompt.NotALocalRun("no local run of this organisation has this id")
         raise Refused(RUN_BUSY)
 
-    def _take_day(self, db: Session, day, worst: int, saved, now: datetime, slot: str) -> None:
+    def _take_day(self, db: Session, day, worst: int, saved, now: datetime) -> None:
         d = m.AIDay
         cap = saved.daily_cost_cap_cents * MICRO_PER_CENT
         db.execute(_insert(db)(d.__table__).values(day=day, drafts=0, cost_micro_usd=0, reserved_micro_usd=0)
@@ -290,21 +302,28 @@ class Caps:
             .execution_options(synchronize_session=False))
         if took.rowcount == 1:
             return
-        row = db.execute(select(d.drafts, d.cost_micro_usd).where(d.day == day)).one()
+        row = db.execute(select(d.drafts, d.cost_micro_usd, d.reserved_micro_usd).where(d.day == day)).one()
         if row.drafts >= saved.daily_draft_cap:
             raise Refused(DRAFTS_CAP, retry_after=_until_midnight(now))
         if worst > cap:
             raise Refused(COST_OVER_CAP)
-        if row.cost_micro_usd + worst <= cap and self._another_in_flight(db, now, slot):
+        live = self._live_reserved(db, day, now)
+        if live and row.cost_micro_usd + max(row.reserved_micro_usd - live, 0) + worst <= cap:
             raise Refused(COST_IN_FLIGHT, retry_after=BUSY_RETRY_S)
         raise Refused(COST_CAP, retry_after=_until_midnight(now))
 
     @staticmethod
-    def _another_in_flight(db: Session, now: datetime, slot: str) -> bool:
-        """Whether the install's other call slot is held now (not free, not stale) - a call in flight."""
-        other = getattr(m.AIProvider, next(name for name in CALL_SLOTS if name != slot))
-        since = db.execute(select(other).where(m.AIProvider.id == m.AI_PROVIDER_ROW)).scalar()
-        return since is not None and since >= now - STALE
+    def _live_reserved(db: Session, day, now: datetime) -> int:
+        """The worst cases reserved on `day` by this process's calls in flight (LIVE) - each while its slot
+        still holds its start time and is not stale (a call settled, freed or long gone holds none)."""
+        p = m.AIProvider
+        slots = db.execute(select(*(getattr(p, name) for name in CALL_SLOTS))
+                           .where(p.id == m.AI_PROVIDER_ROW)).one()
+        held = dict(zip(CALL_SLOTS, slots, strict=True))
+        with _LIVE_LOCK:
+            calls = list(LIVE.values())
+        return sum(worst for on, slot, at, worst in calls
+                   if on == day and held.get(slot) == at and at >= now - STALE)
 
     # --- the slots' release ---------------------------------------------------------------------------------
     def _release_due(self, *, at_once: bool = False) -> bool:
@@ -377,6 +396,8 @@ class Caps:
                 return
             self._settled = True
             due = self._release_due(at_once=no_answer)
+        with _LIVE_LOCK:
+            LIVE.pop(id(self), None)                # its reservation goes with this settle (N3408)
         if due:                                                         # the locks' order: ai_provider,
             self._free_slots(db)                                        # sim_runs ...
         self._settle_day(db, *self._kept(outcome))                      # ... ai_days

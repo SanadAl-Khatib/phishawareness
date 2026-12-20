@@ -294,6 +294,19 @@ def test_the_corrected_keys_test_is_not_refused_by_the_wrong_keys_failures(keyed
     assert root.key_test().json() == {"ok": True, "ms": MS, "model": OPUS, "status": "ok"}
 
 
+def test_the_saved_models_test_is_not_refused_by_the_old_models_failures(keyed, claude):
+    """K-g-3 (D/c69_adv3_findings.md, N3409): three 404s for a model the key's organisation is not offered;
+    the administrator does as the status says and saves another model - its Test is made, not refused 503."""
+    root = Console(keyed["root"])
+    claude.answers = [failure(404, "not_found_error")]
+    for _ in range(breaker.AFTER):
+        assert root.key_test().json()["status"] == "not_found"
+    assert root.key_test().status_code == 503                        # the breaker: open
+    assert root.put(model=SONNET).json()["breaker_open"] is False
+    claude.answers = [message(model=SONNET)]
+    assert root.key_test().json() == {"ok": True, "ms": MS, "model": SONNET, "status": "ok"}
+
+
 # --- the key in nothing it writes ---------------------------------------------------------------------------
 def test_the_key_is_in_no_answer_audit_detail_or_log_line(keyed, claude, monkeypatch, caplog):
     monkeypatch.setattr(logging.getLogger(LOGGER_NAME), "propagate", True)

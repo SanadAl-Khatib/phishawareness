@@ -162,11 +162,12 @@ class AISampleOut(BaseModel):
     """A sample draft (decision 38's smoke call, N3104): who wrote it (`provider` anthropic or simulated), the
     model asked and the one that served, the gated draft (none when Claude's was not ready), the usage per
     attempt, the estimated cost in millionths of a US dollar, the time, the stop reason, the refusal's
-    category and the failure's kind. `label`: "Simulated - not written by Claude" when the simulated
-    provider wrote it, else null (N3376 - a field beside the plan's 5.6 shape). Every field is always sent;
-    the `?` ones of 5.6 may be null."""
+    category and the failure's kind. `label`: "Simulated - not written by Claude" when the simulated provider
+    wrote it, else null (N3376 - a field beside the plan's 5.6 shape). `model_asked` is null when the
+    simulated provider wrote it - it is asked no model (K-g-4, N3376 amended; 5.6's `text`, null beside it).
+    Every field is always sent; the `?` ones of 5.6 may be null."""
     provider: str
-    model_asked: str
+    model_asked: Optional[str]
     model_served: Optional[str]
     draft: Optional[DraftOut]
     usage: list[AIUsageOut]
