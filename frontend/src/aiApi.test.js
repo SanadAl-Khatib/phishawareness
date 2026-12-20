@@ -55,6 +55,7 @@ describe("the status (GET /api/v1/ai-provider, AIProviderOut)", () => {
     ["the last test without a status", { last_test: { ...STATUS.last_test, status: null } }],
     ["a last test ok whose status is a failure", { last_test: { ...STATUS.last_test, status: "authentication" } }],
     ["a last test failed whose status is ok", { last_test: { ...STATUS.last_test, ok: false } }],
+    ["a last test failed with no status", { last_test: { ...STATUS.last_test, ok: false, status: null } }],
     ["no today", { today: null }], ["today's day not a day", { today: { ...STATUS.today, day: "20 Dec" } }],
     ["today's drafts below zero", { today: { ...STATUS.today, drafts: -1 } }],
     ["today's cost not whole", { today: { ...STATUS.today, cost_micro_usd: 0.5 } }],
@@ -154,7 +155,7 @@ describe("the Test call (POST /api/v1/ai-provider/test)", () => {
   test.each([
     ["ok not a boolean", { ok: "yes", status: "ok" }], ["ms not whole", { ms: 1.5 }], ["ms below zero", { ms: -1 }],
     ["no model", { model: null }], ["no status", { status: null }], ["ok with a failure's kind", { status: "timeout" }],
-    ["failed with ok", { ok: false }],
+    ["failed with ok", { ok: false }], ["failed with no status", { ok: false, status: null }],
   ])("%s: made, its answer unread", async (_, change) => {
     signedIn({ [TEST]: { body: { ok: true, ms: 812, model: "claude-opus-5-5", status: "ok", ...change } } });
     await expect(testAIKey()).rejects.toMatchObject({ code: UNREAD_CHANGE, message: TEST_UNREAD });

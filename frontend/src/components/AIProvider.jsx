@@ -115,8 +115,10 @@ const formOf = (s) => ({ model: s.model, per_run_cap: String(s.per_run_cap), dai
 const modelsOf = (s) => (s.models.some((x) => x.id === s.model) ? s.models : [{ id: s.model, name: s.model },
   ...s.models]);
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
-// why a sample's draft is not ready: a refusal (its category), the output gate (its rule), a stop, a failed call
+// why a sample's draft is not ready: a refusal (its category), the output gate (its rule), a stop, a failed call - or
+// the simulated provider's own draft refused by the gate (never seen: its drafts are fixed and pass it), said as its
 function notReady(s) {
+  if (isSimulated(s)) return `The simulated draft could not be made${s.error_kind ? ` (${s.error_kind})` : ""}.`;
   if (s.stop_reason === "refusal") {
     return `Claude declined to write this draft${s.refusal_category ? ` (its category: ${s.refusal_category})` : ""}.`;
   }

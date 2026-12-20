@@ -528,6 +528,17 @@ describe("Sample draft (decision 38's smoke call, N3104)", () => {
     expect(within(tryIt()).getByRole("button", { name: "Show the simulated draft instead" })).toBeInTheDocument();
   });
 
+  test("the simulated provider's with no draft (the gate refused it): said as the simulated one's - nothing offered",
+    async () => {
+      const { user } = await shown({ [SAMPLE]: { body: { ...SIMULATED_SAMPLE, draft: null,
+                                                         error_kind: "gate_emptied:subject" } } });
+      await click(user, tryIt(), "Sample draft");
+      await waitFor(() => expect(tryIt()).toHaveTextContent("The simulated draft could not be made "
+        + "(gate_emptied:subject)."));
+      expect(tryIt()).not.toHaveTextContent("Claude's draft");
+      expect(within(tryIt()).queryByRole("button", { name: "Show the simulated draft instead" })).toBeNull();
+    });
+
   test("the words for a draft that is not ready name claude.py's reasons", () => {
     const line = /\nMAX_TOKENS, OTHER_STOP, NO_TEXT, NOT_JSON = ([^\n#]+)/.exec(backend("ai", "claude.py"))[1];
     expect(Object.keys(NOT_READY).sort()).toEqual([...line.matchAll(/"(\w+)"/g)].map(([, w]) => w).sort());

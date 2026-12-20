@@ -26,8 +26,9 @@ export const CAPS = ["per_run_cap", "daily_draft_cap", "daily_cost_cap_cents"];
 const PROVIDERS = ["anthropic", "simulated"];               // models.DraftProvider
 const aDay = (v) => aText(v) && /^\d{4}-\d{2}-\d{2}$/.test(v) && aTime(`${v}T00:00:00Z`);
 const named = (x) => aText(x.id) && aText(x.name);
-// a test: when, whether Claude answered, how long, the model, the status word - "ok" exactly when it answered
-const testShaped = (t) => aRecord(t) && aBool(t.ok) && aCount(t.ms) && aText(t.model) && aText(t.status)
+// a test: when, whether Claude answered, how long, the model, the status word - "ok" exactly when it answered (which
+// holds `ok` to a boolean)
+const testShaped = (t) => aRecord(t) && aCount(t.ms) && aText(t.model) && aText(t.status)
   && t.ok === (t.status === OK);
 const todayShaped = (d) => aRecord(d) && aDay(d.day) && ["drafts", "cost_micro_usd", "reserved_micro_usd"]
   .every((k) => aCount(d[k]));
