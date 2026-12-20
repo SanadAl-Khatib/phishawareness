@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.api import schemas as s
 from app.api.schemas import _FORBIDDEN_KEYS, EVENT_TYPES
 from app.api.security import CurrentUser, enforce_tenant, require_roles, require_roles_or_scope
-from app.api.sim_guards import refuse_link
+from app.api.sim_guards import not_a_local_run, refuse_link
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
@@ -112,6 +112,15 @@ def seed_synthetic(req: s.SeedRequest, _dev: None = Depends(_development_only),
 
 
 # --- ingestion -----------------------------------------------------------
+def _takes_events(db: Session, tenant_id: str) -> set[str]:
+    """The campaigns the events API and its CSV may add events to: the
+    organisation's own, but no local run's - an event for one counts as
+    rejected (Phase 9c, R7; N3124): a local run's events come only from the
+    landing route, the beacon, the inbox's open and report, and the send."""
+    return {r.id for r in db.query(m.Campaign.id).filter(m.Campaign.tenant_id == tenant_id,
+                                                         not_a_local_run())}
+
+
 @router.post("/tenants/{tenant_id}/events", response_model=s.IngestResult)
 def ingest_events(tenant_id: str, batch: s.EventBatchIn,
                   db: Session = Depends(get_db),
@@ -120,8 +129,8 @@ def ingest_events(tenant_id: str, batch: s.EventBatchIn,
     # by its id alone, as Recompute checks it (F1; the rest of it: N2984)
     if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
-    # Only accept references to THIS tenant's own campaigns/employees.
-    valid_campaigns = {r.id for r in db.query(m.Campaign.id).filter_by(tenant_id=tenant_id)}
+    # Only accept references to THIS tenant's own campaigns/employees - never a local run's (Phase 9c, R7)
+    valid_campaigns = _takes_events(db, tenant_id)
     valid_employees = {r.id for r in db.query(m.Employee.id).filter_by(tenant_id=tenant_id)}
     n = rejected = 0
     for ev in batch.events:
@@ -168,8 +177,9 @@ def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.Inges
         raise HTTPException(400, f"CSV missing required columns: {sorted(required - header_lower)}")
 
     # Only accept references to THIS tenant's own campaigns/employees, so a
-    # crafted CSV can't attach events to another tenant's rows.
-    valid_campaigns = {r.id for r in db.query(m.Campaign.id).filter_by(tenant_id=tenant_id)}
+    # crafted CSV can't attach events to another tenant's rows - and never a
+    # local run's (Phase 9c, R7)
+    valid_campaigns = _takes_events(db, tenant_id)
     valid_employees = {r.id for r in db.query(m.Employee.id).filter_by(tenant_id=tenant_id)}
 
     ingested = rejected = 0
