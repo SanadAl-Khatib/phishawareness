@@ -6,9 +6,10 @@ frame.
   `Run`. The managers only (decision 42 (1)); department viewers 403; another organisation's run 404.
 * Every person needs the approved draft of their kind: `main`, or `tier2_fallback` for each person whose
   effective tier AT SEND TIME is 2 in a Tier 3 run (recipients.effective_tier) - each kind's NEWEST draft,
-  which must be approved: a newer draft of a kind, whatever its state, makes the kind unapproved again
-  (SR-04). A kind's draft counts only for the run's vector and the kind's tier, and with its content. The
-  refusal names who (409).
+  which must be approved: a newer draft of a kind makes the kind unapproved again (SR-04), and an attempt
+  that came to no draft - refused or failed, no content - is none (the manager's call N3325, re-3). A
+  kind's draft counts only for the run's vector and the kind's tier, and with its content. The refusal names
+  who (409).
 * Checked again at the send: the organisation still ticked and with a profile (409 - decision 42 (1)'s
   "in an organisation the super administrator ticked"; design call N3201), each person still active and on
   a reserved domain (422, named - SR-05).
@@ -328,17 +329,32 @@ def test_no_send_before_the_draft_is_approved(client, acme, operator, status):
     assert _state(run["id"]) == NOT_SENT
 
 
-@pytest.mark.parametrize("status", ["ready", "refused", "failed"])
-def test_a_newer_draft_of_the_kind_makes_it_unapproved_again(client, acme, operator, status):
-    """SR-04: the send takes each kind's newest draft, which must be approved - a re-draft after the
-    approval, whatever came of it, needs its own approval."""
+def test_a_newer_draft_of_the_kind_makes_it_unapproved_again(client, acme, operator):
+    """SR-04: the send takes each kind's newest draft, which must be approved - a new draft after the
+    approval needs its own approval."""
     auth, _ = operator
     run = make_run(client, acme, auth, [person(acme, "Ann Lee")])
     draft(run["id"])
-    draft(run["id"], status=status, content=None if status != "ready" else CONTENT)
+    draft(run["id"], status="ready")
     r = send(client, acme, run["id"], auth)
     assert (r.status_code, r.json()) == (409, _not_approved(("Ann Lee", MAIN)))
     assert _state(run["id"]) == NOT_SENT
+
+
+@pytest.mark.parametrize("status", ["refused", "failed"])
+def test_a_refused_or_failed_attempt_after_the_approval_is_no_new_draft(client, acme, operator, status):
+    """The eighth adversarial check's re-3 (the manager's call N3325): an attempt that came to no draft - a
+    refusal, a failure: no content - is not "a new draft of the same kind", so the approved draft is still its
+    kind's newest, and it is the one sent."""
+    auth, _ = operator
+    ann = person(acme, "Ann Lee")
+    run = make_run(client, acme, auth, [ann])
+    approved = draft(run["id"])
+    draft(run["id"], status=status, content=None, provider="anthropic")
+    r = send(client, acme, run["id"], auth)
+    assert r.status_code == 200, r.text
+    assert messages(run["id"])[ann]["draft_id"] == approved
+    assert _sends()[0][2]["drafts"] == {"main": approved}
 
 
 def test_the_newest_draft_is_the_one_sent_when_it_is_approved(client, acme, operator):

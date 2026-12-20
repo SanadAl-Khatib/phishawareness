@@ -7,8 +7,10 @@ POST /api/v1/tenants/{tid}/sim/runs/{id}/approve - body {draft: id} - answers `R
   held, as a send's claim holds it), only before the run is sent. The draft named is the run's own, found
   by its id, the run and the organisation in one query: another run's or organisation's - 422, naming
   nothing of it.
-* A new draft of the same kind made after it makes that kind unapproved again (the send refuses); an approved
-  draft's content never changes. A kept copy starts ready and needs this run's approval.
+* A new draft of the same kind made after it makes that kind unapproved again (the send refuses) - an attempt
+  that came to no draft (refused or failed, no content) is none: the ready or approved draft before it stays
+  its kind's newest (N3325, re-3); an approved draft's content never changes. A kept copy starts ready and
+  needs this run's approval.
 * `approved_by` is the approver's email; one audit row: who approved which draft (CP-08). The answer shows
   each draft in our frame as one person of the run will receive it (its preview).
 * The managers approve - the creator among them (decision 42 (1)); department viewers 403.
@@ -46,6 +48,7 @@ from app.tests.local_runs import (
 own_key, claude = ai_provider_cases.own_key, ai_smoke_cases.claude                   # the shared fixtures
 SONNET = "claude-sonnet-5-5"
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+REFUSAL = message(model=SONNET, stop="refusal", stop_details={"type": "refusal", "category": "cyber"})
 
 
 @pytest.fixture
@@ -147,10 +150,63 @@ def test_only_the_newest_draft_of_its_kind_is_approved(client, acme, operator):
     auth, _ = operator
     run = a_run(client, acme, auth)
     older = draft(run["id"], status="ready", at=T0)
-    newer = draft(run["id"], status="failed", content=None, at=T0 + timedelta(minutes=5))
+    newer = draft(run["id"], status="ready", at=T0 + timedelta(minutes=5))
     r = approve(client, acme, run["id"], auth, older)
     assert (r.status_code, r.json()) == (409, {"detail": sim_runs.NOT_THE_NEWEST})
-    assert row(older).status == m.DraftStatus.ready and row(newer).status == m.DraftStatus.failed
+    assert row(older).status == m.DraftStatus.ready and row(newer).status == m.DraftStatus.ready
+    assert approve(client, acme, run["id"], auth, newer).status_code == 200
+
+
+@pytest.mark.parametrize("status", ["refused", "failed"])
+def test_a_refused_or_failed_attempt_after_a_ready_draft_leaves_it_the_newest(client, acme, operator, status):
+    """re-3 (N3325): an attempt that came to no draft - no content - is not the newest of its kind: the ready
+    draft before it is still the one to approve, and the one sent."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)
+    ready = draft(run["id"], status="ready", at=T0)
+    attempt = draft(run["id"], status=status, content=None, provider="anthropic",
+                    at=T0 + timedelta(minutes=5))
+    r = approve(client, acme, run["id"], auth, ready)
+    assert r.status_code == 200, r.text
+    assert row(ready).status == m.DraftStatus.approved and row(attempt).status == m.DraftStatus(status)
+    assert send(client, acme, run["id"], auth).status_code == 200
+
+
+def test_a_paid_ready_draft_is_still_approved_after_claude_refuses_a_new_one(client, acme, operator, claude):
+    """re-3, the check's probe through the routes: Claude's ready draft, then a re-draft Claude refuses (the
+    key sitting saw Claude Opus 5.5 decline) - the ready one is approved and sent; the refused attempt is
+    never approved."""
+    auth, _ = operator
+    ann = person(acme, "Ann Lee")
+    run = a_run(client, acme, auth, [ann])
+    claude.answers = [message(model=SONNET)]
+    (first,) = post_draft(client, acme, run["id"], auth).json()["drafts"]
+    claude.answers = [REFUSAL]
+    second = post_draft(client, acme, run["id"], auth).json()["drafts"][-1]
+    assert (first["status"], second["status"]) == ("ready", "refused")
+    r = approve(client, acme, run["id"], auth, second["id"])
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.NOT_READY.format(status="refused")})
+    assert approve(client, acme, run["id"], auth, first["id"]).status_code == 200
+    assert send(client, acme, run["id"], auth).status_code == 200
+    assert messages(run["id"])[ann]["draft_id"] == first["id"] and len(claude.requests) == 2
+
+
+def test_a_refused_attempt_after_the_approval_leaves_the_run_ready_to_send(client, acme, operator, claude):
+    """re-3, the check's second probe: the simulated draft approved, then a Claude draft refused - the run is
+    sent with the approved draft, and approving it again says it is approved already."""
+    auth, _ = operator
+    ann = person(acme, "Ann Lee")
+    run = a_run(client, acme, auth, [ann])
+    (simulated,) = post_draft(client, acme, run["id"], auth, use="simulated").json()["drafts"]
+    assert approve(client, acme, run["id"], auth, simulated["id"]).status_code == 200
+    claude.answers = [REFUSAL]
+    drafts = post_draft(client, acme, run["id"], auth).json()["drafts"]
+    assert [(d["provider"], d["status"]) for d in drafts] == [("simulated", "approved"),
+                                                              ("anthropic", "refused")]
+    r = approve(client, acme, run["id"], auth, simulated["id"])
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.APPROVED_ALREADY})
+    assert send(client, acme, run["id"], auth).status_code == 200
+    assert messages(run["id"])[ann]["draft_id"] == simulated["id"]
 
 
 def test_the_newest_of_another_kind_does_not_stand_in_the_way(client, acme, operator):

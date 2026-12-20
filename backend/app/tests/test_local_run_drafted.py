@@ -479,6 +479,100 @@ def test_a_sent_run_has_no_kept_drafts_on_offer_and_no_preview(client, acme, ope
     assert run["kept"] == [] and [d["preview"] for d in run["drafts"]] == [None]
 
 
+# what an earlier output gate let through (the check's probe: K-h0's gate left the first paragraph whole), and
+# a subject today's gate empties
+EARLIER = {"subject": "Your mailbox is almost full", "sender_role": "IT Service Desk", "greeting": "Hello,",
+           "paragraphs": ["Write to it-desk (at) acme-payroll . net before Friday.",
+                          "Or visit https://evil.example.com/login today.", "Thank you."],
+           "button_label": "Review my mailbox", "sign_off": "Kind regards,",
+           "red_flags": ["A request to write to an address in the email", "A deadline that rushes you"]}
+EMPTIED = {**EARLIER, "subject": "https://evil.example.com/login"}
+
+
+def test_a_kept_draft_is_copied_as_todays_output_gate_leaves_it(client, acme, operator, claude):
+    """re-4: a kept draft is an approved Claude draft of any age, and the gate has changed since some were
+    approved - the copy passes today's gate (gate.check) and is stored as it leaves it; its source is left as
+    it is."""
+    auth, _ = operator
+    today_s = gate.check(dict(EARLIER))
+    assert today_s != EARLIER                                     # the premise: today's gate changes it
+    source_id = _approved_claude_draft(client, acme, auth, content=EARLIER)
+    run = a_run(client, acme, auth)
+    r = post_draft(client, acme, run["id"], auth, use="kept", draft=source_id)
+    assert r.status_code == 200, r.text
+    (d,) = r.json()["drafts"]
+    assert d["content"] == today_s and "evil.example.com" not in r.text and "acme-payroll" not in r.text
+    assert d["preview"]["body"]["paragraphs"] == today_s["paragraphs"]
+    (copy,) = rows(run["id"])
+    assert copy.content == today_s
+    with base.SessionLocal() as s:
+        assert s.get(m.AIDraft, source_id).content == EARLIER             # the source as it was approved
+
+
+def test_a_kept_draft_todays_gate_refuses_is_not_copied(client, acme, operator, claude):
+    """re-4: a kept draft today's gate fails (here its subject, an address alone, is emptied) is refused
+    with a sentence of its own - nothing stored, no audit row."""
+    auth, _ = operator
+    with pytest.raises(gate.GateFailed) as failed:
+        gate.check(dict(EMPTIED))                                  # the premise: its subject emptied
+    assert failed.value.kind == "gate_emptied:subject"
+    source_id = _approved_claude_draft(client, acme, auth, content=EMPTIED)
+    run = a_run(client, acme, auth)
+    r = post_draft(client, acme, run["id"], auth, use="kept", draft=source_id)
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.KEPT_FAILS_THE_GATE})
+    assert rows(run["id"]) == [] and audits() == []
+    with base.SessionLocal() as s:
+        assert s.get(m.AIDraft, source_id).content == EMPTIED
+
+
+def test_the_runs_own_drafts_are_not_on_offer_to_it(client, acme, operator, claude):
+    """re-6: the run's own approved Claude draft is not a kept draft on offer to it - copying it would make a
+    ready copy its kind's newest and un-approve the run; it is on offer to the organisation's other runs."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)
+    own = draft(run["id"], provider="anthropic", model_asked=SONNET, model_served=SONNET)
+    other = a_run(client, acme, auth, name="Winter check")
+    assert client.get(runs_path(acme, f"/{run['id']}"), headers=auth).json()["kept"] == []
+    offered = client.get(runs_path(acme, f"/{other['id']}"), headers=auth).json()["kept"]
+    assert [k["id"] for k in offered] == [own]
+    r = post_draft(client, acme, run["id"], auth, use="kept", draft=own)
+    assert (r.status_code, r.json()) == (422, {"detail": sim_runs.KEPT_NOT_ON_OFFER})
+    assert [d.id for d in rows(run["id"])] == [own] and audits() == []
+    assert send(client, acme, run["id"], auth).status_code == 200            # still approved, still sendable
+
+
+@pytest.mark.parametrize("managers, offered", [((True, True), "main"), ((False, False), "tier2_fallback"),
+                                               ((True, False), "both")])
+def test_the_kept_drafts_on_offer_are_of_the_kinds_the_runs_people_are_sent_now(client, acme, operator,
+                                                                                  claude, managers, offered):
+    """re-6: a Tier 3 run's kept drafts on offer are of the kinds its people are sent now - the run's own for
+    people with a manager on file, the Tier 2 draft for those without; a copy of a kind nobody of it is sent
+    is refused, as before (KIND_NOT_NEEDED)."""
+    auth, _ = operator
+    main = _approved_claude_draft(client, acme, auth, tier=3)
+    t2 = _approved_claude_draft(client, acme, auth, tier=3, kind="tier2_fallback", at=T0 + timedelta(days=1))
+    run = _tier3(client, acme, auth, managers=managers)
+    kept = [k["id"] for k in client.get(runs_path(acme, f"/{run['id']}"), headers=auth).json()["kept"]]
+    assert kept == {"main": [main], "tier2_fallback": [t2], "both": [t2, main]}[offered]
+    if offered != "both":
+        unused, kind = (t2, "tier2_fallback") if offered == "main" else (main, "main")
+        r = post_draft(client, acme, run["id"], auth, use="kept", draft=unused)
+        assert (r.status_code, r.json()) == (409, {"detail": sim_runs.KIND_NOT_NEEDED.format(
+            label=sim_runs.KIND_LABELS[m.DraftKind(kind)])})
+        assert rows(run["id"]) == []
+
+
+def test_drafts_made_at_one_moment_are_listed_in_the_order_they_are_written(client, acme, operator, claude):
+    """A Tier 3 run's two drafts of one request may share a moment (this PC's clock steps about every 2 ms):
+    the run's own is listed first, as it is written, whatever their ids (design call N3497)."""
+    auth, _ = operator
+    run = _tier3(client, acme, auth, managers=(True, False))
+    draft(run["id"], "main", status="ready", at=T0, id="ffffffff-0000-4000-8000-000000000001")
+    draft(run["id"], "tier2_fallback", status="ready", at=T0, id="00000000-0000-4000-8000-000000000001")
+    drafts = client.get(runs_path(acme, f"/{run['id']}"), headers=auth).json()["drafts"]
+    assert [d["kind"] for d in drafts] == ["main", "tier2_fallback"]
+
+
 # --- refused ------------------------------------------------------------------------------------------------
 def test_a_run_that_is_not_a_draft_any_more_is_not_drafted(client, acme, operator, claude):
     auth, _ = operator
