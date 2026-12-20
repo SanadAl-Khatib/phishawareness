@@ -1641,3 +1641,169 @@ def test_the_vanity_rule_counts_its_keys_after_the_code():
     assert gate.clean("Call 800 PAYROL now") == "Call 800 PAYROL now"
     assert gate.clean("Call 1300 SMILES now") == "Call now"
     assert gate.clean("Call 1300 SMILE now") == "Call 1300 SMILE now"
+
+
+# gate-3 (N3433): "<label> dot <TLD>" is a defanged dot only where the label is an address's - it holds a
+# hyphen or a digit, or it is no word of English prose that comes before "dot" (PROSE_BEFORE_DOT: the
+# articles, possessives, quantifiers, prepositions and conjunctions, the colours, a few shapes and IT verbs)
+@pytest.mark.parametrize("text", [
+    "Remember the dot com bubble?", "Our dot net developers will upgrade the portal.",
+    "The dot net framework update is due Friday.", "The polka dot top is back.",
+    "Tap the green dot top right.",
+    "A red dot online means the colleague is available.", "Click the blue dot info icon.",
+    "Like a dot com startup, we move fast.", "the dot edu sites", "Every dot co-worker", "Update dot net now",
+], ids=["dot-com-bubble", "dot-net-developers", "dot-net-framework", "polka-dot-top", "green-dot-top",
+        "red-dot-online", "blue-dot-info", "a-dot-com", "the-dot-edu", "co-worker", "update-dot-net"])
+def test_the_word_dot_before_a_tld_word_in_prose_keeps_its_words(text):
+    # D/c70_adv5_findings.md gate-3: "Remember bubble?", "The is back.", "A means the colleague is available."
+    assert gate.clean(text) == text
+
+
+def test_a_button_that_names_dot_net_is_ready():
+    # gate-3: gate_emptied:button_label
+    assert gate.check(with_(button_label="Update dot net"))["button_label"] == "Update dot net"
+
+
+@pytest.mark.parametrize("text, left", [
+    ("Reply to it-desk at acme-payroll dot net today", "Reply to it-desk at today"),
+    ("Visit acme-payroll dot com today", "Visit today"), ("Visit evil dot com now", "Visit now"),
+    ("Visit portal2 dot net now", "Visit now"), ("Visit acme dot co dot uk now", "Visit now"),
+    ("Visit THE-PORTAL dot com now", "Visit now"),
+], ids=["it-desk-at", "hyphenated", "a-word-no-prose-has", "a-digit", "two-dot-words", "hyphenated-capitals"])
+def test_the_word_dot_after_an_address_label_is_a_dot_still(text, left):
+    assert gate.clean(text) == left
+
+
+def test_the_prose_words_before_dot_are_plain_lower_case_words():
+    # N3433's list, pinned: a word of it never holds a hyphen or a digit (those make a label an address's)
+    assert {"the", "a", "our", "polka", "red", "green", "blue", "update"} <= gate.PROSE_BEFORE_DOT
+    assert all(word.isascii() and word.isalpha() and word.islower() for word in gate.PROSE_BEFORE_DOT)
+    assert "acme" not in gate.PROSE_BEFORE_DOT and "evil" not in gate.PROSE_BEFORE_DOT
+
+
+# gate-4 (N3434): a spaced dot between a label and a TLD of COMMON_TLDS ("acme-payroll . net") is a domain's
+# dot; and "(at)" with spaces is a defanged "@" when the label after it is followed by a dot in any spacing
+@pytest.mark.parametrize("text, left", [
+    ("Reply to it-desk (at) acme-payroll . net today", "Reply to today"),
+    ("Reply to it-desk (at) acme-payroll .net today", "Reply to .net today"),
+    ("Reply to it-desk (at) acme-payroll. net today", "Reply to net today"),
+    ("Reply to it-desk {at} acme-payroll . net today", "Reply to today"),
+    ("Reply to it-desk " + LENS[0] + "at" + LENS[1] + " acme-payroll . net today", "Reply to today"),
+    ("Visit acme-payroll . net now", "Visit now"), ("Visit acme-payroll . COM now", "Visit now"),
+], ids=["spaced", "space-before", "space-after", "braces", "lenticular", "a-spaced-dot", "capitals"])
+def test_a_defanged_email_address_with_a_spaced_dot_keeps_no_readable_address(text, left):
+    # D/c70_adv5_findings.md gate-4: each was kept whole (74aba04); 8b01d81 left no readable address
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text", ["Look (at) this. It is fake.", "Look (at) the sender. Then reply.",
+                                  "The end . It was late.", "Option B . Co-pay is due."])
+def test_a_spaced_full_stop_before_no_tld_is_prose(text):
+    assert gate.clean(text) == text
+
+
+# gate-6 (N3435): the bracket-like quotation marks (Pi, Pf - either way round: German and Danish quote
+# outwards) and the ornate parentheses in either order are a defanged form's brackets too
+ORNATE = (chr(0xFD3E), chr(0xFD3F))
+QUOTE_PAIRS = [(chr(0x2039), chr(0x203A)), (chr(0xAB), chr(0xBB)), ORNATE, ORNATE[::-1],
+               (chr(0x2E1C), chr(0x2E1D)), (chr(0x2E02), chr(0x2E03)), (chr(0x2E09), chr(0x2E0A)),
+               (chr(0x2E20), chr(0x2E21)), (chr(0x201C), chr(0x201D)), (chr(0x201E), chr(0x201C)),
+               (chr(0xBB), chr(0xAB)), (chr(0x2018), chr(0x2019))]
+QUOTE_IDS = ["single-angle", "guillemets", "ornate", "ornate-reversed", "paraphrase", "substitution",
+             "transposition", "half", "double-quotes", "german-quotes", "danish-guillemets", "single-quotes"]
+
+
+@pytest.mark.parametrize("pair", QUOTE_PAIRS, ids=QUOTE_IDS)
+def test_a_defanged_dot_in_quotation_marks_or_ornate_parentheses_is_stripped(pair):
+    # D/c70_adv5_findings.md gate-6: "evil" + U+2039 + "." + U+203A + "com" and its kin were kept
+    opening, closing = pair
+    assert gate.clean("Visit evil" + opening + "." + closing + "com today") == "Visit today"
+    mail = "Mail boss" + opening + "at" + closing + "evil" + opening + "dot" + closing + "com now"
+    assert gate.clean(mail) == "Mail now"
+
+
+def test_the_checks_guillemet_address_and_a_spaced_one_are_stripped():
+    left, right = chr(0xAB), chr(0xBB)
+    write = "Write boss" + left + "at" + right + "acme-payroll" + left + "." + right + "net"
+    assert gate.clean(write) == "Write"
+    assert gate.clean("Visit evil " + chr(0x2039) + "." + chr(0x203A) + " com today") == "Visit today"
+
+
+@pytest.mark.parametrize("text", [
+    "He said " + chr(0x201C) + "at" + chr(0x201D) + " once.", "It" + chr(0x2019) + "s the user" + chr(0x2019)
+    + "s choice.", "Type " + chr(0x2018) + "at" + chr(0x2019) + " in the box.",
+    "The sender uses a dot " + chr(0x201C) + "." + chr(0x201D) + " where a dash belongs.",
+], ids=["quoted-at", "apostrophes", "single-quoted-at", "a-dot-named"])
+def test_quotation_marks_in_prose_keep_their_words(text):
+    assert gate.clean(text) == text
+
+
+# gate-8 (N3435): the word that names a mark before a spaced bracket form is a whole word - not the end of a
+# hyphenated label ("help-point [.] ai" is "help-point.ai")
+@pytest.mark.parametrize("text", ["Visit secure-sign [.] in today", "Visit help-point [.] ai today",
+                                  "Visit help-point (.) me today", "Visit payroll-mark [.] us now",
+                                  "Visit login-stop (.) to now", "Visit hr-dot [.] shop now",
+                                  "Visit acme-period [.] ly now"])
+def test_a_spaced_defanged_dot_after_a_hyphenated_label_is_stripped(text):
+    # D/c70_adv5_findings.md gate-8: each was kept, as if prose named the mark
+    assert gate.clean(text).split() == [text.split()[0], text.split()[-1]]
+
+
+# gate-9 (N3435, its second part): after a word that names a mark, "de" and "au" - the commonest words of
+# Spanish, French and Portuguese after it - are no TLD that cancels the exemption
+@pytest.mark.parametrize("text", [
+    "Hay un punto (.) de m" + chr(0xE1) + "s en el nombre del remitente.",
+    "Il y a un point (.) de trop dans l'adresse.", "Le nom contient un point (.) au milieu.",
+    "O nome tem um ponto (.) de sobra.",
+], ids=["es", "fr-de", "fr-au", "pt"])
+def test_a_mark_named_in_spanish_french_or_portuguese_keeps_its_words(text):
+    # D/c70_adv5_findings.md gate-9: "Hay un m" + a-acute + "s en el nombre del remitente."
+    assert gate.clean(text) == text
+
+
+# gate-10 (N3435): the bullets and geometric dots a phone number is written with join it spaced, and the
+# letters drawn as a dot part a phone number and an IPv4 literal (the domain rule reads them as letters still)
+SINO_DOT, SYLLABICS_DOT = chr(0xA78F), chr(0x1427)
+
+
+@pytest.mark.parametrize("code", [0x25CF, 0x25CB, 0x25E6, 0x25AA, 0x25AB, 0x25A0, 0x25A1, 0x2981, 0x2E30,
+                                  0x0F0B, 0x23E4, 0xA78F, 0x1427])
+def test_a_phone_number_spaced_with_a_bullet_or_a_dot_is_stripped(code):
+    # D/c70_adv5_findings.md gate-10: "call 555 " + BLACK CIRCLE + " 123 ..." was kept (N3402's joiners)
+    assert gate.clean("call 555 {s} 123 {s} 4567 today".format(s=chr(code))) == "call today"
+
+
+@pytest.mark.parametrize("text, left", [
+    ("call 555" + SINO_DOT + "123" + SINO_DOT + "4567 today", "call today"),
+    ("call +44" + SINO_DOT + "20" + SINO_DOT + "7946" + SINO_DOT + "0958 now", "call now"),
+    ("Go to 192" + SINO_DOT + "168" + SINO_DOT + "1" + SINO_DOT + "1 now", "Go to now"),
+    ("call 555" + SYLLABICS_DOT + "123" + SYLLABICS_DOT + "4567 today", "call today"),
+    ("Go to 10" + SYLLABICS_DOT + "0" + SYLLABICS_DOT + "0" + SYLLABICS_DOT + "5 now", "Go to now"),
+], ids=["sinological-phone", "sinological-international", "sinological-ipv4", "syllabics-phone",
+        "syllabics-ipv4"])
+def test_a_letter_drawn_as_a_dot_parts_a_phone_number_and_an_ipv4_literal(text, left):
+    assert gate.clean(text) == left
+
+
+def test_a_bullet_list_and_a_word_with_a_dot_letter_stay():
+    bullet = chr(0x25CF)
+    for text in ["1 " + bullet + " 2 " + bullet + " 3", "acme" + SINO_DOT + "net"]:
+        assert gate.clean(text) == text
+
+
+# gate-11 (N3435): the named references HTML5 decodes without their ";" (its legacy names) are stripped as the
+# others are, never decoded
+@pytest.mark.parametrize("text, left", [
+    ("call 555&nbsp123&nbsp4567 today", "call today"), ("call 555&shy123&shy4567 today", "call today"),
+    ("x &lta href&gt y", "x a href y"), ("Mail it&middotdesk", "Mail itdesk"),
+], ids=["nbsp", "shy", "a-tag", "middot"])
+def test_a_named_reference_without_its_semicolon_is_stripped(text, left):
+    # D/c70_adv5_findings.md gate-11: each was kept; html.unescape made a phone number and a tag of them
+    assert gate.clean(text) == left
+
+
+def test_the_legacy_references_are_html5s_and_an_ampersand_in_prose_stays():
+    import html.entities
+    assert gate.LEGACY_REFERENCES == frozenset(name for name in html.entities.html5 if not name.endswith(";"))
+    for text in ["AT&T and R&D", "Q&A", "H&M and M&S", "Tom & Jerry"]:
+        assert gate.clean(text) == text

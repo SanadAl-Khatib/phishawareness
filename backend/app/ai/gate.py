@@ -29,7 +29,8 @@ settled by then fails the draft as "unstable"). One pass, in order:
   grapheme joiner, the Khmer inherent vowels, the Hangul fillers (N3331: wider than the plan's named ranges
   - the safe side; N3360); a combining mark that follows no letter is removed too (N3361);
 - HTML tags (`<` then a letter, `/`, `!` or `?`, up to the next `>`) stripped, then any angle bracket left;
-  character references (`&name;`, `&#64;`, `&#x40;`, the numeric ones with or without their `;`) and
+  character references (`&name;`, `&#64;`, `&#x40;`, the numeric ones with or without their `;`, and the
+  named ones HTML5 reads without it - LEGACY_REFERENCES, "&nbsp", "&lt", N3435) and
   percent-escapes (`%2E`, `%E3%80%82` - "%" and two hex digits, N3365) stripped, never decoded - so none can
   make an address -, and template braces `{{`, `}}`, `{%`, `%}`: these three again until none is left, at
   most MARKUP_ROUNDS rounds a pass - the rest is the next pass's (N3381: a reference nested 19 deep took 19
@@ -50,9 +51,12 @@ settled by then fails the draft as "unstable"). One pass, in order:
   the safe side: an ASCII word that ends a sentence before a sentence that starts with a CJK_TLDS word
   ("...PDF" U+3002 "the company ...") - the two cannot be told apart;
 - the defanged forms a person reads as an address - "[.]", "(dot)", "[at]", "(at)", "[:]", ... in any
-  script's brackets (_DEFANGED, N3386, N3405), and "<label> dot <TLD>" with one of COMMON_TLDS after it - read
-  as the dot, "@" or colon they stand for; but not a form with spaces round it that prose names a mark with
-  ("a dot (.) where", "the colon (:) in", "Look (at) the") nor one glued between two CJK letters (N3405);
+  script's brackets, the quotation marks and the ornate parentheses either way round among them (_DEFANGED,
+  N3386, N3405, N3435), "<label> dot <TLD>" with one of COMMON_TLDS after it where the label is an address's
+  (a hyphen or a digit in it, or no word of PROSE_BEFORE_DOT: "the dot com bubble" stays - N3433) and
+  "<label> . <TLD>" (N3434) - read as the dot, "@" or colon they stand for; but not a form with spaces round
+  it that prose names a mark with ("a dot (.) where", "the colon (:) in", "Look (at) the" - the mark's name a
+  whole word, N3435) nor one glued between two CJK letters (N3405);
 - every address stripped, with what follows it up to the next space: a scheme without `//` of those a link can
   open (http, https, ws, wss and ftp - a browser reads `https:host` as `https://host`, N3365 -, mailto, tel,
   sms, data, javascript, file, ..., and the apps' - APP_SCHEMES and the "ms-" family, N3387 - only when
@@ -93,6 +97,7 @@ a tenth of a second, ready or failed).
 """
 from __future__ import annotations
 
+import html.entities
 import re
 import unicodedata
 
@@ -158,21 +163,30 @@ DOT_LOOKALIKES = frozenset(map(chr, (0x0701, 0x0702, 0xA4F8, 0xA60E, 0x10A50, 0x
 # Never a separator: the comma's kind (",", ARABIC COMMA, ARABIC THOUSANDS SEPARATOR, IDEOGRAPHIC COMMA -
 # "1,250,000") nor the colon's (":", RATIO, MODIFIER LETTER COLON - a time), nor a currency sign (an amount's
 # own, N3402).
+# And the letters drawn as a dot (N3435, gate-10): LATIN LETTER SINOLOGICAL DOT and CANADIAN SYLLABICS FINAL
+# MIDDLE DOT (DOT_LETTERS) - a phone number's separators and an IPv4 literal's dots; the domain rule reads
+# them as letters still (DOT_LOOKALIKES' reason).
+DOT_LETTERS = frozenset(map(chr, (0xA78F, 0x1427)))
 DASH_LETTERS = frozenset(map(chr, (0x30FC, 0x1173, 0xA7F7, 0x2CBA, 0x3127, 0x1428, 0x1426, 0x01C0, 0x16C1,
                                    0x2D4F, 0xA4F2, 0xA8FB, 0x111DC, 0x119E3, 0x1BC70, 0x1BC71, 0x1BC72,
                                    0x1BC73, 0x1BC74, 0x1BC75, 0x1BC86, 0x1BC88, 0x1BC96, 0x1BC98)))
+DASH_LETTERS |= DOT_LETTERS
 # The joiners (N3402, K-e3-2): what a number is written with when spaces stand around its separators - besides
 # the spaces, the dashes and connectors (Pd, Pc), the letters drawn as a dash, the dots and ASCII's - / ( ) +
 # _ ~ | backslash: the minus signs (MINUS SIGN, MODIFIER LETTER MINUS SIGN, HEAVY MINUS SIGN), the slashes
 # (FRACTION SLASH, DIVISION SLASH, BIG SOLIDUS), the middle dots no lookalike takes (MIDDLE DOT, KATAKANA
 # MIDDLE DOT), and the lines and blanks K-e2-5 named: HYPHEN BULLET, SWUNG DASH, DOUBLE VERTICAL LINE, BROKEN
 # BAR, HORIZONTAL LINE EXTENSION, VERTICAL LINE EXTENSION, DIVIDES, CJK STROKE H, BRAILLE PATTERN BLANK,
-# ARABIC FULL STOP, ARABIC DECIMAL SEPARATOR, the LIGHT, MEDIUM and HEAVY VERTICAL BARs, and the box drawing
-# block (U+2500-257F). Any other symbol or punctuation mark ("&", "!", "#", an arrow, a star) parts a number
-# only glued between its digits ("555&123&4567"), never with a space beside it ("2026 & 2027").
+# ARABIC FULL STOP, ARABIC DECIMAL SEPARATOR, the LIGHT, MEDIUM and HEAVY VERTICAL BARs, the box drawing
+# block (U+2500-257F), and the bullets and dots a business card spaces a number with (N3435, gate-10): BLACK
+# and WHITE CIRCLE, WHITE BULLET, BLACK and WHITE SMALL SQUARE, BLACK and WHITE SQUARE, Z NOTATION SPOT, RING
+# POINT, TIBETAN MARK INTERSYLLABIC TSHEG, STRAIGHTNESS. Any other symbol or punctuation mark ("&", "!", "#",
+# an arrow, a star) parts a number only glued between its digits ("555&123&4567"), never with a space beside
+# it ("2026 & 2027").
 JOINERS = frozenset(map(chr, (0x2212, 0x02D7, 0x2796, 0x2044, 0x2215, 0x29F8, 0x00B7, 0x30FB, 0x2043, 0x2053,
                               0x2016, 0x00A6, 0x23AF, 0x23D0, 0x2223, 0x31D0, 0x2800, 0x06D4, 0x066B, 0x2758,
-                              0x2759, 0x275A, *range(0x2500, 0x2580))))
+                              0x2759, 0x275A, *range(0x2500, 0x2580), 0x25CF, 0x25CB, 0x25E6, 0x25AA, 0x25AB,
+                              0x25A0, 0x25A1, 0x2981, 0x2E30, 0x0F0B, 0x23E4)))
 COMMAS, COLONS = frozenset(map(chr, (0x060C, 0x066C, 0x3001))), frozenset(map(chr, (0x2236, 0xA789)))
 CACHE_MAX = 20_000              # characters whose value a table keeps (past it, each is worked out each time)
 
@@ -351,7 +365,11 @@ def _stops(text: str) -> str:
 # --- the patterns -------------------------------------------------------------------------------------------
 _TAG = re.compile(r"<[A-Za-z/!?][^<>]*>")
 _ANGLE = re.compile(r"[<>]")
-_REFERENCE = re.compile(r"&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;)")
+# the named references HTML5 decodes without their ";" (N3435, gate-11: "&nbsp123" is a no-break space and
+# "123", "&lta" a "<" and "a") - its own table's names that end in no ";"
+LEGACY_REFERENCES = frozenset(name for name in html.entities.html5 if not name.endswith(";"))
+_REFERENCE = re.compile(r"&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;|%s)"
+                        % "|".join(sorted(LEGACY_REFERENCES, key=len, reverse=True)))
 _PERCENT = re.compile(r"%[0-9A-Fa-f]{2}")
 _BRACES = re.compile(r"\{\{|\}\}|\{%|%\}")
 
@@ -397,9 +415,13 @@ _IPV4_HEX = re.compile(r"(?<![0-9A-Za-z_.])(?:%s\.){0,3}%s\.?(?::[0-9]{1,5})?(?!
 # with spaces inside and around (taken with it: "it-desk (at) acme (dot) net" is one address), in any
 # script's brackets (N3405, K-e3-5: the CJK corner and lenticular ones, the mathematical angle ones, ... -
 # Unicode's opening and closing punctuation, Ps and Pe, every one of them in these two ranges of the BMP),
-# a CJK full stop for the dot too
+# and the quotation marks that look like them - Pi and Pf, each opening or closing (N3435, gate-6: German and
+# Danish quote outwards - "evil" + guillemets round "." + "com") - and the ornate parentheses either way round
+# (written in their visual order, U+FD3E opens), a CJK full stop for the dot too
+_QUOTES = "".join(chr(c) for c in range(0x3100) if unicodedata.category(chr(c)) in ("Pi", "Pf"))
 _OPENING, _CLOSING = ("".join(chr(c) for block in (range(0x3100), range(0xFD00, 0x10000)) for c in block
-                              if unicodedata.category(chr(c)) == kind) for kind in ("Ps", "Pe"))
+                              if unicodedata.category(chr(c)) == kind) + _QUOTES + extra
+                      for kind, extra in (("Ps", chr(0xFD3E)), ("Pe", chr(0xFD3F))))
 _DEFANGED = re.compile(r"(?<!\s)(\s*+)([%s])\s*(://|\.|[%s]|(?ai:dot)|@|(?ai:at)|:)\s*[%s](\s*)"
                        % (re.escape(_OPENING), "".join(CJK_STOPS), re.escape(_CLOSING)))
 # The commonest TLDs, no English word among them ("in", "me", "us", "it", "is", "at", "to", "no" are left
@@ -414,20 +436,45 @@ PUNCTUATION_NAMES = frozenset(("dot", "dots", "stop", "period", "point", "points
                                "mark", "character", "fullstop", "punkt", "doppelpunkt", "zeichen", "punto",
                                "puntos", "ponto", "pontos", "punt", "nokta"))
 _TLDS = "|".join(COMMON_TLDS)
+# the words after a mark named in prose that are no TLD there, though in COMMON_TLDS - Spanish, French and
+# Portuguese "de", French "au" (N3435, gate-9: "un punto (.) de m" + a-acute + "s")
+PROSE_TLDS = ("de", "au")
+# the words of English prose that come before "dot" (N3433, gate-3: "the dot com bubble", "polka dot top",
+# "red dot online", "Update dot net"): the articles, possessives, quantifiers, prepositions, conjunctions
+# and pronouns, the colours, a few shapes and places, the IT verbs - before "dot" and a TLD word, each is
+# prose; any other label, or one with a hyphen or a digit, is an address's
+PROSE_BEFORE_DOT = frozenset((
+    "a", "an", "the", "this", "that", "these", "those", "my", "your", "our", "his", "her", "its",
+    "their", "one", "each", "every", "any", "no", "some", "same", "other", "another", "which", "what",
+    "whose", "of", "on", "in", "at", "to", "by", "for", "with", "from", "into", "onto", "per", "via",
+    "and", "or", "but", "nor", "so", "than", "is", "are", "was", "were", "be", "been", "as", "like",
+    "when", "where", "if", "it", "we", "you", "they", "old", "new", "early", "late", "red", "green",
+    "blue", "black", "white", "yellow", "orange", "purple", "pink", "grey", "gray", "brown", "gold",
+    "silver", "small", "big", "large", "tiny", "little", "single", "first", "last", "next", "middle",
+    "centre", "center", "bright", "dark", "polka", "blinking", "flashing", "coloured", "colored",
+    "status", "update", "install", "download", "upgrade", "use", "using", "learn", "remember", "join",
+    "build", "run", "classic"))
+_DIGIT = re.compile(r"\d")
+_SPACED_DOT = re.compile(r"(?<=[^\W_])[ ]+[.%s][ ]+(?=(?ai:%s)(?![\w\-]))" % ("".join(CJK_STOPS), _TLDS))
 # one of COMMON_TLDS in lower case, ending there - an address's after a CJK label and a CJK full stop (N3430)
 _LOWER_TLD = re.compile(r"(?:%s)(?![A-Za-z0-9_\-])" % _TLDS)
-_TLD_NEXT = re.compile(r"(?ai:%s)(?![\w\-])|\d" % _TLDS)
-_DOT_WORD = re.compile(r"(?<=[^\W_])\s+(?ai:dot)\s+(?=(?ai:%s)(?![\w\-]))" % _TLDS)
+_TLD_NEXT = re.compile(r"(?ai:%s)(?![\w\-])|\d"
+                       % "|".join(tld for tld in COMMON_TLDS if tld not in PROSE_TLDS))
+_DOT_WORD = re.compile(r"(?<![\w\-])([\w\-]++)\s++(?ai:dot)\s++(?=(?ai:%s)(?![\w\-]))" % _TLDS)
 _ANY_OPENING = re.compile("[%s]" % re.escape(_OPENING))
-_LAST_WORD = re.compile(r"[^\W\d_]+\Z")
+_LAST_WORD = re.compile(r"(?<![\w\-.])[^\W\d_]+\Z")         # a whole word: no label's end (N3435)
 _STOPS = "".join(CJK_STOPS)
-_LABEL_THEN_DOT = re.compile(r"[\w\-]+(?:[.%s]\w|\s*[%s]\s*(?:\.|[%s]|(?ai:dot))\s*[%s]|\s+(?ai:dot)\s+\w)"
-                             % (_STOPS, re.escape(_OPENING), _STOPS, re.escape(_CLOSING)))
+# the label after a spaced "(at)" followed by a dot - glued, bracketed, a word, or spaced before a TLD of
+# COMMON_TLDS (N3434, gate-4: "it-desk (at) acme-payroll .net")
+_LABEL_THEN_DOT = re.compile(r"[\w\-]+(?:[.%s]\w|\s*[.%s]\s*(?:%s)(?![\w\-])"
+                             r"|\s*[%s]\s*(?:\.|[%s]|(?ai:dot))\s*[%s]|\s+(?ai:dot)\s+\w)"
+                             % (_STOPS, _STOPS, "(?ai:%s)" % _TLDS, re.escape(_OPENING), _STOPS,
+                                re.escape(_CLOSING)))
 # each pattern with what a text must hold for it to match - a text without it is not scanned
 _ADDRESSES = ((_SCHEME_NAMED, ":"), (_SCHEME_SLASH, ":"), (_WWW, "."), (_AT, "@"), (_IPV6, ":"))
 # an IPv4 literal is read with the dot lookalikes as dots (N3403, K-e3-7: "10" LISU TONE MYA TI "0" ... is
 # 10.0.0.5 to a reader, as the domain rule reads "acme-payroll" + it + "net")
-_AS_DOTS = str.maketrans(dict.fromkeys(DOT_LOOKALIKES, "."))
+_AS_DOTS = str.maketrans(dict.fromkeys(DOT_LOOKALIKES | DOT_LETTERS, "."))          # and N3435's
 # A vanity number (N3404, K-e3-4; N3432, gate-2 and gate-7: one rule that strips the keypad's numbers and
 # keeps the number compounds and counts of English prose). Its prefix, either PHONE-SHAPED - "+" and a
 # country code before a group of digits ("+1 800", "+44 800", "+1 (800)"); "1", a separator or a space, and
@@ -524,7 +571,7 @@ def _no_domains_nor_phones(text: str) -> str:
 def _ipv4s(text: str) -> str:
     """`text` without its IPv4 literals - four short numbers, and the WHATWG forms with a hex part - read with
     the dot lookalikes as dots (N3403)."""
-    dotted = text.translate(_AS_DOTS) if any(dot in text for dot in DOT_LOOKALIKES) else text
+    dotted = text.translate(_AS_DOTS) if any(dot in text for dot in DOT_LOOKALIKES | DOT_LETTERS) else text
     if "." not in dotted and "0x" not in dotted and "0X" not in dotted:
         return text
     spans = [found.span() for found in _IPV4.finditer(dotted)]
@@ -580,6 +627,15 @@ def _vanities(text: str) -> str:
     return _cut(text, spans) if spans else text
 
 
+def _dot_word(match: re.Match) -> str:
+    """"<label> dot <TLD>" read as "<label>.<TLD>" where the label is an address's - a hyphen or a digit in
+    it, or no word of PROSE_BEFORE_DOT (N3433) - else as it is."""
+    label = match.group(1)
+    if "-" in label or _DIGIT.search(label) or label.lower() not in PROSE_BEFORE_DOT:
+        return label + "."
+    return match.group()
+
+
 def _defanged(match: re.Match) -> str:
     """What a defanged form stands for - or the form as it is, where prose names a mark (N3405, K-e3-8): with
     spaces round it, a dot after a word naming a mark and before no TLD of COMMON_TLDS nor a number ("a dot
@@ -622,7 +678,9 @@ def _markup(text: str) -> str:
 def _one_pass(text: str) -> str:
     text = _stops(_markup(_visible(normalized(text))))
     if "dot" in text.lower():
-        text = _DOT_WORD.sub(".", text)
+        text = _DOT_WORD.sub(_dot_word, text)
+    if " ." in text or " " + CJK_STOPS[0] in text or " " + CJK_STOPS[1] in text:
+        text = _SPACED_DOT.sub(".", text)
     if _ANY_OPENING.search(text):
         text = _DEFANGED.sub(_defanged, text)
     for pattern, needs in _ADDRESSES:
