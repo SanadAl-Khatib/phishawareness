@@ -228,6 +228,16 @@ describe("the key field (SR-11)", () => {
     expect(within(settings()).getByText("(set - leave blank to keep)")).toBeInTheDocument();
   });
 
+  // K-h (N3453): the Console issues API keys linked to a user account too - sk-ant-usr- (seen 20 Dec 2026); the hint
+  // names both forms the save takes, as provider.py's KEY_FORM has them
+  test("the hint names both forms of an API key: sk-ant-api and two digits, and sk-ant-usr-", async () => {
+    await shown();
+    const hint = field(settings(), KEY_FIELD).closest(".field").querySelector(".field-hint");
+    expect(hint).toHaveTextContent("Write-only: a key saved is never shown again. Only an API key is taken - it starts "
+      + "with sk-ant-api and two digits, or with sk-ant-usr-; create one under API keys in the Claude Console.");
+    expect(backend("ai", "provider.py")).toMatch(/\nKEY_FORM = re\.compile\(r"sk-ant-\(\?:api\[0-9\]\{2\}\|usr\)-/);
+  });
+
   test("emptied after a save - the key typed is nowhere on the page", async () => {
     const { server, user } = await shown({ [PUT]: { body: STATUS } });
     await user.type(field(settings(), KEY_FIELD), KEY);

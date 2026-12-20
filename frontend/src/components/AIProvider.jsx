@@ -385,8 +385,8 @@ export default function AIProvider() {
                    placeholder={status.key_set ? "(unchanged)" : "Paste the key from the Claude Console"}
                    onChange={(e) => { setTyped(e.target.value !== ""); setKeyLine(""); }} />
             <div className="field-hint">
-              Write-only: a key saved is never shown again. Only an API key is taken - it starts with sk-ant-api;
-              create one under API keys in the Claude Console.
+              Write-only: a key saved is never shown again. Only an API key is taken - it starts with sk-ant-api
+              and two digits, or with sk-ant-usr-; create one under API keys in the Claude Console.
             </div>
             {keyLine && <div className="field-hint">{keyLine}</div>}
           </div>

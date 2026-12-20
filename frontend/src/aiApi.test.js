@@ -90,10 +90,14 @@ describe("the save (PUT /api/v1/ai-provider)", () => {
     expect(sent.headers["X-CSRF-Token"]).toBe("csrf-1");
   });
 
-  test("a new key and its code are sent as given", async () => {
+  // made-up values of each API key's form: the API key, and the Console's key linked to a user account (K-h) with
+  // dashes and underscores inside, as the Console's are
+  test.each([
+    ["the API key's", `sk-ant-api03-${"A".repeat(90)}`],
+    ["the user-linked API key's", `sk-ant-usr-${"Ab1_-".repeat(19)}`],
+  ])("a new key of %s form and its code are sent as given", async (_, key) => {
     const server = signedIn({ [PUT]: { body: STATUS } });
-    const key = `sk-ant-api03-${"A".repeat(90)}`;                 // a made-up value of the API key's form
-    await saveAIProvider({ ...FORM, key, code: "123456" });
+    await expect(saveAIProvider({ ...FORM, key, code: "123456" })).resolves.toEqual(STATUS);
     expect(server.sent(PUT)[0].json()).toEqual({ ...FORM, key, code: "123456" });
   });
 
