@@ -139,7 +139,8 @@ def delete_campaign(tenant_id: str, campaign_id: str,
     c = db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).first()
     if not c:
         raise HTTPException(404, "campaign not found")
-    # remove dependent rows, then the campaign
+    # remove dependent rows, then the campaign - a local run's row, drafts and messages go with it in this
+    # same step, by the database's cascades (Phase 9c, R7; decision 43 (1))
     db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
     db.query(m.CampaignTarget).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
     db.query(m.CampaignScoreRow).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()

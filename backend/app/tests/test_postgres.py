@@ -1931,3 +1931,31 @@ def test_a_request_that_stores_nothing_waits_for_no_lock_on_postgres():
             short.dispose()
 
     landing_race_cases.nothing_to_store_waits_for_no_lock(held)
+
+
+# --- Phase 9c, R-f: a local run's deletes cascade on Postgres; the merge never meets a message (R7) --------
+from app.tests import local_run_delete_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", local_run_delete_cases.CASES, ids=lambda case: case.__name__)
+def test_a_local_runs_deletes_cascade_on_postgres(case):
+    """Decisions 43 (1) and 44 (1): Manage's delete of a run takes its row, drafts and messages in the same
+    step; a draft kept from it stays, its link to the source emptied; the roster's delete of a person removes
+    their messages in every run - by the migrated schema's cascades (local_run_delete_cases)."""
+    case()
+
+
+def test_a_9c_database_on_postgres_has_the_index_and_the_merge_never_runs(monkeypatch):
+    """N3126 (TR-03, BD-12): the migrated database holds one person per email, so ensure_roster_integrity
+    does nothing - the duplicate merge, which knows no sim_messages, is never reached."""
+    from sqlalchemy import inspect
+
+    from app.db import maintenance
+
+    def reached(*_args, **_kw):
+        raise AssertionError("the duplicate merge ran on a 9c database")
+    monkeypatch.setattr(maintenance, "merge_duplicate_employees", reached)
+    monkeypatch.setattr(maintenance, "normalise_employee_emails", reached)
+    assert "sim_messages" in inspect(base.engine).get_table_names()
+    assert maintenance.employee_email_is_unique(inspect(base.engine))
+    assert maintenance.ensure_roster_integrity(base.engine) == []

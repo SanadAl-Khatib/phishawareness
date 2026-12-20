@@ -124,6 +124,7 @@ def delete_employee(tenant_id: str, employee_id: str,
     if not e:
         raise HTTPException(404, "employee not found")
     db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
+    # their local runs' messages go with their targets, by the database's cascade (Phase 9c, R7; decision 44)
     db.query(m.CampaignTarget).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
     db.query(m.CampaignScoreRow).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
     db.query(m.EmployeeScoreRow).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
