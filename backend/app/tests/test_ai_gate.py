@@ -701,7 +701,10 @@ def test_the_longest_text_the_gate_cleans_is_cleaned_quickly():
                  # N3402-N3404: the gaps, the currency signs, the modifier letters, the vanity numbers, IPv4
                  (" 1 &") * 600, ("1" + chr(0x20AC)) * 1200, ("1" + chr(0x0640)) * 1200, ("1 - ") * 600,
                  ("1" + chr(0x0640) + chr(0x064E)) * 800, "1-800-" + "A" * 2394, "+1 " + "AB " * 799,
-                 "0800" + "-AB" * 798, "1-800" + "-1" * 1197, ("10" + chr(0x2022)) * 800, "1 " * 1199 + "X"):
+                 "0800" + "-AB" * 798, "1-800" + "-1" * 1197, ("10" + chr(0x2022)) * 800, "1 " * 1199 + "X",
+                 # N3405-N3406: the defanged forms in words and in any brackets, prose naming a mark
+                 "a dot com " * 240, "dot " * 600, "a [.] " * 400, chr(0x3010) * 2400, "a (at) " * 340,
+                 (chr(0x3010) + "." + chr(0x3011)) * 800, "a dot (.) where " * 150, "x (at) y " * 260):
         started = time.monotonic()
         try:
             gate.check(with_(paragraphs=[text[:2400]]))
@@ -1328,3 +1331,64 @@ def test_a_list_with_dot_lookalikes_is_no_ipv4_literal():
     for text in [bullet + " Item 1", "1 " + bullet + " 2 " + bullet + " 3 " + bullet + " 4",
                  "step 1" + bullet + "2"]:
         assert gate.clean(text) == text
+
+
+# K-e3-5 (N3405): the defanged forms in words - "<label> dot <TLD>" with one of the commonest TLDs
+# (COMMON_TLDS) after it - and in any script's brackets (Unicode's Ps and Pe: the CJK corner, lenticular and
+# tortoise shell brackets, the mathematical angle ones, ...)
+LENS, CORNER = (chr(0x3010), chr(0x3011)), (chr(0x300C), chr(0x300D))
+ANGLE, SHELL = (chr(0x27E8), chr(0x27E9)), (chr(0x3014), chr(0x3015))
+
+
+@pytest.mark.parametrize("text, left", [
+    ("Reply to it-desk at acme-payroll dot net today", "Reply to it-desk at today"),
+    ("Visit acme-payroll dot net today", "Visit today"), ("Visit acme-payroll DOT com", "Visit"),
+    ("Visit evil" + LENS[0] + "." + LENS[1] + "com today", "Visit today"),
+    ("Visit evil" + CORNER[0] + "." + CORNER[1] + "com", "Visit"),
+    ("Visit evil" + ANGLE[0] + "." + ANGLE[1] + "com", "Visit"),
+    ("Write it-desk" + LENS[0] + "at" + LENS[1] + "evil" + LENS[0] + "dot" + LENS[1] + "com", "Write"),
+    ("Visit evil " + SHELL[0] + "." + SHELL[1] + " com now", "Visit now"),
+    ("Mail boss" + SHELL[0] + "at" + SHELL[1] + "evil now", "Mail now"),
+    ("Visit evil" + LENS[0] + STOP + LENS[1] + "com now", "Visit now"),
+    ("Visit acme dot co dot uk now", "Visit now"), ("Visit acme-payroll Dot Net now", "Visit now"),
+], ids=["at-and-dot-words", "dot-word", "dot-capitals", "lenticular", "corner", "angle", "lenticular-words",
+        "spaced-shell", "shell-at", "lenticular-ideographic-stop", "two-dot-words", "title-case"])
+def test_a_defanged_address_in_words_or_any_scripts_brackets_is_stripped(text, left):
+    # D/c69_adv3_findings.md K-e3-5: each was kept
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text", ["connect the dots", "a red dot on the map", "the dot is small",
+                                  "Dot Cotton", "polka dot is back", "Look at the dot", "dot com"])
+def test_the_word_dot_in_prose_stays(text):
+    assert gate.clean(text) == text
+
+
+# K-e3-8 (N3405): prose that names a punctuation mark puts the mark in brackets with spaces round it - after
+# the mark's own name ("a dot (.)", "a full stop [.]", "the colon (:)"), before a word that is no TLD - and
+# "(at)" with no domain after it is a word; those stay, the defanged forms are stripped still
+@pytest.mark.parametrize("text", [
+    "The display name uses a dot (.) where the real one uses a dash (-).",
+    "The sender's name has an extra full stop (.) in it.", "Look (at) the sender's address carefully.",
+    "Check the full stop [.] at the end.", "The colon (:) in the subject is unusual.",
+    "Einen Punkt (.) statt eines Bindestrichs.", "a period (.) or a point (.) here",
+    "".join(map(chr, (0x30C9, 0x30C3, 0x30C8))) + "(.)" + "".join(map(chr, (0x306E, 0x4EE3, 0x308F, 0x308A))),
+], ids=["dot-where", "full-stop-in", "look-at", "full-stop-square", "colon", "de-punkt", "period-point",
+        "ja-dot-glued"])
+def test_prose_naming_a_punctuation_mark_in_brackets_stays(text):
+    # D/c69_adv3_findings.md K-e3-8: "The display name uses a the real one uses a dash (-)." and its kind
+    assert gate.clean(text) == unicodedata.normalize("NFKC", text)
+
+
+def test_an_at_sign_named_in_brackets_joins_no_words():
+    # an "@" itself is never kept (its token goes, N3330's rule); the words beside it are not joined to it
+    assert gate.clean("the at sign (@) in the name") == "the at sign in the name"
+
+
+@pytest.mark.parametrize("text, left", [
+    ("visit evil [.] example now", "visit now"), ("visit evil (.) co now", "visit now"),
+    ("visit 10 [.] 0 [.] 0 [.] 1 now", "visit now"), ("visit a dot (.) com now", "visit a now"),
+    ("visit x (:) //evil now", "visit now"), ("mail boss (at) acme (.) com now", "mail now"),
+])
+def test_a_spaced_defanged_form_beside_an_address_is_stripped_still(text, left):
+    assert gate.clean(text) == left

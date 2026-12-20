@@ -731,3 +731,20 @@ def test_a_whole_context_of_markup_nests_is_built_in_well_under_half_a_second(fu
                          tags=[brace_nest(prompt.TAG_MAX)] * 20))
         s.commit()
     assert quickest(_context, full["tid"], full["run"]) < 0.5
+
+
+def test_a_less_than_sign_that_opens_no_tag_is_kept_by_a_cut():
+    # K-e3-9 (N3406): the cut's open-tag rule took any "<" with no ">" after it - "scores < 50" near the start
+    # of a long text cut it to "Teams with scores"; only "<" and a letter, "/", "!" or "?" opens a tag, as the
+    # gate's own rule reads one
+    text = "Teams with scores < 50 must retrain this quarter. " + "The annual open enrolment runs. " * 140
+    assert len(text) > prompt.RAW_TIMES * prompt.DESCRIPTION_MAX
+    left = prompt._text(text, prompt.DESCRIPTION_MAX)
+    assert left is not None and left.startswith("Teams with scores 50 must retrain") and len(left) > 900
+    for kept, left in ((" a <3 b c", "a 3 b"), (" 2<5 and so", "25 and"), (" a < b c", "a b")):
+        assert prompt._text(cut_in_its_end(kept + " end", len(kept)), prompt.DESCRIPTION_MAX) == \
+            "Read the notice " + left
+    # an open tag after the last ">" goes with the cut still - the first of them, and all after it ("i w" of
+    # "<i w <c" was kept: only the last "<" was looked at)
+    assert prompt._text(cut_in_its_end(" x <i w <c v u", len(" x <i w <c v")),
+                        prompt.DESCRIPTION_MAX) == "Read the notice x"

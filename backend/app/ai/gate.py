@@ -43,8 +43,10 @@ settled by then fails the draft as "unstable"). One pass, in order:
   emptied every ja and zh paragraph). Not read as a dot, the cost: an IDN of CJK labels written with the stop
   (a reader reads two sentences), and an ASCII TLD glued to the CJK prose after it - the same as a sentence
   that starts with an acronym;
-- the defanged forms a person reads as an address - "[.]", "(dot)", "[at]", "(at)", "[:]", ... (_DEFANGED,
-  N3386) - read as the dot, "@" or colon they stand for;
+- the defanged forms a person reads as an address - "[.]", "(dot)", "[at]", "(at)", "[:]", ... in any
+  script's brackets (_DEFANGED, N3386, N3405), and "<label> dot <TLD>" with one of COMMON_TLDS after it - read
+  as the dot, "@" or colon they stand for; but not a form with spaces round it that prose names a mark with
+  ("a dot (.) where", "the colon (:) in", "Look (at) the") nor one glued between two CJK letters (N3405);
 - every address stripped, with what follows it up to the next space: a scheme without `//` of those a link can
   open (http, https, ws, wss and ftp - a browser reads `https:host` as `https://host`, N3365 -, mailto, tel,
   sms, data, javascript, file, ..., and the apps' - APP_SCHEMES and the "ms-" family, N3387 - only when
@@ -343,9 +345,34 @@ _IPV4_PART = r"(?:0[xX][0-9A-Fa-f]*|[0-9]+)"
 _IPV4_HEX = re.compile(r"(?<![0-9A-Za-z_.])(?:%s\.){0,3}%s\.?(?::[0-9]{1,5})?(?![0-9A-Za-z_.])"
                        % (_IPV4_PART, _IPV4_PART))
 # the defanged forms of a dot, an "@" and a scheme's colon, which a person reads as what they stand for
-# (N3386, K-e2-6): "[.]", "(.)", "{.}", "[dot]", "(dot)", "[at]", "(at)", "[@]", "[:]", "[://]" - any bracket,
-# any case, with spaces inside and around (taken with it: "it-desk (at) acme (dot) net" is one address)
-_DEFANGED = re.compile(r"(?<!\s)\s*+[\[({]\s*(://|\.|(?ai:dot)|@|(?ai:at)|:)\s*[\])}]\s*")
+# (N3386, K-e2-6): "[.]", "(.)", "{.}", "[dot]", "(dot)", "[at]", "(at)", "[@]", "[:]", "[://]" - any case,
+# with spaces inside and around (taken with it: "it-desk (at) acme (dot) net" is one address), in any
+# script's brackets (N3405, K-e3-5: the CJK corner and lenticular ones, the mathematical angle ones, ... -
+# Unicode's opening and closing punctuation, Ps and Pe, every one of them in these two ranges of the BMP),
+# a CJK full stop for the dot too
+_OPENING, _CLOSING = ("".join(chr(c) for block in (range(0x3100), range(0xFD00, 0x10000)) for c in block
+                              if unicodedata.category(chr(c)) == kind) for kind in ("Ps", "Pe"))
+_DEFANGED = re.compile(r"(?<!\s)(\s*+)([%s])\s*(://|\.|[%s]|(?ai:dot)|@|(?ai:at)|:)\s*[%s](\s*)"
+                       % (re.escape(_OPENING), "".join(CJK_STOPS), re.escape(_CLOSING)))
+# The commonest TLDs, no English word among them ("in", "me", "us", "it", "is", "at", "to", "no" are left
+# out): a defanged dot written as a word, or with spaces round it after a word naming a mark, is read as a dot
+# only before one of them (or a number) - N3405
+COMMON_TLDS = ("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "co", "io", "app", "dev",
+               "xyz", "online", "site", "top", "uk", "eu", "de", "fr", "ru", "cn", "jp", "au", "ca", "nl",
+               "sa", "ae", "qa", "kw", "bh", "eg")
+# the words prose names a dot or a colon with before showing it in brackets - English, German, French,
+# Spanish, Portuguese, Italian, Dutch, Turkish ("a dot (.)", "einen Punkt (.)", "le point (.)")
+PUNCTUATION_NAMES = frozenset(("dot", "dots", "stop", "period", "point", "points", "colon", "sign", "symbol",
+                               "mark", "character", "fullstop", "punkt", "doppelpunkt", "zeichen", "punto",
+                               "puntos", "ponto", "pontos", "punt", "nokta"))
+_TLDS = "|".join(COMMON_TLDS)
+_TLD_NEXT = re.compile(r"(?ai:%s)(?![\w\-])|\d" % _TLDS)
+_DOT_WORD = re.compile(r"(?<=[^\W_])\s+(?ai:dot)\s+(?=(?ai:%s)(?![\w\-]))" % _TLDS)
+_ANY_OPENING = re.compile("[%s]" % re.escape(_OPENING))
+_LAST_WORD = re.compile(r"[^\W\d_]+\Z")
+_STOPS = "".join(CJK_STOPS)
+_LABEL_THEN_DOT = re.compile(r"[\w\-]+(?:[.%s]\w|\s*[%s]\s*(?:\.|[%s]|(?ai:dot))\s*[%s]|\s+(?ai:dot)\s+\w)"
+                             % (_STOPS, re.escape(_OPENING), _STOPS, re.escape(_CLOSING)))
 # each pattern with what a text must hold for it to match - a text without it is not scanned
 _ADDRESSES = ((_SCHEME_NAMED, ":"), (_SCHEME_SLASH, ":"), (_WWW, "."), (_AT, "@"), (_IPV6, ":"))
 # an IPv4 literal is read with the dot lookalikes as dots (N3403, K-e3-7: "10" LISU TONE MYA TI "0" ... is
@@ -443,8 +470,27 @@ def _vanity(match: re.Match) -> str:
 
 
 def _defanged(match: re.Match) -> str:
-    inner = match.group(1)
-    return {"dot": ".", "at": "@"}.get(inner.lower(), inner)
+    """What a defanged form stands for - or the form as it is, where prose names a mark (N3405, K-e3-8): with
+    spaces round it, a dot after a word naming a mark and before no TLD of COMMON_TLDS nor a number ("a dot
+    (.) where", "a full stop [.] at"), an "@" in no square bracket with no dot after the label that follows it
+    ("Look (at) the"), a colon before no slash ("the colon (:) in"); glued between two CJK letters, any (a
+    Japanese red flag's "dot" + "(.)" + "no", as N3400 reads a CJK full stop there)."""
+    before, opening, inner, after = match.group(1, 2, 3, 4)
+    stands = {"dot": ".", "at": "@"}.get(inner.lower(), "." if inner in CJK_STOPS else inner)
+    text, start, end = match.string, match.start(), match.end()
+    if before and after:
+        if stands == ".":
+            word = _LAST_WORD.search(text, max(0, start - 40), start)
+            if word and word.group().lower() in PUNCTUATION_NAMES and not _TLD_NEXT.match(text, end):
+                return match.group()
+        elif stands == "@":
+            if opening != "[" and not _LABEL_THEN_DOT.match(text, end):
+                return match.group()
+        elif stands == ":" and not text.startswith("/", end):
+            return match.group()
+    elif 0 < start and end < len(text) and _wide(text[start - 1]) and _wide(text[end]):
+        return match.group()
+    return stands
 
 
 def _markup(text: str) -> str:
@@ -464,7 +510,9 @@ def _markup(text: str) -> str:
 
 def _one_pass(text: str) -> str:
     text = _stops(_markup(_visible(normalized(text))))
-    if "[" in text or "(" in text or "{" in text:
+    if "dot" in text.lower():
+        text = _DOT_WORD.sub(".", text)
+    if _ANY_OPENING.search(text):
         text = _DEFANGED.sub(_defanged, text)
     for pattern, needs in _ADDRESSES:
         if needs in text:
