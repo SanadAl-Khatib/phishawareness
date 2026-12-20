@@ -37,9 +37,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select, text, update
+from sqlalchemy.exc import IntegrityError
 
 import app.db.base as base
-from app.ai import caps, errors, gate, prompt, provider, simulated
+from app.ai import caps, drafting, errors, gate, prompt, provider, simulated
 from app.ai import claude as claude_call
 from app.api import sim_runs
 from app.config import settings
@@ -670,6 +671,19 @@ def test_a_run_deleted_while_its_draft_is_written_is_not_found(client, acme, ope
     assert (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND})
     with base.SessionLocal() as s:
         assert s.query(func.count(m.AIDraft.id)).scalar() == 0
+
+
+def test_an_integrity_error_of_anything_but_the_runs_delete_is_raised(client, acme, operator, monkeypatch):
+    """re-1 (N3490): the store's IntegrityError is the run's 404 only when the run is gone - read again; with
+    the run still there it is raised as it is (a fault, never told as another cause)."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)
+
+    def broken(db, **kw):
+        raise IntegrityError("INSERT INTO ai_drafts", {}, Exception("another constraint"))
+    monkeypatch.setattr(drafting, "write", broken)
+    with pytest.raises(IntegrityError):
+        post_draft(client, acme, run["id"], auth, use="simulated")
 
 
 def test_the_send_reads_the_drafts_after_its_claim(client, acme, operator, fresh_db):

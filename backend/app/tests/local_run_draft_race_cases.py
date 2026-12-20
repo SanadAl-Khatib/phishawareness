@@ -11,6 +11,21 @@ SQLite tests (test_local_run_draft_races.py) and test_postgres.py:
   approved draft; the draft, landing after it, is not kept (409) - its store holds the run's row and finds it
   sent - and its call stays counted.
 
+And a draft or a kept copy as Manage deletes a run (manage.campaigns.delete_campaign, another console user's
+request - the eighth adversarial check's re-1 and re-2; design calls N3490-N3492):
+
+- the run deleted between the store's read of it and its INSERT (the INSERT fails its foreign key): the run's
+  404, never a 500, nothing stored - for the simulated draft and for Claude's (its call counted);
+- the kept copy's SOURCE - another run's approved Claude draft - deleted with its run as the copy holds this
+  run's row: read again under the hold, it is gone - 422 "not on offer", nothing stored;
+- the source's run deleted just after that read: the source is held by it (FOR KEY SHARE on Postgres; SQLite's
+  one writer), so the delete waits for the copy's commit - the copy stored, its source gone after it (the
+  copy's kept_from_id emptied, its date kept);
+- the run ITSELF deleted while its kept copy is made: the copy holds the run's campaign row before the run's
+  own (the order Manage's delete takes them - the campaign, then the run's row by the cascade), so the delete
+  waits its turn - no deadlock on Postgres, no 500; and a delete that comes as the copy asks for the
+  campaign's row ends first - the run's 404.
+
 Each case makes its own organisation, people and run (the Postgres database is shared and outlives a run),
 and puts the install's AI provider row back as it found it. Claude is the tests' mock HTTP client
 (client.new_http_client - K2's guard); the key is a made-up value; the caps' clock is on a day of its own,
@@ -19,6 +34,7 @@ whose counts are removed after.
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
@@ -30,6 +46,8 @@ from sqlalchemy import delete, event, select, text
 import app.db.base as base
 from app.ai import caps, client
 from app.api import sim_runs
+from app.api.manage import campaigns as manage_campaigns
+from app.api.security import CurrentUser
 from app.config import settings
 from app.db import models as m
 from app.main import app
@@ -202,5 +220,186 @@ def a_draft_landing_after_the_runs_send_is_not_kept():
     assert _audits(tid, "draft_sim_run") == 0
 
 
+# --- a draft or a kept copy as Manage deletes a run (re-1, re-2; N3490-N3492) ------------------------------
+def _manage_deletes(tid: str, run_id: str, out: dict) -> threading.Thread:
+    """Manage's own delete of the run (manage.campaigns.delete_campaign: its campaign - the run's row, drafts
+    and messages by the cascades), as another console user's request: in a thread of its own, started; its
+    answer, or what it raised, in `out`."""
+    user = CurrentUser({"sub": "deleter", "email": "deleter@race.example", "role": "operator",
+                        "tenant_id": tid})
+
+    def go():
+        try:
+            with base.SessionLocal() as s:
+                out["answer"] = manage_campaigns.delete_campaign(tid, run_id, db=s, user=user)
+        except BaseException as exc:  # noqa: BLE001 - the case says what it was
+            out["error"] = repr(exc)
+    t = threading.Thread(target=go)
+    t.start()
+    return t
+
+
+@contextmanager
+def _before(prefix: str, act):
+    """`act()` once, right before the first statement that starts with `prefix` - the request's (the delete
+    runs none such): another request's write between two statements of this one. Yields whether it ran."""
+    done: list = []
+
+    def hook(conn, cursor, statement, parameters, context, executemany):
+        if not done and statement.lstrip().startswith(prefix):
+            done.append(True)
+            act()
+    event.listen(base.engine, "before_cursor_execute", hook)
+    try:
+        yield done
+    finally:
+        event.remove(base.engine, "before_cursor_execute", hook)
+
+
+def _waits_or_ends(thread: threading.Thread) -> None:
+    """Until the other request waits at a lock this one holds, or has ended: Postgres says so
+    (pg_stat_activity); SQLite's busy wait shows nothing, so a second there (its one writer: the request
+    paused here holds the write lock)."""
+    if base.engine.dialect.name != "postgresql":
+        thread.join(1.0)
+        return
+    deadline = time.monotonic() + WAIT
+    while thread.is_alive() and time.monotonic() < deadline:
+        with base.engine.connect() as c:
+            if c.execute(text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                              "AND wait_event_type = 'Lock'")).scalar():
+                return
+        time.sleep(0.05)
+
+
+def _deleted_first(tid: str, run_id: str, out: dict):
+    """An act for _before: Manage's delete of the run, run to its end first."""
+    return lambda: _manage_deletes(tid, run_id, out).join(WAIT)
+
+
+def _post(tid: str, run_id: str, auth: dict, body: dict):
+    return TestClient(app).post(runs_path(tid, f"/{run_id}/draft"), headers=auth, json=body)
+
+
+def _kept_rows(run_id: str) -> list[tuple]:
+    with base.SessionLocal() as s:
+        return [(d.status.value, d.kept_from_id, d.kept_from_at is not None)
+                for d in s.query(m.AIDraft).filter_by(campaign_id=run_id)]
+
+
+def a_draft_stored_as_manage_deletes_its_run_is_not_found():
+    """re-1: the run deleted between the store's read of it and its INSERT - the INSERT fails its foreign key
+    (on SQLite too when the delete was in flight at the read: the INSERT waits for the write lock, then reads
+    the database after it): the run's 404, never a 500, nothing stored; Claude's call stays counted."""
+    tid, people = _organisation()
+    auth, _ = signed_in(tid, "operator")
+    with _claude(Answers()):
+        for use in ("simulated", "claude"):
+            run_id = _run(tid, people, auth)
+            deleted: dict = {}
+            with _before("INSERT INTO ai_drafts", _deleted_first(tid, run_id, deleted)) as done:
+                r = _post(tid, run_id, auth, {"use": use})
+            assert done and "answer" in deleted, (use, deleted)
+            assert (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND}), use
+            assert _drafts(run_id) == []
+        counted = _day_drafts()
+    assert _audits(tid, "draft_sim_run") == 0 and counted == 1        # Claude's call made: counted
+
+
+def a_kept_copy_whose_source_manage_deletes_is_not_on_offer():
+    """re-2: the kept draft's source - another run's approved Claude draft - deleted with its run as the copy
+    holds this run's row: the source read again under the hold is gone - 422, never a 500, nothing stored."""
+    tid, people = _organisation()
+    auth, _ = signed_in(tid, "operator")
+    old_id = _run(tid, people[:1], auth)
+    source = draft(old_id, provider="anthropic")
+    run_id = _run(tid, people[1:], auth)
+    deleted: dict = {}
+    with _before("UPDATE sim_runs SET created_by", _deleted_first(tid, old_id, deleted)) as done:
+        r = _post(tid, run_id, auth, {"use": "kept", "draft": source})
+    assert done and "answer" in deleted, deleted
+    assert (r.status_code, r.json()) == (422, {"detail": sim_runs.KEPT_NOT_ON_OFFER})
+    assert _drafts(run_id) == [] and _audits(tid, "draft_sim_run") == 0
+
+
+def a_kept_copy_holds_its_source_until_it_is_stored():
+    """re-2: the source's run deleted just after the copy read the source again under its hold: the source
+    is held (FOR KEY SHARE on Postgres; SQLite's one writer), so the delete waits for the copy's commit - the
+    copy stored, never a 500; the source gone after it, the copy's kept_from_id emptied (its foreign key's
+    SET NULL) and its date kept."""
+    tid, people = _organisation()
+    auth, _ = signed_in(tid, "operator")
+    old_id = _run(tid, people[:1], auth)
+    source = draft(old_id, provider="anthropic")
+    run_id = _run(tid, people[1:], auth)
+    deleted: dict = {}
+    threads: list = []
+
+    def delete_meanwhile():
+        threads.append(_manage_deletes(tid, old_id, deleted))
+        _waits_or_ends(threads[0])
+    with _before("INSERT INTO ai_drafts", delete_meanwhile) as done:
+        r = _post(tid, run_id, auth, {"use": "kept", "draft": source})
+    threads[0].join(3 * WAIT)
+    assert done and "answer" in deleted, deleted
+    assert r.status_code == 200, r.text
+    assert _kept_rows(run_id) == [("ready", None, True)] and _audits(tid, "draft_sim_run") == 1
+
+
+def a_kept_copy_as_manage_deletes_its_own_run_waits_its_turn():
+    """re-2 (the check's reasoning, Postgres): Manage deletes the run ITSELF while its kept copy is made - the
+    copy took the run's campaign row first (FOR KEY SHARE, before the run's own row - the order the delete
+    takes them), so the delete waits for the copy's commit: no deadlock, no 500. The copy was stored (its
+    audit row), then went with its run - the answer is the run's, or its 404 when the delete came first."""
+    tid, people = _organisation()
+    auth, _ = signed_in(tid, "operator")
+    old_id = _run(tid, people[:1], auth)
+    source = draft(old_id, provider="anthropic")
+    run_id = _run(tid, people[1:], auth)
+    deleted: dict = {}
+    threads: list = []
+
+    def delete_meanwhile():
+        threads.append(_manage_deletes(tid, run_id, deleted))
+        _waits_or_ends(threads[0])
+    with _before("INSERT INTO ai_drafts", delete_meanwhile) as done:
+        r = _post(tid, run_id, auth, {"use": "kept", "draft": source})
+    threads[0].join(3 * WAIT)
+    assert done and "answer" in deleted, deleted
+    assert r.status_code == 200 or (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND}), \
+        r.text
+    assert _drafts(run_id) == [] and _audits(tid, "draft_sim_run") == 1
+
+
+def a_kept_copy_whose_run_manage_deletes_before_its_hold_is_not_found():
+    """re-2, the hold's order (N3492): Manage's delete of the run comes as the copy asks for the run's
+    campaign row - the copy holds nothing yet, so the delete takes the campaign, then the run's row, and ends;
+    the hold then finds the run gone - its 404, never a 500. (Were the run's row held before its campaign's,
+    the delete, holding the campaign, would wait for the run's row and the copy for the campaign: a
+    deadlock.)"""
+    tid, people = _organisation()
+    auth, _ = signed_in(tid, "operator")
+    old_id = _run(tid, people[:1], auth)
+    source = draft(old_id, provider="anthropic")
+    run_id = _run(tid, people[1:], auth)
+    deleted: dict = {}
+    threads: list = []
+
+    def delete_meanwhile():
+        threads.append(_manage_deletes(tid, run_id, deleted))
+        _waits_or_ends(threads[0])
+    with _before("SELECT campaigns.id \nFROM campaigns \nWHERE campaigns.id =", delete_meanwhile) as done:
+        r = _post(tid, run_id, auth, {"use": "kept", "draft": source})
+    threads[0].join(3 * WAIT)
+    assert done and "answer" in deleted, deleted
+    assert (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND}), r.text
+    assert _audits(tid, "draft_sim_run") == 0
+
+
 CASES = [two_approvals_at_once_approve_once, two_claude_drafts_of_one_run_at_once_write_one,
-         a_draft_landing_after_the_runs_send_is_not_kept]
+         a_draft_landing_after_the_runs_send_is_not_kept,
+         a_draft_stored_as_manage_deletes_its_run_is_not_found,
+         a_kept_copy_whose_source_manage_deletes_is_not_on_offer,
+         a_kept_copy_holds_its_source_until_it_is_stored,
+         a_kept_copy_as_manage_deletes_its_own_run_waits_its_turn,
+         a_kept_copy_whose_run_manage_deletes_before_its_hold_is_not_found]

@@ -25,7 +25,9 @@ kept draft, starting ready) - for every kind the run needs now (a Tier 3 run's p
 file get a second, Tier 2 draft), the organisation's tick and profile asked again at each draft. Every draft
 is stored with its audit row (who generated what: the provider, the model asked, the model that served,
 whether a fallback served it - N3462), and a draft that lands after the run was sent is not kept: its store
-holds the run's row, as the send's claim does (N3465). The run's answer gives each draft its preview - in
+holds the run's row, as the send's claim does (N3465). A draft stored, or a kept draft copied, as Manage
+deletes the run - or the kept draft's own run - answers the run's 404, or "not on offer", never a 500 (the
+eighth adversarial check's re-1 and re-2; N3490-N3492). The run's answer gives each draft its preview - in
 our frame, as one person of the run will receive it (N3463) - and the kept drafts on offer. POST
 /sim/runs/{id}/approve approves ONE draft by its id - a ready one, the newest of its kind, once, before the
 send, the run's row held first - with its audit row (SR-04, CP-08).
@@ -61,6 +63,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai import caps, drafting, errors, prompt
@@ -626,7 +629,13 @@ def _hold_unsent(db: Session, run_id: str, refusal: str) -> None:
     """The run's own row held - a no-op write of it, made only while the run is not sent and has not ended -
     before a draft is stored or approved (design call N3465): a send's claim, a write of the same row, waits
     for this request's commit (and then reads the drafts it stored), or this request waits for the send's and
-    finds the run sent. Not there: the run's 404; sent or ended: 409 `refusal`."""
+    finds the run sent. Not there: the run's 404; sent or ended: 409 `refusal`. Its campaign's row is taken
+    first, FOR KEY SHARE on Postgres (design call N3492; re-2): the order Manage's delete takes them - the
+    campaign, then the run's row by its cascade - so a delete of the run waits for this request's commit,
+    never a deadlock with the draft's INSERT, whose foreign key asks the campaign's row after the run's (the
+    send's and an edit's writes of the campaign do not wait for it). SQLite: nothing - one writer."""
+    db.execute(select(m.Campaign.id).where(m.Campaign.id == run_id)
+               .with_for_update(read=True, key_share=True))
     held = db.execute(update(m.SimRun)
                       .where(m.SimRun.campaign_id == run_id, m.SimRun.sent_at.is_(None),
                              m.SimRun.halted_at.is_(None), m.SimRun.completed_at.is_(None))
@@ -664,10 +673,15 @@ def _write(db: Session, campaign: m.Campaign, user: CurrentUser, kind: m.DraftKi
            body: ss.DraftIn) -> drafting.Stored:
     """One draft of `kind` written by K's code (drafting.write - the caps inside it, no spend given) and
     stored; each of its refusals answered with its own status and sentence, nothing sent or stored."""
+    run_id = campaign.id                  # its own: a failed store's rollback expires the campaign's row
     try:
-        return drafting.write(db, tenant_id=campaign.tenant_id, campaign_id=campaign.id, actor=user.email,
+        return drafting.write(db, tenant_id=campaign.tenant_id, campaign_id=run_id, actor=user.email,
                               kind=kind.value, use=body.use, event_ids=body.events,
                               then=_stored(user, body.use))
+    except IntegrityError:     # the run deleted between the store's read of it and its INSERT (re-1, N3490)
+        if _row_of(db, run_id) is not None:
+            raise
+        raise HTTPException(404, RUN_NOT_FOUND) from None
     except caps.Refused as refused:
         raise HTTPException(refused.status, refused.message, headers=refused.headers or None) from None
     except errors.AIError as refused:             # the key read, before anything was reserved or sent (CP-13)
@@ -684,12 +698,14 @@ def _write(db: Session, campaign: m.Campaign, user: CurrentUser, kind: m.DraftKi
         raise HTTPException(422, TOO_MANY_EVENTS) from None
 
 
-def _kept_source(db: Session, campaign: m.Campaign, draft_id: str) -> m.AIDraft:
+def _kept_source(db: Session, campaign: m.Campaign, draft_id: str, *, held: bool = False) -> m.AIDraft:
     """The kept draft named - on offer for the run (_on_offer), found by its id and the organisation in one
     query (SR-05): another organisation's, one not approved, not Claude's, of another tier, vector or kind -
-    422, naming nothing of it."""
+    422, naming nothing of it. `held`: read again under the run's hold, and held itself until the copy's
+    commit - FOR KEY SHARE on Postgres, so a delete of it (its run's, in Manage) waits (N3491, re-2)."""
     d = m.AIDraft
-    source = db.query(d).filter(_on_offer(campaign), d.id == draft_id).first()
+    found = db.query(d).filter(_on_offer(campaign), d.id == draft_id)
+    source = (found.with_for_update(read=True, key_share=True) if held else found).first()
     if source is None or source.content is None:
         raise HTTPException(422, KEPT_NOT_ON_OFFER)
     return source
@@ -699,8 +715,10 @@ def _copy_kept(db: Session, campaign: m.Campaign, user: CurrentUser, source: m.A
     """The kept draft copied into the run - never moved: a new draft of its kind, ready, needing this run's
     approval (SR-04), its content, models, usage and events as Claude wrote them, kept from it with the date
     Claude wrote it (its own source's, for a copy of a copy - "kept from <date>", N3118); no call, so no cost.
-    In one transaction, the run's row held first (N3465), with its audit row."""
+    In one transaction, the run's row held first (N3465), then the source read again and held (gone with its
+    run meanwhile: 422 - N3491, re-2), with its audit row."""
     _hold_unsent(db, campaign.id, SENT_WHILE_DRAFTING)
+    source = _kept_source(db, campaign, source.id, held=True)
     copy = m.AIDraft(
         tenant_id=campaign.tenant_id, campaign_id=campaign.id, kind=source.kind, tier=source.tier,
         vector=source.vector, provider=m.DraftProvider.anthropic, status=m.DraftStatus.ready,
@@ -900,11 +918,16 @@ def _record_sent(db: Session, campaign: m.Campaign, people: list[m.Employee], at
                for p in people if p.id not in had)
 
 
+def _row_of(db: Session, run_id: str):
+    """The run's own row as it is now (its sent_at) - None when it is gone."""
+    return db.execute(select(m.SimRun.sent_at).where(m.SimRun.campaign_id == run_id)).first()
+
+
 def _still_there(db: Session, run_id: str):
     """The run's own row, read again - or the run's 404 when it is gone: its campaign deleted in Manage
     meanwhile, committed after the request found it (the sixth adversarial check's rf-2) - never a refusal
     that names another cause."""
-    row = db.execute(select(m.SimRun.sent_at).where(m.SimRun.campaign_id == run_id)).first()
+    row = _row_of(db, run_id)
     if row is None:
         raise HTTPException(404, RUN_NOT_FOUND)
     return row
