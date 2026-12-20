@@ -1384,6 +1384,16 @@ def test_a_client_built_outside_any_call_is_refused(run):
     assert mock.requests == []
 
 
+def test_a_call_outside_the_entry_point_is_refused_at_its_claim_before_the_pool(run):
+    # N3436's refusal stays the first, at the claim in the caller's thread - nothing goes to the pool and the
+    # call's on_end never runs; N3483's refusal of an unclaimed send in the worker is the second line (RUN 1's
+    # survivor "N3436 no permit needed")
+    ended, mock = [], Mock()
+    with pytest.raises(claude.Unreserved, match="outside the caps' one entry point"):
+        claude.call(run["key"], SAY_OK, http_client=mock.http, on_end=lambda: ended.append(True))
+    assert ended == [] and mock.requests == []
+
+
 def test_claude_call_builds_its_one_client_in_the_pools_worker(run):
     # the real path: the permit claimed in the caller's thread travels to the worker (which has no context
     # of its own) with its send - one client, one request, the Test call answered
