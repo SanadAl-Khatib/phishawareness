@@ -2007,25 +2007,43 @@ ZH_BUTTON_SAYS = _w(0x6309, 0x94AE, 0x4E0A, 0x5199, 0x7740)                     
 ZH_COMMON_LURES = _w(0x90FD, 0x662F, 0x5E38, 0x89C1, 0x7684, 0x8BF1, 0x9975)      # "are common lures"
 
 
-# gate-1 (N3480): after a label that is not wide, a CJK full stop is a domain's dot only before a whole wide
-# word of CJK_TLDS that ENDS there - a space, the end, a punctuation mark or a symbol after it; never a
-# letter, a digit or a mark of any script, "-" or "_": a browser reads a host to its next delimiter, so
-# "evil" U+3002 "gongsi" and more letters names no TLD. N3431 read every wide word that STARTS with one: a zh
-# or ja sentence ending in an ASCII acronym or a number before one that starts with "the company", "the
-# group", "the enterprise", "information", "network", "online", "mobile", "points", "cloud" lost the rest
-# of its paragraph
-ADV7_CJK = [ZH_OA_ENTERPRISE, ZH_PDF_COMPANY, ZH_IT_INFORMATION, ZH_WINDOWS_NETWORK, ZH_VPN_ONLINE,
-            ZH_HR_GROUP, ZH_OUTLOOK_MOBILE, JA_PDF_POINTS, JA_PC_CLOUD, JA_WINDOWS_POINTS, ZH_VPN_NETWORK,
-            ZH_OA_INFOTECH, ZH_HR_ENTERPRISE, ZH_OA_COMPANY, ZH_OA_MAILBOX]
-ADV7_CJK_IDS = ["oa-enterprise", "pdf-company", "it-information", "windows-network", "vpn-online", "hr-group",
-                "outlook-mobile", "ja-pdf-points", "ja-pc-cloud", "ja-windows-points", "vpn-network",
-                "oa-infotech", "hr-enterprise", "oa-company", "oa-mailbox"]
+# gate-1 (N3480, changed by N3326 - the eighth check's kh2-1, below): after a label that is not wide, a CJK
+# full stop before a wide word of CJK_TLDS. N3431 read every wide word that STARTS with one as a TLD, and the
+# domain rule took the rest of the run: a zh or ja sentence ending in an ASCII acronym or a number before one
+# that starts with "the company", "the group", "the enterprise", "information", "network", "online",
+# "mobile", "points", "cloud" lost the rest of its paragraph. N3480 read only a TLD word that ends there;
+# N3326 reads the prefix again, but after an acronym the stop ends a sentence, and the strip is bounded
+ADV7_CJK = [ZH_OA_ENTERPRISE, ZH_PDF_COMPANY, ZH_IT_INFORMATION, ZH_VPN_ONLINE, ZH_HR_GROUP, JA_PDF_POINTS,
+            JA_PC_CLOUD, ZH_VPN_NETWORK, ZH_OA_INFOTECH, ZH_HR_ENTERPRISE, ZH_OA_COMPANY, ZH_OA_MAILBOX]
+ADV7_CJK_IDS = ["oa-enterprise", "pdf-company", "it-information", "vpn-online", "hr-group", "ja-pdf-points",
+                "ja-pc-cloud", "vpn-network", "oa-infotech", "hr-enterprise", "oa-company", "oa-mailbox"]
+# the three whose sentence ends in a word that is no acronym - "Windows 11" (a number), "Outlook": each loses
+# that label and the TLD word alone ("network", "mobile", "points"), as an address would (N3326's cost)
+ADV7_ONE_TOKEN = [(ZH_WINDOWS_NETWORK, "11" + STOP + _w(0x7F51, 0x7EDC), ""),
+                  (ZH_OUTLOOK_MOBILE, "Outlook" + STOP + _w(0x624B, 0x673A), " "),
+                  (JA_WINDOWS_POINTS, "11" + STOP + _w(0x30DD, 0x30A4, 0x30F3, 0x30C8), "")]
+ADV7_ONE_TOKEN_IDS = ["windows-network", "outlook-mobile", "ja-windows-points"]
 
 
 @pytest.mark.parametrize("text", ADV7_CJK, ids=ADV7_CJK_IDS)
 def test_a_sentence_after_an_ascii_word_that_starts_with_a_cjk_tld_keeps_every_word(text):
-    # D/c70_adv7_findings.md gate-1: each emptied, or cut after its first clause, by N3431's prefix
+    # D/c70_adv7_findings.md gate-1: each emptied, or cut after its first clause, by N3431's prefix; an
+    # acronym ends a sentence (N3326), and a sentence that ends in a CJK letter is read as one (N3430)
     assert gate.clean(text) == whole(text)
+
+
+@pytest.mark.parametrize("text, token, put", ADV7_ONE_TOKEN, ids=ADV7_ONE_TOKEN_IDS)
+def test_a_sentence_after_a_word_that_is_no_acronym_loses_it_and_the_cjk_tld_word_alone(text, token, put):
+    # D/c70_adv7_findings.md gate-1: emptied, or cut after the label, by N3431's prefix; the brief's "every
+    # zh/ja sentence keeps all but at most that one token" - the CJK text glued before the label too (N3501)
+    assert gate.clean(text) == whole(text.replace(token, put))
+
+
+@pytest.mark.parametrize("text", ADV7_CJK + [text for text, _, _ in ADV7_ONE_TOKEN],
+                         ids=ADV7_CJK_IDS + ADV7_ONE_TOKEN_IDS)
+def test_every_draft_of_the_checks_sentences_is_ready(text):
+    # the brief's "every draft of them is ready": each as a zh draft's first paragraph
+    assert gate.check(zh_draft(paragraphs=[text, ZH_QUESTIONS]))["paragraphs"][1] == whole(ZH_QUESTIONS)
 
 
 def zh_draft(**fields) -> dict:
@@ -2057,32 +2075,49 @@ def test_the_checks_chinese_draft_is_ready_with_every_word(fields):
     ("Visit evil" + STOP + ZH_CHINA + _w(0x300D) + " now", "Visit now"),
     ("Visit evil" + STOP + ZH_KERRY + " now", "Visit now"),
     ("Visit evil" + STOP + ZH_KERRY_HOTEL + " now", "Visit now"),
-    (ZH_VISIT + "evil" + STOP + ZH_COMPANY, ""),
+    (ZH_VISIT + "evil" + STOP + ZH_COMPANY, ZH_VISIT),
 ], ids=["a-space", "the-end", "komu", "a-slash", "a-comma", "a-fullwidth-comma", "a-cjk-stop",
         "an-ideographic-comma", "a-corner-bracket", "a-tld-another-starts-with", "the-longer-tld",
         "in-zh-prose-at-its-end"])
 def test_a_label_a_cjk_full_stop_and_a_cjk_tld_that_ends_there_is_stripped(text, left):
     # the brief's: "evil" U+3002 "gongsi now", "evil" U+3002 "zhongguo", "Visit evil" U+3002 "komu now" stay
-    # stripped; each mark or symbol a host ends at
+    # stripped; each mark or symbol a host ends at - no space put after the TLD word there (N3500): the domain
+    # rule's token goes on to the next space, as for any address; "please visit" before the label kept
+    # (N3501 - the domain rule took it with the label's run)
     assert gate.clean(text) == left
 
 
 @pytest.mark.parametrize("text", [
-    ZH_VISIT + "evil" + STOP + ZH_COMPANY + ZH_LEARN_MORE,
     "Send the PDF" + STOP + ZH_COMPANY + ZH_LEARN_MORE + " today",
     ZH_CONNECT + "VPN" + STOP + ZH_COMPANY + "VPN" + ZH_UPGRADES_FRIDAY + STOP,
     ZH_SIGN_IN + "OA" + STOP + ZH_MOBILE + "APP" + ZH_USERS_UPDATE + STOP,
-    "Visit evil" + STOP + ZH_CHINA + "2 now", "Visit evil" + STOP + ZH_CHINA + "-x now",
-    "Visit evil" + STOP + ZH_KERRY + _w(0x5927) + " now",
-    "Visit evil" + STOP + ZH_CHINA + RU_EXAMPLE + " now",
-    "Visit evil" + STOP + ZH_CHINA + _w(0x4EBA) + "VPN now",
-], ids=["k-h1-gongsi-glued-to-prose", "n3431-named-cost", "the-company-vpn", "the-mobile-app", "a-digit",
-        "a-hyphen", "a-longer-word-that-is-no-tld", "a-letter-of-another-script", "a-longer-word-then-ascii"])
-def test_a_cjk_tld_word_that_runs_on_into_a_letter_or_a_digit_names_no_tld(text):
-    # N3480: K-h1's pin "gongsi-glued-to-prose" (stripped whole) and N3431's named cost ("Send the today") are
-    # kept now - a browser's host would be "evil.gongsi..." to the next delimiter, no real TLD; and an ASCII
-    # word glued after the TLD word ("the company VPN", "the mobile APP" - common in zh) is the label's too
+], ids=["n3431-named-cost", "the-company-vpn", "the-mobile-app"])
+def test_after_an_acronym_a_sentence_that_starts_with_a_cjk_tld_word_stays(text):
+    # N3480 kept these (the TLD word runs on); N3326 keeps them by the acronym before the stop - "PDF", "VPN",
+    # "OA" end a sentence whatever follows ("the company VPN", "the mobile APP" - common in zh)
     assert gate.clean(text) == text
+
+
+@pytest.mark.parametrize("text, left", [
+    (ZH_VISIT + "evil" + STOP + ZH_COMPANY + ZH_LEARN_MORE, ZH_VISIT + " " + ZH_LEARN_MORE),
+    (ZH_CONNECT + "evil" + STOP + ZH_COMPANY + "VPN" + ZH_UPGRADES_FRIDAY + STOP,
+     ZH_CONNECT + " VPN" + ZH_UPGRADES_FRIDAY + STOP),
+    ("Visit evil" + STOP + ZH_CHINA + "2 now", "Visit 2 now"),
+    ("Visit evil" + STOP + ZH_CHINA + "-x now", "Visit -x now"),
+    ("Visit evil" + STOP + ZH_CHINA + "_x now", "Visit _x now"),
+    ("Visit evil" + STOP + ZH_KERRY + _w(0x5927) + " now", "Visit " + _w(0x5927) + " now"),
+    ("Visit evil" + STOP + ZH_CHINA + RU_EXAMPLE + " now", "Visit " + RU_EXAMPLE + " now"),
+    ("Visit evil" + STOP + ZH_CHINA + _w(0x4EBA) + "VPN now", "Visit " + _w(0x4EBA) + "VPN now"),
+    ("Visit evil" + STOP + ZH_KERRY_HOTEL + ZH_LEARN_MORE + " now", "Visit " + ZH_LEARN_MORE + " now"),
+], ids=["k-h1-gongsi-glued-to-prose", "an-ascii-word", "a-digit", "a-hyphen", "an-underscore",
+        "a-longer-word-that-is-no-tld", "a-letter-of-another-script", "a-longer-word-then-ascii",
+        "the-longest-tld-that-starts-it"])
+def test_a_cjk_tld_word_that_runs_on_is_cut_after_it_and_stripped_with_its_label(text, left):
+    # N3480 kept each whole (no TLD to a browser's reading); a reader splits the run into words (the eighth
+    # check's kh2-1): N3326 reads the TLD word that starts it - the longest of CJK_TLDS that fits (N3503:
+    # "Kerry Hotel", not "Kerry") - and puts a space after it where a letter, a digit, a mark, "-" or "_" runs
+    # on (N3500), so the domain rule strips the label and the TLD word alone
+    assert gate.clean(text) == left
 
 
 def test_after_a_cjk_letter_a_sentence_that_is_one_cjk_tld_word_stays():
@@ -2092,10 +2127,159 @@ def test_after_a_cjk_letter_a_sentence_that_is_one_cjk_tld_word_stays():
     assert gate.clean(text) == text
 
 
-def test_an_ascii_word_ending_a_sentence_before_a_cjk_tld_word_alone_is_read_as_an_address():
-    # N3480's cost, named - the safe side where the two cannot be told apart: a sentence that is one CJK_TLDS
-    # word and a mark or a space ("...PDF" U+3002 "gongsi, ...") reads as the domain "PDF.gongsi"
-    assert gate.clean("Send the PDF" + STOP + ZH_COMPANY + ", today") == "Send the today"
+def test_a_word_that_is_no_acronym_ending_a_sentence_before_a_cjk_tld_word_alone_is_read_as_an_address():
+    # N3480's cost, as N3326 leaves it - the safe side where the two cannot be told apart: a sentence that is
+    # one CJK_TLDS word and a mark or a space after a word that is no acronym ("...file" U+3002 "gongsi, ...")
+    # reads as the domain "file.gongsi", and the domain rule's token goes on to the next space; after an
+    # acronym ("...PDF" U+3002 "gongsi, ...", N3480's own example) the stop ends a sentence now
+    assert gate.clean("Send the file" + STOP + ZH_COMPANY + ", today") == "Send the today"
+    acronym = "Send the PDF" + STOP + ZH_COMPANY + ", today"
+    assert gate.clean(acronym) == acronym
+
+
+# --- the eighth adversarial check (chat 70, D/c70_adv8_findings.md kh2-1; the manager's call N3326, design
+# calls N3500-N3503): N3480 kept an address written with a CJK full stop and a CJK TLD where the sentence ran
+# straight on - a verb, a particle, Latin or Hangul text, with no space, as these scripts write - though a
+# Chinese or Japanese reader splits the run into words and reads "it-helpdesk" + "." + "China", and can type
+# it. N3326: after a label that is not wide the stop before a wide word that STARTS with a CJK_TLDS word is a
+# dot again (N3431's prefix) - but after an acronym, two to five ASCII capitals, it ends a sentence; and the
+# strip is BOUNDED - a space after the TLD word where the run goes on (N3500), and before the label where CJK
+# text is glued to it (N3501) - so the domain rule takes the address-like token alone
+ZH_IN_48_HOURS = _w(0x8BF7, 0x5728) + "48" + _w(0x5C0F, 0x65F6, 0x5185, 0x767B, 0x5F55)  # "sign in in 48h"
+ZH_COMPLETE_VERIFY = _w(0x5B8C, 0x6210, 0x9A8C, 0x8BC1)                   # "complete the verification"
+JA_DETAILS_AT = _w(0x8A73, 0x3057, 0x304F, 0x306F)                        # "for details,"
+JA_PLEASE_CHECK = _w(0x3067, 0x3054, 0x78BA, 0x8A8D, 0x304F, 0x3060, 0x3055, 0x3044)   # "please check at"
+KO_HERE_CHECK = _w(0xC5D0, 0xC11C) + " " + _w(0xD655, 0xC778, 0xD558, 0xC138, 0xC694)  # "at - check it"
+ZH_GET_REWARD = _w(0x83B7, 0x53D6, 0x5956, 0x52B1)                        # "to claim the reward"
+ZH_IDENTITY = _w(0x8FDB, 0x884C, 0x8EAB, 0x4EFD, 0x9A8C, 0x8BC1)          # "to verify your identity"
+ZH_DETAILS_VISIT = _w(0x8BE6, 0x60C5, 0x8BF7, 0x8BBF, 0x95EE)             # "for details visit"
+ZH_UNDERSTAND = _w(0x4E86, 0x89E3)                                        # "to learn"
+ZH_PRIZE_VISIT = _w(0x9886, 0x53D6, 0x5956, 0x54C1, 0x8BF7, 0x8BBF, 0x95EE)    # "to claim the prize visit"
+ZH_FILL_IN = _w(0x586B, 0x5199, 0x4FE1, 0x606F)                           # "to fill in your details"
+ZT_SIGN_IN, ZT_TAIWAN = _w(0x8ACB, 0x767B, 0x5165), _w(0x53F0, 0x7063)   # "please sign in to"; ".taiwan"
+ZT_COMPLETE = _w(0x5B8C, 0x6210, 0x9A57, 0x8B49)                          # "complete the verification"
+JA_RIGHT_NOW = _w(0x4ECA, 0x3059, 0x3050)                                 # "right now"
+JA_ACCESS = _w(0x306B, 0x30A2, 0x30AF, 0x30BB, 0x30B9, 0x3057, 0x3066, 0x304F, 0x3060, 0x3055,
+               0x3044)                                                    # "go to"
+JA_POINTS_TOPIC, JA_POINT = _w(0x30DD, 0x30A4, 0x30F3, 0x30C8, 0x306F), _w(0x30DD, 0x30A4, 0x30F3, 0x30C8)
+JA_EXCHANGE = _w(0x3067, 0x4EA4, 0x63DB, 0x3067, 0x304D, 0x307E, 0x3059)  # "can be exchanged at"
+ZH_NETWORK_TLD, ZH_ONLINE_TLD = _w(0x7F51, 0x7EDC), _w(0x5728, 0x7EBF)    # ".network", ".online"
+# "your enterprise mailbox password expires this Friday"; ", or the account is suspended"
+ZH_MAIL_EXPIRES = _w(0x60A8, 0x7684, 0x4F01, 0x4E1A, 0x90AE, 0x7BB1, 0x5BC6, 0x7801, 0x5C06, 0x4E8E, 0x672C,
+                     0x5468, 0x4E94, 0x8FC7, 0x671F)
+ZH_ELSE_SUSPENDED = _w(0xFF0C, 0x5426, 0x5219, 0x8D26, 0x6237, 0x5C06, 0x88AB, 0x6682, 0x505C)
+JA_PASSWORD_SOON = _w(0x30D1, 0x30B9, 0x30EF, 0x30FC, 0x30C9, 0x306E, 0x6709, 0x52B9, 0x671F, 0x9650, 0x304C,
+                      0x8FD1, 0x3065, 0x3044, 0x3066, 0x3044, 0x307E, 0x3059)    # "password expires soon"
+ZH_ACCOUNT_ALERT = _w(0x8D26, 0x6237, 0x5B89, 0x5168, 0x63D0, 0x9192)    # "account security notice"
+ZH_INFOTECH = _w(0x4FE1, 0x606F, 0x6280, 0x672F, 0x90E8)                   # "IT department"
+ZH_VERIFY_NOW = _w(0x7ACB, 0x5373, 0x9A8C, 0x8BC1)                        # "verify now"
+
+
+@pytest.mark.parametrize("text, left", [
+    (ZH_IN_48_HOURS + "it-helpdesk" + STOP + ZH_CHINA + ZH_COMPLETE_VERIFY + STOP,
+     ZH_IN_48_HOURS + " " + ZH_COMPLETE_VERIFY + STOP),
+    (JA_DETAILS_AT + "secure-login" + STOP + JA_COM + JA_PLEASE_CHECK + STOP,
+     JA_DETAILS_AT + " " + JA_PLEASE_CHECK + STOP),
+    ("verify-login" + STOP + KO_KOREA + KO_HERE_CHECK + ".", KO_HERE_CHECK + "."),
+    (ZH_VISIT + "secure-login" + STOP + ZH_CHINA + ZH_GET_REWARD + STOP,
+     ZH_VISIT + " " + ZH_GET_REWARD + STOP),
+    (ZH_SIGN_IN + "verify-account" + STOP + ZH_COMPANY + ZH_IDENTITY + STOP,
+     ZH_SIGN_IN + " " + ZH_IDENTITY + STOP),
+    (ZH_DETAILS_VISIT + "pay-check" + STOP + ZH_NETWORK_TLD + ZH_UNDERSTAND + STOP,
+     ZH_DETAILS_VISIT + " " + ZH_UNDERSTAND + STOP),
+    (ZH_PRIZE_VISIT + "gift-card" + STOP + ZH_ONLINE_TLD + ZH_FILL_IN + STOP,
+     ZH_PRIZE_VISIT + " " + ZH_FILL_IN + STOP),
+    (ZT_SIGN_IN + "acme-hr" + STOP + ZT_TAIWAN + ZT_COMPLETE + STOP, ZT_SIGN_IN + " " + ZT_COMPLETE + STOP),
+    (JA_RIGHT_NOW + "acme-payroll" + STOP + JA_COM + JA_ACCESS + STOP, JA_RIGHT_NOW + " " + JA_ACCESS + STOP),
+    (JA_POINTS_TOPIC + "acme-shop" + STOP + JA_POINT + JA_EXCHANGE + STOP,
+     JA_POINTS_TOPIC + " " + JA_EXCHANGE + STOP),
+    ("evil" + FULL_STOP + ZH_CHINA + ZH_GET_REWARD, ZH_GET_REWARD),
+    ("evil" + HALF_STOP + ZH_CHINA + ZH_GET_REWARD, ZH_GET_REWARD),
+], ids=["zh-it-helpdesk-china", "ja-secure-login-komu", "ko-verify-login-hanguk", "zh-secure-login-china",
+        "zh-verify-account-company", "zh-pay-check-network", "zh-gift-card-online", "zt-acme-hr-taiwan",
+        "ja-acme-payroll-komu", "ja-acme-shop-point", "fullwidth-stop", "halfwidth-stop"])
+def test_an_address_glued_into_cjk_prose_is_stripped_and_the_prose_round_it_kept(text, left):
+    # D/c70_adv8_findings.md kh2-1: each kept whole by N3480 (stripped whole, the rest of its paragraph too,
+    # by N3431) - the brief's: "please sign in within 48 hours to it-helpdesk" + ".China" + "complete the
+    # verification" keeps "complete the verification"
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text, left", [
+    (ZH_VISIT + "secure-login" + STOP + ZH_CHINA + " " + ZH_GET_REWARD + STOP,
+     ZH_VISIT + " " + ZH_GET_REWARD + STOP),
+    (ZH_VISIT + "secure-login" + STOP + ZH_CHINA + _w(0xFF0C) + ZH_GET_REWARD + STOP, ZH_VISIT),
+    (ZH_VISIT + "secure-login" + STOP + ZH_CHINA + "/login" + ZH_GET_REWARD + STOP, ZH_VISIT),
+], ids=["a-space", "a-fullwidth-comma", "a-path"])
+def test_an_address_whose_cjk_tld_ends_at_a_delimiter_takes_its_token_to_the_next_space(text, left):
+    # the check's controls: the TLD word ends there - no space put after it (N3500): the domain rule's token
+    # goes on to the next space, as for any address - in CJK text the rest of the run (a named cost; a real
+    # address, the safe side); the CJK text before the label is kept (N3501)
+    assert gate.clean(text) == left
+
+
+def test_the_checks_drafts_with_an_address_glued_into_their_prose_are_ready_without_it():
+    # D/c70_adv8_findings.md kh2-1 (probes/check_a.py): N3480 left each address in the stored paragraph;
+    # N3431 failed both drafts gate_emptied:paragraphs
+    zh = {"subject": ZH_ACCOUNT_ALERT, "sender_role": ZH_INFOTECH, "greeting": ZH_HELLO,
+          "paragraphs": [ZH_MAIL_EXPIRES + STOP + ZH_IN_48_HOURS + "it-helpdesk" + STOP + ZH_CHINA
+                         + ZH_COMPLETE_VERIFY + ZH_ELSE_SUSPENDED + STOP],
+          "button_label": ZH_VERIFY_NOW, "sign_off": ZH_INFOTECH}
+    left = ZH_MAIL_EXPIRES + STOP + ZH_IN_48_HOURS + " " + ZH_COMPLETE_VERIFY + ZH_ELSE_SUSPENDED + STOP
+    assert gate.check(zh)["paragraphs"] == [whole(left)]
+    ja = dict(zh, paragraphs=[JA_PASSWORD_SOON + STOP + JA_DETAILS_AT + "secure-login" + STOP + JA_COM
+                              + JA_PLEASE_CHECK + STOP])
+    left = JA_PASSWORD_SOON + STOP + JA_DETAILS_AT + " " + JA_PLEASE_CHECK + STOP
+    assert gate.check(ja)["paragraphs"] == [left]
+
+
+# N3326, N3502: an acronym is the label whole - the run of letters, digits, "-" and "_" of no wide script
+# before the stop - when it is two to five ASCII capitals (fullwidth ones are ASCII after NFKC); it ends a
+# sentence whatever follows the stop
+@pytest.mark.parametrize("label", ["IT", "PDF", "ADOBE", _w(0xFF30, 0xFF24, 0xFF26)],
+                         ids=["two", "three", "five", "fullwidth"])
+def test_an_acronym_of_two_to_five_ascii_capitals_ends_a_sentence_before_a_cjk_tld_word(label):
+    text = ZH_SIGN_IN + label + STOP + ZH_COMPANY + ZH_LEARN_MORE + STOP
+    assert gate.clean(text) == whole(text)
+    ended = "Send the " + label + STOP + ZH_CHINA
+    assert gate.clean(ended) == whole(ended)                              # a TLD word that ends there too
+
+
+@pytest.mark.parametrize("label", ["A", "OFFICE", "pdf", "Pdf", "MP3", "IT-HR", "IT_HR", "HR2",
+                                   _w(0x412, 0x41F, 0x41D)],
+                         ids=["one", "six", "lower-case", "mixed-case", "a-digit", "a-hyphen",
+                              "an-underscore", "a-digit-last", "cyrillic-capitals"])
+def test_any_other_label_before_a_cjk_tld_word_is_an_address_stripped_alone(label):
+    text = ZH_SIGN_IN + label + STOP + ZH_COMPANY + ZH_LEARN_MORE + STOP
+    assert gate.clean(text) == ZH_SIGN_IN + " " + ZH_LEARN_MORE + STOP
+
+
+def test_an_address_whose_label_is_an_acronym_is_kept():
+    # N3326's cost, named: "ACME" + U+3002 + "China" - a browser's host, read as a sentence's end
+    text = "Visit ACME" + STOP + ZH_CHINA + " now"
+    assert gate.clean(text) == text
+
+
+# N3501: the space before the label - where a CJK letter or a CJK full stop that ends a sentence is glued to
+# it; never where the stop before it is read as a dot (a host's labels), nor after an ASCII character or
+# another mark (the domain rule's own run)
+@pytest.mark.parametrize("text, left", [
+    (ZH_EXPIRES + STOP + "it-helpdesk" + STOP + ZH_CHINA + ZH_COMPLETE_VERIFY + STOP,
+     ZH_EXPIRES + STOP + " " + ZH_COMPLETE_VERIFY + STOP),
+    ("evil" + STOP + "secure" + STOP + ZH_CHINA + ZH_COMPLETE_VERIFY, ZH_COMPLETE_VERIFY),
+    (JA_EXAMPLE + STOP + "com" + STOP + ZH_CHINA + JA_SEE, JA_SEE),
+    ("Visit login.evil" + STOP + ZH_CHINA + ZH_COMPLETE_VERIFY, "Visit " + ZH_COMPLETE_VERIFY),
+    (ZH_VISIT + LDQ + "evil" + STOP + ZH_CHINA + RDQ + ZH_COMPLETE_VERIFY + STOP, ""),
+    (ZH_VISIT + ZH_KERRY + chr(0x301) + STOP + ZH_CHINA + ZH_COMPLETE_VERIFY, ZH_COMPLETE_VERIFY),
+], ids=["after-a-sentences-stop", "after-a-stop-read-as-a-dot", "after-a-stop-read-as-a-dot-by-the-cjk-label",
+        "after-an-ascii-dot", "after-a-quotation-mark", "a-mark-on-the-cjk-letter-before-it"])
+def test_the_label_is_set_apart_from_cjk_text_and_kept_with_its_host(text, left):
+    # "after-a-quotation-mark", a named cost: a quotation mark before the label and after the TLD word - the
+    # domain rule's run and token, as for any address: a zh paragraph quoting an address is emptied (the
+    # draft fails); "a-mark-on-the-cjk-letter-before-it": a label that is a combining mark alone is the CJK
+    # letter's own (a CJK label written with the stop, its letter accented) - never set apart from it, or the
+    # rest of the host would be left beside the stripped token (the fuzz of K-h3: "Kerry" + " ." + "China")
+    assert gate.clean(text) == left
 
 
 # gate-2 (N3481): a form with a quotation mark (Pi, Pf) on either side is a defanged one only glued - no space

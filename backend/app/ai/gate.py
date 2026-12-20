@@ -44,15 +44,28 @@ settled by then fails the draft as "unstable"). One pass, in order:
   sentence is written in capitals). After a letter or digit of no CJK script: a dot before an ASCII letter
   or digit ("evil" U+3002 "com", "10" U+3002 "0" ...), before a label that starts with a letter or digit of
   no CJK script and does not run into one (an IDN label before an ASCII TLD, a Hindi or Russian one), and
-  before a CJK or Hangul word that is a TLD of CJK_TLDS and ENDS there - no letter, digit or mark of any
-  script nor "-" or "_" after it: a space, the end, a punctuation mark or a symbol ("evil" U+3002 + the
-  Chinese for "China", N3431, gate-5: a browser maps the stop to "." and the TLD is real; N3480, the seventh
-  check's gate-1: a browser reads the host to its next delimiter, so a TLD word that runs on into other
-  letters - "the company requires ...", "the company VPN" - names no TLD); before any other CJK word it ends
-  a sentence. Not read as a dot, the cost: an IDN of CJK labels written with the stop (a reader reads two
-  sentences) and a TLD in capitals after a CJK label ("<CJK label>" U+3002 "COM"); read as one, the cost on
-  the safe side: an ASCII word that ends a sentence before a sentence that is one CJK_TLDS word and a mark
-  or a space ("...PDF" U+3002 "the company, ...") - the two cannot be told apart;
+  before a CJK or Hangul word that STARTS with a TLD of CJK_TLDS - the longest that fits ("evil" U+3002 +
+  the Chinese for "China", N3431, gate-5: a browser maps the stop to "." and the TLD is real; N3326, the
+  eighth check's kh2-1: a reader splits a run of CJK letters into words, so "it-helpdesk" U+3002 + "China"
+  + "to complete the verification" is an address and a sentence; N3480's whole word no more) - but after an
+  ACRONYM, the label whole two to five ASCII capitals ("PDF", "HR", "VPN", "OA", "IT"), the stop ends a
+  sentence whatever follows it (N3326, N3502; the seventh check's gate-1: "...PDF" U+3002 "the company
+  requires ..."). Such a dot is BOUNDED (N3326): a space is put after the TLD word where a letter, a digit, a
+  mark, "-" or "_" runs on from it (N3500), and before the label where a CJK letter or a CJK full stop that
+  ends a sentence is glued to it (N3501; not before a combining mark, the CJK letter's own), so the domain
+  rule strips the label and the TLD word alone, never the CJK text on either side. Before any other CJK
+  word the stop ends a sentence. Not read as a dot, the costs: an IDN of CJK labels written with the stop
+  (a reader reads two sentences), a TLD in capitals after a CJK label ("<CJK label>" U+3002 "COM"), an
+  address whose label is an acronym ("ACME" U+3002 + "China", "IT" U+3002 + "the company" - after a CJK
+  letter too, "<CJK label>IT" U+3002 + "China"); read as one, the costs on the safe side - the two cannot be
+  told apart: a word that is no acronym (in lower or mixed case, one letter or more than five, with a
+  digit, "-" or "_", a number, another script's) ending a sentence before one that starts with a CJK_TLDS
+  word loses that word and the TLD word ("Windows 11" U+3002 + "network" + "security department will ..."
+  keeps "Windows" and "security department will ..."); where the TLD word ends at a delimiter the domain
+  rule's token goes on to the next space, as any address's ("...file" U+3002 "the company, today" loses ",
+  today"; a path after the TLD word goes with it), and where a quotation mark or a bracket stands before
+  the label its run goes back to the last space - in Chinese or Japanese the rest of the run either side (a
+  zh paragraph quoting such an address is emptied: the draft fails);
 - the defanged forms a person reads as an address - "[.]", "(dot)", "[at]", "(at)", "[:]", ... in any
   script's brackets, the ornate parentheses either way round among them (_DEFANGED, N3386, N3405, N3435), and
   in the quotation marks only glued between two letters or digits of no wide script, a CJK full stop in them
@@ -322,9 +335,9 @@ _STOP_KINDS = _Table(_stop_kind)
 # twice, Volkswagen, Unicom, PCCW, Nokia, Philips, Google, Amazon, Temasek, Shangri-La -, news, "dot look",
 # recruiting, restaurant, food, jewellery, home electronics, mail order, expert; in kana: com, "everyone",
 # cloud, store, sale, fashion, point, Google, Amazon; in Hangul: Korea, Samsung, dot com, dot net). A wide
-# word that is one of them, whole, after a stop that follows a label that is not wide, is read as a TLD when
-# it ends there (N3480: no letter, digit or mark of any script nor "-" or "_" after it - a host ends at a
-# delimiter) - the safe side: the list may miss one, never makes a sentence of an address it holds.
+# word that STARTS with one of them - the longest that fits (N3503) - after a stop that follows a label that
+# is not wide and is no acronym, is read as a TLD, the run cut after it (N3326) - the safe side: the list
+# may miss one, never makes a sentence of an address it holds.
 CJK_TLDS = tuple("".join(map(chr, word)) for word in (
     (0x4E2D, 0x56FD), (0x4E2D, 0x570B), (0x9999, 0x6E2F), (0x6FB3, 0x9580), (0x6FB3, 0x95E8),
     (0x53F0, 0x6E7E), (0x53F0, 0x7063), (0x65B0, 0x52A0, 0x5761), (0x516C, 0x53F8), (0x7F51, 0x7EDC),
@@ -344,30 +357,47 @@ CJK_TLDS = tuple("".join(map(chr, word)) for word in (
     (0x30D5, 0x30A1, 0x30C3, 0x30B7, 0x30E7, 0x30F3), (0x30DD, 0x30A4, 0x30F3, 0x30C8),
     (0x30B0, 0x30FC, 0x30B0, 0x30EB), (0x30A2, 0x30DE, 0x30BE, 0x30F3), (0x66F8, 0x7C4D), (0xD55C, 0xAD6D),
     (0xC0BC, 0xC131), (0xB2F7, 0xCEF4), (0xB2F7, 0xB137)))
-_CJK_TLD_WORDS = frozenset(CJK_TLDS)
-# the stops' rule, on the kinds (N3400, N3430, N3431, N3480): a stop between two ASCII letters or digits;
+# the CJK_TLDS word a wide run starts with, the longest first ("Kerry Hotel" before "Kerry" - N3503)
+_CJK_TLD = re.compile("|".join(sorted(CJK_TLDS, key=len, reverse=True)))
+# an acronym that ends a sentence: the label whole, two to five ASCII capitals - "PDF", "HR", "VPN" (N3326)
+_ACRONYM = re.compile(r"[A-Z]{2,5}")
+# the stops' rule, on the kinds (N3400, N3430, N3431, N3326): a stop between two ASCII letters or digits;
 # after no wide letter, before a label that starts with a letter or digit of no wide script and does not run
 # into a wide one - each read whole (possessive), so the time is linear; and the two the text decides
 # (`_stops`): after a wide letter before an ASCII letter (a dot before a lower-case TLD of COMMON_TLDS), after
-# a letter or digit that is not wide before a run of wide ones that no letter, digit, mark, "-" or "_" follows
-# (`word`, read whole: a dot when it is one of CJK_TLDS)
+# a label of no wide script - its letters, digits, marks, "-" and "_", read whole from where it starts
+# (`label`), ending in a letter, digit or mark - before a wide letter (a dot when the label is no acronym and
+# a word of CJK_TLDS starts there)
 _STOP_AS_DOT = re.compile(r"(?<=A)S(?=A)|(?<!w)S(?=[Al][Alh]*+(?!w))|(?P<wide>(?<=w)S(?=A))"
-                          r"|(?P<tld>(?<=[Al])S(?=(?P<word>w++)(?![Alh])))")
+                          r"|(?P<tld>(?<![Alh])(?P<label>[Alh]++)(?<=[Al])S(?=w))")
 
 
 def _stops(text: str) -> str:
     """`text` with each CJK full stop that stands where a domain's dot would written "." (N3400, N3430,
-    N3431, N3480); every other one kept as it is."""
+    N3431, N3326); every other one kept as it is. A dot before a CJK TLD word is bounded (N3326): a space
+    after the TLD word where a letter, digit, mark, "-" or "_" runs on from it (N3500), and one before the
+    label where a wide letter, or a CJK full stop not read as a dot, is glued to it - but a label that starts
+    with a combining mark, the wide letter's own (N3501)."""
     if CJK_STOPS[0] not in text and CJK_STOPS[1] not in text:
         return text
-    pieces, at = [], 0
+    pieces, at, dotted = [], 0, -1
     for found in _STOP_AS_DOT.finditer(text.translate(_STOP_KINDS)):
-        if found.group("wide") is not None and not _LOWER_TLD.match(text, found.end()):
-            continue                                   # a sentence that starts with an acronym or a word
-        if found.group("tld") is not None and text[slice(*found.span("word"))] not in _CJK_TLD_WORDS:
-            continue                                   # a sentence after an ASCII word (N3480)
-        pieces += [text[at:found.start()], "."]
-        at = found.end()
+        if found.group("tld") is None:
+            if found.group("wide") is not None and not _LOWER_TLD.match(text, found.end()):
+                continue                               # a sentence that starts with an acronym or a word
+            pieces += [text[at:found.start()], "."]
+            at = dotted = found.end()                  # where a label of the same host would start
+            continue
+        start, stop = found.span("label")
+        tld = None if _ACRONYM.fullmatch(text, start, stop) else _CJK_TLD.match(text, found.end())
+        if tld is None:
+            continue                                   # a sentence after an acronym, or before no TLD word
+        apart = (start > 0 and start != dotted and _STOP_KINDS[ord(text[start - 1])] in "wS"
+                 and unicodedata.category(text[start])[0] != "M")      # a mark is the letter's before it
+        glued = tld.end() < len(text) and _STOP_KINDS[ord(text[tld.end()])] in "wAlh"
+        pieces += [text[at:start], " " if apart else "", text[start:stop], ".", tld.group(),
+                   " " if glued else ""]
+        at = tld.end()
     return "".join(pieces) + text[at:] if pieces else text
 
 

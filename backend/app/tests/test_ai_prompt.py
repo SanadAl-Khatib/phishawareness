@@ -780,3 +780,17 @@ ZH_OA_MAILBOX = "".join((
 def test_an_event_text_whose_sentence_after_an_acronym_starts_with_a_cjk_tld_word_is_sent_whole():
     # gate-1: None - N3431 read the stop after "OA" before "the enterprise ..." as a domain's dot
     assert prompt._text(ZH_OA_MAILBOX, prompt.DESCRIPTION_MAX) == ZH_OA_MAILBOX
+
+
+# --- the eighth adversarial check (chat 70, D/c70_adv8_findings.md kh2-1; N3326, N3500, N3501) --------------
+# "System upgrade notice: please visit"; "to download the new client"
+ZH_UPGRADE_NOTICE = _w7(0x7CFB, 0x7EDF, 0x5347, 0x7EA7, 0x901A, 0x77E5, 0xFF1A, 0x8BF7, 0x8BBF, 0x95EE)
+ZH_DOWNLOAD = _w7(0x4E0B, 0x8F7D, 0x65B0, 0x7248, 0x5BA2, 0x6237, 0x7AEF)
+
+
+def test_an_event_text_with_an_address_glued_into_its_prose_is_sent_without_it():
+    # kh2-1: N3480 sent the whole text, "it-portal" + U+3002 + ".company" included; N3431 cut it after the
+    # notice's colon - the address and the text glued to it go now, the rest of the text is sent
+    typed = ZH_UPGRADE_NOTICE + "it-portal" + STOP + _w7(0x516C, 0x53F8) + ZH_DOWNLOAD + STOP
+    assert prompt._text(typed, prompt.DESCRIPTION_MAX) == (unicodedata.normalize("NFKC", ZH_UPGRADE_NOTICE)
+                                                           + " " + ZH_DOWNLOAD + STOP)
