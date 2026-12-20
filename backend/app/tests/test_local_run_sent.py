@@ -50,7 +50,8 @@ RUN_FIELDS = {"id", "name", "tier", "vector", "status", "department", "people", 
               "drafting_since", "drafts", "kept"}
 DRAFT_ROW_FIELDS = {"id", "kind", "tier", "provider", "status", "model_asked", "model_served",
                     "cost_micro_usd", "elapsed_ms", "stop_reason", "refusal_category", "error_kind",
-                    "content", "kept_from_at", "created_at", "created_by", "approved_at", "approved_by"}
+                    "content", "kept_from_at", "created_at", "created_by", "approved_at", "approved_by",
+                    "rescued", "preview"}                          # the last two R2's (N3462, N3463)
 FALLBACK = {**CONTENT, "subject": "Your password expires today", "sender_role": "IT Service Desk",
             "greeting": "Hi", "button_label": "Keep my password"}
 MAIN = sim_runs.KIND_LABELS[m.DraftKind.main]
@@ -176,7 +177,7 @@ def test_the_answer_lists_the_runs_drafts_the_oldest_first_and_carries_no_rid(cl
     assert (drafts[1]["status"], drafts[1]["provider"], drafts[1]["approved_by"]) == \
         ("approved", "simulated", "approver@accounts.test")
     assert drafts[1]["content"] == {**plain, "red_flags": []}
-    assert r.json()["kept"] == []                               # until R2
+    assert r.json()["kept"] == []                               # none on offer once the run is sent (R2)
     assert _target(run["id"], ann).gophish_rid not in r.text
 
 

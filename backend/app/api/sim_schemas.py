@@ -9,9 +9,9 @@ echoes what was sent (main.py's handler).
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # decision 47 (1): a local run is the landing page with its form, or the click alone - no tracked file and no
 # chatbot is built for one, and never "mixed"
@@ -60,6 +60,39 @@ class RunCreate(BaseModel):
         return self
 
 
+AN_ID = Annotated[str, Field(min_length=1, max_length=36)]
+
+
+class DraftIn(BaseModel):
+    """POST .../sim/runs/{id}/draft (R2): who writes it - `use` "claude" (the default), "simulated" (the
+    labelled simulated draft) or "kept" (a copy of one of the organisation's earlier approved Claude drafts on
+    offer - `draft` its id; decision 34, N3118); `events` - the organisation's events this draft uses
+    (omitted: all of them, the newest first, at most ten - more chosen is refused with a sentence; a kept
+    draft keeps its own, so none is given with it); `kind` - which of the run's drafts (design call N3461:
+    omitted, every kind the run needs now - its own, and in a Tier 3 run the Tier 2 draft for its people with
+    no manager on file; a kept draft is of its own kind). Nothing else: a field not named here is refused, so
+    a misspelt `events` never means "all of them"."""
+    model_config = ConfigDict(extra="forbid")
+    use: Literal["claude", "simulated", "kept"] = "claude"
+    events: Optional[list[AN_ID]] = None
+    draft: Optional[AN_ID] = None
+    kind: Optional[Literal["main", "tier2_fallback"]] = None
+
+    @model_validator(mode="after")
+    def _kept_names_its_draft(self) -> "DraftIn":
+        if (self.use == "kept") != (self.draft is not None):
+            raise ValueError("a kept draft is named by its id (`draft`) - with use \"kept\", and only then")
+        if self.use == "kept" and (self.events is not None or self.kind is not None):
+            raise ValueError("a kept draft keeps its own events and kind - give neither with it")
+        return self
+
+
+class ApproveIn(BaseModel):
+    """POST .../sim/runs/{id}/approve (R2): the one draft approved - its id (SR-04)."""
+    model_config = ConfigDict(extra="forbid")
+    draft: AN_ID
+
+
 class SendIn(BaseModel):
     """POST .../sim/runs/{id}/send: the "authorised" tick, as a GoPhish launch asks it (decision 42 (1)) - a
     strict true or false: "true", 1 and null are not a tick."""
@@ -87,8 +120,34 @@ class DraftOut(BaseModel):
     red_flags: list[str]
 
 
+class MessageBodyOut(BaseModel):
+    """A message's body in our frame (R3): the greeting with the person's first name, then the draft's
+    paragraphs, button label and sign-off - plain text, drawn by the inbox as text, never as HTML."""
+    greeting: str
+    paragraphs: list[str]
+    button_label: str
+    sign_off: str
+
+
+class PreviewOut(BaseModel):
+    """A draft in our frame as one person of the run will receive it (R2: "the approval shows the draft in our
+    frame as one person of the run will receive it"; frame(), design call N3463): whom it is for - the first
+    by name of the run's people this kind is for at the send, by their effective tier now -, our frame's From
+    line, the subject and the body with their first name. No link: a person's link is made only in a sent
+    message (the messages read is the one answer that carries a rid)."""
+    full_name: str
+    sender_name: str
+    sender_address: str
+    subject: str
+    body: MessageBodyOut
+
+
 class DraftRowOut(BaseModel):
-    """One draft of a run (R2): the plan's `DraftRow`."""
+    """One draft of a run (R2): the plan's `DraftRow`, and two more (design calls N3462, N3463 - told to
+    R10-a): `rescued` - a fallback model served it (Claude's server-side fallback: the model asked declined
+    and the one in `model_served` wrote it; kept in the stored usage, each attempt's type) - and `preview` -
+    the draft in our frame as one person of the run will receive it, while the run is not sent (null for a
+    draft with no content, and when nobody of the run is sent its kind now)."""
     id: str
     kind: str
     tier: int
@@ -107,10 +166,14 @@ class DraftRowOut(BaseModel):
     created_by: str
     approved_at: Optional[datetime] = None
     approved_by: Optional[str] = None
+    rescued: bool
+    preview: Optional[PreviewOut] = None
 
 
 class KeptOut(BaseModel):
-    """An earlier approved Claude draft of the organisation on offer for the run (decision 34, N3118; R2)."""
+    """An earlier approved Claude draft of the organisation on offer for the run (decision 34, N3118; R2): one
+    written for the run's tier and vector, of a kind the run takes - copied by POST .../draft {use: "kept",
+    draft: id}."""
     id: str
     kind: str
     approved_at: datetime
@@ -118,7 +181,7 @@ class KeptOut(BaseModel):
 
 class RunOut(BaseModel):
     """The plan's `Run`: the campaign's name, tier, vector and status; the sim_runs row's department, who and
-    when; its people; its drafts, the oldest first, and the kept drafts on offer (empty until R2). Never a
+    when; its people; its drafts, the oldest first, and the kept drafts on offer, the newest first. Never a
     rid: the rid is the traced link's, shown only in a sent message's link (R3)."""
     id: str
     name: str
@@ -151,15 +214,6 @@ class RunRowOut(BaseModel):
     people: int
     created_at: datetime
     sent_at: Optional[datetime] = None
-
-
-class MessageBodyOut(BaseModel):
-    """A message's body in our frame (R3): the greeting with the person's first name, then the draft's
-    paragraphs, button label and sign-off - plain text, drawn by the inbox as text, never as HTML."""
-    greeting: str
-    paragraphs: list[str]
-    button_label: str
-    sign_off: str
 
 
 class MessageOut(BaseModel):

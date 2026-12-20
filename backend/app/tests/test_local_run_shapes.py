@@ -1,10 +1,12 @@
-"""Phase 9c, R1 and R3 (PLAN_PHASE9C_BUILD.md section 7 and 2.3; BD-03): the local runs' answers in the
-API description are the plan's shapes - the console's batch (R10, simApi.js) codes against them, and one of
-them (the kept drafts on offer) has no row to show until R2.
+"""Phase 9c, R1-R3 (PLAN_PHASE9C_BUILD.md section 7 and 2.3; BD-03): the local runs' answers in the API
+description are the plan's shapes - the console's batch (R10, simApi.js) codes against them.
 
 `Run`, its person, `DraftRow` with its `Draft`, the kept draft, the list's row, the run form's context with
 its profile and event, and `Message` with its body: each with exactly the plan's fields, and each `time`
-written as a date-time. The send, the halt and the complete answer `Run`, as one run's read does.
+written as a date-time. `DraftRow` has two fields more (R2, design calls N3462, N3463 - told to R10-a):
+`rescued` (a boolean) and `preview` - the draft in our frame as one person of the run will receive it
+(`Preview`: whom it is for, the From line, the subject and the `Message` body). The draft, the approval, the
+send, the halt and the complete answer `Run`, as one run's read does.
 """
 import pytest
 
@@ -19,7 +21,8 @@ RUN = {"id", "name", "tier", "vector", "status", "department", "people", "create
 PERSON = {"employee_id", "full_name", "department", "effective_tier"}
 DRAFT_ROW = {"id", "kind", "tier", "provider", "status", "model_asked", "model_served", "cost_micro_usd",
              "elapsed_ms", "stop_reason", "refusal_category", "error_kind", "content", "kept_from_at",
-             "created_at", "created_by", "approved_at", "approved_by"}
+             "created_at", "created_by", "approved_at", "approved_by", "rescued", "preview"}
+PREVIEW = {"full_name", "sender_name", "sender_address", "subject", "body"}
 DRAFT = {"subject", "sender_role", "greeting", "paragraphs", "button_label", "sign_off", "red_flags"}
 KEPT = {"id", "kind", "approved_at"}
 ROW = {"id", "name", "tier", "vector", "status", "people", "created_at", "sent_at"}
@@ -67,6 +70,8 @@ MESSAGE_SCHEMA = _named(_ref_in(MESSAGES))
                                                                      "approved_at"}),
     (_named(_ref_in(_named(_ref_in(RUN_SCHEMA["properties"]["drafts"]))["properties"]["content"])), DRAFT,
      set()),
+    (_named(_ref_in(_named(_ref_in(RUN_SCHEMA["properties"]["drafts"]))["properties"]["preview"])), PREVIEW,
+     set()),
     (_named(_ref_in(RUN_SCHEMA["properties"]["kept"])), KEPT, {"approved_at"}),
     (ROW_SCHEMA, ROW, {"created_at", "sent_at"}),
     (CONTEXT_SCHEMA, CONTEXT, set()),
@@ -74,8 +79,8 @@ MESSAGE_SCHEMA = _named(_ref_in(MESSAGES))
     (_named(_ref_in(CONTEXT_SCHEMA["properties"]["events"])), EVENT, {"event_date"}),
     (MESSAGE_SCHEMA, MESSAGE, {"kept_from_at", "sent_at", "opened_at", "reported_at"}),
     (_named(_ref_in(MESSAGE_SCHEMA["properties"]["body"])), BODY, set()),
-], ids=["Run", "person", "DraftRow", "Draft", "kept", "list row", "context", "profile", "event", "Message",
-        "body"])
+], ids=["Run", "person", "DraftRow", "Draft", "preview", "kept", "list row", "context", "profile", "event",
+        "Message", "body"])
 def test_each_answer_has_the_plans_fields_and_its_times_are_date_times(schema, fields, times):
     assert set(schema["properties"]) == fields
     assert {name for name, prop in schema["properties"].items() if _is_time(prop)} == times
@@ -85,8 +90,8 @@ def test_one_run_answers_the_same_run_as_the_create():
     assert _answer("/runs/{run_id}", "get", "200") == _answer("/runs", "post", "201")
 
 
-@pytest.mark.parametrize("how", ["send", "halt", "complete"])
-def test_the_send_halt_and_complete_answer_the_same_run(how):
+@pytest.mark.parametrize("how", ["draft", "send", "halt", "complete"])
+def test_the_draft_send_halt_and_complete_answer_the_same_run(how):
     assert _answer(f"/runs/{{run_id}}/{how}", "post", "200") == _answer("/runs", "post", "201")
 
 
@@ -98,3 +103,12 @@ def test_the_messages_read_answers_a_list_of_messages():
     assert "link" in MESSAGE_SCHEMA["required"]
     assert message["body"]["$ref"].endswith("/MessageBodyOut")
     assert _named(_ref_in(message["body"]))["properties"]["paragraphs"]["type"] == "array"
+
+
+def test_a_draft_says_whether_a_fallback_served_it_and_its_preview_may_be_null():
+    row = _named(_ref_in(RUN_SCHEMA["properties"]["drafts"]))
+    assert row["properties"]["rescued"]["type"] == "boolean" and "rescued" in row["required"]
+    kinds = sorted(s.get("type", "object") for s in row["properties"]["preview"]["anyOf"])
+    assert kinds == ["null", "object"]
+    preview = _named(_ref_in(row["properties"]["preview"]))
+    assert preview["properties"]["body"]["$ref"].endswith("/MessageBodyOut")

@@ -17,6 +17,17 @@ organisation together (find_run) - and GET /sim/context answers what the run's f
 newest company profile and the events. No answer carries a rid. A write of the send or an end that finds the
 run gone - deleted in Manage meanwhile - answers the run's 404, never another cause (rf-2).
 
+R2 - the draft (decisions 4, 15, 34, 39; SR-04, SR-05, CP-08, CP-09, CP-24; N3118, N3120): POST
+/sim/runs/{id}/draft writes the run's draft - Claude's through K's code alone (drafting.write: the caps
+inside it, the call under its deadline, the output gate, the store), the labelled simulated one by name, or
+a copy of one of the organisation's earlier approved Claude drafts of the run's tier, vector and kind (a
+kept draft, starting ready) - for every kind the run needs now (a Tier 3 run's people with no manager on
+file get a second, Tier 2 draft), the organisation's tick and profile asked again at each draft. Every draft
+is stored with its audit row (who generated what: the provider, the model asked, the model that served,
+whether a fallback served it - N3462), and a draft that lands after the run was sent is not kept: its store
+holds the run's row, as the send's claim does (N3465). The run's answer gives each draft its preview - in
+our frame, as one person of the run will receive it (N3463) - and the kept drafts on offer.
+
 R3 - the send (decisions 2, 4, 42; SR-04, SR-05; N3109): POST /sim/runs/{id}/send, with the "authorised"
 tick, puts each person's message, in our fixed frame (frame()), into the demo inbox - nothing leaves this PC -
 and records each person's "sent" event (source "simulation"; Phase 9c, D1 - _record_sent).
@@ -47,9 +58,10 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from app.ai import caps, drafting, errors, prompt
 from app.api import schemas as s
 from app.api import sim_schemas as ss
 from app.api.manage.common import _audit, _require_tenant
@@ -121,6 +133,29 @@ NOT_APPROVED = ("Each person needs the approved draft of their kind - the newest
                 "approved, for this run's tier and vector - and these have none: {who}. Nothing was sent.")
 KIND_LABELS = {m.DraftKind.main: "the run's draft",
                m.DraftKind.tier2_fallback: "the Tier 2 draft, for people with no manager on file"}
+# the draft (R2)
+DRAFTS_BEFORE_SEND = "A run is drafted before it is sent, and this one is {status}. Nothing was written."
+NOT_TICKED_TO_DRAFT = ("The super administrator no longer allows this organisation to draft with Claude (the "
+                       "AI provider screen), so its run cannot be drafted. Nothing was written.")
+NO_PROFILE_TO_DRAFT = ("This organisation has no company profile, so there is nothing to write a draft from "
+                       "(the demo seed writes one). Nothing was written.")
+NOBODY_TO_DRAFT = ("This run has nobody in it now - everyone it was made for has been removed from the "
+                   "roster since - so there is no one to write a draft for. Nothing was written.")
+KIND_NOT_NEEDED = ("Nobody in this run is sent {label} now - whose draft a person gets follows their manager "
+                   "on file. Nothing was written.")
+EVENTS_NOT_OURS = "An event chosen is not one of this organisation's. Nothing was written."
+TOO_MANY_EVENTS = (f"A draft takes at most {prompt.EVENTS_MAX} of the organisation's events. Nothing was "
+                   "written.")
+KEPT_NOT_ON_OFFER = ("This is not a kept draft on offer for this run - one of this organisation's approved "
+                     "Claude drafts, written for this run's tier and vector, of a kind the run takes. "
+                     "Nothing was written.")
+SENT_WHILE_DRAFTING = ("This run was sent, halted or completed while the draft was being written, so the "
+                       "draft was not kept - a draft is for a run not yet sent. Nothing was written.")
+SECOND_NOT_WRITTEN = ("The run's draft was written; the Tier 2 draft, for the people with no manager on "
+                      "file, was not: {why}")
+KEPT_MAX = 10              # the kept drafts on offer for a run at most, the newest approval first
+# a call refused before anything left this PC with one of errors.py's own kinds - as K7 answers them (N3377)
+_NOT_SENT_STATUS = {errors.NO_KEY: 409, errors.KEY_UNREADABLE: 409, errors.ENVIRONMENT: 503, errors.BUSY: 503}
 # halt and complete (R3)
 HALTS_WHEN_RUNNING = "A run halts only while it is running, and this one is {status}. Nothing was changed."
 COMPLETES_WHEN_RUNNING = ("A run completes only while it is running, and this one is {status}. Nothing was "
@@ -147,6 +182,30 @@ _END_REFUSALS = {
     409: {"model": s.ErrorOut,
           "description": "The run is not running - it was never sent, or it was halted or completed "
                          "already. Nothing was changed."},
+}
+_DRAFT_REFUSALS = {
+    **s.refusals(401, 403, 404),
+    409: {"model": s.ErrorOut,
+          "description": "The run is not drafted: it is not a draft any more (or it was sent while its draft "
+                         "was written - that draft not kept), the super administrator no longer allows the "
+                         "organisation, it has no company profile, it has nobody in it, nobody in it is sent "
+                         "the kind asked, a draft is being written for it now, no Claude key is set or the "
+                         "saved one cannot be read with this server's key, or this call's worst case alone "
+                         "is more than the daily dollar cap. Nothing was written."},
+    422: {"description": "A body of the wrong shape (FastAPI's list - a `use` other than claude, simulated "
+                         "or kept; a kept draft without its id, or an id without use kept; events or a kind "
+                         "with a kept draft; a field not named) - or a sentence (`detail`): an event that is "
+                         "not the organisation's, more events than a draft takes, a kept draft not on offer "
+                         "for the run. Nothing was written."},
+    429: {"model": s.ErrorOut,
+          "description": "The daily draft cap or dollar cap (Retry-After: to midnight UTC, or 30 s while a "
+                         "call in flight holds the room), or two calls to Claude in flight (Retry-After 30). "
+                         "Nothing was sent or written - for a Tier 3 run's second draft, the sentence says "
+                         "the run's own was written."},
+    503: {"model": s.ErrorOut,
+          "description": "Calls to Claude are off on this server (AI_DRAFTS), the breaker is open "
+                         "(Retry-After: its seconds left), the environment sets ANTHROPIC_CUSTOM_HEADERS, or "
+                         "every worker that calls Claude was busy. Nothing was sent or written."},
 }
 _CREATE_REFUSALS = {
     **s.refusals(401, 403, 404),
@@ -306,8 +365,18 @@ def _drafts(db: Session, campaign: m.Campaign) -> list[m.AIDraft]:
             .order_by(d.created_at, d.id).all())
 
 
-def _draft_out(d: m.AIDraft) -> ss.DraftRowOut:
-    """The plan's `DraftRow`; its content the gated fields, `red_flags` empty when none were given (5.6)."""
+def rescued(d: m.AIDraft) -> bool:
+    """Whether a fallback model served the draft (design call N3462; the key sitting: Claude Opus 5.5 declined
+    a sample and the server-side fallback's claude-opus-4-8 wrote it): ai_drafts keeps no column for it, but
+    its usage keeps each attempt's type - a "fallback_message" attempt marks the rescue, unless the whole
+    chain refused (claude.read's own rule). A kept copy keeps its source's usage, and so says it too."""
+    return d.status != m.DraftStatus.refused and any(
+        isinstance(attempt, dict) and attempt.get("type") == "fallback_message" for attempt in d.usage or [])
+
+
+def _draft_out(d: m.AIDraft, preview: ss.PreviewOut | None = None) -> ss.DraftRowOut:
+    """The plan's `DraftRow`; its content the gated fields, `red_flags` empty when none were given (5.6); and
+    whether a fallback served it and its preview (N3462, N3463)."""
     content = None if d.content is None else ss.DraftOut(**{**d.content,
                                                             "red_flags": d.content.get("red_flags") or []})
     return ss.DraftRowOut(
@@ -315,18 +384,77 @@ def _draft_out(d: m.AIDraft) -> ss.DraftRowOut:
         model_asked=d.model_asked, model_served=d.model_served, cost_micro_usd=d.cost_micro_usd,
         elapsed_ms=d.elapsed_ms, stop_reason=d.stop_reason, refusal_category=d.refusal_category,
         error_kind=d.error_kind, content=content, kept_from_at=d.kept_from_at, created_at=d.created_at,
-        created_by=d.created_by, approved_at=d.approved_at, approved_by=d.approved_by)
+        created_by=d.created_by, approved_at=d.approved_at, approved_by=d.approved_by, rescued=rescued(d),
+        preview=preview)
+
+
+def _unsent(run: m.SimRun) -> bool:
+    return run.sent_at is None and run.halted_at is None and run.completed_at is None
+
+
+def _previews(db: Session, campaign: m.Campaign, run: m.SimRun, drafts: list[m.AIDraft]) -> dict:
+    """Each draft's preview (N3463; R2: "the approval shows the draft in our frame as one person of the run
+    will receive it"), by the draft's id - while the run is not sent and has its profile (the sending
+    domain): the draft framed (frame()) for the first by name of the run's people its kind is for, by their
+    effective tier now (the send's rule), a Tier 3 message from their own manager. A draft with no content,
+    or of a kind nobody is sent now, has none."""
+    if not _unsent(run) or not any(d.content is not None for d in drafts):
+        return {}
+    profile = newest_profile(db, campaign.tenant_id)
+    if profile is None:
+        return {}
+    first: dict[m.DraftKind, m.Employee] = {}
+    for _, e in _people(db, campaign):
+        first.setdefault(_kind(campaign.tier, effective_tier(campaign.tier, e)), e)
+    managers = _managers(db, campaign.tenant_id, [e for e in first.values()
+                                                  if effective_tier(campaign.tier, e) == 3])
+    out = {}
+    for d in drafts:
+        e = first.get(d.kind)
+        if d.content is None or e is None:
+            continue
+        sender = managers[normalise_email(e.manager_email)] if effective_tier(campaign.tier, e) == 3 else None
+        framed = frame(d.content, e.full_name, profile.sending_domain, sender)
+        out[d.id] = ss.PreviewOut(full_name=e.full_name, sender_name=framed["sender_name"],
+                                  sender_address=framed["sender_address"], subject=framed["subject"],
+                                  body=ss.MessageBodyOut(**framed["body"]))
+    return out
+
+
+def _on_offer(campaign: m.Campaign):
+    """The rule of a kept draft on offer for the run (decision 34, N3118; SR-04, SR-05), as SQL: one of the
+    organisation's drafts, approved, written by Claude, for the run's vector - of the run's own kind at its
+    tier, or in a Tier 3 run of the Tier 2 draft's kind at Tier 2."""
+    d = m.AIDraft
+    kinds = [and_(d.kind == m.DraftKind.main, d.tier == campaign.tier)]
+    if campaign.tier == 3:
+        kinds.append(and_(d.kind == m.DraftKind.tier2_fallback, d.tier == 2))
+    return and_(d.tenant_id == campaign.tenant_id, d.status == m.DraftStatus.approved,
+                d.provider == m.DraftProvider.anthropic, d.vector == campaign.attack_vector, or_(*kinds))
+
+
+def _kept(db: Session, campaign: m.Campaign, run: m.SimRun) -> list[m.AIDraft]:
+    """The kept drafts on offer for the run - none once it is sent: KEPT_MAX of them, the newest approval
+    first, in one query (each with its content: an approved draft always has it)."""
+    if not _unsent(run):
+        return []
+    d = m.AIDraft
+    found = (db.query(d).filter(_on_offer(campaign)).order_by(d.approved_at.desc(), d.id.desc())
+             .limit(KEPT_MAX).all())
+    return [k for k in found if k.content is not None]
 
 
 def _run_out(db: Session, campaign: m.Campaign, run: m.SimRun) -> ss.RunOut:
     """The plan's `Run`: its people by name (each with their department now and their target's tier); its
-    drafts, the oldest first; the kept drafts on offer are empty until R2."""
+    drafts, the oldest first, each with its preview while the run is not sent; the kept drafts on offer."""
     t, e = m.CampaignTarget, m.Employee
     people = (db.query(t.employee_id, e.full_name, e.department, t.effective_tier)
               .join(e, e.id == t.employee_id)
               .filter(t.tenant_id == campaign.tenant_id, t.campaign_id == campaign.id,
                       e.tenant_id == campaign.tenant_id)
               .order_by(e.full_name, e.id).all())
+    drafts = _drafts(db, campaign)
+    previews = _previews(db, campaign, run, drafts)
     return ss.RunOut(
         id=campaign.id, name=campaign.name, tier=campaign.tier, vector=_value(campaign.attack_vector),
         status=_value(campaign.status), department=run.department,
@@ -335,7 +463,9 @@ def _run_out(db: Session, campaign: m.Campaign, run: m.SimRun) -> ss.RunOut:
         created_at=run.created_at, created_by=run.created_by, sent_at=run.sent_at, sent_by=run.sent_by,
         halted_at=run.halted_at, halted_by=run.halted_by, completed_at=run.completed_at,
         completed_by=run.completed_by, drafting_since=run.drafting_since,
-        drafts=[_draft_out(d) for d in _drafts(db, campaign)], kept=[])
+        drafts=[_draft_out(d, previews.get(d.id)) for d in drafts],
+        kept=[ss.KeptOut(id=k.id, kind=_value(k.kind), approved_at=k.approved_at)
+              for k in _kept(db, campaign, run)])
 
 
 # --- our fixed frame (R3; N3109, TR-28) -------------------------------------------------------------------
@@ -454,6 +584,172 @@ def create_run(tenant_id: str, body: ss.RunCreate, db: Session = Depends(get_db)
     return _run_out(db, campaign, run)
 
 
+# --- R2: the draft (decisions 4, 15, 34, 39; SR-04, SR-05, CP-08, CP-09, CP-24, N3118, N3120, N3128) -------
+def _kinds_needed(db: Session, campaign: m.Campaign) -> list[m.DraftKind]:
+    """The kinds of draft the run's people are sent now, in DraftKind's order - each person's by their
+    effective tier now (_kind, the send's own rule): the run's own, and in a Tier 3 run the Tier 2 draft for
+    its people with no manager on file (decision 4 (1), N3120)."""
+    have = {_kind(campaign.tier, effective_tier(campaign.tier, e)) for _, e in _people(db, campaign)}
+    return [kind for kind in m.DraftKind if kind in have]
+
+
+def _drafting(run: m.SimRun) -> bool:
+    """Whether a draft is being written for the run now: its slot (K6's drafting_since) taken and not stale -
+    caps.STALE's rule."""
+    return run.drafting_since is not None and run.drafting_since >= _now() - caps.STALE
+
+
+def _hold_unsent(db: Session, run_id: str, refusal: str) -> None:
+    """The run's own row held - a no-op write of it, made only while the run is not sent and has not ended -
+    before a draft is stored or approved (design call N3465): a send's claim, a write of the same row, waits
+    for this request's commit (and then reads the drafts it stored), or this request waits for the send's and
+    finds the run sent. Not there: the run's 404; sent or ended: 409 `refusal`."""
+    held = db.execute(update(m.SimRun)
+                      .where(m.SimRun.campaign_id == run_id, m.SimRun.sent_at.is_(None),
+                             m.SimRun.halted_at.is_(None), m.SimRun.completed_at.is_(None))
+                      .values(created_by=m.SimRun.created_by).execution_options(synchronize_session=False))
+    if held.rowcount != 1:
+        _still_there(db, run_id)
+        raise HTTPException(409, refusal)
+
+
+def _draft_audit(d: m.AIDraft, use: str) -> dict:
+    """Who generated what (spec :213, CP-08): the run, the draft, its kind, how it was asked for, the
+    provider, its status, the model asked and the model that served, whether a fallback served it, its
+    estimated cost, why it failed or was refused, the events it used and the draft it was kept from."""
+    return {"run": d.campaign_id, "draft": d.id, "kind": _value(d.kind), "use": use,
+            "provider": _value(d.provider), "status": _value(d.status), "model_asked": d.model_asked,
+            "model_served": d.model_served, "rescued": rescued(d), "cost_micro_usd": d.cost_micro_usd,
+            "error_kind": d.error_kind, "refusal_category": d.refusal_category,
+            "events": list(d.events_used or []), "kept_from": d.kept_from_id}
+
+
+def _stored(user: CurrentUser, use: str):
+    """drafting.write's `then` - the store's last step, in its transaction: a call that never left this PC
+    is no draft (every worker busy: nothing was sent, and the caps gave its count back - N3343; as K7 answers
+    it, N3377); the run's row held, still not sent (N3465); the audit row."""
+    def then(db: Session, row: m.AIDraft) -> None:
+        kind = errors.KINDS.get(row.error_kind or "")
+        if row.provider == m.DraftProvider.anthropic and kind is not None and not kind.sent:
+            raise HTTPException(_NOT_SENT_STATUS.get(row.error_kind, 503), kind.sentence)
+        _hold_unsent(db, row.campaign_id, SENT_WHILE_DRAFTING)
+        _audit(db, row.tenant_id, user.email, "draft_sim_run", _draft_audit(row, use))
+    return then
+
+
+def _write(db: Session, campaign: m.Campaign, user: CurrentUser, kind: m.DraftKind,
+           body: ss.DraftIn) -> drafting.Stored:
+    """One draft of `kind` written by K's code (drafting.write - the caps inside it, no spend given) and
+    stored; each of its refusals answered with its own status and sentence, nothing sent or stored."""
+    try:
+        return drafting.write(db, tenant_id=campaign.tenant_id, campaign_id=campaign.id, actor=user.email,
+                              kind=kind.value, use=body.use, event_ids=body.events,
+                              then=_stored(user, body.use))
+    except caps.Refused as refused:
+        raise HTTPException(refused.status, refused.message, headers=refused.headers or None) from None
+    except errors.AIError as refused:             # the key read, before anything was reserved or sent (CP-13)
+        raise HTTPException(_NOT_SENT_STATUS.get(refused.kind, 503), refused.message) from None
+    except (prompt.NotALocalRun, drafting.RunGone):
+        raise HTTPException(404, RUN_NOT_FOUND) from None
+    except prompt.NotTicked:
+        raise HTTPException(409, NOT_TICKED_TO_DRAFT) from None
+    except prompt.NoProfile:
+        raise HTTPException(409, NO_PROFILE_TO_DRAFT) from None
+    except prompt.EventsNotOurs:
+        raise HTTPException(422, EVENTS_NOT_OURS) from None
+    except prompt.TooManyEvents:
+        raise HTTPException(422, TOO_MANY_EVENTS) from None
+
+
+def _kept_source(db: Session, campaign: m.Campaign, draft_id: str) -> m.AIDraft:
+    """The kept draft named - on offer for the run (_on_offer), found by its id and the organisation in one
+    query (SR-05): another organisation's, one not approved, not Claude's, of another tier, vector or kind -
+    422, naming nothing of it."""
+    d = m.AIDraft
+    source = db.query(d).filter(_on_offer(campaign), d.id == draft_id).first()
+    if source is None or source.content is None:
+        raise HTTPException(422, KEPT_NOT_ON_OFFER)
+    return source
+
+
+def _copy_kept(db: Session, campaign: m.Campaign, user: CurrentUser, source: m.AIDraft) -> None:
+    """The kept draft copied into the run - never moved: a new draft of its kind, ready, needing this run's
+    approval (SR-04), its content, models, usage and events as Claude wrote them, kept from it with the date
+    Claude wrote it (its own source's, for a copy of a copy - "kept from <date>", N3118); no call, so no cost.
+    In one transaction, the run's row held first (N3465), with its audit row."""
+    _hold_unsent(db, campaign.id, SENT_WHILE_DRAFTING)
+    copy = m.AIDraft(
+        tenant_id=campaign.tenant_id, campaign_id=campaign.id, kind=source.kind, tier=source.tier,
+        vector=source.vector, provider=m.DraftProvider.anthropic, status=m.DraftStatus.ready,
+        model_asked=source.model_asked, model_served=source.model_served, usage=list(source.usage or []),
+        cost_micro_usd=0, stop_reason=source.stop_reason, content=dict(source.content),
+        events_used=list(source.events_used or []), kept_from_id=source.id,
+        kept_from_at=source.kept_from_at or source.created_at, created_by=user.email)
+    db.add(copy)
+    db.flush()
+    _audit(db, campaign.tenant_id, user.email, "draft_sim_run", _draft_audit(copy, "kept"))
+    db.commit()
+
+
+def _write_kinds(db: Session, campaign: m.Campaign, user: CurrentUser, kinds: list[m.DraftKind],
+                 body: ss.DraftIn) -> None:
+    """The run's drafts of `kinds`, one after the other - the Tier 2 draft only after a ready draft of the
+    run's own (design call N3464: the run's own not ready, the answer offers the simulated and kept drafts for
+    both, and no second call is paid for). The second refused before anything was sent: its own status and
+    headers, its sentence saying the first was written."""
+    written: list[drafting.Stored] = []
+    for kind in kinds:
+        if written and written[-1].outcome.status != drafting.READY:
+            return
+        try:
+            written.append(_write(db, campaign, user, kind, body))
+        except HTTPException as refused:
+            if not written:
+                raise
+            raise HTTPException(refused.status_code, SECOND_NOT_WRITTEN.format(why=refused.detail),
+                                headers=refused.headers) from None
+
+
+@router.post("/runs/{run_id}/draft", response_model=ss.RunOut, responses=_DRAFT_REFUSALS)
+def draft_run(tenant_id: str, run_id: str, body: ss.DraftIn, db: Session = Depends(get_db),
+              user: CurrentUser = Depends(_MANAGERS)):
+    """A draft of the run (R2), synchronous - a call to Claude takes about 10-60 s, and at most K5's 150 s
+    deadline (two for a Tier 3 run's two drafts): `use` "claude" (the default) - Claude's, through K's code
+    (the caps, the call, the output gate); "simulated" - the labelled simulated draft, asked for by name
+    (decision 15); "kept" - a copy of one of the organisation's earlier approved Claude drafts on offer
+    (`kept` in the answer; decision 34). `events`: the organisation's events it uses (all of them when none
+    are named; CP-24); `kind`: one kind (N3461) - else every kind the run needs now. Each draft stored -
+    ready, refused or failed - with its audit row; the answer is the run, its drafts and the kept drafts on
+    offer: a draft that is not ready is answered so, and the console offers the simulated draft or a kept
+    one. The organisation ticked and with a profile, checked again at each draft (decision 39, CP-09)."""
+    enforce_tenant(user, tenant_id)
+    campaign, run = find_run(db, tenant_id, run_id)
+    if campaign.status != m.CampaignStatus.draft:
+        raise HTTPException(409, DRAFTS_BEFORE_SEND.format(status=_value(campaign.status)))
+    if not is_ticked(db, tenant_id):
+        raise HTTPException(409, NOT_TICKED_TO_DRAFT)
+    if newest_profile(db, tenant_id) is None:
+        raise HTTPException(409, NO_PROFILE_TO_DRAFT)
+    needed = _kinds_needed(db, campaign)
+    if not needed:                       # everyone it was made for removed from the roster since (N3213)
+        _still_there(db, campaign.id)
+        raise HTTPException(409, NOBODY_TO_DRAFT)
+    source = _kept_source(db, campaign, body.draft) if body.use == "kept" else None
+    kinds = [source.kind] if source is not None else [m.DraftKind(body.kind)] if body.kind else needed
+    for kind in kinds:
+        if kind not in needed:
+            raise HTTPException(409, KIND_NOT_NEEDED.format(label=KIND_LABELS[kind]))
+    if body.use != drafting.CLAUDE and _drafting(run):     # Claude's: the caps' own run slot refuses it
+        raise HTTPException(409, caps.REFUSALS[caps.RUN_BUSY].sentence)
+    if source is not None:
+        _copy_kept(db, campaign, user, source)
+    else:
+        _write_kinds(db, campaign, user, kinds, body)
+    db.expire_all()                      # the run's row as it is now (its slot), its drafts as stored
+    campaign, run = find_run(db, tenant_id, run_id)
+    return _run_out(db, campaign, run)
+
+
 @router.post("/runs/{run_id}/send", response_model=ss.RunOut, responses=_SEND_REFUSALS)
 def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends(get_db),
              user: CurrentUser = Depends(_MANAGERS)):
@@ -486,6 +782,15 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
         raise HTTPException(422, OFF_TO_SEND.format(names=_names(off)))
     tiers = {target.id: effective_tier(campaign.tier, e) for target, e in people}      # at the send
     kinds = {target.id: _kind(campaign.tier, tiers[target.id]) for target, _ in people}
+    now = _now()
+    claimed = db.execute(update(m.SimRun)
+                         .where(m.SimRun.campaign_id == campaign.id, m.SimRun.sent_at.is_(None),
+                                m.SimRun.halted_at.is_(None), m.SimRun.completed_at.is_(None))
+                         .values(sent_at=now, sent_by=user.email))
+    if claimed.rowcount != 1:            # the run's own row says it was sent or ended - meanwhile too (N3213)
+        _refused_write(db, campaign.id, sent=SENT_ALREADY, not_sent=ENDED_BEFORE_SENT)
+    # the drafts read under the claim (N3465): a draft stored meanwhile is read here - or its store, holding
+    # the same row after this commit, finds the run sent; a refusal below rolls the claim back
     newest = {d.kind: d for d in _drafts(db, campaign)}      # the oldest first: each kind's last, its newest
     lacking: dict[m.DraftKind, list[m.Employee]] = {}
     for target, e in people:
@@ -495,13 +800,6 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
         raise HTTPException(409, NOT_APPROVED.format(who="; ".join(
             f"{_names(lacking[kind])} ({KIND_LABELS[kind]})" for kind in m.DraftKind if kind in lacking)))
     managers = _managers(db, tenant_id, [e for target, e in people if tiers[target.id] == 3])
-    now = _now()
-    claimed = db.execute(update(m.SimRun)
-                         .where(m.SimRun.campaign_id == campaign.id, m.SimRun.sent_at.is_(None),
-                                m.SimRun.halted_at.is_(None), m.SimRun.completed_at.is_(None))
-                         .values(sent_at=now, sent_by=user.email))
-    if claimed.rowcount != 1:            # the run's own row says it was sent or ended - meanwhile too (N3213)
-        _refused_write(db, campaign.id, sent=SENT_ALREADY, not_sent=ENDED_BEFORE_SENT)
     for target, e in people:
         target.effective_tier = tiers[target.id]
         sent = newest[kinds[target.id]]
