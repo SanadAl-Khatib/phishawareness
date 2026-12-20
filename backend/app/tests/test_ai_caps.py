@@ -706,8 +706,11 @@ def test_the_settle_waits_a_moment_for_the_workers_end(run):
     later = threading.Timer(0.3, c.ended)
     later.start()
     try:
+        started = time.monotonic()
         _settle(c)
+        took = time.monotonic() - started
         assert all_free(run)                                          # freed in the settle's own transaction
+        assert 0.25 < took < 0.8                                      # it waited for the end, and no longer
     finally:
         later.join(BOUND)
 
