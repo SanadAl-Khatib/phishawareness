@@ -259,8 +259,10 @@ def _text(value, cap: int) -> str | None:
     form so (N3380) - is cut at a space BEFORE the cleaning (it bounds the work, and a number or an address
     cut in two could slip under the rules), and
     what it ends in after the cleaning loses its last digits and separators - the part of a phone number
-    written with spaces that the cut may have split from the rest ("555 123" of "555 123 4567", N3366); one
-    cut after the cleaning is cleaned again."""
+    written with spaces that the cut may have split from the rest ("555 123" of "555 123 4567", N3366); a tag
+    the cut leaves open - its "<" with no ">" after it - is dropped with the cut, as the whole tag would have
+    been stripped ("<b class=x>" cut after "<b" left "b", which hid "555 123" from that, N3389); one cut after
+    the cleaning is cleaned again."""
     if not isinstance(value, str):
         return None
     bound = RAW_TIMES * cap
@@ -270,6 +272,9 @@ def _text(value, cap: int) -> str | None:
     if cut:
         head = value[:bound].rsplit(maxsplit=1)
         value = head[0] if len(head) == 2 else ""
+        opened = value.rfind("<")
+        if opened >= 0 and ">" not in value[opened:]:
+            value = value[:opened]          # a tag the cut left open goes with the cut (N3389)
     try:
         value = gate.clean(value)
         if cut:

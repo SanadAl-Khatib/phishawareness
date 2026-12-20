@@ -645,3 +645,22 @@ def test_a_cut_text_that_ends_in_no_number_keeps_its_punctuation(words):
     # N3388: only a run that holds a number is dropped from a cut text's end
     assert prompt._text(cut_in_its_end(words, len(words) - 2), prompt.DESCRIPTION_MAX) == \
         "Read the notice" + words[:-4]
+
+
+@pytest.mark.parametrize("tail, inside", [
+    (" 555 123 <b class=x> 4567 end", " 555 123 <b class=x"),
+    (" 555 123 <!-- a note --> 4567 end", " 555 123 <!-- a"),
+    (" 555 123 <span title=y> 4567 end", " 555 123 <span title=y"),
+    (" 555 123 <a href=x title=y> 4567 end", " 555 123 <a href=x"),
+], ids=["attribute", "comment", "span", "two-attributes"])
+def test_a_raw_cut_inside_a_tag_lets_no_number_leave(tail, inside):
+    # K-e2-8 (N3389): the cut at a space left "<b" of "<b class=x>" - the "<" stripped, "b" kept, so the
+    # cleaned text ended in no digit and "555 123" left; a tag the cut leaves open is dropped with the cut
+    assert prompt._text(cut_in_its_end(tail, len(inside)), prompt.DESCRIPTION_MAX) == "Read the notice"
+
+
+def test_a_tag_the_cut_leaves_open_is_dropped_and_a_closed_one_is_stripped_as_ever():
+    assert prompt._text(cut_in_its_end(" Join us <b class=x> now", len(" Join us <b class=x")),
+                        prompt.DESCRIPTION_MAX) == "Read the notice Join us"
+    assert prompt._text(cut_in_its_end(" Join <b>us</b> now", len(" Join <b>us</b> n")),
+                        prompt.DESCRIPTION_MAX) == "Read the notice Join us"
