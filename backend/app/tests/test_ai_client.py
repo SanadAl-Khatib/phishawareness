@@ -30,7 +30,7 @@ import pytest
 from sqlalchemy import update
 
 import app.db.base as base
-from app.ai import client, errors
+from app.ai import claude, client, errors
 from app.config import settings
 from app.db import models as m
 from app.logging_config import LOGGER_NAME
@@ -62,9 +62,17 @@ class Mock:
         return self.answer(request)
 
 
+def claimed(request: dict = ASK) -> claude.Permit:
+    """The send claude.call claims for `request` under a reservation that covers it - the factory builds a
+    client only for one (K-h2, N3483)."""
+    size = claude.request_bytes(request)
+    with claude.permitted(max_tokens=request["max_tokens"], fallback=False, size=size):
+        return claude._claim(request)
+
+
 def call(key: str, mock: Mock):
-    with client.built(key, mock.http) as claude:
-        return claude.messages.create(**ASK)
+    with client.built(key, mock.http, permit=claimed()) as made:
+        return made.messages.create(**ASK)
 
 
 def stored(key: str | None) -> None:
@@ -139,9 +147,9 @@ def test_only_the_address_and_the_stored_key_whatever_the_environment_says(insta
 
 
 def test_the_client_holds_the_stored_key_alone(install, dummies):
-    with client.built(key_now(), Mock().http) as claude:
-        assert (claude.api_key, claude.auth_token, claude.credentials) == (install, None, None)
-        assert str(claude.base_url).rstrip("/") == "https://api.anthropic.com"
+    with client.built(key_now(), Mock().http, permit=claimed()) as made:
+        assert (made.api_key, made.auth_token, made.credentials) == (install, None, None)
+        assert str(made.base_url).rstrip("/") == "https://api.anthropic.com"
 
 
 def test_custom_headers_from_the_environment_refuse_every_call(install, monkeypatch):
@@ -170,19 +178,19 @@ def test_opentelemetry_is_off_whatever_its_variables_say(install, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_OPEN_TELEMETRY_TRACES_CONTENT_MODE", "content")
     monkeypatch.setenv("ANTHROPIC_OPEN_TELEMETRY_PROPAGATION", "true")
     mock = Mock()
-    with client.built(install, mock.http) as claude:
-        assert claude.open_telemetry["traces"]["enabled"] is False
-        claude.messages.create(**ASK)
+    with client.built(install, mock.http, permit=claimed()) as made:
+        assert made.open_telemetry["traces"]["enabled"] is False
+        made.messages.create(**ASK)
     assert "traceparent" not in mock.requests[0].headers
 
 
 def test_the_fixed_arguments(install):
     mock = Mock()
-    with client.built(install, mock.http) as claude:
-        assert claude.max_retries == 1
-        assert claude.timeout == anthropic.Timeout(60.0, connect=5.0)
-        assert (claude.base_url.scheme, claude.base_url.host) == ("https", "api.anthropic.com")
-        claude.messages.create(**ASK)
+    with client.built(install, mock.http, permit=claimed()) as made:
+        assert made.max_retries == 1
+        assert made.timeout == anthropic.Timeout(60.0, connect=5.0)
+        assert (made.base_url.scheme, made.base_url.host) == ("https", "api.anthropic.com")
+        made.messages.create(**ASK)
     assert mock.requests[0].extensions["timeout"] == {"connect": 5.0, "read": 60.0, "write": 60.0,
                                                       "pool": 60.0}
 
@@ -224,10 +232,10 @@ def test_the_factorys_own_http_client_follows_no_redirect():
 # --- per call -----------------------------------------------------------------------------------------------
 def test_built_per_call_and_closed_after_it(install):
     first, second = Mock(), Mock()
-    with client.built(install, first.http) as one:
+    with client.built(install, first.http, permit=claimed()) as one:
         one.messages.create(**ASK)
     assert first.http.is_closed and one.is_closed()
-    with client.built(install, second.http) as two:
+    with client.built(install, second.http, permit=claimed()) as two:
         two.messages.create(**ASK)
     assert two is not one and second.http.is_closed
 

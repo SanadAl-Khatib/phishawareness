@@ -2,7 +2,9 @@
 gate's 4.2 and 4.10 (b); SR-09, SR-16, BD-20, CP-13).
 
 A call's client is BUILT PER CALL from the key read for that call, and closed after it (`built`, a `with`
-block) - never kept across calls, so a key removed or replaced is never used again (SR-09):
+block) - never kept across calls, so a key removed or replaced is never used again (SR-09) - and only for the
+one send claude.call claimed under the caps' reservation (`permit`; N3483, K-h2: a client built anywhere else
+is refused, claude.Unreserved, nothing built):
 
     anthropic.Anthropic(api_key=<the stored key>, base_url="https://api.anthropic.com",
                         timeout=anthropic.Timeout(60.0, connect=5.0), max_retries=1,
@@ -110,9 +112,14 @@ def new_http_client() -> httpx2.Client:
 
 
 @contextmanager
-def built(key: str, http_client: httpx2.Client | None = None) -> Iterator[anthropic.Anthropic]:
-    """A client for one call, closed when the block ends. `http_client`: the tests' mock (K2) - none in the
-    product, which gets new_http_client()."""
+def built(key: str, http_client: httpx2.Client | None = None, *,
+          permit=None) -> Iterator[anthropic.Anthropic]:
+    """A client for one call, closed when the block ends - only for the send claude.call claimed: `permit`,
+    its claude.Permit, one client each (N3483: none, one no send claimed, one whose client is built already -
+    claude.Unreserved, nothing built). `http_client`: the tests' mock (K2) - none in the product, which gets
+    new_http_client()."""
+    from app.ai import claude as calls  # it imports this module: read when a client is built
+    calls.one_client(permit)
     _environment_refuses()
     if not key:
         raise errors.AIError(errors.NO_KEY)

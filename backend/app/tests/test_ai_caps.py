@@ -1325,3 +1325,68 @@ def test_room_freed_between_the_reservations_update_and_its_read_is_told_to_try_
         event.remove(base.engine, "after_cursor_execute", free_after_the_update)
     assert freed
     assert (refused.value.kind, refused.value.headers) == (caps.COST_IN_FLIGHT, {"Retry-After": "30"})
+
+
+# --- the seventh adversarial check (chat 70, D/c70_adv7_findings.md caps-1; design call N3483) --------------
+# a client is built only for the send claude.call claimed - claude._send called in a work, client.built in a
+# work, a send of another request than the one claimed, a second client under one claim: claude.Unreserved,
+# nothing built nor sent; the reservation kept whole (a fault of the code) and the slots freed at once
+DRAFT_ASK = claude.draft_request(model=OPUS, system="s", user="u", schema={"type": "object"})
+
+
+def _ask(made, request):
+    with made as c:
+        return c.beta.messages.create(**request)
+
+
+@pytest.mark.parametrize("how", ["_send", "built", "built-with-the-works-permit"])
+def test_a_send_or_a_client_built_in_the_work_itself_is_refused_before_it_is_sent(run, how):
+    # D/c70_adv7_findings.md caps-1: each sent 8,000 max_tokens and the fallback under a Test call's
+    # reservation (16 tokens, none), took the day past the dollar cap and held a slot until STALE
+    mock = Mock(message(usage={"input_tokens": 20_000, "output_tokens": 8_000}))
+    work = {"_send": lambda key, on_end: claude._send(key, DRAFT_ASK, mock.http, time.monotonic()),
+            "built": lambda key, on_end: _ask(client.built(key, mock.http), DRAFT_ASK),
+            "built-with-the-works-permit": lambda key, on_end: _ask(
+                client.built(key, mock.http, permit=claude._PERMIT.get()), DRAFT_ASK)}[how]
+    with base.SessionLocal() as db, pytest.raises(claude.Unreserved):
+        caps.guarded(db, caps.size_of(SAY_OK), max_tokens=16, fallback=False, work=work)
+    assert mock.requests == []
+    assert day_row() == (1, _test_call_worst()[1], 0) and all_free(run)
+
+
+def test_a_send_of_another_request_than_the_one_claimed_is_refused(run):
+    mock = Mock()
+
+    def work(key, on_end):
+        permit = claude._claim(SAY_OK)                       # the Test call's request, as reserved
+        return claude._send(key, DRAFT_ASK, mock.http, time.monotonic(), permit)
+    with base.SessionLocal() as db, pytest.raises(claude.Unreserved):
+        caps.guarded(db, caps.size_of(SAY_OK), max_tokens=16, fallback=False, work=work)
+    assert mock.requests == []
+
+
+def test_a_second_client_under_one_claim_is_refused(run):
+    mock, sent = Mock(), []
+
+    def work(key, on_end):
+        permit = claude._claim(SAY_OK)
+        sent.append(claude._send(key, SAY_OK, mock.http, time.monotonic(), permit))
+        return claude._send(key, SAY_OK, mock.http, time.monotonic(), permit)
+    with base.SessionLocal() as db, pytest.raises(claude.Unreserved):
+        caps.guarded(db, caps.size_of(SAY_OK), max_tokens=16, fallback=False, work=work)
+    assert len(sent) == 1 and len(mock.requests) == 1
+
+
+def test_a_client_built_outside_any_call_is_refused(run):
+    mock = Mock()
+    with pytest.raises(claude.Unreserved):
+        _ask(client.built(run["key"], mock.http), SAY_OK)
+    assert mock.requests == []
+
+
+def test_claude_call_builds_its_one_client_in_the_pools_worker(run):
+    # the real path: the permit claimed in the caller's thread travels to the worker (which has no context
+    # of its own) with its send - one client, one request, the Test call answered
+    mock = Mock()
+    called = a_test_call(mock)
+    assert len(mock.requests) == 1 and called.message.stop_reason == "end_turn"

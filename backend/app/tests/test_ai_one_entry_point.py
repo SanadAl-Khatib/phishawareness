@@ -12,9 +12,12 @@ and `_send`; app.ai.client's `built` (the client factory's build); app.ai.drafti
 `partial(claude.call, ...)`), or one of its attributes (`claude.call.__call__`) - is allowed only:
 1. inside the body of another sender, in that sender's own module - the chain itself (produce ->
    _from_claude -> claude.draft -> call -> _send -> client.built), the def known by its qualified name
-   (N3438, caps-2: a method or a nested def named `draft` or `_from_claude` is no sender);
+   (N3438, caps-2: a method or a nested def named `draft` or `_from_claude` is no sender) - but `_send` and
+   `client.built`, which claim no permit, only on claude.py's own call path: `_send` in claude.call,
+   client.built in claude._send (N3482, K-h2 - the seventh adversarial check's caps-1);
 2. inside the value of the `work=` keyword of a call to app.ai.caps.guarded (`work=lambda key, on_end:
-   ...`);
+   ...`) - the senders that claim the permit alone: claude.call, and claude.draft, drafting.produce and
+   drafting._from_claude through it (N3482);
 3. for drafting.produce, a direct call whose `use=` names the simulated provider ("simulated",
    drafting.SIMULATED or simulated.PROVIDER): it reads no key and sends nothing.
 And (N3407): THE KEY READ, app.ai.client.key_for_call, only in caps.guarded's own body; a `spend=` given to
@@ -28,8 +31,9 @@ nothing) - and, N3438 (caps-1), named only there (app.ai.client.BASE_URL); THE K
 (app.db.models.AIProvider.api_key) named only in the factory's read (client.key_for_call) and in the status's
 "is it set" (routes_ai_provider._key_stored, never decrypted); no star import from the AI package or the SDK
 (it binds names the scan cannot see). And (N3436,
-K-h1): THE PERMIT of one send (app.ai.claude.permitted - its Permit and its context variable too), which
-claude.call needs before it sends anything, granted only in caps.guarded's own body and kept in claude.py.
+K-h1): THE PERMIT of one send (app.ai.claude.permitted - its Permit, its context variable and `_claim`, which
+takes its send, too), which claude.call needs before it sends anything, granted only in caps.guarded's own
+body and kept in claude.py.
 
 A name is resolved through the module's imports anywhere in it (`from app.ai import claude [as x]`, `import
 app.ai.claude [as x]`, `from app.ai.claude import call [as y]`, the relative `from . import claude`, `from
@@ -49,8 +53,10 @@ scripts.helpers import send` - those modules are never imported: they run code a
 from another function, or reached on what a call returns (`claude.Quick().draft(...)` - Quick's own body is
 read: its use of `call` is reported there); the key read through a row (`db.get(AIProvider, ...).api_key` -
 the column is deferred with raiseload: it raises); an address built from parts (an f-string). And rule 2 lets
-any sender inside work= through - several sends, a sender kept and called after the settle, a request asking
-for more than was reserved: claude.call's permit refuses those at run time, before anything is sent (N3436).
+a sender that claims the permit inside work= through - several sends, a sender kept and called after the
+settle, a request asking for more than was reserved: claude.call's permit refuses those at run time, before
+anything is sent (N3436); and a client built for anything but the send claude.call claimed - a sender passed
+in or reached through getattr included - client.built refuses at run time, nothing built (N3483).
 
 The tests turn red when a reference is found outside the rules, when the scan no longer finds the places it
 must (GUARDED, CHAIN, FOUND - so it cannot pass by finding nothing), or when its rules stop telling the cases
@@ -79,7 +85,11 @@ KEY_COLUMN_AT = {("app/ai/client.py", "key_for_call"),         # the factory's r
                  ("app/api/routes_ai_provider.py", "_key_stored")}   # the status's "is it set" (no decrypt)
 ADDRESS = "app.ai.client.BASE_URL"                             # the API's address (N3438)
 PERMIT = "app.ai.claude.permitted"                             # one send's permit (N3436)
-PERMIT_PARTS = {PERMIT, "app.ai.claude._PERMIT", "app.ai.claude.Permit"}       # what can grant one
+PERMIT_PARTS = {PERMIT, "app.ai.claude._PERMIT", "app.ai.claude.Permit",       # what can grant one -
+                "app.ai.claude._claim"}                                        # or take its send
+UNCLAIMED_AT = {"app.ai.claude._send": ("app/ai/claude.py", "call"),           # the senders that claim no
+                "app.ai.client.built": ("app/ai/claude.py", "_send")}          # permit: claude.py's call
+                                                                               # path alone (N3482)
 PERMIT_AT = {("app/ai/caps.py", "guarded")}                    # where it is granted
 CLAUDE_FILE = "app/ai/claude.py"                                # where the permit is kept
 SPEND_FORWARD = ("app/ai/drafting.py", "write")                # drafting.write gives its own spend= on
@@ -385,6 +395,9 @@ def _reference(rel, own, path, node, inside, parents, names):
     sender = _watched(path, SENDERS)
     if sender is None:
         return None
+    if sender in UNCLAIMED_AT:                         # N3482, caps-1: never in a work=, nor another sender
+        return ("chain", (rel, inside, sender)) if (rel, inside) == UNCLAIMED_AT[sender] else (
+            "wrong", (rel, node.lineno, sender))
     if inside is not None and f"{own}.{inside}" in SENDERS:
         return "chain", (rel, inside, sender)
     if _in_work(node, parents, names):
@@ -605,7 +618,8 @@ def test_the_checks_bypass_module_is_reported_whole():
     "size=1)\n",
     "from app.ai import claude\ndef f():\n    claude._PERMIT.set(claude.Permit(8000, True, 10**6))\n",
     "from app.ai import caps\ndef f():\n    return caps.claude.permitted\n",
-], ids=["granted-around-a-send", "imported", "set-by-hand", "re-exported"])
+    "from app.ai import claude\ndef f(r):\n    return claude._claim(r)\n",
+], ids=["granted-around-a-send", "imported", "set-by-hand", "re-exported", "claimed-by-hand"])
 def test_a_permit_granted_outside_the_entry_point_is_reported(source):
     wrong = scan("app/api/made_up.py", source)[0]
     assert {name for _, _, name in wrong} & PERMIT_PARTS, wrong
@@ -707,3 +721,53 @@ def test_a_class_named_like_a_sender_holds_no_chain_in_its_body():
     # N3438: a class's own body is in no def - a class named `call` in claude.py is no sender
     source = "def _send(k):\n    return 1\nclass call:\n    sent = _send\n"
     assert len(scan("app/ai/claude.py", source)[0]) == 1
+
+
+# --- K-h2 (D/c70_adv7_findings.md caps-1; design call N3482): rule 2 lets through only the senders that claim
+# the permit; claude._send and client.built, which claim none, only on claude.py's own call path -------------
+SEND_IN_WORK = ("import time\nfrom app.ai import caps, claude\ndef test_call(db, request):\n"
+                "    return caps.guarded(db, caps.size_of({'m': 1}), max_tokens=16, fallback=False,\n"
+                "                        work=lambda key, on_end: claude._send(key, request, None, "
+                "time.monotonic()))\n")
+BUILT_IN_WORK = ("from app.ai import caps, client\ndef _ask(made, request):\n    with made as c:\n"
+                 "        return c.beta.messages.create(**request)\ndef test_call(db, request):\n"
+                 "    return caps.guarded(db, caps.size_of({'m': 1}), max_tokens=16, fallback=False,\n"
+                 "                        work=lambda key, on_end: _ask(client.built(key), request))\n")
+
+
+@pytest.mark.parametrize("rel, source, sender", [
+    ("app/api/zz_probe.py", SEND_IN_WORK, "app.ai.claude._send"),
+    ("app/api/zz_probe.py", BUILT_IN_WORK, "app.ai.client.built"),
+    ("app/ai/drafting.py", "from app.ai import claude\ndef produce(b, key):\n"
+                           "    return claude._send(key, {}, None, 0)\n", "app.ai.claude._send"),
+    ("app/ai/drafting.py", "from app.ai import client\ndef _from_claude(key):\n"
+                           "    with client.built(key) as c:\n        return c\n", "app.ai.client.built"),
+    ("app/ai/claude.py", "def _send(k, r):\n    return 1\ndef draft(key):\n    return _send(key, {})\n",
+     "app.ai.claude._send"),
+    ("app/ai/claude.py", "from app.ai import client\ndef call(key, r):\n    with client.built(key) as c:\n"
+                         "        return c\n", "app.ai.client.built"),
+], ids=["send-in-work", "built-in-work", "send-in-produce", "built-in-from-claude", "send-in-draft",
+        "built-in-call"])
+def test_a_sender_that_claims_no_permit_is_named_only_on_claude_pys_call_path(rel, source, sender):
+    # D/c70_adv7_findings.md caps-1: the check's two work= lambdas were rule 2's "guarded" places, wrong=[]
+    wrong, guarded, _, _ = scan(rel, source)
+    assert [name for _, _, name in wrong] == [sender] and guarded == [], (wrong, guarded)
+
+
+def test_claude_pys_call_path_names_send_and_built():
+    source = ("from functools import partial\nfrom app.ai import client\n"
+              "def _send(key, request, permit=None):\n    with client.built(key, permit=permit) as c:\n"
+              "        return c\ndef call(key, request):\n    return partial(_send, key, request)\n")
+    wrong, _, chain, _ = scan("app/ai/claude.py", source)
+    assert wrong == []
+    assert set(chain) == {("app/ai/claude.py", "_send", "app.ai.client.built"),
+                          ("app/ai/claude.py", "call", "app.ai.claude._send")}
+
+
+def test_rule_two_lets_the_claiming_senders_through():
+    # the four that claim the permit at run time - claude.call itself, and draft, produce, _from_claude by it
+    for target in ("claude.call(key, r)", "claude.draft(key, model='m', system='s', user='u', schema={})",
+                   "drafting.produce(b, use='claude', key=key)", "drafting._from_claude(b, key=key)"):
+        source = HEAD + GUARDED_CALL.format("work=lambda key, on_end: " + target)
+        wrong, guarded, _, _ = scan("app/api/made_up.py", source)
+        assert wrong == [] and len(guarded) == 1, (target, wrong)

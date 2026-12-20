@@ -30,7 +30,12 @@ returned: the permit is the work's alone - a context variable, set for it and re
 inside the work has none), and a request that asks for more than was reserved: more max_tokens, a fallback
 (`fallbacks`) when none was reserved, texts and numbers (`request_bytes`) past the prompt's bytes reserved and
 REQUEST_OVERHEAD (the request's own words - its keys, the model's name, the beta's), or an SDK option that
-could send more (`extra_body`, `extra_query`, `extra_headers`).
+could send more (`extra_body`, `extra_query`, `extra_headers`). And (N3483, K-h2 - the seventh adversarial
+check's caps-1) a client is built only for the send `call` claimed: the claim keeps its request, `_send` sends
+only that one, and client.built builds one client for it (`one_client`) - `_send` or client.built called on
+their own (in a work, say: their sends would pass no claim), a send of another request than the one claimed, a
+second client under one claim are refused the same way, nothing built. The claimed permit goes to the pool's
+worker with its send (`_send`'s `permit`): the worker has no context of its own.
 
 THE BOUND (SR-09, N3128): the whole call - the client's build, both attempts and the name lookup, which has
 no timeout of its own (accounts/breach.py) - runs in a worker of this module's own pool (WORKERS, twice the
@@ -123,11 +128,13 @@ class Unreserved(RuntimeError):
 @dataclass
 class Permit:
     """What one reservation covers (N3436): max_tokens at most, a fallback or not, the prompt's bytes - and
-    one send."""
+    one send: the request claimed for it, and the one client it is sent with (N3483)."""
     max_tokens: int
     fallback: bool
     size: int
     sent: bool = False
+    request: Any = None
+    built: bool = False
 
 
 _PERMIT: contextvars.ContextVar[Permit | None] = contextvars.ContextVar("claude_permit", default=None)
@@ -154,8 +161,8 @@ def request_bytes(value) -> int:
     return len(str(value).encode("utf-8"))
 
 
-def _claim(request: dict) -> None:
-    """The permit's one send taken for `request` - or Unreserved, nothing sent."""
+def _claim(request: dict) -> Permit:
+    """The permit's one send taken for `request` (the permit, keeping it) - or Unreserved, nothing sent."""
     permit = _PERMIT.get()
     if permit is None:
         raise Unreserved("a call to Claude outside the caps' one entry point (caps.guarded's work)")
@@ -171,7 +178,17 @@ def _claim(request: dict) -> None:
     with _PERMIT_LOCK:
         if permit.sent:
             raise Unreserved("a second call under one reservation")
-        permit.sent = True
+        permit.sent, permit.request = True, request
+    return permit
+
+
+def one_client(permit: Permit | None) -> None:
+    """The one client of a claimed send taken (client.built's first step) - or Unreserved, nothing built
+    (N3483): no permit, a permit no send claimed, one whose client is built already."""
+    with _PERMIT_LOCK:
+        if permit is None or not permit.sent or permit.built:
+            raise Unreserved("a client built outside the one send claude.call claimed")
+        permit.built = True
 
 
 def within_deadline(work: Callable[[], T], *, deadline_s: float = DEADLINE_S,
@@ -193,10 +210,14 @@ def _ms_since(started: float) -> int:
     return int((time.monotonic() - started) * 1000)
 
 
-def _send(key: str, request: dict, http_client: httpx2.Client | None, started: float) -> Called:
-    """The call itself, in a worker: the client built for it and closed after it."""
+def _send(key: str, request: dict, http_client: httpx2.Client | None, started: float,
+          permit: Permit | None = None) -> Called:
+    """The call itself, in a worker: the client built for it and closed after it - only for the request
+    `call` claimed (`permit`, N3483), else Unreserved, nothing built."""
+    if permit is None or permit.request is not request:
+        raise Unreserved("a send of a request claude.call did not claim")
     try:
-        with client.built(key, http_client) as claude:
+        with client.built(key, http_client, permit=permit) as claude:
             raw = claude.beta.messages.with_raw_response.create(**request)
             try:
                 message = raw.parse()
@@ -217,11 +238,11 @@ def call(key: str, request: dict, *, http_client: httpx2.Client | None = None,
          deadline_s: float = DEADLINE_S, on_end: Callable[[], None] | None = None) -> Called:
     """One call of `request` under the overall deadline - its answer, or an AIError (noted); Unreserved when
     the caps' permit does not cover it (N3436)."""
-    _claim(request)
+    permit = _claim(request)
     started = time.monotonic()
     try:
-        return within_deadline(partial(_send, key, request, http_client, started), deadline_s=deadline_s,
-                               on_end=on_end)
+        return within_deadline(partial(_send, key, request, http_client, started, permit),
+                               deadline_s=deadline_s, on_end=on_end)
     except errors.AIError as error:
         errors.note(error, key=key)
         raise
