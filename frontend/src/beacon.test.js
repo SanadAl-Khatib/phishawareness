@@ -5,6 +5,11 @@
 // sent when it first passes 10 s (the engine's DWELL_THRESHOLD_SECONDS) and again at every hide, never beyond the
 // beacon's own limits (0 to 86,400 s); the typing at every hide unless the form was sent; the click and the field
 // focus once - so a tab switch to the console no longer loses the stay or the typing (design calls N3392-N3396).
+// Chat 70 (R-d2 - the fifth adversarial check's rd-1; the manager's call N3324): the stay is the time the page is
+// SHOWN - counted from the start if it is shown, paused at each hide, resumed at each show (the back-forward cache
+// too); a page loaded hidden counts from its first show - and its 10 s report comes when the shown time first passes
+// 10 s, its timer armed at each show for the rest and cleared at each hide: a tab left open in the background adds
+// nothing (design calls N3441-N3445).
 //
 // Each test opens a landing page of its own: a new jsdom window at the page's address, the beacon's settings in
 // window.PHISH_BEACON, then the file's text run in that window, as a browser runs a page's script - not in the console
@@ -89,10 +94,11 @@ afterEach(() => {
 // fires DOMContentLoaded from promises, so in the microtasks of the test's own `await` - before its next line).
 // `settings`: window.PHISH_BEACON (null: the page sets none). `beacon`: what navigator.sendBeacon does - "queues"
 // (answers true), "full" (answers false: it could not queue the data), "throws", or "none" (the browser has none).
-// `fetchThrows`: fetch itself throws.
+// `fetchThrows`: fetch itself throws. `shown`: the page visible when the script runs (false: a tab opened in the
+// background - hidden until the test shows it).
 async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "interactive", reading = 0,
-                         beacon = "queues", fetchThrows = false, body = PAGE } = {}) {
-  const page = { reads: [], said: [], listens: [], requests: [], armed: [], sentAtRun: null,
+                         beacon = "queues", fetchThrows = false, body = PAGE, shown = true } = {}) {
+  const page = { reads: [], said: [], listens: [], requests: [], armed: [], shows: [], sentAtRun: null,
                  sentBeforeContentLoaded: null };
   const out = Object.fromEntries(CONSOLE.map((name) => [name, (...args) => page.said.push([name, ...args.map(String)])]));
   const dom = new JSDOM(`<!DOCTYPE html><html lang="en"><head><title>Sign in</title></head><body>${body}</body></html>`,
@@ -101,6 +107,7 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
   const w = dom.window;
   page.window = w;
   pages.push(page);
+  w.addEventListener("pageshow", (event) => page.shows.push(event.persisted));
 
   // The page's two clocks (N3397): its Date.now - a wall clock, which can be set back or forward - and its timers'
   // own, which only goes forward (ms since the page opened). A timer the script arms runs when the test lets its
@@ -132,7 +139,7 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
     }
     pass(until - mono);
   };
-  let visibility = "visible";
+  let visibility = shown ? "visible" : "hidden";
   Object.defineProperty(w.document, "visibilityState", { configurable: true, get: () => visibility });
   Object.defineProperty(w.document, "hidden", { configurable: true, get: () => visibility === "hidden" });
   const sendBeacon = (url, data) => {
@@ -183,8 +190,12 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
     }
     page.sentAtRun = page.requests.length;
   };
+  // the load's pageshow (persisted false), as a browser fires it once the load's own handlers have run (the HTML
+  // standard's "the end") - jsdom fires none in this harness, at any `at` (probed in R-d2; N3445)
+  const showAtLoad = () => w.dispatchEvent(new w.PageTransitionEvent("pageshow", { persisted: false }));
   if (at === "loading") {
     run();
+    w.addEventListener("load", showAtLoad);
   } else {
     await new Promise((resolve, reject) => {
       const [target, type] = at === "interactive" ? [w.document, "readystatechange"] : [w, "load"];
@@ -193,6 +204,7 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
         target.removeEventListener(type, once);
         try { run(); resolve(); } catch (error) { reject(error); }
       });
+      w.addEventListener("load", showAtLoad);         // after the run's own listener (at "complete")
     });
   }
 
@@ -471,7 +483,7 @@ describe("typing: a boolean, never what was typed", () => {
     page.type("#password", "x");
     page.wait(2_000);
     page.hide();
-    page.wait(1_000);
+    page.wait(1_000);                             // hidden: not counted
     page.show();
     page.wait(1_000);
     page.hide();
@@ -479,7 +491,7 @@ describe("typing: a boolean, never what was typed", () => {
     page.submit();
     page.wait(1_000);
     page.leave();
-    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(2, true), stay(4, true), stay(5)]);
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(2, true), stay(3, true), stay(4)]);
   });
 
   test("typed while away is still told: shown, typed, hidden - with the typing", async () => {
@@ -496,7 +508,8 @@ describe("typing: a boolean, never what was typed", () => {
 
 describe("the stay: when it first passes 10 s, then at every hide (with the typing unless the form was sent), never "
          + "beyond the beacon's limits", () => {
-  test("at 10.5 s from the script's start, the first stay above 10 s as sent (11), alone - and only once", async () => {
+  test("at 10.5 s shown - from the script's start, on a page shown throughout - the first stay above 10 s as sent "
+       + "(11), alone - and only once", async () => {
     const page = await landing();
     page.type("#password", "x");
     page.wait(PASSES - 1);
@@ -515,29 +528,25 @@ describe("the stay: when it first passes 10 s, then at every hide (with the typi
       .toContain('e.event_type == "dwell" and (e.value or 0) > C.DWELL_THRESHOLD_SECONDS');
   });
 
-  test("whether the page is shown or hidden at 10.5 s", async () => {
+  test("a stay above 10 s already sent at a hide: its timer cleared there, nothing more", async () => {
     const page = await landing();
-    page.wait(3_000);
-    page.hide();
-    page.wait(9_000);
-    expect(await page.events()).toEqual([CLICKED, stay(3), stay(11)]);
-  });
-
-  test("a stay above 10 s already sent at a hide: nothing more when the late timer runs", async () => {
-    const page = await landing();
-    page.late(12_000);                          // a hidden tab's timer, held back past 10.5 s
+    page.late(12_000);                          // the timer held back past 10.5 s (a busy page's runs late)
     page.hide();
     page.wait(0);
     expect(await page.events()).toEqual([CLICKED, stay(12)]);
     expect(page.timersLeft()).toBe(0);
   });
 
-  test("a stay of exactly 10 s sent at a hide does not count as passing: the timer still sends 11", async () => {
+  test("a stay of exactly 10 s sent at a hide does not count as passing: the timer, armed again at the show for the "
+       + "rest, still sends 11", async () => {
     const page = await landing();
     page.wait(10_000);
     page.pagehide();
     page.pageshow();
-    page.wait(500);
+    expect(page.armed).toEqual([PASSES, 500]);
+    page.wait(499);
+    expect(await page.events()).toEqual([CLICKED, stay(10)]);
+    page.wait(1);
     expect(await page.events()).toEqual([CLICKED, stay(10), stay(11)]);
   });
 
@@ -553,8 +562,8 @@ describe("the stay: when it first passes 10 s, then at every hide (with the typi
     expect(await page.events()).toEqual([CLICKED, stay(11)]);
   });
 
-  test("the tab hidden, shown, hidden again: the stay each time, longer; the form sent, then the page left while "
-       + "hidden: nothing more", async () => {
+  test("the tab hidden, shown, hidden again: the stay each time, as shown so far; the form sent, then the page left "
+       + "while hidden: nothing more", async () => {
     const page = await landing();
     page.type("#password", "x");
     page.wait(20_000);
@@ -562,10 +571,22 @@ describe("the stay: when it first passes 10 s, then at every hide (with the typi
     expect(await page.events()).toEqual([CLICKED, FOCUS, stay(11), stay(20, true)]);
     page.wait(5_000);
     page.show();
+    page.wait(3_000);
     page.hide();
     page.submit();
     page.leave();
-    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(11), stay(20, true), stay(25, true)]);
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(11), stay(20, true), stay(23, true)]);
+  });
+
+  test("hidden and at once shown and hidden again: the stay as shown so far again, with the typing", async () => {
+    const page = await landing();
+    page.type("#q", "y");
+    page.wait(4_000);
+    page.hide();
+    page.wait(5_000);
+    page.show();
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(4, true), stay(4, true)]);
   });
 
   test("the page shown (visibilitychange to visible) sends nothing", async () => {
@@ -593,7 +614,8 @@ describe("the stay: when it first passes 10 s, then at every hide (with the typi
     expect(await page.events()).toEqual([CLICKED, stay(3)]);
   });
 
-  test("left for the back-forward cache, shown again from it, left again: the stay each time", async () => {
+  test("left for the back-forward cache, shown again from it, left again: the stay each time, the time in the cache "
+       + "not counted", async () => {
     const page = await landing();
     page.wait(3_000);
     page.pagehide(true);
@@ -601,7 +623,7 @@ describe("the stay: when it first passes 10 s, then at every hide (with the typi
     page.pageshow();
     page.wait(2_000);
     page.pagehide(true);
-    expect(await page.events()).toEqual([CLICKED, stay(3), stay(7)]);
+    expect(await page.events()).toEqual([CLICKED, stay(3), stay(5)]);
   });
 
   test("the form sent: nothing then; the stay at the hide after it, once for the leaving", async () => {
@@ -671,6 +693,175 @@ describe("the stay: when it first passes 10 s, then at every hide (with the typi
     expect(await page.events()).toEqual([CLICKED]);
     page.wait(1);
     expect(await page.events()).toEqual([CLICKED, stay(11)]);
+  });
+});
+
+describe("the stay is the time the page is shown: paused at each hide, resumed at each show; the 10 s report when "
+         + "the shown time first passes 10 s (R-d2 - the fifth adversarial check's rd-1)", () => {
+  test("seen 3 s, then hidden for a minute and closed: the stay of 3 alone - the hidden tab's minute adds nothing, and "
+       + "no 10 s report (the check's probe)", async () => {
+    const page = await landing();
+    page.wait(3_000);
+    page.hide();
+    expect(page.timersLeft()).toBe(0);                // the 10 s timer cleared at the hide
+    page.wait(60_000);
+    page.pagehide();
+    expect(await page.events()).toEqual([CLICKED, stay(3)]);
+  });
+
+  test("the demo's flow: shown 12 s - the 10 s report at 10.5 s shown; away to the console; back 5 s; away: a stay "
+       + "of 17", async () => {
+    const page = await landing();
+    page.wait(PASSES);
+    expect(await page.events()).toEqual([CLICKED, stay(11)]);
+    page.wait(12_000 - PASSES);
+    page.hide();
+    page.wait(60_000);
+    page.show();
+    expect(page.armed).toEqual([PASSES]);             // passed already: no timer at the show
+    page.wait(5_000);
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(11), stay(12), stay(17)]);
+  });
+
+  test("the 10 s timer cleared at each hide and armed again at each show for the rest of the 10.5 s", async () => {
+    const page = await landing();
+    page.wait(3_000);
+    page.hide();
+    page.wait(30_000);
+    page.show();
+    expect(page.armed).toEqual([PASSES, PASSES - 3_000]);
+    page.wait(4_000);
+    page.hide();
+    expect(page.timersLeft()).toBe(0);
+    page.wait(30_000);
+    page.show();
+    expect(page.armed).toEqual([PASSES, PASSES - 3_000, PASSES - 7_000]);
+    page.wait(PASSES - 7_000 - 1);
+    expect(await page.events()).toEqual([CLICKED, stay(3), stay(7)]);
+    page.wait(1);
+    expect(await page.events()).toEqual([CLICKED, stay(3), stay(7), stay(11)]);
+    expect(page.timersLeft()).toBe(0);
+  });
+
+  test("a return from the back-forward cache resumes the count and the 10 s timer; the minute in the cache adds "
+       + "nothing", async () => {
+    const page = await landing();
+    page.wait(8_000);
+    page.pagehide(true);
+    expect(page.timersLeft()).toBe(0);
+    page.wait(60_000);
+    expect(await page.events()).toEqual([CLICKED, stay(8)]);
+    page.pageshow();
+    expect(page.armed).toEqual([PASSES, PASSES - 8_000]);
+    page.wait(PASSES - 8_000);
+    expect(await page.events()).toEqual([CLICKED, stay(8), stay(11)]);
+    page.wait(12_000 - PASSES);
+    page.pagehide(true);
+    expect(await page.events()).toEqual([CLICKED, stay(8), stay(11), stay(12)]);
+  });
+
+  test("a page loaded hidden (a tab opened in the background) counts from its first show: no timer until then, the "
+       + "load's pageshow starts nothing", async () => {
+    const page = await landing({ shown: false });
+    await page.loaded();                              // jsdom's pageshow after the load, the page still hidden
+    expect(page.armed).toEqual([]);
+    page.wait(60_000);
+    expect(await page.events()).toEqual([CLICKED]);
+    page.show();
+    expect(page.armed).toEqual([PASSES]);
+    page.wait(4_000);
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(4)]);
+    page.wait(60_000);
+    page.show();
+    expect(page.armed).toEqual([PASSES, PASSES - 4_000]);
+    page.wait(PASSES - 4_000);
+    expect(await page.events()).toEqual([CLICKED, stay(4), stay(11)]);
+  });
+
+  test("a page loaded hidden and left before it was ever shown: one stay of 0 at its leaving, as at any hide - "
+       + "nothing counted (N3442)", async () => {
+    const page = await landing({ shown: false, at: "loading" });
+    await page.loaded();
+    page.wait(60_000);
+    page.leave();
+    page.pagehide();
+    expect(await page.events()).toEqual([CLICKED, stay(0)]);
+    expect(page.armed).toEqual([]);
+  });
+
+  test("the typing is never lost to what the page's visibility says: typed into a page that reads hidden, then left "
+       + "- the typing with the stay of 0 (N3442)", async () => {
+    const page = await landing({ shown: false });
+    page.type("#q", "z");
+    page.wait(5_000);
+    page.pagehide();
+    expect(await page.events()).toEqual([CLICKED, stay(0, true)]);
+  });
+
+  test.each(["loading", "interactive", "complete"])("the load's pageshow - one, after the load, as a browser fires it "
+                                                    + "(the harness's; jsdom fires none) - restarts nothing (at %s)",
+                                                    async (at) => {
+    const page = await landing({ at, reading: 3_000 });
+    await page.loaded();
+    expect(page.shows).toEqual([false]);
+    page.wait(1_000);
+    page.leave();
+    expect(await page.events()).toEqual([CLICKED, stay(at === "loading" ? 4 : 1)]);
+    expect(page.armed).toEqual([PASSES]);
+  });
+
+  test("shown again while shown - visibilitychange to visible, a pageshow - restarts nothing: the count goes on, no "
+       + "second timer", async () => {
+    const page = await landing();
+    page.wait(3_000);
+    page.show();
+    page.pageshow();
+    expect(page.armed).toEqual([PASSES]);
+    page.wait(PASSES - 3_000);
+    expect(await page.events()).toEqual([CLICKED, stay(11)]);
+    page.wait(1_500);
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(11), stay(12)]);
+  });
+
+  test("the page's clock set back during a later showing takes away none of the time shown before it", async () => {
+    const page = await landing();
+    page.wait(5_000);
+    page.hide();
+    page.show();
+    page.setClock(-60_000);                           // this showing now reads -58 s at its hide: none
+    page.wait(2_000);
+    page.hide();
+    page.show();
+    page.wait(3_000);
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(5), stay(5), stay(8)]);
+  });
+
+  test("the page's clock set back: the timer, armed again for the rest, is cleared at a hide too", async () => {
+    const page = await landing();
+    page.wait(2_000);
+    page.setClock(-5_000);
+    page.wait(PASSES - 2_000);                      // the timer's own 10.5 s: 5.5 s shown - armed again for 5 s
+    expect(page.armed).toEqual([PASSES, 5_000]);
+    page.hide();
+    expect(page.timersLeft()).toBe(0);
+    page.wait(60_000);
+    expect(await page.events()).toEqual([CLICKED, stay(6)]);
+  });
+
+  test("the page's clock set back while hidden changes nothing: hidden time is never read", async () => {
+    const page = await landing();
+    page.wait(5_000);
+    page.hide();
+    page.setClock(-60_000);
+    page.wait(1_000);
+    page.show();
+    page.wait(3_000);
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(5), stay(8)]);
   });
 });
 

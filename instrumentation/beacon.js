@@ -12,17 +12,21 @@
  *     that can obtain what a person typed.
  *   - It attaches no character-level key logging. "Typing happened" is a single
  *     boolean; the characters are never inspected or transmitted.
- *   - The only number it ever sends is elapsed seconds on the page.
+ *   - The only number it ever sends is the seconds the page was shown.
  *   - It transmits: event type + (for dwell) seconds. Nothing else.
  *
  * WHEN it reports: the click-through at load, and a credential field's first
- * focus - each once. The stay (dwell seconds since the script started, within
- * the platform's limits of 0 to 86,400) once when it first passes 10 s - the
+ * focus - each once. The stay (dwell): the seconds the page has been SHOWN,
+ * within the platform's limits of 0 to 86,400 - counted from the start if the
+ * page is shown, paused while it is hidden (another tab, the window
+ * minimised, the page left or kept in the back-forward cache) and resumed
+ * when it is shown again; a page opened in a background tab counts from its
+ * first showing. It is reported once when it first passes 10 s - the
  * platform scores a stay only above 10 s - and again each time the page is
- * hidden (another tab, the window minimised, the page left), with "typed
- * without submitting" when typing happened and the form was not sent. So a
- * visitor who switches tabs and comes back loses nothing; the platform keeps
- * the longest stay and each flag once.
+ * hidden, with "typed without submitting" when typing happened and the form
+ * was not sent. So a visitor who switches tabs and comes back loses nothing,
+ * a tab left open in the background adds nothing, and the platform keeps the
+ * longest stay and each flag once.
  *
  * If you ever find yourself tempted to send field contents "just for realism",
  * stop: that turns an awareness tool into a credential harvester, the backend
@@ -70,7 +74,6 @@
   var PASSES_SECONDS = 10;
   var MOST_SECONDS = 86400;
 
-  var start = Date.now();
   var typed = false;          // did ANY typing occur? (content never inspected)
   var focusedField = false;   // did a credential-ish field get focus?
   var submitted = false;
@@ -78,11 +81,25 @@
   var away = false;           // hidden, and its stay already reported
   var passed = false;         // a stay above PASSES_SECONDS already reported
 
-  // Whole seconds since the script started, kept within the platform's limits:
-  // a stay outside them would be refused together with the events beside it.
-  function secondsOnPage() {
-    var seconds = Math.round((Date.now() - start) / 1000);
-    return Math.min(Math.max(seconds, 0), MOST_SECONDS);
+  function isHidden() {
+    return document.visibilityState === "hidden";
+  }
+
+  // The time shown: the showings before this one, and this one while it lasts
+  // (shownSince: when the page was last shown; null while it is hidden). A
+  // showing that the page's clock, set back, reads below zero counts as none -
+  // the time shown before it stays.
+  var shownBefore = 0;
+  var shownSince = isHidden() ? null : Date.now();
+  function shownMs() {
+    var current = shownSince === null ? 0 : Math.max(Date.now() - shownSince, 0);
+    return shownBefore + current;
+  }
+
+  // Whole seconds shown, kept within the platform's limits: a stay outside
+  // them would be refused together with the events beside it.
+  function secondsShown() {
+    return Math.min(Math.round(shownMs() / 1000), MOST_SECONDS);
   }
 
   // Fire-and-forget. sendBeacon survives page unload; fetch is the fallback.
@@ -153,7 +170,7 @@
   // The stay - and, when the page is hidden, typed_no_submit if typing
   // happened and the form was not sent.
   function reportStay(hiding) {
-    var seconds = secondsOnPage();
+    var seconds = secondsShown();
     var events = [{ type: "dwell", seconds: seconds }];
     if (hiding && typed && !submitted) {
       events.push({ type: "typed_no_submit" });
@@ -170,37 +187,51 @@
     emitClickOnce();
   }
 
-  // Each time the page is hidden - another tab, the window minimised, the page
-  // left (visibilitychange is the most reliable "leaving" signal on mobile;
-  // pagehide also covers a page kept in the back-forward cache) - the stay is
-  // reported once, until the page is shown again.
-  function hidden() {
-    if (away) return;
-    away = true;
-    reportStay(true);
-  }
-  function shown() {
-    away = false;
-  }
-  document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "hidden") hidden(); else shown();
-  });
-  window.addEventListener("pagehide", hidden);
-  window.addEventListener("pageshow", shown);
-
-  // The stay as it first passes PASSES_SECONDS - when the whole seconds first
-  // read one more - unless a hide has already reported a longer one. A timer
-  // can run late, never early by its own clock; if the page's clock was set
-  // back meanwhile, it waits until the stay itself has passed.
+  // The stay as it first passes PASSES_SECONDS - when the whole seconds shown
+  // first read one more - unless a hide has already reported a longer one: a
+  // timer that runs only while the page is shown, armed at each show for the
+  // rest of the time and cleared at each hide. A timer can run late, never
+  // early by its own clock; if the page's clock was set back meanwhile, it
+  // waits until the stay itself has passed.
   var PASSES_MS = (PASSES_SECONDS + 0.5) * 1000;
+  var passing = null;
   function stayPasses() {
-    if (passed) return;
-    var left = PASSES_MS - (Date.now() - start);
+    var left = PASSES_MS - shownMs();
     if (left > 0) {
-      setTimeout(stayPasses, left);
+      passing = setTimeout(stayPasses, left);
       return;
     }
     reportStay(false);
   }
-  setTimeout(stayPasses, PASSES_MS);
+  function armPassing() {
+    if (!passed) passing = setTimeout(stayPasses, PASSES_MS - shownMs());
+  }
+
+  // Each time the page is hidden - another tab, the window minimised, the page
+  // left (visibilitychange is the most reliable "leaving" signal on mobile;
+  // pagehide also covers a page kept in the back-forward cache) - the count
+  // pauses and the stay is reported, once, until the page is shown again
+  // (visibilitychange to visible, or pageshow - a return from the back-forward
+  // cache, or the load's own); there the count resumes. A page loaded hidden
+  // and left unseen reports its stay of 0 at its leaving, as any hide.
+  function hidden() {
+    if (away) return;
+    away = true;
+    shownBefore = shownMs();
+    shownSince = null;
+    clearTimeout(passing);
+    reportStay(true);
+  }
+  function shown() {
+    if (shownSince !== null || isHidden()) return;
+    away = false;
+    shownSince = Date.now();
+    armPassing();
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (isHidden()) hidden(); else shown();
+  });
+  window.addEventListener("pagehide", hidden);
+  window.addEventListener("pageshow", shown);
+  if (shownSince !== null) armPassing();
 })();
