@@ -748,3 +748,17 @@ def test_a_less_than_sign_that_opens_no_tag_is_kept_by_a_cut():
     # "<i w <c" was kept: only the last "<" was looked at)
     assert prompt._text(cut_in_its_end(" x <i w <c v u", len(" x <i w <c v")),
                         prompt.DESCRIPTION_MAX) == "Read the notice x"
+
+
+# --- the fifth adversarial check (chat 70, D/c70_adv5_findings.md gate-1; N3430) ---------------------------
+JA_SYSTEM = "".join(map(chr, (0x793E, 0x5185, 0x30B7, 0x30B9, 0x30C6, 0x30E0, 0x306E, 0x66F4, 0x65B0, 0x304C,
+                              0x3042, 0x308A, 0x307E, 0x3059)))
+JA_TABLET = "".join(map(chr, (0x30BF, 0x30D6, 0x30EC, 0x30C3, 0x30C8, 0x306E, 0x518D, 0x8D77, 0x52D5, 0x304C,
+                              0x5FC5, 0x8981, 0x3067, 0x3059)))
+
+
+def test_an_event_text_whose_sentence_starts_with_an_acronym_is_sent_whole():
+    # gate-1: None - the stop before "PC" + KATAKANA MIDDLE DOT read as a domain's dot
+    for typed in (JA_SYSTEM + STOP + "PC" + chr(0x30FB) + JA_TABLET + STOP,
+                  JA_SYSTEM + STOP + "IT " + JA_TABLET):
+        assert prompt._text(typed, prompt.DESCRIPTION_MAX) == typed

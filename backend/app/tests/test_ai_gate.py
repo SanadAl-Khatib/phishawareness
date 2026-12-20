@@ -1409,3 +1409,162 @@ def test_a_plus_one_before_capitals_is_no_vanity_number():
     # N3404's three digits: "+1" agreeing, then words in capitals - seven letters and a word of four capitals,
     # but one digit
     assert gate.clean("+1 THANKS EVERYONE") == "+1 THANKS EVERYONE"
+
+
+# --- the fifth adversarial check (chat 70, D/c70_adv5_findings.md gate-1..11; design calls N3430-N3435) -----
+# gate-1 (N3430): a CJK full stop after a wide letter ends a sentence, whatever follows it - an acronym or a
+# word in ASCII and a space, a KATAKANA MIDDLE DOT, an IDEOGRAPHIC COMMA, a bracket, the end (the half-width
+# space Japanese and Chinese business writing put between a CJK word and a Latin one); after a wide letter it
+# is a domain's dot only before one of COMMON_TLDS written in lower case that ends there ("<CJK label>" U+3002
+# "com") - an acronym that starts a sentence is written in capitals
+JA_THANKS = "".join(map(chr, (0x672C, 0x65E5, 0x306F, 0x3042, 0x308A, 0x304C, 0x3068, 0x3046, 0x3054, 0x3056,
+                              0x3044, 0x307E, 0x3057, 0x305F)))
+JA_RESTART = "".join(map(chr, (0x306E, 0x518D, 0x8D77, 0x52D5, 0x3092, 0x304A, 0x9858, 0x3044, 0x3057, 0x307E,
+                               0x3059)))
+JA_EXPIRES = "".join(map(chr, (0x30D1, 0x30B9, 0x30EF, 0x30FC, 0x30C9, 0x306E, 0x6709, 0x52B9, 0x671F, 0x9650,
+                               0x304C, 0x8FD1, 0x3065, 0x3044, 0x3066, 0x3044, 0x307E, 0x3059)))
+JA_BOTH = "".join(map(chr, (0x30B9, 0x30DE, 0x30FC, 0x30C8, 0x30D5, 0x30A9, 0x30F3, 0x306E, 0x4E21, 0x65B9,
+                            0x3067, 0x66F4, 0x65B0, 0x304C, 0x5FC5, 0x8981, 0x3067, 0x3059)))
+JA_DETAILS_HERE = "".join(map(chr, (0x8A73, 0x7D30, 0x306F, 0x3053, 0x3061, 0x3089, 0x3092, 0x3054, 0x89A7,
+                                    0x304F, 0x3060, 0x3055, 0x3044)))
+JA_FAQ = "".join(map(chr, (0x3088, 0x304F, 0x3042, 0x308B, 0x8CEA, 0x554F)))
+JA_ALSO = "".join(map(chr, (0x3082, 0x3042, 0x308A, 0x307E, 0x3059)))
+JA_PC = "".join(map(chr, (0x30D1, 0x30BD, 0x30B3, 0x30F3)))
+JA_PLEASE_RESTART = "".join(map(chr, (0x3092, 0x518D, 0x8D77, 0x52D5, 0x3057, 0x3066, 0x304F, 0x3060, 0x3055,
+                                      0x3044)))
+JA_YEAR_END = "".join(map(chr, (0x5E74, 0x672B, 0x8ABF, 0x6574, 0x306E, 0x66F8, 0x985E, 0x3092, 0x63D0,
+                                0x51FA, 0x3057, 0x3066, 0x304F, 0x3060, 0x3055, 0x3044)))
+JA_EITHER = "".join(map(chr, (0x306E, 0x3069, 0x3061, 0x3089, 0x3067, 0x3082, 0x69CB, 0x3044, 0x307E, 0x305B,
+                              0x3093)))
+JA_FROM_TEAM = "".join(map(chr, (0x30C1, 0x30FC, 0x30E0, 0x3088, 0x308A)))
+JA_EXPIRE_SOON = "".join(map(chr, (0x30D1, 0x30B9, 0x30EF, 0x30FC, 0x30C9, 0x306E, 0x6709, 0x52B9, 0x671F,
+                                   0x9650, 0x304C, 0x5207, 0x308C, 0x307E, 0x3059)))
+JA_WEB = "".join(map(chr, (0x7248, 0x3082, 0x3054, 0x5229, 0x7528, 0x3044, 0x305F, 0x3060, 0x3051, 0x307E,
+                           0x3059)))
+JA_COMPLETE = "".join(map(chr, (0x624B, 0x7D9A, 0x304D, 0x3092, 0x5B8C, 0x4E86, 0x3057, 0x3066, 0x304F,
+                                0x3060, 0x3055, 0x3044)))
+ZH_EXPIRES = "".join(map(chr, (0x60A8, 0x7684, 0x5BC6, 0x7801, 0x5373, 0x5C06, 0x8FC7, 0x671F)))
+ZH_VPN = "".join(map(chr, (0x865A, 0x62DF, 0x4E13, 0x7528, 0x7F51, 0x7EDC)))
+ZH_RELOGIN = "".join(map(chr, (0x4E5F, 0x9700, 0x8981, 0x91CD, 0x65B0, 0x767B, 0x5F55)))
+ZH_DEPT_HELPS = "".join(map(chr, (0x90E8, 0x95E8, 0x5C06, 0x534F, 0x52A9, 0x60A8)))
+ZH_REGARDS = "".join(map(chr, (0x6B64, 0x81F4)))
+ZH_DEPT = "".join(map(chr, (0x90E8, 0x95E8)))
+ZH_REGISTER = "".join(map(chr, (0x8BF7, 0x4E8E, 0x5468, 0x4E94, 0x524D, 0x5B8C, 0x6210, 0x767B, 0x8BB0)))
+ZH_NO_PASSWORD = "".join(map(chr, (0x90E8, 0x95E8, 0x4E0D, 0x4F1A, 0x901A, 0x8FC7, 0x90AE, 0x4EF6, 0x7D22,
+                                   0x8981, 0x5BC6, 0x7801)))
+MIDDLE_DOT_JA, COMMA_JA = chr(0x30FB), chr(0x3001)
+OPEN_FW, CLOSE_FW = chr(0xFF08), chr(0xFF09)            # FULLWIDTH LEFT and RIGHT PARENTHESIS: NFKC's ( )
+ACRONYM_SENTENCES = [
+    JA_THANKS + STOP + "PC " + JA_RESTART + STOP, JA_REGARDS + STOP + "IT " + JA_DESK,
+    ZH_EXPIRES + STOP + "IT " + ZH_DEPT_HELPS + STOP, JA_CONFIRM + STOP + "OK" + COMMA_JA + JA_NEXT,
+    JA_CONFIRM + STOP + "PC(" + JA_PC + ")" + JA_PLEASE_RESTART + STOP,
+    JA_EXPIRE_SOON + STOP + "HR " + JA_FROM_TEAM + STOP, JA_COMPLETE + STOP + "Web " + JA_WEB + STOP,
+    JA_EXPIRES + STOP + "PC" + MIDDLE_DOT_JA + JA_BOTH + STOP,
+    JA_DETAILS_HERE + STOP + "FAQ" + OPEN_FW + JA_FAQ + CLOSE_FW + JA_ALSO + STOP,
+    ZH_EXPIRES + STOP + "VPN" + OPEN_FW + ZH_VPN + CLOSE_FW + ZH_RELOGIN + STOP,
+    JA_YEAR_END + STOP + "PDF" + COMMA_JA + "Word " + JA_EITHER + STOP,
+    ZH_REGISTER + STOP + "HR " + ZH_NO_PASSWORD + STOP, ZH_REGARDS + STOP + "IT " + ZH_DEPT,
+    JA_CONFIRM + STOP + "PDF", JA_CONFIRM + FULL_STOP + "PC " + JA_RESTART,
+    JA_CONFIRM + HALF_STOP + "IT " + JA_DESK, JA_CONFIRM + STOP + "CA " + JA_DESK,
+    JA_CONFIRM + STOP + "EU " + JA_DESK, JA_CONFIRM + STOP + "App " + JA_DESK,
+    JA_CONFIRM + STOP + "community " + JA_DESK, JA_CONFIRM + STOP + "co-op " + JA_DESK,
+]
+
+
+def kept(text: str) -> str:
+    """`text` as the gate keeps it whole: its NFKC form, U+FF0E kept (gate.normalized)."""
+    return FULL_STOP.join(unicodedata.normalize("NFKC", part) for part in text.split(FULL_STOP))
+
+
+@pytest.mark.parametrize("text", ACRONYM_SENTENCES, ids=[
+    "ja-pc-space", "ja-sign-off-space", "zh-it-space", "ja-ok-comma", "ja-pc-bracket", "ja-hr-space",
+    "ja-web-space", "ja-pc-middle-dot", "ja-faq-fullwidth-bracket", "zh-vpn-fullwidth-bracket",
+    "ja-pdf-comma",
+    "zh-hr-space", "zh-sign-off", "ja-pdf-at-the-end", "fullwidth-stop", "halfwidth-stop", "ca-capitals",
+    "eu-capitals", "app-title-case", "community-lower-case", "co-op-lower-case"])
+def test_a_cjk_sentence_that_starts_with_an_acronym_or_a_latin_word_keeps_every_word(text):
+    # D/c70_adv5_findings.md gate-1: "...PC ..." lost the sentence before it, "...PC" + MIDDLE DOT + "..." was
+    # emptied
+    assert gate.clean(text) == kept(text)
+
+
+def test_the_checks_japanese_and_chinese_drafts_are_ready_with_every_word():
+    # gate-1's probe drafts: each failed gate_emptied:paragraphs
+    ja = {"subject": JA_D, "sender_role": "IT " + JA_DESK, "greeting": JA_GREETING + STOP,
+          "paragraphs": [JA_EXPIRES + STOP + "PC" + MIDDLE_DOT_JA + JA_BOTH + STOP,
+                         JA_DETAILS_HERE + STOP + "FAQ" + OPEN_FW + JA_FAQ + CLOSE_FW + JA_ALSO + STOP],
+          "button_label": JA_NEXT, "sign_off": JA_REGARDS + STOP + "IT " + JA_DESK,
+          "red_flags": [JA_D + STOP, JA_A + STOP]}
+    zh = {"subject": ZH_A, "sender_role": "IT " + ZH_DEPT, "greeting": ZH_HELLO + chr(0xFF0C),
+          "paragraphs": [ZH_EXPIRES + STOP + "VPN" + OPEN_FW + ZH_VPN + CLOSE_FW + ZH_RELOGIN + STOP,
+                         ZH_D + STOP],
+          "button_label": ZH_D, "sign_off": ZH_REGARDS + STOP + "IT " + ZH_DEPT,
+          "red_flags": [ZH_C + STOP + ZH_B + STOP, ZH_D + STOP]}
+    for draft in (ja, zh):
+        assert gate.check(draft) == {name: [kept(item) for item in value] if isinstance(value, list)
+                                     else kept(value) for name, value in draft.items()}
+
+
+@pytest.mark.parametrize("address", [
+    JA_EXAMPLE + STOP + "com", JA_EXAMPLE + FULL_STOP + "net", JA_EXAMPLE + STOP + "co" + STOP + "jp",
+    JA_EXAMPLE + STOP + "info/x", JA_DETAILS + JA_EXAMPLE + STOP + "org" + JA_SEE,
+], ids=["com", "fullwidth-net", "co-jp", "info-path", "glued-to-prose"])
+def test_a_cjk_label_before_a_lower_case_tld_is_an_address_still(address):
+    # N3430's other side: after a wide letter the stop is a domain's dot before a TLD in lower case
+    assert gate.clean("visit " + address + " now") == "visit now"
+
+
+def test_a_cjk_label_before_a_tld_in_capitals_reads_as_a_sentence():
+    # N3430's cost, named: "<CJK label>" U+3002 "COM" - the shape of a sentence that starts with an acronym
+    assert gate.clean(JA_EXAMPLE + STOP + "COM") == JA_EXAMPLE + STOP + "COM"
+
+
+# gate-5 (N3431): after a label that is not wide - ASCII, or another script's - a CJK full stop before a
+# CJK or Hangul TLD a browser maps to a real one (CJK_TLDS: ".zhongguo", ".komu", ".hanguk", ".gongsi", ...)
+# is a domain's dot, in English text and in CJK text; before any other wide word it ends a sentence
+ZH_CHINA, ZH_COMPANY = "".join(map(chr, (0x4E2D, 0x56FD))), "".join(map(chr, (0x516C, 0x53F8)))
+JA_COM, KO_KOREA = "".join(map(chr, (0x30B3, 0x30E0))), "".join(map(chr, (0xD55C, 0xAD6D)))
+ZH_VISIT = "".join(map(chr, (0x8BF7, 0x8BBF, 0x95EE)))
+ZH_LEARN_MORE = "".join(map(chr, (0x4E86, 0x89E3, 0x8BE6, 0x60C5)))
+
+
+@pytest.mark.parametrize("text, left", [
+    ("Visit evil" + STOP + ZH_CHINA + " now", "Visit now"),
+    ("Visit evil" + STOP + JA_COM + " now", "Visit now"),
+    ("Visit evil" + STOP + KO_KOREA + " now", "Visit now"),
+    (ZH_VISIT + "evil" + STOP + ZH_COMPANY + ZH_LEARN_MORE, ""),
+    ("Visit evil" + FULL_STOP + ZH_CHINA + " now", "Visit now"),
+    ("Visit evil" + HALF_STOP + JA_COM + " now", "Visit now"),
+    ("Visit acme-payroll" + STOP + ZH_COMPANY + " now", "Visit now"),
+    ("Visit 10" + STOP + ZH_CHINA + " now", "Visit now"),
+], ids=["zhongguo", "komu", "hanguk", "gongsi-glued-to-prose", "fullwidth-stop", "halfwidth-stop",
+        "hyphenated", "digits"])
+def test_a_label_a_cjk_full_stop_and_a_cjk_tld_is_stripped(text, left):
+    # D/c70_adv5_findings.md gate-5: each was kept (d24f218); a browser maps U+3002 to "." and each TLD is
+    # real
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("tld", gate.CJK_TLDS)
+def test_every_cjk_tld_is_read_after_a_label_and_a_cjk_full_stop(tld):
+    assert gate.clean("visit evil" + STOP + tld + " now") == "visit now"
+
+
+def test_the_cjk_tlds_are_wide_words_nfkc_leaves():
+    # each read by the stops' rule as a wide run (`_wide`) - and each as written after NFKC
+    assert {ZH_CHINA, ZH_COMPANY, JA_COM, KO_KOREA} <= set(gate.CJK_TLDS)
+    for tld in gate.CJK_TLDS:
+        assert unicodedata.normalize("NFKC", tld) == tld and all(map(gate._wide, tld))
+
+
+@pytest.mark.parametrize("text", ["PDF" + STOP + JA_NEXT, "PDF" + STOP + JA_NEXT + JA_SEE + STOP,
+                                  "2026" + STOP + JA_D, "IT" + STOP + KO_B])
+def test_an_acronym_or_a_number_that_ends_a_sentence_before_another_word_stays(text):
+    # N3431: before a wide word that is no CJK TLD the stop after an ASCII word ends a sentence
+    assert gate.clean(text) == text
+
+
+def test_an_ascii_word_ending_a_sentence_before_a_cjk_tld_word_is_read_as_an_address():
+    # N3431's cost, named - the safe side where the two cannot be told apart: "...PDF" U+3002 "gongsi ..." (a
+    # sentence that starts with "the company") reads as the domain "PDF.gongsi"
+    assert gate.clean("Send the PDF" + STOP + ZH_COMPANY + ZH_LEARN_MORE + " today") == "Send the today"
