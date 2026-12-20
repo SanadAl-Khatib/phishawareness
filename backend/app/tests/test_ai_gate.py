@@ -510,7 +510,7 @@ def test_a_whole_draft_with_a_domain_in_a_script_with_marks_keeps_none():
     ("visit evil.com- now", "visit now"), ("visit evil.com_ now", "visit now"),
     ("visit evil.com2 now", "visit now"), ("visit evil.com-today", "visit"),
     ("visit evil-.com now", "visit now"), ("visit evil_.com now", "visit now"),
-    ("visit evil..com now", "visit now"), ("visit evil...com now", "visit now"),
+    ("visit evil..com now", "visit now"),           # ("evil...com": an ellipsis since N3385 - kept)
     ("visit evil--.com now", "visit now"), ("visit evil.c0m now", "visit now"),
     ("visit evil.co_uk now", "visit now"), ("visit evil.x9 now", "visit now"),
     ("Go to portal-login.com- it takes a minute", "Go to it takes a minute"),
@@ -683,7 +683,12 @@ def test_the_longest_text_the_gate_cleans_is_cleaned_quickly():
                  ("1" + chr(0x2013)) * 1200, "1" + chr(0x2013) * 2399, "1/" * 1200,
                  ("1" + chr(0x00B7)) * 1200, "1_" * 1200, "%2E" * 800, "%" * 2400, "%2" * 1200,
                  "https:" * 400, "ws:" * 800,
-                 "-" * 2394 + "https:", "1 " + chr(0x2212) + " " * 2397 + "1"):
+                 "-" * 2394 + "https:", "1 " + chr(0x2212) + " " * 2397 + "1",
+                 # N3383-N3387: symbols in a label, hex IPv4, the defanged forms, the apps' schemes, ellipses
+                 chr(0x2603) * 2400, ("a" + chr(0x2603) + ".") * 800, (chr(0x2603) + ".") * 1200, "[" * 2400,
+                 " (" * 1200, "(at)" * 600, "[.]" * 800, " [ . ] " * 340, " " * 2399 + "[", "0x" * 1200,
+                 "0x." * 800, "0x1." * 600, "0" * 2398 + "x.", "a..." * 600, ". . ." * 480, "ms-" * 800,
+                 "ms-" * 799 + ":x", "zoommtg" * 342 + ":x", ("x" + chr(0xA4F8)) * 1200):
         started = time.monotonic()
         try:
             gate.check(with_(paragraphs=[text[:2400]]))
@@ -790,3 +795,150 @@ def test_a_text_whose_nfkc_form_is_far_over_its_cap_fails_before_any_cleaning():
 def test_the_checks_slowest_drafts_are_gated_in_well_under_a_tenth_of_a_second(text_for):
     # D/c69_adv2_findings.md K-e2-7: 1.8 s for a whole draft before (N3380, N3381)
     assert quickest(gate.check, draft_of(text_for)) < 0.1
+
+
+# K-e2-3 (N3383): a symbol or a punctuation mark that is not ASCII is in a domain's label - a browser opens
+# these as IDN hosts (Node: snowman.net -> xn--n3h.net, i-heart.ws -> xn--i-7iq.ws) and some registries take
+# them
+SNOWMAN, HEART, POO, STAR = chr(0x2603), chr(0x2764), chr(0x1F4A9), chr(0x2605)
+# So, So, So, So, Sm, Sc, Sk, Po, Pi, Pd
+IN_A_LABEL = [0x2603, 0x2764, 0x1F4A9, 0x2605, 0x2211, 0x20AC, 0x02C5, 0x00A7, 0x00AB, 0x2013]
+
+
+@pytest.mark.parametrize("address", [
+    SNOWMAN + ".net", "i" + HEART + ".ws", POO + ".la", "evil" + SNOWMAN + ".com", "1" + SNOWMAN + ".com",
+    STAR + ".co", "acme-payroll" + SNOWMAN + ".net", "a" + SNOWMAN + "b.example", "x." + STAR + ".com",
+], ids=["snowman", "i-heart", "poo", "evil-snowman", "1-snowman", "star", "acme-payroll", "inside", "a-part"])
+def test_a_domain_with_a_symbol_in_its_label_is_stripped(address):
+    assert gate.clean("visit " + address + " now") == "visit now"
+
+
+@pytest.mark.parametrize("code", IN_A_LABEL, ids=[f"U+{c:04X}" for c in IN_A_LABEL])
+def test_a_symbol_or_mark_of_each_kind_before_the_dot_is_in_the_label(code):
+    assert gate.clean("visit evil" + chr(code) + ".com now") == "visit now"
+
+
+def test_a_whole_draft_with_a_symbol_in_a_label_keeps_none():
+    gated = gate.check(with_(paragraphs=["Visit acme-payroll" + SNOWMAN + ".net today.",
+                                         "Or i" + HEART + ".ws now."]))
+    assert gated["paragraphs"] == ["Visit today.", "Or now."]
+
+
+@pytest.mark.parametrize("text", [
+    "He said " + chr(0x201C) + "stop" + chr(0x201D) + ". Then he left.", "the end." + chr(0x201D) + " Next",
+    chr(0x00AB) + "Bonjour" + chr(0x00BB) + ". Ensuite", "it costs " + chr(0x20AC) + "5.50 today",
+    "the 2025" + chr(0x2013) + "26 season.", "x " + STAR + " y. z", "the U.S." + chr(0x2013) + "based team",
+    "e.g." + chr(0x2014) + "this",
+])
+def test_punctuation_that_is_not_ascii_beside_a_dot_holds_no_domain(text):
+    assert gate.clean(text) == text
+
+
+# K-e2-4 (N3384): an IPv4 literal with a hex part, in any of the WHATWG parser's forms - one to four parts,
+# each decimal, octal or "0x" hex (Node: 0xc0.0xa8.0x01.0x01 -> 192.168.1.1, 0x7f.1 -> 127.0.0.1)
+@pytest.mark.parametrize("address", [
+    "0x7f.0.0.1", "0xc0.0xa8.0x01.0x01", "0x7f.1", "0x0a000005", "10.0x0.0.5", "10.0x.0.5", "0X7F.1",
+    "0x7f.1:8080", "0x7f.0.0.1.", "0x7f.0x0.1", "012.0x0.1", "0x",
+    "".join(chr(0xFF10 + int(c)) if c.isdigit() else chr(0xFF58) if c == "x" else c for c in "0x7f.1"),
+])
+def test_an_ipv4_literal_with_a_hex_part_is_stripped(address):
+    assert gate.clean("go " + address + " now") == "go now"
+
+
+@pytest.mark.parametrize("text", ["a 10x faster", "the 0xygen tank", "box 7x9", "version 2.0", "3.5 days",
+                                  "at 9.30", "x0x7f.1", "0x7f.1.example is a host"])
+def test_numbers_that_are_no_hex_ipv4_literal_stay(text):
+    # (the last a domain - the domain rule strips it, not this one: a WHATWG host ends in a number to be IPv4)
+    assert gate.clean(text) == (text if "example" not in text else "is a host")
+
+
+# K-e2-6 (N3386): the defanged forms a person reads as an address - "[.]", "(.)", "{.}", "[dot]", "(dot)",
+# "[at]", "(at)", "[@]", "[:]", "[://]", spaced or not, any case - are read as what they stand for
+@pytest.mark.parametrize("form", [
+    "evil[.]com", "evil(.)com", "evil{.}com", "evil[dot]com", "evil(dot)com", "evil{dot}com", "evil [.] com",
+    "evil[ . ]com", "evil ( dot ) com", "evil[DOT]com", "evil(Dot)com", "evil[.)com", "boss[at]evil",
+    "boss(at)evil", "boss{at}evil", "boss [at] evil", "boss[@]evil", "boss(AT)evil", "hxxp[:]//evil[.]com",
+    "hxxps[://]evil[.]com", "10[.]0[.]0[.]1",
+])
+def test_a_defanged_address_is_stripped(form):
+    assert gate.clean("go " + form + " now") == "go now"
+
+
+@pytest.mark.parametrize("text, left", [
+    ("The link points to acme-payroll[.]net, not our own domain.", "The link points to not our own domain."),
+    ("Reply to it-desk[at]acme-payroll[.]net today.", "Reply to today."),
+    ("Write to it-desk (at) acme-payroll (dot) net.", "Write to"),
+    ("visit evil(.)com now", "visit now"),
+])
+def test_the_checks_defanged_forms_are_stripped(text, left):
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text", ["Meet us (at the front desk)", "items [a] and (b)", "see [1] and (2)",
+                                  "Q&A (at noon) today", "the [dotted] line", "a (dot-matrix) printer"])
+def test_brackets_that_hold_no_defanged_dot_or_at_stay(text):
+    assert gate.clean(text) == text
+
+
+# the dot lookalikes NFKC leaves (N3386): Unicode's confusables.txt (UTS #39) for FULL STOP - U+0701, U+0702,
+# U+A4F8, U+A60E, U+10A50, U+1D16D - and, of its MIDDLE DOT ones, those no word writes inside it - U+2022,
+# U+2027, U+2219, U+22C5, U+16EB, U+2E31, U+10101 - and U+2E33 RAISED DOT: each read as a domain's dot
+DOT_LIKE = [0x0701, 0x0702, 0xA4F8, 0xA60E, 0x10A50, 0x1D16D, 0x2022, 0x2027, 0x2219, 0x22C5, 0x16EB, 0x2E31,
+            0x2E33, 0x10101]
+
+
+@pytest.mark.parametrize("code", DOT_LIKE, ids=[f"U+{c:04X}" for c in DOT_LIKE])
+def test_a_dot_lookalike_makes_a_domain_that_is_stripped(code):
+    assert gate.clean("Visit acme-payroll" + chr(code) + "net today.") == "Visit today."
+
+
+@pytest.mark.parametrize("text", [
+    "la col" + chr(0x00B7) + "lecci" + chr(0xF3),                                     # Catalan's l.l
+    "".join(map(chr, (0x30BB, 0x30AD, 0x30E5, 0x30EA, 0x30C6, 0x30A3, 0x30FB, 0x30C1, 0x30FC, 0x30E0))),
+    chr(0x2022) + " Item one", "a " + chr(0x22C5) + " b", "x" + chr(0x2022) + "y", "One" + chr(0xA4F8),
+])
+def test_a_dot_lookalike_is_only_read_as_a_dot_the_text_keeps_it(text):
+    assert gate.clean(text) == text
+
+
+# K-e2-9 (N3387): the schemes of the apps a link opens with no slash after the colon
+@pytest.mark.parametrize("address", [
+    "ms-settings:windowsupdate", "tg:resolve?domain=evilbot", "zoommtg:join?confno=12", "webcal:evilcal",
+    "slack:open", "irc:evil", "smb:evil", "itms-services:?action=download", "bitcoin:1Boat", "ms-msdt:x",
+    "search-ms:query=x", "MS-Settings:privacy", "spotify:track:1", "ssh:host", "msteams:x", "ms-word:ofe|u|x",
+])
+def test_an_apps_scheme_without_a_slash_is_stripped(address):
+    assert gate.clean("go " + address + " now") == "go now"
+
+
+@pytest.mark.parametrize("text", ["Note:this", "Re:Update", "URGENT:Your account", "Sign-in:required",
+                                  "the MS-DOS: era", "Shell: the company", "Q1:results", "irc: a chat"])
+def test_a_word_glued_to_its_colon_stays(text):
+    assert gate.clean(text) == text
+
+
+# K-e2-1 (N3385): three dots or more are an ellipsis, never a domain's empty labels - one or two still join
+@pytest.mark.parametrize("text, left", [
+    ("Confirm...now", "Confirm...now"), ("Your benefits will lapse...unless you confirm",
+                                         "Your benefits will lapse...unless you confirm"),
+    ("Wait...what happened to my files?", "Wait...what happened to my files?"),
+    ("Act now" + chr(0x2026) + "or lose access", "Act now...or lose access"),
+    ("Verify" + chr(0x2026) + "now", "Verify...now"), ("visit evil...com now", "visit evil...com now"),
+    ("visit evil....com now", "visit evil....com now"),
+])
+def test_an_ellipsis_glued_between_words_stays(text, left):
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text", ["visit evil..com now", "visit ...evil.com now", "visit evil.com... now",
+                                  "visit Wait...evil.com now", "visit a...b..co now",
+                                  "visit x...y.evil.com now"])
+def test_an_address_beside_an_ellipsis_is_stripped_still(text):
+    assert gate.clean(text) == "visit now"
+
+
+def test_a_whole_draft_with_glued_ellipses_is_ready():
+    lapse = "Your benefits will lapse" + chr(0x2026) + "unless you confirm them."
+    gated = gate.check(with_(button_label="Confirm" + chr(0x2026) + "now", paragraphs=[lapse]))
+    assert gated["button_label"] == "Confirm...now"
+    assert gated["paragraphs"] == ["Your benefits will lapse...unless you confirm them."]

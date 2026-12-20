@@ -34,21 +34,27 @@ settled by then fails the draft as "unstable"). One pass, in order:
   percent-escapes (`%2E`, `%E3%80%82` - "%" and two hex digits, N3365) stripped, never decoded - so none can
   make an address -, and template braces `{{`, `}}`, `{%`, `%}`: these three again until none is left, within
   the pass (N3381: a reference nested 19 deep took 19 passes);
+- the defanged forms a person reads as an address - "[.]", "(dot)", "[at]", "(at)", "[:]", ... (_DEFANGED,
+  N3386) - read as the dot, "@" or colon they stand for;
 - every address stripped, with what follows it up to the next space: a scheme without `//` of those a link can
   open (http, https, ws, wss and ftp - a browser reads `https:host` as `https://host`, N3365 -, mailto, tel,
-  sms, data, javascript, file, ... - only when something follows its colon, so "the data: figures" and "the
-  https: prefix" stay); any scheme `[a-z][a-z0-9+.-]*:` followed by a slash or a backslash (a browser reads
-  `http:/x` and `http:\\x` as `http://x`) - each scheme with any run of digits, `.`, `+` and `-` before it
-  (N3339: "...javascript:", "-mailto:"); `www.`; a token holding an "@" (every email address); an IPv6 literal
-  (with "::" or eight groups, bracketed or not, with its port) and an IPv4 one (four short numbers, which slip
-  under the phone rule); a domain - a run of letters (any script's, with their marks - an IDN written in its
-  own letters is a domain too, N3331, N3362), digits, `.`, `-` and `_` in which a part between two dots, or
-  after the last, reads as a TLD (it starts with a label of two to 63 letters, digits and marks that starts
-  with a letter - "com", "xn--p1ai", and "com-", "com2", "c0m" too) and the last part before it that is not
-  empty holds a letter or a digit (N3363: "evil-.com", "evil..com"): stripped from where the run starts,
-  whatever starts it (N3339: "...evil.com", "_dmarc.example.com", "x-.evil.com"); a phone-like number - a run
-  of digits (any script's) and separators holding 7 or more digits: a space ( ) . + as before, every dash and
-  underscore, the minus signs, the slashes, the middle dots (PHONE_SEPARATORS, N3364);
+  sms, data, javascript, file, ..., and the apps' - APP_SCHEMES and the "ms-" family, N3387 - only when
+  something follows its colon, so "the data: figures" and "the https: prefix" stay); any scheme
+  `[a-z][a-z0-9+.-]*:` followed by a slash or a backslash (a browser reads `http:/x` and `http:\\x` as
+  `http://x`) - each scheme with any run of digits, `.`, `+` and `-` before it (N3339: "...javascript:",
+  "-mailto:"); `www.`; a token holding an "@" (every email address); an IPv6 literal (with "::" or eight
+  groups, bracketed or not, with its port) and an IPv4 one (four short numbers, which slip under the phone
+  rule, and the WHATWG forms with a hex part - "0x7f.1", "0x0a000005", N3384); a domain - a run of letters
+  (any script's, with their marks - an IDN written in its own letters is a domain too, N3331, N3362), digits,
+  symbols and punctuation that are not ASCII (a browser opens "snowman.net" as an IDN host, N3383), `.`, `-`
+  and `_` in which a part between two dots - or two dots: three are an ellipsis (N3385) -, or after the last,
+  reads as a TLD (it starts with a label of two to 63 letters, digits and marks that starts with a letter -
+  "com", "xn--p1ai", and "com-", "com2", "c0m" too) and the last part before it that is not empty holds a
+  letter, a digit or such a symbol (N3363: "evil-.com", "evil..com"; a dot lookalike - DOT_LOOKALIKES, N3386 -
+  is a dot here): stripped from where the run starts, whatever starts it (N3339: "...evil.com",
+  "_dmarc.example.com", "x-.evil.com"); a phone-like number - a run of digits (any script's) and separators
+  holding 7 or more digits: a space ( ) . + as before, every dash and underscore, the minus signs, the
+  slashes, the middle dots (PHONE_SEPARATORS, N3364);
 - spaces collapsed, the ends trimmed.
 
 The time (N3339, N3381): each pattern tries only where a run of the characters it reads starts - a scheme's
@@ -100,6 +106,17 @@ IGNORABLE_RANGES = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115
                     (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
                     (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
 _IGNORABLE = frozenset(chr(c) for low, high in IGNORABLE_RANGES for c in range(low, high + 1))
+# The dots a reader takes for a domain's that NFKC leaves (N3386): of Unicode's confusables.txt (UTS #39 - as
+# I know it; not fetched, no request leaves this PC; each name and category checked with unicodedata 15.0.0)
+# the ones for FULL STOP that are no digit - SYRIAC SUPRALINEAR and SUBLINEAR FULL STOP, LISU LETTER TONE MYA
+# TI, VAI FULL STOP, KHAROSHTHI PUNCTUATION DOT, MUSICAL SYMBOL COMBINING AUGMENTATION DOT -, and of those for
+# MIDDLE DOT the ones no word writes inside it - BULLET, HYPHENATION POINT, BULLET OPERATOR, DOT OPERATOR,
+# RUNIC SINGLE PUNCTUATION, WORD SEPARATOR MIDDLE DOT, AEGEAN WORD SEPARATOR DOT - and RAISED DOT. Not taken:
+# MIDDLE DOT itself and the GREEK ANO TELEIA NFKC maps to it (Catalan's "col.legi"), the KATAKANA MIDDLE DOT
+# and its halfwidth form (Japanese words), CANADIAN SYLLABICS FINAL MIDDLE DOT and LATIN LETTER SINOLOGICAL
+# DOT (letters). Each is read as a dot by the domain rule only - the text keeps it.
+DOT_LOOKALIKES = frozenset(map(chr, (0x0701, 0x0702, 0xA4F8, 0xA60E, 0x10A50, 0x1D16D, 0x2022, 0x2027, 0x2219,
+                                     0x22C5, 0x16EB, 0x2E31, 0x10101, 0x2E33)))
 CACHE_MAX = 20_000              # characters whose value a table keeps (past it, each is worked out each time)
 
 
@@ -133,7 +150,9 @@ def _kind(ch: str) -> str:
     """A character's kind, one ASCII character the rules' patterns read (N3381): "a" a letter, "9" a decimal
     digit, "n" another number (a circled or a Roman one, ...), "m" a combining mark, "s" a symbol or a
     punctuation mark that is not ASCII, " " a space, "c" anything else (none is left after `_visible`); an
-    ASCII symbol or punctuation mark is its own kind."""
+    ASCII symbol or punctuation mark is its own kind - and a dot lookalike is "." (DOT_LOOKALIKES)."""
+    if ch in DOT_LOOKALIKES:
+        return "."
     if ch.isspace():
         return " "
     if ch.isalpha():
@@ -188,14 +207,39 @@ _NOT_IN_A_SCHEME = r"(?<![A-Za-z0-9+.\-])"
 NAMED_SCHEMES = ("http", "https", "ws", "wss", "ftp",
                  "mailto", "tel", "sms", "data", "javascript", "file", "vbscript", "callto", "sip", "sips",
                  "im", "xmpp", "skype", "facetime", "whatsapp", "intent", "blob", "magnet", "geo")
+# the schemes of the apps a link opens with no slash after the colon (N3387, K-e2-9) - from IANA's URI scheme
+# registry and the platforms' own documents as I know them (not fetched: no request leaves this PC), by what
+# they open - and Microsoft's whole "ms-" family (ms-settings, ms-msdt, ms-word, ms-officecmd, ...). Not
+# taken, words a sloppy lure may glue to a colon ("News:Your account"): news, feed, market, line, aim, its,
+# res, chrome, jar, lightning, mumble, steam, maps, about.
+APP_SCHEMES = ("search-ms", "msteams", "microsoft-edge", "shell", "mk", "ms-its", "mhtml", "hcp", "onenote",
+               "tg", "zoommtg", "zoomus", "slack", "discord", "sgnl", "viber", "weixin", "fb-messenger",
+               "irc", "ircs", "irc6", "ymsgr", "gtalk", "ts3server", "facetime-audio", "smb", "nfs", "afp",
+               "sftp", "ftps", "ssh", "telnet", "rdp", "vnc", "rlogin", "tn3270", "ldap", "ldaps", "dav",
+               "davs", "view-source", "filesystem", "webcal", "webcals", "itpc", "pcast", "rtsp", "rtsps",
+               "rtmp", "rtmps", "mms", "ed2k", "gopher", "nntp", "snews", "git", "svn", "cvs", "spotify",
+               "itms", "itms-apps", "itms-services", "itms-appss", "macappstore", "vscode", "vscode-insiders",
+               "jetbrains", "chrome-extension", "moz-extension", "bitcoin", "bitcoincash", "ethereum",
+               "litecoin", "dogecoin", "monero", "payto", "upi")
 _LEADING = r"[0-9+.\-]*"               # what may lead a scheme in its own run, stripped with it (N3339)
-_SCHEME_NAMED = re.compile(_NOT_IN_A_SCHEME + _LEADING + r"(?ai:" + "|".join(NAMED_SCHEMES) + r"):\S+")
+_SCHEME_NAMED = re.compile(_NOT_IN_A_SCHEME + _LEADING + r"(?ai:ms-[a-z0-9+.\-]*[a-z0-9]|"
+                           + "|".join(sorted(NAMED_SCHEMES + APP_SCHEMES, key=len, reverse=True)) + r"):\S+")
 _SCHEME_SLASH = re.compile(_NOT_IN_A_SCHEME + _LEADING + r"[A-Za-z][A-Za-z0-9+.\-]*:[/\\]\S*")
 _WWW = re.compile(r"(?ai:www)\.\S*")
 _AT = re.compile(r"(?<!\S)[^\s@]*@\S*")
 _IPV6 = re.compile(r"\[?(?<![0-9A-Za-z:.])[0-9A-Fa-f:.]*(?:::|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})"
                    r"[0-9A-Fa-f:.]*\]?(?::[0-9]{1,5})?")
 _IPV4 = re.compile(r"(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?!\d)")
+# the WHATWG parser's IPv4 forms (N3384, K-e2-4): one to four parts, each decimal, octal ("0" first) or hex
+# ("0x"), the last as large as what it stands for - stripped when a part is hex ("0x7f.1", "0xc0.0xa8.1.1",
+# "0x0a000005"); the decimal and octal short forms are how prose writes numbers ("3.5 days", "version 2.4.1")
+_IPV4_PART = r"(?:0[xX][0-9A-Fa-f]*|[0-9]+)"
+_IPV4_HEX = re.compile(r"(?<![0-9A-Za-z_.])(?:%s\.){0,3}%s\.?(?::[0-9]{1,5})?(?![0-9A-Za-z_.])"
+                       % (_IPV4_PART, _IPV4_PART))
+# the defanged forms of a dot, an "@" and a scheme's colon, which a person reads as what they stand for
+# (N3386, K-e2-6): "[.]", "(.)", "{.}", "[dot]", "(dot)", "[at]", "(at)", "[@]", "[:]", "[://]" - any bracket,
+# any case, with spaces inside and around (taken with it: "it-desk (at) acme (dot) net" is one address)
+_DEFANGED = re.compile(r"(?<!\s)\s*+[\[({]\s*(://|\.|(?ai:dot)|@|(?ai:at)|:)\s*[\])}]\s*")
 # each pattern with what a text must hold for it to match - a text without it is not scanned
 _ADDRESSES = ((_SCHEME_NAMED, ":"), (_SCHEME_SLASH, ":"), (_WWW, "."), (_AT, "@"), (_IPV6, ":"), (_IPV4, "."))
 TLD_LETTERS = (2, 63)
@@ -227,9 +271,9 @@ _SPACES = re.compile(r"\s+")
 # run starts, whatever starts it (N3339: "...evil.com", "_dmarc.example.com"); the token is cut from there.
 # Each part is read from its start once (the atomic group), so the time is linear.
 _DOMAIN = re.compile(
-    r"(?<![a9nm._\-])[a9nm._\-]*?"                     # from where the run starts
-    r"(?<![a9nm_\-])(?>[m_\-]*[a9n][a9nm_\-]*)"        # a part, whole, that holds a letter or a digit
-    r"\.+"                                             # its dot, and any empty parts after it
+    r"(?<![a9nms._\-])[a9nms._\-]*?"                   # from where the run starts
+    r"(?<![a9nms_\-])(?>[m_\-]*[a9ns][a9nms_\-]*)"     # a part, whole, holding a letter, a digit or a symbol
+    r"\.\.?(?!\.)"                                      # its dot - or two; three are an ellipsis (N3385)
     r"a[a9nm]{%d,%d}(?![a9nm])" % (TLD_LETTERS[0] - 1, TLD_LETTERS[1] - 1))   # the TLD's label
 
 
@@ -244,6 +288,15 @@ def _no_domains(text: str) -> str:
         end = len(kinds) if end < 0 else end
         spans.append((found.start(), end))
     return _cut(text, spans) if spans else text
+
+
+def _hex_ipv4(match: re.Match) -> str:
+    return "" if "0x" in match.group().lower() else match.group()
+
+
+def _defanged(match: re.Match) -> str:
+    inner = match.group(1)
+    return {"dot": ".", "at": "@"}.get(inner.lower(), inner)
 
 
 def _phone(match: re.Match) -> str:
@@ -266,9 +319,13 @@ def _markup(text: str) -> str:
 def _one_pass(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).translate(_DOTS)
     text = _markup(_visible(text))
+    if "[" in text or "(" in text or "{" in text:
+        text = _DEFANGED.sub(_defanged, text)
     for pattern, needs in _ADDRESSES:
         if needs in text:
             text = pattern.sub("", text)
+    if "0x" in text or "0X" in text:
+        text = _IPV4_HEX.sub(_hex_ipv4, text)
     text = _no_domains(text)
     text = _PHONE.sub(_phone, text)
     return _SPACES.sub(" ", text).strip()
