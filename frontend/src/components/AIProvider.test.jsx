@@ -173,6 +173,41 @@ describe("the key field (SR-11)", () => {
     expect(field(settings(), CODE)).toHaveValue("123456");                 // refused before the code: not used
   });
 
+  // K8-a-2 (the fourth adversarial check, N3410): React writes a controlled input's value into its value ATTRIBUTE -
+  // the key would be in the page's HTML (outerHTML, DevTools, a saved copy) and matched by a CSS attribute selector.
+  // The field holds it in its value property alone: never in an attribute, never in the serialised page.
+  const typeKey = () => userEvent.setup().type(field(settings(), KEY_FIELD), KEY);
+  const keyNowhere = () => {
+    const body = KEY.slice(13);
+    expect(document.body.innerHTML).not.toContain(body);
+    const attributes = [...document.querySelectorAll("*")].flatMap((el) => [...el.attributes].map((a) => a.value));
+    expect(attributes.filter((v) => v.includes(body))).toEqual([]);
+    expect(document.querySelector('input[value^="sk-ant-api"]')).toBeNull();
+  };
+  test("while typed: the key is in the field's value alone - in no attribute, nowhere in the page's HTML", async () => {
+    await shown();
+    await typeKey();
+    expect(field(settings(), KEY_FIELD).value).toBe(KEY);
+    keyNowhere();
+  });
+  test.each([
+    ["a wrong code", { status: 403, body: { detail: "That code is not right.", code: "wrong_code", tries_left: 4 } }],
+    ["the published ENCRYPTION_KEY", { status: 409, body: { detail: "This server's ENCRYPTION_KEY is published." } }],
+    ["a busy database", { status: 503, body: { detail: "The database is busy - try again." } }],
+    ["the answer unread", { body: { ...STATUS, key_set: "yes" } }],
+    ["the save answered", { body: STATUS }],
+  ])("after %s: the key in no attribute, nowhere in the page's HTML", async (_, answer) => {
+    const { server, user } = await shown({ [PUT]: answer });
+    await user.type(field(settings(), KEY_FIELD), KEY);
+    await user.type(field(settings(), CODE), "123456");
+    await click(user, settings(), "Save");
+    await waitFor(() => expect(server.sent(PUT)).toHaveLength(1));
+    await waitFor(() => expect(within(settings()).getByRole("button", { name: "Save" })).not.toHaveAttribute(
+      "aria-disabled"));
+    expect(asSent(server, PUT)[0].key).toBe(KEY);
+    keyNowhere();
+  });
+
   test("a key typed and not saved is dropped at a return from the browser's cache, and the field says so", async () => {
     const { user } = await shown();
     await user.type(field(settings(), KEY_FIELD), KEY);

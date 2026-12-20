@@ -19,7 +19,10 @@ import { dayOf } from "./SignInCountries.jsx";
 //   fixed; the model; the key - a password field the password managers leave alone (new-password, their own ignore
 //   attributes, no spell check or capitals), write-only: empty whatever is saved, "(set - leave blank to keep)",
 //   emptied after a save, and a key typed and not yet saved is dropped at a return from the browser's cache (away.js
-//   holdSecret - G1b); the three caps (provider.py's bounds, N3106 with N3371: the dollar cap from $2.00, as one
+//   holdSecret - G1b). The field is UNCONTROLLED (N3410, the fourth adversarial check's K8-a-2): React writes a
+//   controlled input's value into its value attribute, so the key would be in the page's HTML - DevTools, a saved
+//   copy, a CSS attribute selector -; the key lives in the field's value property alone, read through its ref at the
+//   save and emptied by setting that property, and the view keeps only whether one is typed; the three caps (provider.py's bounds, N3106 with N3371: the dollar cap from $2.00, as one
 //   draft's worst case is about $1.10 - caps.py); the organisations allowed, a tick each from the super
 //   administrator's own list (api.listOrganisations - it may fail where an organisation's secrets cannot be read:
 //   then those allowed now are said and kept as they are, K-c's found item); the authenticator code
@@ -141,7 +144,7 @@ export default function AIProvider() {
   const [orgsErr, setOrgsErr] = useState("");
   const [form, setForm] = useState(null);
   const [ticks, setTicks] = useState([]);
-  const [key, setKey] = useState("");
+  const [typed, setTyped] = useState(false);              // a key is in the field (never the key itself - N3410)
   const [keyLine, setKeyLine] = useState("");              // the key typed was dropped at a return (G1b)
   const [code, setCode] = useState("");
   const [err, setErr] = useState("");
@@ -179,17 +182,21 @@ export default function AIProvider() {
   const reread = () => getAIProvider().then((s) => { setStatus(s); setStatusErr(""); })
     .catch((e) => setStatusErr(`The status could not be read again: ${e.message}`));
 
+  // the key field emptied: its value property - the only place the key is (N3410)
+  const emptyKey = useCallback(() => {
+    if (keyField.current) keyField.current.value = "";
+    setTyped(false);
+  }, []);
   // a key typed and not saved yet: a page the browser gives back from its cache never holds it again - it leaves the
   // field and memory at the return, and the field says so (Phase 8, G1b - away.js)
-  const typed = key !== "";
   useEffect(() => {
     if (!typed) return undefined;
     return holdSecret(() => {
-      setKey("");
+      emptyKey();
       setKeyLine(KEY_DROPPED);
       return keyField.current;
     });
-  }, [typed]);
+  }, [typed, emptyKey]);
 
   if (!status || !form) {
     return (
@@ -221,7 +228,8 @@ export default function AIProvider() {
     setErr(""); setSaid("");
     const caps = capsOf(form);
     if (caps.problem) return setErr(caps.problem);
-    const coded = typed || ticksChanged;                 // what asks for the code (N3105)
+    const key = keyField.current?.value ?? "";          // read from the field itself, at the save (N3410)
+    const coded = key !== "" || ticksChanged;            // what asks for the code (N3105)
     if (coded && !code.trim()) {
       setErr(CODE_FIRST);
       return codeField.current?.focus();
@@ -230,13 +238,13 @@ export default function AIProvider() {
     try {
       const s = await saveAIProvider({ model: form.model, ...caps.values, tenant_ids: ticked,
                                        ...(coded ? { key, code: code.trim() } : {}) });
-      setKey(""); setKeyLine("");
+      emptyKey(); setKeyLine("");
       if (coded) setCode("");
       fill(s);
-      setSaid(typed ? SAVED_KEY : SAVED);
+      setSaid(key ? SAVED_KEY : SAVED);
     } catch (ex) {
       if (ex.code === UNREAD_CHANGE) {                   // saved, its answer unread: the key is not held on screen
-        setKey("");
+        emptyKey();
         if (coded) setCode("");
         setSaid(ex.message);
         reread();
@@ -357,11 +365,11 @@ export default function AIProvider() {
             <label htmlFor={`${id}-key`}>
               Claude API key{status.key_set && <> <span className="faint">(set - leave blank to keep)</span></>}
             </label>
-            <input id={`${id}-key`} ref={keyField} className="input mono" type="password" value={key}
+            <input id={`${id}-key`} ref={keyField} className="input mono" type="password"
                    autoComplete="new-password" spellCheck={false} autoCapitalize="off" data-1p-ignore=""
                    data-lpignore="true" data-bwignore=""
                    placeholder={status.key_set ? "(unchanged)" : "Paste the key from the Claude Console"}
-                   onChange={(e) => { setKey(e.target.value); setKeyLine(""); }} />
+                   onChange={(e) => { setTyped(e.target.value !== ""); setKeyLine(""); }} />
             <div className="field-hint">
               Write-only: a key saved is never shown again. Only an API key is taken - it starts with sk-ant-api;
               create one under API keys in the Claude Console.
