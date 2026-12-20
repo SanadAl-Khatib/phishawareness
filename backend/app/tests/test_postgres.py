@@ -1959,3 +1959,27 @@ def test_a_9c_database_on_postgres_has_the_index_and_the_merge_never_runs(monkey
     assert "sim_messages" in inspect(base.engine).get_table_names()
     assert maintenance.employee_email_is_unique(inspect(base.engine))
     assert maintenance.ensure_roster_integrity(base.engine) == []
+
+
+def test_claudes_day_counts_go_after_90_days_on_postgres():
+    """R7 (decision 44 (1)): the daily cleanup deletes ai_days rows before the UTC date 90 days back - on a
+    clock of 2001, so no other test's rows are old enough to go with them."""
+    from datetime import date
+
+    from sqlalchemy import delete, select
+
+    from app.accounts import upkeep
+    days = (date(2000, 12, 30), date(2000, 12, 31), date(2001, 1, 1), date(2001, 3, 31))
+    with base.SessionLocal() as s:
+        s.execute(delete(m.AIDay).where(m.AIDay.day.in_(days)))
+        s.add_all(m.AIDay(day=d, drafts=1, cost_micro_usd=10, reserved_micro_usd=20) for d in days)
+        s.commit()
+    try:
+        assert upkeep.cleanup(datetime(2001, 4, 1, 0, 30, tzinfo=timezone.utc))["ai_days"] == 2
+        with base.SessionLocal() as s:
+            left = sorted(s.scalars(select(m.AIDay.day).where(m.AIDay.day.in_(days))))
+        assert left == [date(2001, 1, 1), date(2001, 3, 31)]
+    finally:
+        with base.SessionLocal() as s:              # its rows put back (the database is shared)
+            s.execute(delete(m.AIDay).where(m.AIDay.day.in_(days)))
+            s.commit()
