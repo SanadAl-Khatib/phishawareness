@@ -762,3 +762,21 @@ def test_an_event_text_whose_sentence_starts_with_an_acronym_is_sent_whole():
     for typed in (JA_SYSTEM + STOP + "PC" + chr(0x30FB) + JA_TABLET + STOP,
                   JA_SYSTEM + STOP + "IT " + JA_TABLET):
         assert prompt._text(typed, prompt.DESCRIPTION_MAX) == typed
+
+
+# --- the seventh adversarial check (chat 70, D/c70_adv7_findings.md gate-1; N3480) --------------------------
+def _w7(*codes: int) -> str:
+    """The characters of these code points (the file stays ASCII)."""
+    return "".join(map(chr, codes))
+
+
+# "The system is upgraded to the new OA on Friday" U+3002 "Users of the enterprise mailbox sign in again"
+ZH_OA_MAILBOX = "".join((
+    _w7(0x7CFB, 0x7EDF, 0x5C06, 0x4E8E, 0x5468, 0x4E94, 0x5347, 0x7EA7, 0x81F3, 0x65B0, 0x7248), "OA",
+    STOP, _w7(0x4F01, 0x4E1A, 0x90AE, 0x7BB1, 0x7528, 0x6237, 0x9700, 0x8981, 0x91CD, 0x65B0, 0x767B),
+    _w7(0x5F55), STOP))
+
+
+def test_an_event_text_whose_sentence_after_an_acronym_starts_with_a_cjk_tld_word_is_sent_whole():
+    # gate-1: None - N3431 read the stop after "OA" before "the enterprise ..." as a domain's dot
+    assert prompt._text(ZH_OA_MAILBOX, prompt.DESCRIPTION_MAX) == ZH_OA_MAILBOX

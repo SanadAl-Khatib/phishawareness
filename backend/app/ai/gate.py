@@ -44,15 +44,22 @@ settled by then fails the draft as "unstable"). One pass, in order:
   sentence is written in capitals). After a letter or digit of no CJK script: a dot before an ASCII letter
   or digit ("evil" U+3002 "com", "10" U+3002 "0" ...), before a label that starts with a letter or digit of
   no CJK script and does not run into one (an IDN label before an ASCII TLD, a Hindi or Russian one), and
-  before a CJK or Hangul word that starts with a TLD of CJK_TLDS ("evil" U+3002 + the Chinese for "China",
-  N3431, gate-5: a browser maps the stop to "." and the TLD is real); before any other CJK word it ends a
-  sentence. Not read as a dot, the cost: an IDN of CJK labels written with the stop (a reader reads two
+  before a CJK or Hangul word that is a TLD of CJK_TLDS and ENDS there - no letter, digit or mark of any
+  script nor "-" or "_" after it: a space, the end, a punctuation mark or a symbol ("evil" U+3002 + the
+  Chinese for "China", N3431, gate-5: a browser maps the stop to "." and the TLD is real; N3480, the seventh
+  check's gate-1: a browser reads the host to its next delimiter, so a TLD word that runs on into other
+  letters - "the company requires ...", "the company VPN" - names no TLD); before any other CJK word it ends
+  a sentence. Not read as a dot, the cost: an IDN of CJK labels written with the stop (a reader reads two
   sentences) and a TLD in capitals after a CJK label ("<CJK label>" U+3002 "COM"); read as one, the cost on
-  the safe side: an ASCII word that ends a sentence before a sentence that starts with a CJK_TLDS word
-  ("...PDF" U+3002 "the company ...") - the two cannot be told apart;
+  the safe side: an ASCII word that ends a sentence before a sentence that is one CJK_TLDS word and a mark
+  or a space ("...PDF" U+3002 "the company, ...") - the two cannot be told apart;
 - the defanged forms a person reads as an address - "[.]", "(dot)", "[at]", "(at)", "[:]", ... in any
-  script's brackets, the quotation marks and the ornate parentheses either way round among them (_DEFANGED,
-  N3386, N3405, N3435), "<label> dot <TLD>" with one of COMMON_TLDS after it where the label is an address's
+  script's brackets, the ornate parentheses either way round among them (_DEFANGED, N3386, N3405, N3435), and
+  in the quotation marks only glued between two letters or digits of no wide script, a CJK full stop in them
+  only before a TLD of COMMON_TLDS in lower case ("evil" + guillemets round "." + "com" - _QUOTED, N3481, the
+  seventh check's gate-2: a sentence boundary written with quotes and a quoted dot in prose keep their words;
+  the cost, a quoted form with a space round it and one glued to a CJK letter are kept), "<label> dot <TLD>"
+  with one of COMMON_TLDS after it where the label is an address's
   (a hyphen or a digit in it, or no word of PROSE_BEFORE_DOT: "the dot com bubble" stays - N3433) and
   "<label> . <TLD>" (N3434) - read as the dot, "@" or colon they stand for; but not a form with spaces round
   it that prose names a mark with ("a dot (.) where", "the colon (:) in", "Look (at) the" - the mark's name a
@@ -314,9 +321,10 @@ _STOP_KINDS = _Table(_stop_kind)
 # charity, organisation twice, world, books in both scripts, Catholic, the brands' - ICBC, CITIC, Kerry
 # twice, Volkswagen, Unicom, PCCW, Nokia, Philips, Google, Amazon, Temasek, Shangri-La -, news, "dot look",
 # recruiting, restaurant, food, jewellery, home electronics, mail order, expert; in kana: com, "everyone",
-# cloud, store, sale, fashion, point, Google, Amazon; in Hangul: Korea, Samsung, dot com, dot net). A word
-# that starts with one of them after a stop that follows a label that is not wide is read as a TLD (the
-# longest first) - the safe side: the list may miss one, never makes a sentence of an address it holds.
+# cloud, store, sale, fashion, point, Google, Amazon; in Hangul: Korea, Samsung, dot com, dot net). A wide
+# word that is one of them, whole, after a stop that follows a label that is not wide, is read as a TLD when
+# it ends there (N3480: no letter, digit or mark of any script nor "-" or "_" after it - a host ends at a
+# delimiter) - the safe side: the list may miss one, never makes a sentence of an address it holds.
 CJK_TLDS = tuple("".join(map(chr, word)) for word in (
     (0x4E2D, 0x56FD), (0x4E2D, 0x570B), (0x9999, 0x6E2F), (0x6FB3, 0x9580), (0x6FB3, 0x95E8),
     (0x53F0, 0x6E7E), (0x53F0, 0x7063), (0x65B0, 0x52A0, 0x5761), (0x516C, 0x53F8), (0x7F51, 0x7EDC),
@@ -336,27 +344,28 @@ CJK_TLDS = tuple("".join(map(chr, word)) for word in (
     (0x30D5, 0x30A1, 0x30C3, 0x30B7, 0x30E7, 0x30F3), (0x30DD, 0x30A4, 0x30F3, 0x30C8),
     (0x30B0, 0x30FC, 0x30B0, 0x30EB), (0x30A2, 0x30DE, 0x30BE, 0x30F3), (0x66F8, 0x7C4D), (0xD55C, 0xAD6D),
     (0xC0BC, 0xC131), (0xB2F7, 0xCEF4), (0xB2F7, 0xB137)))
-_CJK_TLD = re.compile("|".join(sorted(CJK_TLDS, key=len, reverse=True)))
-# the stops' rule, on the kinds (N3400, N3430, N3431): a stop between two ASCII letters or digits; after no
-# wide letter, before a label that starts with a letter or digit of no wide script and does not run into a
-# wide one - each read whole (possessive), so the time is linear; and the two the text decides (`_stops`):
-# after a wide letter before an ASCII letter (a dot before a lower-case TLD of COMMON_TLDS), after a letter or
-# digit that is not wide before a wide one (a dot before a TLD of CJK_TLDS)
+_CJK_TLD_WORDS = frozenset(CJK_TLDS)
+# the stops' rule, on the kinds (N3400, N3430, N3431, N3480): a stop between two ASCII letters or digits;
+# after no wide letter, before a label that starts with a letter or digit of no wide script and does not run
+# into a wide one - each read whole (possessive), so the time is linear; and the two the text decides
+# (`_stops`): after a wide letter before an ASCII letter (a dot before a lower-case TLD of COMMON_TLDS), after
+# a letter or digit that is not wide before a run of wide ones that no letter, digit, mark, "-" or "_" follows
+# (`word`, read whole: a dot when it is one of CJK_TLDS)
 _STOP_AS_DOT = re.compile(r"(?<=A)S(?=A)|(?<!w)S(?=[Al][Alh]*+(?!w))|(?P<wide>(?<=w)S(?=A))"
-                          r"|(?P<tld>(?<=[Al])S(?=w))")
+                          r"|(?P<tld>(?<=[Al])S(?=(?P<word>w++)(?![Alh])))")
 
 
 def _stops(text: str) -> str:
     """`text` with each CJK full stop that stands where a domain's dot would written "." (N3400, N3430,
-    N3431); every other one kept as it is."""
+    N3431, N3480); every other one kept as it is."""
     if CJK_STOPS[0] not in text and CJK_STOPS[1] not in text:
         return text
     pieces, at = [], 0
     for found in _STOP_AS_DOT.finditer(text.translate(_STOP_KINDS)):
         if found.group("wide") is not None and not _LOWER_TLD.match(text, found.end()):
             continue                                   # a sentence that starts with an acronym or a word
-        if found.group("tld") is not None and not _CJK_TLD.match(text, found.end()):
-            continue                                   # a sentence after an ASCII word
+        if found.group("tld") is not None and text[slice(*found.span("word"))] not in _CJK_TLD_WORDS:
+            continue                                   # a sentence after an ASCII word (N3480)
         pieces += [text[at:found.start()], "."]
         at = found.end()
     return "".join(pieces) + text[at:] if pieces else text
@@ -415,15 +424,23 @@ _IPV4_HEX = re.compile(r"(?<![0-9A-Za-z_.])(?:%s\.){0,3}%s\.?(?::[0-9]{1,5})?(?!
 # with spaces inside and around (taken with it: "it-desk (at) acme (dot) net" is one address), in any
 # script's brackets (N3405, K-e3-5: the CJK corner and lenticular ones, the mathematical angle ones, ... -
 # Unicode's opening and closing punctuation, Ps and Pe, every one of them in these two ranges of the BMP),
-# and the quotation marks that look like them - Pi and Pf, each opening or closing (N3435, gate-6: German and
-# Danish quote outwards - "evil" + guillemets round "." + "com") - and the ornate parentheses either way round
-# (written in their visual order, U+FD3E opens), a CJK full stop for the dot too
+# and the ornate parentheses either way round (written in their visual order, U+FD3E opens), a CJK full stop
+# for the dot too. The quotation marks that look like brackets - Pi and Pf, each opening or closing (N3435,
+# gate-6: German and Danish quote outwards - "evil" + guillemets round "." + "com") - only glued (_QUOTED,
+# N3481: a form with one on either side, no space inside or outside it, between two letters or digits of no
+# wide script); with a space round them they write prose - a sentence boundary (a closing quote, ".", a
+# space, an opening one; the Chinese with U+3002 between), a dot named in quotes ("an extra" + quoted "." +
+# "in")
 _QUOTES = "".join(chr(c) for c in range(0x3100) if unicodedata.category(chr(c)) in ("Pi", "Pf"))
 _OPENING, _CLOSING = ("".join(chr(c) for block in (range(0x3100), range(0xFD00, 0x10000)) for c in block
-                              if unicodedata.category(chr(c)) == kind) + _QUOTES + extra
+                              if unicodedata.category(chr(c)) == kind) + extra
                       for kind, extra in (("Ps", chr(0xFD3E)), ("Pe", chr(0xFD3F))))
-_DEFANGED = re.compile(r"(?<!\s)(\s*+)([%s])\s*(://|\.|[%s]|(?ai:dot)|@|(?ai:at)|:)\s*[%s](\s*)"
-                       % (re.escape(_OPENING), "".join(CJK_STOPS), re.escape(_CLOSING)))
+_INNER = r"(://|\.|[%s]|(?ai:dot)|@|(?ai:at)|:)" % "".join(CJK_STOPS)
+_DEFANGED = re.compile(r"(?<!\s)(\s*+)([%s])\s*%s\s*[%s](\s*)"
+                       % (re.escape(_OPENING), _INNER, re.escape(_CLOSING)))
+_QUOTED = re.compile(r"([%s])%s([%s])"
+                     % (re.escape(_OPENING + _QUOTES), _INNER, re.escape(_CLOSING + _QUOTES)))
+_ANY_QUOTE = re.compile("[%s]" % re.escape(_QUOTES))
 # The commonest TLDs, no English word among them ("in", "me", "us", "it", "is", "at", "to", "no" are left
 # out): a defanged dot written as a word, or with spaces round it after a word naming a mark, is read as a dot
 # only before one of them (or a number) - N3405
@@ -633,6 +650,33 @@ def _dot_word(match: re.Match) -> str:
     return label + "." if label.lower() not in PROSE_BEFORE_DOT else match.group()
 
 
+def _stands(inner: str) -> str:
+    """The dot, "@" or colon a defanged form's inside stands for."""
+    return {"dot": ".", "at": "@"}.get(inner.lower(), "." if inner in CJK_STOPS else inner)
+
+
+def _in_a_label(ch: str) -> bool:
+    """A letter or digit of no wide script - or a mark, which `_visible` leaves only after a letter
+    (N3481)."""
+    return (ch.isalnum() or unicodedata.category(ch)[0] == "M") and not _wide(ch)
+
+
+def _quoted(match: re.Match) -> str:
+    """What a form with a quotation mark on either side stands for, where it is glued between two letters or
+    digits of no wide script - a CJK full stop in it only before a TLD of COMMON_TLDS in lower case that ends
+    there, as one after a CJK letter is read (N3430) - else the form as it is (N3481); a form of brackets
+    alone is left for `_defanged`."""
+    opening, inner, closing = match.group(1, 2, 3)
+    if opening not in _QUOTES and closing not in _QUOTES:
+        return match.group()
+    text, start, end = match.string, match.start(), match.end()
+    if not (0 < start and end < len(text) and _in_a_label(text[start - 1]) and _in_a_label(text[end])):
+        return match.group()                           # prose: a space, a CJK letter or a mark beside it
+    if inner in CJK_STOPS and not _LOWER_TLD.match(text, end):
+        return match.group()                           # a quoted sentence's end between two quoted words
+    return _stands(inner)
+
+
 def _defanged(match: re.Match) -> str:
     """What a defanged form stands for - or the form as it is, where prose names a mark (N3405, K-e3-8): with
     spaces round it, a dot after a word naming a mark and before no TLD of COMMON_TLDS nor a number ("a dot
@@ -640,7 +684,7 @@ def _defanged(match: re.Match) -> str:
     ("Look (at) the"), a colon before no slash ("the colon (:) in"); glued between two CJK letters, any (a
     Japanese red flag's "dot" + "(.)" + "no", as N3400 reads a CJK full stop there)."""
     before, opening, inner, after = match.group(1, 2, 3, 4)
-    stands = {"dot": ".", "at": "@"}.get(inner.lower(), "." if inner in CJK_STOPS else inner)
+    stands = _stands(inner)
     text, start, end = match.string, match.start(), match.end()
     if before and after:
         if stands == ".":
@@ -678,6 +722,8 @@ def _one_pass(text: str) -> str:
         text = _DOT_WORD.sub(_dot_word, text)
     if " ." in text or " " + CJK_STOPS[0] in text or " " + CJK_STOPS[1] in text:
         text = _SPACED_DOT.sub(".", text)
+    if _ANY_QUOTE.search(text):
+        text = _QUOTED.sub(_quoted, text)              # before the brackets: "(at)" reads the dot after it
     if _ANY_OPENING.search(text):
         text = _DEFANGED.sub(_defanged, text)
     for pattern, needs in _ADDRESSES:

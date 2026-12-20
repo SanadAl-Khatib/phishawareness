@@ -1532,13 +1532,11 @@ ZH_LEARN_MORE = "".join(map(chr, (0x4E86, 0x89E3, 0x8BE6, 0x60C5)))
     ("Visit evil" + STOP + ZH_CHINA + " now", "Visit now"),
     ("Visit evil" + STOP + JA_COM + " now", "Visit now"),
     ("Visit evil" + STOP + KO_KOREA + " now", "Visit now"),
-    (ZH_VISIT + "evil" + STOP + ZH_COMPANY + ZH_LEARN_MORE, ""),
     ("Visit evil" + FULL_STOP + ZH_CHINA + " now", "Visit now"),
     ("Visit evil" + HALF_STOP + JA_COM + " now", "Visit now"),
     ("Visit acme-payroll" + STOP + ZH_COMPANY + " now", "Visit now"),
     ("Visit 10" + STOP + ZH_CHINA + " now", "Visit now"),
-], ids=["zhongguo", "komu", "hanguk", "gongsi-glued-to-prose", "fullwidth-stop", "halfwidth-stop",
-        "hyphenated", "digits"])
+], ids=["zhongguo", "komu", "hanguk", "fullwidth-stop", "halfwidth-stop", "hyphenated", "digits"])
 def test_a_label_a_cjk_full_stop_and_a_cjk_tld_is_stripped(text, left):
     # D/c70_adv5_findings.md gate-5: each was kept (d24f218); a browser maps U+3002 to "." and each TLD is
     # real
@@ -1562,12 +1560,6 @@ def test_the_cjk_tlds_are_wide_words_nfkc_leaves():
 def test_an_acronym_or_a_number_that_ends_a_sentence_before_another_word_stays(text):
     # N3431: before a wide word that is no CJK TLD the stop after an ASCII word ends a sentence
     assert gate.clean(text) == text
-
-
-def test_an_ascii_word_ending_a_sentence_before_a_cjk_tld_word_is_read_as_an_address():
-    # N3431's cost, named - the safe side where the two cannot be told apart: "...PDF" U+3002 "gongsi ..." (a
-    # sentence that starts with "the company") reads as the domain "PDF.gongsi"
-    assert gate.clean("Send the PDF" + STOP + ZH_COMPANY + ZH_LEARN_MORE + " today") == "Send the today"
 
 
 # gate-2 and gate-7 (N3432): ONE vanity rule - a phone prefix written as a phone number's ("+1 800", "1-800",
@@ -1726,7 +1718,9 @@ def test_the_checks_guillemet_address_and_a_spaced_one_are_stripped():
     left, right = chr(0xAB), chr(0xBB)
     write = "Write boss" + left + "at" + right + "acme-payroll" + left + "." + right + "net"
     assert gate.clean(write) == "Write"
-    assert gate.clean("Visit evil " + chr(0x2039) + "." + chr(0x203A) + " com today") == "Visit today"
+    # N3481: the spaced one in single angle quotes is prose now (test_a_quote_form_with_a_space_...); in the
+    # ornate parentheses, brackets by their category, a spaced one is still read
+    assert gate.clean("Visit evil " + ORNATE[0] + "." + ORNATE[1] + " com today") == "Visit today"
 
 
 @pytest.mark.parametrize("text", [
@@ -1838,3 +1832,333 @@ def test_one_and_a_bracketed_code_glued_is_phone_shaped_and_an_8xx_code_that_is_
     # N3432's edges: "1(800)" with no space; 850 is no toll-free code - "850 STUDENTS" is a count
     assert gate.clean("Call 1(800) FLOWERS today") == "Call today"
     assert gate.clean("OVER 850 STUDENTS ENROLLED") == "OVER 850 STUDENTS ENROLLED"
+
+
+# --- the seventh adversarial check (chat 70, D/c70_adv7_findings.md gate-1, gate-2; design calls N3480,
+# N3481): the check's own texts (its probes p1, p2, p4, p6, p7, p9) - 7b6943d kept every one whole --------
+def _w(*codes: int) -> str:
+    """The characters of these code points (the file stays ASCII)."""
+    return "".join(map(chr, codes))
+
+
+def whole(text: str) -> str:
+    """`text` as the gate leaves it when it strips nothing: its NFKC form (the fullwidth commas are ",")."""
+    return unicodedata.normalize("NFKC", text)
+
+
+def every_word(content: dict) -> dict:
+    """The gated draft of `content` when nothing of it is stripped."""
+    return {name: [whole(item) for item in value] if isinstance(value, list) else whole(value)
+            for name, value in content.items()}
+
+
+LDQ, RDQ, LSQ, RSQ, LGU, RGU = map(chr, (0x201C, 0x201D, 0x2018, 0x2019, 0xAB, 0xBB))
+LOW_DQ = chr(0x201E)                    # the German opening quote - a Ps, so a bracket by its category
+ZH_OA_ENTERPRISE = "".join((
+    _w(0x5C0A, 0x656C, 0x7684, 0x5458, 0x5DE5, 0xFF0C, 0x60A8, 0x7684, 0x4F01, 0x4E1A, 0x90AE, 0x7BB1),
+    _w(0x5BC6, 0x7801, 0x5C06, 0x4E8E, 0x672C, 0x5468, 0x4E94, 0x8FC7, 0x671F), STOP,
+    _w(0x4E3A, 0x786E, 0x4FDD, 0x6B63, 0x5E38, 0x4F7F, 0x7528, 0xFF0C, 0x8BF7, 0x5C3D, 0x5FEB, 0x767B),
+    _w(0x5F55), "OA", STOP,
+    _w(0x4F01, 0x4E1A, 0x90AE, 0x7BB1, 0x7CFB, 0x7EDF, 0x5347, 0x7EA7, 0x540E, 0xFF0C, 0x65E7, 0x5BC6),
+    _w(0x7801, 0x5C06, 0x65E0, 0x6CD5, 0x4F7F, 0x7528), STOP))
+ZH_PDF_COMPANY = "".join((
+    _w(0x8BF7, 0x67E5, 0x770B, 0x9644, 0x4EF6, 0x4E2D, 0x7684), "PDF", STOP,
+    _w(0x516C, 0x53F8, 0x8981, 0x6C42, 0x6240, 0x6709, 0x5458, 0x5DE5, 0x5728, 0x5468, 0x4E94, 0x524D),
+    _w(0x5B8C, 0x6210, 0x786E, 0x8BA4), STOP))
+ZH_IT_INFORMATION = "".join((
+    _w(0x672C, 0x6B21, 0x57F9, 0x8BAD, 0x7531), "IT", STOP,
+    _w(0x4FE1, 0x606F, 0x5B89, 0x5168, 0x90E8, 0x8D1F, 0x8D23, 0x7EC4, 0x7EC7), STOP))
+ZH_WINDOWS_NETWORK = "".join((
+    _w(0x8BF7, 0x5C06, 0x7535, 0x8111, 0x5347, 0x7EA7, 0x5230), "Windows 11", STOP,
+    _w(0x7F51, 0x7EDC, 0x5B89, 0x5168, 0x90E8, 0x5C06, 0x4E8E, 0x4E0B, 0x5468, 0x68C0, 0x67E5, 0x6240),
+    _w(0x6709, 0x8BBE, 0x5907), STOP))
+ZH_VPN_ONLINE = "".join((
+    _w(0x60A8, 0x7684, 0x8D26, 0x6237, 0x5DF2, 0x8FDE, 0x63A5), "VPN", STOP,
+    _w(0x5728, 0x7EBF, 0x57F9, 0x8BAD, 0x5C06, 0x4E8E, 0x660E, 0x5929, 0x5F00, 0x59CB, 0xFF0C, 0x8BF7),
+    _w(0x51C6, 0x65F6, 0x53C2, 0x52A0), STOP))
+ZH_HR_GROUP = "".join((
+    _w(0x8BF7, 0x767B, 0x5F55), "HR", STOP,
+    _w(0x96C6, 0x56E2, 0x603B, 0x90E8, 0x8981, 0x6C42, 0x6240, 0x6709, 0x5458, 0x5DE5, 0x66F4, 0x65B0),
+    _w(0x4E2A, 0x4EBA, 0x4FE1, 0x606F), STOP))
+ZH_OUTLOOK_MOBILE = "".join((
+    _w(0x8FD1, 0x671F, 0x53D1, 0x73B0, 0x591A, 0x8D77, 0x9488, 0x5BF9), "Outlook", STOP,
+    _w(0x624B, 0x673A, 0x7528, 0x6237, 0x8BF7, 0x7279, 0x522B, 0x6CE8, 0x610F, 0x6765, 0x5386, 0x4E0D),
+    _w(0x660E, 0x7684, 0x90AE, 0x4EF6), STOP))
+JA_PDF_POINTS = "".join((
+    _w(0x8A73, 0x7D30, 0x306F), "PDF", STOP,
+    _w(0x30DD, 0x30A4, 0x30F3, 0x30C8, 0x306E, 0x4EA4, 0x63DB, 0x671F, 0x9650, 0x306F, 0x4ECA, 0x6708),
+    _w(0x672B, 0x3067, 0x3059), STOP))
+JA_PC_CLOUD = "".join((
+    _w(0x5BFE, 0x8C61, 0x306F, 0x3059, 0x3079, 0x3066, 0x306E), "PC", STOP,
+    _w(0x30AF, 0x30E9, 0x30A6, 0x30C9, 0x30B9, 0x30C8, 0x30EC, 0x30FC, 0x30B8, 0x306E, 0x5BB9, 0x91CF),
+    _w(0x304C, 0x4E0D, 0x8DB3, 0x3057, 0x3066, 0x3044, 0x307E, 0x3059), STOP))
+JA_WINDOWS_POINTS = "".join((
+    _w(0x672C, 0x65E5, 0x3001, 0x5168, 0x793E, 0x306E), "PC",
+    _w(0x3092, 0x5BFE, 0x8C61, 0x306B, 0x30A2, 0x30C3, 0x30D7, 0x30C7, 0x30FC, 0x30C8, 0x3092, 0x884C),
+    _w(0x3044, 0x307E, 0x3059), STOP, _w(0x5BFE, 0x8C61, 0x306F), "Windows 11", STOP,
+    _w(0x30DD, 0x30A4, 0x30F3, 0x30C8, 0x306F, 0x518D, 0x8D77, 0x52D5, 0x3067, 0x3059), STOP))
+ZH_VPN_NETWORK = "".join((
+    _w(0x4E3A, 0x4FDD, 0x969C, 0x8D26, 0x6237, 0x5B89, 0x5168, 0xFF0C, 0x8BF7, 0x52FF, 0x5728, 0x975E),
+    _w(0x516C, 0x53F8, 0x8BBE, 0x5907, 0x4E0A, 0x767B, 0x5F55), "VPN", STOP,
+    _w(0x7F51, 0x7EDC, 0x5B89, 0x5168, 0x90E8, 0x63D0, 0x9192, 0x60A8, 0x8C28, 0x614E, 0x70B9, 0x51FB),
+    _w(0x90AE, 0x4EF6, 0x4E2D, 0x7684, 0x94FE, 0x63A5), STOP))
+ZH_OA_INFOTECH = "".join((
+    _w(0x6240, 0x6709, 0x5458, 0x5DE5, 0x987B, 0x5728, 0x672C, 0x5468, 0x4E94, 0x524D, 0x5B8C, 0x6210), "OA",
+    _w(0x7CFB, 0x7EDF, 0x7684, 0x5BC6, 0x7801, 0x91CD, 0x7F6E), STOP,
+    _w(0x4FE1, 0x606F, 0x6280, 0x672F, 0x90E8, 0x5C06, 0x4E8E, 0x5468, 0x516D, 0x5173, 0x95ED, 0x65E7),
+    _w(0x7CFB, 0x7EDF), STOP))
+ZH_HR_ENTERPRISE = "".join((
+    _w(0x8BF7, 0x4E8E, 0x4ECA, 0x5929, 0x4E0B, 0x73ED, 0x524D, 0x5B8C, 0x6210, 0x5E74, 0x5EA6, 0x4FE1),
+    _w(0x606F, 0x5B89, 0x5168, 0x57F9, 0x8BAD, 0x5E76, 0x767B, 0x5F55), "HR", STOP,
+    _w(0x4F01, 0x4E1A, 0x90AE, 0x7BB1, 0x5C06, 0x4E8E, 0x660E, 0x65E5, 0x8D77, 0x542F, 0x7528, 0x53CC),
+    _w(0x91CD, 0x9A8C, 0x8BC1), STOP))
+ZH_OA_COMPANY = "".join((
+    _w(0x60A8, 0x7684, 0x4F01, 0x4E1A, 0x90AE, 0x7BB1, 0x5BC6, 0x7801, 0x5C06, 0x4E8E, 0x672C, 0x5468),
+    _w(0x4E94, 0x8FC7, 0x671F), STOP,
+    _w(0x8BF7, 0x70B9, 0x51FB, 0x4E0B, 0x65B9, 0x6309, 0x94AE, 0x767B, 0x5F55), "OA", STOP,
+    _w(0x516C, 0x53F8, 0x8981, 0x6C42, 0x6240, 0x6709, 0x5458, 0x5DE5, 0x5728, 0x5468, 0x4E94, 0x524D),
+    _w(0x5B8C, 0x6210, 0x5BC6, 0x7801, 0x66F4, 0x65B0, 0xFF0C, 0x5426, 0x5219, 0x8D26, 0x6237, 0x5C06),
+    _w(0x88AB, 0x6682, 0x505C), STOP))
+ZH_OA_MAILBOX = "".join((
+    _w(0x7CFB, 0x7EDF, 0x5C06, 0x4E8E, 0x5468, 0x4E94, 0x5347, 0x7EA7, 0x81F3, 0x65B0, 0x7248), "OA", STOP,
+    _w(0x4F01, 0x4E1A, 0x90AE, 0x7BB1, 0x7528, 0x6237, 0x9700, 0x8981, 0x91CD, 0x65B0, 0x767B, 0x5F55), STOP))
+ZH_SUBJECT = "".join((
+    _w(0x4F01, 0x4E1A, 0x90AE, 0x7BB1, 0x5BC6, 0x7801, 0x5373, 0x5C06, 0x8FC7, 0x671F)))
+ZH_DESK = "".join((
+    "IT", _w(0x670D, 0x52A1, 0x53F0)))
+ZH_HELLO = "".join((
+    _w(0x60A8, 0x597D, 0xFF0C)))
+ZH_QUESTIONS = "".join((
+    _w(0x5982, 0x6709, 0x7591, 0x95EE, 0xFF0C, 0x8BF7, 0x8054, 0x7CFB), "IT", _w(0x670D, 0x52A1, 0x53F0),
+    STOP))
+ZH_UPDATE_NOW = "".join((
+    _w(0x7ACB, 0x5373, 0x66F4, 0x65B0, 0x5BC6, 0x7801)))
+ZH_SIGN_OFF = "".join((
+    "IT", _w(0x670D, 0x52A1, 0x53F0), " ", _w(0x656C, 0x4E0A)))
+ZH_FLAG_URGENT = "".join((
+    _w(0x90AE, 0x4EF6, 0x5236, 0x9020, 0x7D27, 0x8FEB, 0x611F, 0xFF0C, 0x8981, 0x6C42, 0x5728, 0x5468),
+    _w(0x4E94, 0x524D, 0x5B8C, 0x6210), STOP))
+ZH_FLAG_GREETING = "".join((
+    _w(0x53D1, 0x4EF6, 0x4EBA, 0x6CA1, 0x6709, 0x4F7F, 0x7528, 0x516C, 0x53F8, 0x5E38, 0x7528, 0x7684),
+    _w(0x79F0, 0x547C), STOP))
+EN_URGENT_ACT = "".join((
+    "The subject line says ", LSQ, "Urgent", RSQ, ". ", LSQ, "Act now", RSQ,
+    " language is a classic pressure tactic."))
+EN_VERIFY_NOW = "".join((
+    "The button reads ", LDQ, "Verify now", RDQ, ". ", LDQ, "Now", RDQ, " adds urgency."))
+EN_EXTRA_DOT = "".join((
+    "Look for an extra ", LDQ, ".", RDQ, " in the sender", RSQ, "s address."))
+EN_DOT_CHARACTER = "".join((
+    "The display name uses a ", LSQ, ".", RSQ, " character in an odd place."))
+EN_AT_SIGN = "".join((
+    "The sender", RSQ, "s name contains an ", LDQ, "@", RDQ, "."))
+FR_VERIFY = "".join((
+    "Le bouton indique ", LGU, " V", _w(0x00E9), "rifier ", RGU, ". ", LGU, " Maintenant ", RGU,
+    " ajoute de l", RSQ, "urgence."))
+AR_VERIFY = "".join((
+    _w(0x064A, 0x0642, 0x0648, 0x0644), " ", _w(0x0627, 0x0644, 0x0632, 0x0631), " ", LGU,
+    _w(0x062A, 0x062D, 0x0642, 0x0642), " ", _w(0x0627, 0x0644, 0x0622, 0x0646), RGU, ". ", LGU,
+    _w(0x0627, 0x0644, 0x0622, 0x0646), RGU, " ", _w(0x062A, 0x0636, 0x064A, 0x0641), " ",
+    _w(0x0625, 0x062D, 0x0633, 0x0627, 0x0633, 0x0627), " ",
+    _w(0x0628, 0x0627, 0x0644, 0x0627, 0x0633, 0x062A, 0x0639, 0x062C, 0x0627, 0x0644), "."))
+ZH_MAIL_VERIFY = "".join((
+    _w(0x90AE, 0x4EF6, 0x6309, 0x94AE, 0x5199, 0x7740), LDQ, "Verify", RDQ, STOP, LDQ,
+    _w(0x7ACB, 0x5373, 0x9A8C, 0x8BC1), RDQ,
+    _w(0x8FD9, 0x51E0, 0x4E2A, 0x5B57, 0x5236, 0x9020, 0x4E86, 0x7D27, 0x8FEB, 0x611F), STOP))
+EN_CLICK_HERE = "".join((
+    "He said ", LSQ, "click here", RSQ, ".", RDQ, " Then he left."))
+EN_LAST_DOT = "".join((
+    "Hover over the link: the last ", LDQ, ".", RDQ, " shows the real domain."))
+EN_DEAR_USER = "".join((
+    "The email", RSQ, "s greeting is generic. ", LSQ, "Dear user", RSQ, " is a warning sign."))
+EN_ACCOUNT_LOCKED = "".join((
+    "It said ", LDQ, "Account locked", RDQ, "."))
+ZH_FLAG_VERIFY = "".join((
+    _w(0x6309, 0x94AE, 0x4E0A, 0x5199, 0x7740), LDQ, "Verify", RDQ, STOP, LDQ,
+    _w(0x7ACB, 0x5373, 0x9A8C, 0x8BC1), RDQ,
+    _w(0x8FD9, 0x51E0, 0x4E2A, 0x5B57, 0x5236, 0x9020, 0x4E86, 0x7D27, 0x8FEB, 0x611F), STOP))
+JA_VERIFY = "".join((
+    _w(0x30DC, 0x30BF, 0x30F3, 0x306B, 0x306F), LDQ, "Verify", RDQ, STOP, LDQ,
+    _w(0x4ECA, 0x3059, 0x3050, 0x78BA, 0x8A8D), RDQ,
+    _w(0x3068, 0x66F8, 0x304B, 0x308C, 0x3066, 0x3044, 0x307E, 0x3059), STOP))
+JA_DESK = "".join((
+    _w(0x3054, 0x4E0D, 0x660E, 0x306A, 0x70B9, 0x306F), "IT",
+    _w(0x30B5, 0x30FC, 0x30D3, 0x30B9, 0x30C7, 0x30B9, 0x30AF, 0x307E, 0x3067), STOP))
+ZH_URGENT_ACT = "".join((
+    _w(0x6807, 0x9898, 0x5199, 0x7740), LDQ, _w(0x7D27, 0x6025), RDQ, STOP, LDQ,
+    _w(0x7ACB, 0x5373, 0x884C, 0x52A8), RDQ,
+    _w(0x7B49, 0x5B57, 0x773C, 0x5236, 0x9020, 0x4E86, 0x7D27, 0x8FEB, 0x611F), STOP))
+ZH_URGENT_VPN = "".join((
+    _w(0x6807, 0x9898, 0x5199, 0x7740), LDQ, _w(0x7D27, 0x6025), RDQ, STOP, LDQ, "VPN",
+    _w(0x8D26, 0x6237, 0x5373, 0x5C06, 0x8FC7, 0x671F), RDQ,
+    _w(0x662F, 0x5E38, 0x89C1, 0x7684, 0x8BF1, 0x9975), STOP))
+EN_VERIFY_AMERICAN = "".join((
+    "The button reads ", LDQ, "Verify now.", RDQ, " ", LDQ, "Now", RDQ, " adds urgency."))
+DE_VERIFY = "".join((
+    "Die Schaltfl", _w(0x00E4), "che zeigt ", RGU, "Jetzt pr", _w(0x00FC), "fen", LGU, ". ", RGU, "Jetzt",
+    LGU, " erzeugt Druck."))
+
+# "please connect", "please sign in"; "mobile", "users please update"; "is upgraded on Friday"
+ZH_CONNECT, ZH_SIGN_IN = _w(0x8BF7, 0x8FDE, 0x63A5), _w(0x8BF7, 0x767B, 0x5F55)
+ZH_MOBILE, ZH_USERS_UPDATE = _w(0x624B, 0x673A), _w(0x7528, 0x6237, 0x8BF7, 0x66F4, 0x65B0)
+ZH_UPGRADES_FRIDAY = _w(0x5C06, 0x4E8E, 0x5468, 0x4E94, 0x5347, 0x7EA7)
+ZH_KERRY, ZH_KERRY_HOTEL = _w(0x5609, 0x91CC), _w(0x5609, 0x91CC, 0x5927, 0x9152, 0x5E97)   # two CJK_TLDS
+ZH_BUTTON_SAYS = _w(0x6309, 0x94AE, 0x4E0A, 0x5199, 0x7740)                       # "the button says"
+ZH_COMMON_LURES = _w(0x90FD, 0x662F, 0x5E38, 0x89C1, 0x7684, 0x8BF1, 0x9975)      # "are common lures"
+
+
+# gate-1 (N3480): after a label that is not wide, a CJK full stop is a domain's dot only before a whole wide
+# word of CJK_TLDS that ENDS there - a space, the end, a punctuation mark or a symbol after it; never a
+# letter, a digit or a mark of any script, "-" or "_": a browser reads a host to its next delimiter, so
+# "evil" U+3002 "gongsi" and more letters names no TLD. N3431 read every wide word that STARTS with one: a zh
+# or ja sentence ending in an ASCII acronym or a number before one that starts with "the company", "the
+# group", "the enterprise", "information", "network", "online", "mobile", "points", "cloud" lost the rest
+# of its paragraph
+ADV7_CJK = [ZH_OA_ENTERPRISE, ZH_PDF_COMPANY, ZH_IT_INFORMATION, ZH_WINDOWS_NETWORK, ZH_VPN_ONLINE,
+            ZH_HR_GROUP, ZH_OUTLOOK_MOBILE, JA_PDF_POINTS, JA_PC_CLOUD, JA_WINDOWS_POINTS, ZH_VPN_NETWORK,
+            ZH_OA_INFOTECH, ZH_HR_ENTERPRISE, ZH_OA_COMPANY, ZH_OA_MAILBOX]
+ADV7_CJK_IDS = ["oa-enterprise", "pdf-company", "it-information", "windows-network", "vpn-online", "hr-group",
+                "outlook-mobile", "ja-pdf-points", "ja-pc-cloud", "ja-windows-points", "vpn-network",
+                "oa-infotech", "hr-enterprise", "oa-company", "oa-mailbox"]
+
+
+@pytest.mark.parametrize("text", ADV7_CJK, ids=ADV7_CJK_IDS)
+def test_a_sentence_after_an_ascii_word_that_starts_with_a_cjk_tld_keeps_every_word(text):
+    # D/c70_adv7_findings.md gate-1: each emptied, or cut after its first clause, by N3431's prefix
+    assert gate.clean(text) == whole(text)
+
+
+def zh_draft(**fields) -> dict:
+    """The check's Chinese draft (p2): "... sign in to OA" U+3002 "The company requires ..." in its first
+    paragraph."""
+    return {"subject": ZH_SUBJECT, "sender_role": ZH_DESK, "greeting": ZH_HELLO,
+            "paragraphs": [ZH_OA_COMPANY, ZH_QUESTIONS], "button_label": ZH_UPDATE_NOW,
+            "sign_off": ZH_SIGN_OFF,
+            "red_flags": [ZH_FLAG_URGENT, ZH_FLAG_GREETING], **fields}
+
+
+@pytest.mark.parametrize("fields", [{}, {"paragraphs": [ZH_PDF_COMPANY, ZH_QUESTIONS]}],
+                         ids=["oa-company", "pdf-company"])
+def test_the_checks_chinese_draft_is_ready_with_every_word(fields):
+    # gate-1: gate_emptied:paragraphs
+    content = zh_draft(**fields)
+    assert gate.check(content) == every_word(content)
+
+
+@pytest.mark.parametrize("text, left", [
+    ("Visit evil" + STOP + ZH_COMPANY + " now", "Visit now"),
+    ("Visit evil" + STOP + ZH_CHINA, "Visit"),
+    ("Visit evil" + STOP + JA_COM + " now", "Visit now"),
+    ("Visit evil" + STOP + ZH_CHINA + "/login now", "Visit now"),
+    ("Visit evil" + STOP + ZH_CHINA + ", now", "Visit now"),
+    ("Visit evil" + STOP + ZH_CHINA + _w(0xFF0C) + " now", "Visit now"),
+    ("Visit evil" + STOP + ZH_CHINA + STOP + " now", "Visit now"),
+    ("Visit evil" + STOP + ZH_CHINA + _w(0x3001) + " now", "Visit now"),
+    ("Visit evil" + STOP + ZH_CHINA + _w(0x300D) + " now", "Visit now"),
+    ("Visit evil" + STOP + ZH_KERRY + " now", "Visit now"),
+    ("Visit evil" + STOP + ZH_KERRY_HOTEL + " now", "Visit now"),
+    (ZH_VISIT + "evil" + STOP + ZH_COMPANY, ""),
+], ids=["a-space", "the-end", "komu", "a-slash", "a-comma", "a-fullwidth-comma", "a-cjk-stop",
+        "an-ideographic-comma", "a-corner-bracket", "a-tld-another-starts-with", "the-longer-tld",
+        "in-zh-prose-at-its-end"])
+def test_a_label_a_cjk_full_stop_and_a_cjk_tld_that_ends_there_is_stripped(text, left):
+    # the brief's: "evil" U+3002 "gongsi now", "evil" U+3002 "zhongguo", "Visit evil" U+3002 "komu now" stay
+    # stripped; each mark or symbol a host ends at
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text", [
+    ZH_VISIT + "evil" + STOP + ZH_COMPANY + ZH_LEARN_MORE,
+    "Send the PDF" + STOP + ZH_COMPANY + ZH_LEARN_MORE + " today",
+    ZH_CONNECT + "VPN" + STOP + ZH_COMPANY + "VPN" + ZH_UPGRADES_FRIDAY + STOP,
+    ZH_SIGN_IN + "OA" + STOP + ZH_MOBILE + "APP" + ZH_USERS_UPDATE + STOP,
+    "Visit evil" + STOP + ZH_CHINA + "2 now", "Visit evil" + STOP + ZH_CHINA + "-x now",
+    "Visit evil" + STOP + ZH_KERRY + _w(0x5927) + " now",
+], ids=["k-h1-gongsi-glued-to-prose", "n3431-named-cost", "the-company-vpn", "the-mobile-app", "a-digit",
+        "a-hyphen", "a-longer-word-that-is-no-tld"])
+def test_a_cjk_tld_word_that_runs_on_into_a_letter_or_a_digit_names_no_tld(text):
+    # N3480: K-h1's pin "gongsi-glued-to-prose" (stripped whole) and N3431's named cost ("Send the today") are
+    # kept now - a browser's host would be "evil.gongsi..." to the next delimiter, no real TLD; and an ASCII
+    # word glued after the TLD word ("the company VPN", "the mobile APP" - common in zh) is the label's too
+    assert gate.clean(text) == text
+
+
+def test_an_ascii_word_ending_a_sentence_before_a_cjk_tld_word_alone_is_read_as_an_address():
+    # N3480's cost, named - the safe side where the two cannot be told apart: a sentence that is one CJK_TLDS
+    # word and a mark or a space ("...PDF" U+3002 "gongsi, ...") reads as the domain "PDF.gongsi"
+    assert gate.clean("Send the PDF" + STOP + ZH_COMPANY + ", today") == "Send the today"
+
+
+# gate-2 (N3481): a form with a quotation mark (Pi, Pf) on either side is a defanged one only glued - no space
+# inside or outside it - between two letters or digits that are not wide ("evil" + guillemets round "." +
+# "com"); a CJK full stop inside one is a dot only before one of COMMON_TLDS in lower case that ends there.
+# N3435 took the quotes for brackets in any spacing: a sentence boundary written with quotes - a closing
+# quote, ".", a space, an opening one; the French and Arabic guillemets, the German, the Chinese one with
+# U+3002 - and a quoted dot in prose ("an extra" + quoted "." + "in") lost their words, and zh and ja
+# drafts failed
+ADV7_QUOTED = [EN_URGENT_ACT, EN_VERIFY_NOW, EN_EXTRA_DOT, EN_DOT_CHARACTER, FR_VERIFY, AR_VERIFY,
+               ZH_MAIL_VERIFY, EN_CLICK_HERE, EN_LAST_DOT, EN_DEAR_USER, EN_ACCOUNT_LOCKED, ZH_FLAG_VERIFY,
+               JA_VERIFY, ZH_URGENT_ACT, ZH_URGENT_VPN, EN_VERIFY_AMERICAN, DE_VERIFY,
+               ZH_BUTTON_SAYS + LDQ + "Verify" + RDQ + STOP + LDQ + "Login" + RDQ + ZH_COMMON_LURES + STOP,
+               "He wrote (see " + LDQ + "here" + RDQ + ".) Then he left.",
+               "Die Schaltfl" + chr(0xE4) + "che zeigt " + LOW_DQ + "Jetzt pr" + chr(0xFC) + "fen" + LDQ
+               + ". " + LOW_DQ + "Jetzt" + LDQ + " erzeugt Druck."]
+ADV7_QUOTED_IDS = ["single-quotes-boundary", "double-quotes-boundary", "an-extra-dot", "a-dot-character",
+                   "fr-guillemets", "ar-guillemets", "zh-boundary", "nested-quotes",
+                   "the-last-dot", "dear-user", "account-locked", "zh-red-flag", "ja-paragraph",
+                   "zh-both-wide", "zh-wide-then-vpn", "american", "de-guillemets", "zh-ascii-both-sides",
+                   "a-quote-and-a-bracket", "de-low-quotes"]
+
+
+@pytest.mark.parametrize("text", ADV7_QUOTED, ids=ADV7_QUOTED_IDS)
+def test_a_sentence_boundary_or_a_dot_in_quotation_marks_keeps_every_word(text):
+    # D/c70_adv7_findings.md gate-2: "Look for an the sender" + U+2019 + "s address.", "The button reads" +
+    # U+201C + "Verify adds urgency.", "Le bouton indique" + guillemets + "ajoute ...", the zh text emptied
+    assert gate.clean(text) == whole(text)
+
+
+def test_a_quoted_at_sign_is_the_at_rules_alone():
+    # the check's p4 "contains an" + quoted "@" + ".": the token that holds the "@" goes, by the rule that
+    # strips every token holding one (an email address) - as 7b6943d left it; the quote rule takes nothing
+    # more
+    assert gate.clean(EN_AT_SIGN) == EN_AT_SIGN[:EN_AT_SIGN.index(LDQ)].rstrip()
+
+
+def test_the_checks_chinese_and_japanese_drafts_with_quotes_are_ready_with_every_word():
+    # gate-2: the zh draft failed gate_emptied:red_flags, the ja one gate_emptied:paragraphs
+    for content in (zh_draft(red_flags=[ZH_FLAG_VERIFY, ZH_FLAG_GREETING]),
+                    zh_draft(paragraphs=[JA_VERIFY, JA_DESK], red_flags=[])):
+        assert gate.check(content) == every_word(content)
+
+
+def test_the_checks_english_red_flags_keep_every_word():
+    # gate-2: the draft stayed ready, its red flags changed to nonsense
+    flags = [EN_EXTRA_DOT, EN_VERIFY_NOW, EN_LAST_DOT]
+    assert gate.check(with_(red_flags=flags))["red_flags"] == flags
+
+
+@pytest.mark.parametrize("text, left", [
+    ("Visit evil" + LGU + STOP + RGU + "com today", "Visit today"),
+    ("Visit evil" + LGU + "." + ")" + "com today", "Visit today"),
+    ("Visit evil" + "(" + "." + RGU + "com today", "Visit today"),
+    ("Mail boss" + LGU + "@" + RGU + "evil" + LGU + "." + RGU + "com now", "Mail now"),
+    ("Visit evil" + LSQ + "." + RSQ + "co" + LSQ + "." + RSQ + "uk now", "Visit now"),
+    ("Visit " + RU_EXAMPLE + LGU + "." + RGU + "com now", "Visit now"),
+    ("Call 10" + LGU + "." + RGU + "0" + LGU + "." + RGU + "0" + LGU + "." + RGU + "5 now", "Call now"),
+], ids=["a-cjk-stop-before-a-tld", "a-quote-then-a-bracket", "a-bracket-then-a-quote", "an-at-and-a-dot",
+        "single-quotes-twice", "a-label-of-another-script", "an-ipv4-literal"])
+def test_a_quote_form_glued_between_two_letters_or_digits_is_read(text, left):
+    # the brief's "evil" + guillemets + "com", the single angle ones, "boss" + "at" + "acme-payroll" ... are
+    # the QUOTE_PAIRS tests' and the check's guillemet address's; these are N3481's other edges
+    assert gate.clean(text) == left
+
+
+def test_a_quote_form_with_a_space_or_glued_to_a_wide_letter_reads_as_prose():
+    # N3481's costs, named: a quote form with a space round it - K-h1's pin "the check's spaced one" (single
+    # angle quotes round "." between "evil " and " com") is kept now; one glued to a wide letter; and a glued
+    # quoted dot between two ASCII words is a dot, whatever it was meant as
+    spaced = "Visit evil " + chr(0x2039) + "." + chr(0x203A) + " com today"
+    assert gate.clean(spaced) == spaced
+    assert gate.clean(ZH_COMPANY + LGU + "." + RGU + "com") == ZH_COMPANY + LGU + "." + RGU + "com"
+    assert gate.clean("The button reads " + LDQ + "Verify" + RDQ + "." + LDQ + "Now" + RDQ + " today") == (
+        "The button reads today")
