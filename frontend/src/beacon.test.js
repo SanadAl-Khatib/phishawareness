@@ -1,26 +1,33 @@
 // Phase 9c, chat 67 (the build plan's stage 0c, item B0; TR-06, BD-14): the first test of instrumentation/beacon.js,
-// the script a simulation's landing page loads. It pins what the script does TODAY - the script is not changed - as
-// 19 December's real run saw it (the build plan's section 4: "clicked" at load, "field_focus" on the password field,
-// the stay and "typed_no_submit" when the page was left). R6 (decision 21 (1)) changes the script test-first here.
+// the script a simulation's landing page loads. It pinned what the script did as 19 December's real run saw it (the
+// build plan's section 4: "clicked" at load, "field_focus" on the password field, the stay and "typed_no_submit" once,
+// when the page was first left). Chat 69 (R-d, R6 - decision 21 (1)) changed the script test-first here: the stay is
+// sent when it first passes 10 s (the engine's DWELL_THRESHOLD_SECONDS) and again at every hide, never beyond the
+// beacon's own limits (0 to 86,400 s); the typing at every hide unless the form was sent; the click and the field
+// focus once - so a tab switch to the console no longer loses the stay or the typing (design calls N3392-N3396).
 //
 // Each test opens a landing page of its own: a new jsdom window at the page's address, the beacon's settings in
 // window.PHISH_BEACON, then the file's text run in that window, as a browser runs a page's script - not in the console
 // test's own window, where the console's modules listen (api.js adds a visibilitychange listener at import, and
 // src/test/setup.js imports api.js) and the beacon's listeners and once-flags would outlive the test (design call
 // N3140). Only the page's outermost I/O is replaced: navigator.sendBeacon and fetch (jsdom has neither; on every page
-// both are the test's own, so nothing is ever sent), the page's clock (its own Date.now) and its visibility (jsdom
+// both are the test's own, so nothing is ever sent), the page's clocks - its Date.now, and its timers' own clock with
+// setTimeout and clearTimeout, whose timers run only as the test lets time pass (N3397) - and its visibility (jsdom
 // keeps "prerender") (N3141). Every read of a field's value, and of the character a key or input event carries, made
 // by the script's own code is counted (jsdom's selector engine reads each key event's `key` itself): after each test
 // there must have been none, and nothing written to the page's console or thrown into it (N3143). Some pins go past
-// the brief's list - each is today's behaviour, for R6 to keep or change (N3142).
+// the brief's list (N3142).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { afterEach, describe, expect, test } from "vitest";
 
-const BEACON = readFileSync(join(process.cwd(), "..", "instrumentation", "beacon.js"), "utf-8");   // run from frontend/
+const read = (...path) => readFileSync(join(process.cwd(), "..", ...path), "utf-8");      // run from frontend/
+const BEACON = read("instrumentation", "beacon.js");
 const SOURCE = "instrumentation/beacon.js";            // the script's name in a stack trace (the sourceURL it runs as)
+const PASSES = 10_500;     // ms from the script's start: the first stay above 10 s as sent - Math.round(10.5) = 11
+const CAP = 86_400;        // the beacon's own limit of a stay, in seconds (backend beacon.py: BeaconEvent.seconds)
 
 const ENDPOINT = "http://127.0.0.1:8000/api/v1/integrations/beacon/events";
 const TENANT = "6e1d2f3a-4b5c-4d6e-8f70-819203a4b5c6";
@@ -85,7 +92,8 @@ afterEach(() => {
 // `fetchThrows`: fetch itself throws.
 async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "interactive", reading = 0,
                          beacon = "queues", fetchThrows = false, body = PAGE } = {}) {
-  const page = { reads: [], said: [], listens: [], requests: [], sentAtRun: null, sentBeforeContentLoaded: null };
+  const page = { reads: [], said: [], listens: [], requests: [], armed: [], sentAtRun: null,
+                 sentBeforeContentLoaded: null };
   const out = Object.fromEntries(CONSOLE.map((name) => [name, (...args) => page.said.push([name, ...args.map(String)])]));
   const dom = new JSDOM(`<!DOCTYPE html><html lang="en"><head><title>Sign in</title></head><body>${body}</body></html>`,
     { url: `http://127.0.0.1:8000/sim/l${query}`, runScripts: "outside-only",
@@ -94,8 +102,36 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
   page.window = w;
   pages.push(page);
 
+  // The page's two clocks (N3397): its Date.now - a wall clock, which can be set back or forward - and its timers'
+  // own, which only goes forward (ms since the page opened). A timer the script arms runs when the test lets its
+  // time pass (wait), at its own moment, both clocks then there; `late` moves both clocks and holds the timers
+  // back, as a hidden tab's throttled timers run late - they run at the next wait.
   let now = T0;
+  let mono = 0;
   w.Date.now = () => now;
+  const timers = [];
+  let armed = 0;
+  w.setTimeout = (fn, ms, ...args) => {
+    armed += 1;
+    timers.push({ id: armed, due: mono + Math.max(0, Number(ms) || 0), fn, args });
+    page.armed.push(ms);
+    return armed;
+  };
+  w.clearTimeout = (id) => {
+    const at = timers.findIndex((timer) => timer.id === id);
+    if (at >= 0) timers.splice(at, 1);
+  };
+  const pass = (ms) => { now += ms; mono += ms; };
+  const runUntil = (until) => {
+    for (;;) {
+      const [next] = timers.filter((timer) => timer.due <= until).sort((a, b) => a.due - b.due || a.id - b.id);
+      if (!next) break;
+      timers.splice(timers.indexOf(next), 1);
+      pass(Math.max(0, next.due - mono));
+      next.fn(...next.args);
+    }
+    pass(until - mono);
+  };
   let visibility = "visible";
   Object.defineProperty(w.document, "visibilityState", { configurable: true, get: () => visibility });
   Object.defineProperty(w.document, "hidden", { configurable: true, get: () => visibility === "hidden" });
@@ -130,7 +166,7 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
   w.document.addEventListener("readystatechange", () => {
     if (w.document.readyState !== "interactive") return;
     page.sentBeforeContentLoaded = page.requests.length;
-    now += reading;
+    pass(reading);
   });
 
   // the script's own run, every listener it adds written down
@@ -176,7 +212,10 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
   };
   return Object.assign(page, {
     loaded: () => loaded,
-    wait(ms) { now += ms; },
+    wait(ms) { runUntil(mono + ms); },
+    late(ms) { pass(ms); },
+    setClock(ms) { now += ms; },          // the wall clock alone moves (set back: ms below 0)
+    timersLeft: () => timers.length,
     focus(selector) {
       const field = find(selector);
       field.focus();
@@ -198,7 +237,9 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
     },
     hide() { visibility = "hidden"; w.document.dispatchEvent(new w.Event("visibilitychange", { bubbles: true })); },
     show() { visibility = "visible"; w.document.dispatchEvent(new w.Event("visibilitychange", { bubbles: true })); },
-    pagehide() { w.dispatchEvent(new w.PageTransitionEvent("pagehide", { persisted: false })); },
+    pagehide(persisted = false) { w.dispatchEvent(new w.PageTransitionEvent("pagehide", { persisted })); },
+    // the page shown again from the back-forward cache (no visibilitychange on the way back here)
+    pageshow() { w.dispatchEvent(new w.PageTransitionEvent("pageshow", { persisted: true })); },
     // leaving the page, in the HTML standard's order: pagehide, then the page hidden
     leave() { page.pagehide(); page.hide(); },
     submit() { find("#go").click(); },
@@ -223,24 +264,28 @@ function visit(page) {
   page.leave();
 }
 
-describe("19 December's real run (the build plan's section 4), replayed", () => {
-  test("load, the password field, typing, 76 s, leaving: clicked, field_focus, then the stay with typed_no_submit",
-       async () => {
+describe("19 December's real run (the build plan's section 4), replayed - with R6", () => {
+  test("load, the password field, typing, 76 s, leaving: clicked, field_focus, the stay as it passes 10 s, then the "
+       + "stay with typed_no_submit", async () => {
     const page = await landing();
     expect(page.listens).toEqual(["document focusin", "document input", "document submit",
-                                  "document visibilitychange", "window pagehide"]);       // no key listener (N3142)
+                                  "document visibilitychange", "window pagehide", "window pageshow"]);  // no key one
+    expect(page.armed).toEqual([PASSES]);                    // one timer: the stay's first passing of 10 s
     expect(await page.sent()).toEqual([queued(CLICKED)]);
     page.wait(4_000);
     page.type("#password", "correct horse 7");
     expect(await page.sent()).toEqual([queued(CLICKED), queued(FOCUS)]);
     page.wait(72_400);
+    expect(await page.sent()).toEqual([queued(CLICKED), queued(FOCUS), queued(stay(11))]);
     page.leave();
-    expect(await page.sent()).toEqual([queued(CLICKED), queued(FOCUS), queued(stay(76, true))]);   // 76.4 s -> 76
+    expect(await page.sent()).toEqual([queued(CLICKED), queued(FOCUS), queued(stay(11)),
+                                       queued(stay(76, true))]);                              // 76.4 s -> 76
     expect(JSON.stringify(await page.sent())).not.toContain("horse");
   });
 });
 
-describe("silent without the beacon's address, the organisation or a rid: nothing sent, no listener added", () => {
+describe("silent without the beacon's address, the organisation or a rid: nothing sent, no listener added, no timer "
+         + "armed", () => {
   test.each([
     { why: "no settings on the page", settings: null, query: `?rid=${RID}` },
     { why: "no address", settings: { tenantId: TENANT, token: TOKEN }, query: `?rid=${RID}` },
@@ -257,6 +302,7 @@ describe("silent without the beacon's address, the organisation or a rid: nothin
     visit(page);
     expect(page.requests).toEqual([]);
     expect(page.listens).toEqual([]);
+    expect(page.armed).toEqual([]);
   });
 });
 
@@ -292,7 +338,7 @@ describe("clicked: once, at load", () => {
        + "DOMContentLoaded again gets no second", async () => {
     const page = await landing({ at: "loading" });
     expect(page.listens).toEqual(["document focusin", "document input", "document submit", "document DOMContentLoaded",
-                                  "document visibilitychange", "window pagehide"]);
+                                  "document visibilitychange", "window pagehide", "window pageshow"]);
     expect(page.sentAtRun).toBe(0);
     await page.loaded();
     expect(page.sentBeforeContentLoaded).toBe(0);
@@ -372,14 +418,14 @@ describe("field_focus: once, for a password field or an input whose name, id or 
 });
 
 describe("typing: a boolean, never what was typed", () => {
-  test("typed into the password and the email field: one typed_no_submit after the stay, whatever the keys",
+  test("typed into the password and the email field: typed_no_submit with the stay at the hide, whatever the keys",
        async () => {
     const page = await landing();
     page.type("#password", "correct horse 7");
     page.type("#email", "someone@example.test");
-    page.wait(12_000);
+    page.wait(9_000);
     page.leave();
-    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(12, true)]);
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(9, true)]);
     const all = JSON.stringify(await page.sent());
     for (const text of ["correct", "horse", "someone", "example.test"]) expect(all).not.toContain(text);
   });
@@ -408,32 +454,118 @@ describe("typing: a boolean, never what was typed", () => {
     expect(await page.events()).toEqual([CLICKED, FOCUS, stay(2)]);
   });
 
-  test("typed, then the form sent: the stay alone, and no submitted event - the post is GoPhish's to report",
-       async () => {
+  test("typed, then the form sent: nothing at the send, the stay alone at the leaving - no typed_no_submit, and no "
+       + "submitted event: the post is the server's to report", async () => {
     const page = await landing();
     page.type("#password", "correct horse 7");
     page.wait(9_000);
     page.submit();
-    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(9)]);
+    expect(await page.events()).toEqual([CLICKED, FOCUS]);
     page.wait(1_000);
     page.leave();
-    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(9)]);
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(10)]);
+  });
+
+  test("the typing at every hide until the form is sent, then never again", async () => {
+    const page = await landing();
+    page.type("#password", "x");
+    page.wait(2_000);
+    page.hide();
+    page.wait(1_000);
+    page.show();
+    page.wait(1_000);
+    page.hide();
+    page.show();
+    page.submit();
+    page.wait(1_000);
+    page.leave();
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(2, true), stay(4, true), stay(5)]);
+  });
+
+  test("typed while away is still told: shown, typed, hidden - with the typing", async () => {
+    const page = await landing();
+    page.wait(1_000);
+    page.hide();
+    page.show();
+    page.type("#q", "y");
+    page.wait(1_000);
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(1), stay(2, true)]);
   });
 });
 
-describe("the stay (with typed_no_submit): one request, sent once, at the first hide, page-hide or form sent", () => {
-  test("the tab hidden: the stay; shown, hidden again, the form sent, the page left - nothing more", async () => {
+describe("the stay: when it first passes 10 s, then at every hide (with the typing unless the form was sent), never "
+         + "beyond the beacon's limits", () => {
+  test("at 10.5 s from the script's start, the first stay above 10 s as sent (11), alone - and only once", async () => {
+    const page = await landing();
+    page.type("#password", "x");
+    page.wait(PASSES - 1);
+    expect(await page.events()).toEqual([CLICKED, FOCUS]);
+    page.wait(1);
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(11)]);
+    page.wait(600_000);
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(11)]);
+    expect(page.timersLeft()).toBe(0);
+  });
+
+  test("its 10 s is the engine's: a stay scores only above DWELL_THRESHOLD_SECONDS", () => {
+    const constants = read("backend", "app", "scoring", "constants.py");
+    expect(constants).toMatch(/^DWELL_THRESHOLD_SECONDS = 10 /m);
+    expect(read("backend", "app", "scoring", "engine.py"))
+      .toContain('e.event_type == "dwell" and (e.value or 0) > C.DWELL_THRESHOLD_SECONDS');
+  });
+
+  test("whether the page is shown or hidden at 10.5 s", async () => {
+    const page = await landing();
+    page.wait(3_000);
+    page.hide();
+    page.wait(9_000);
+    expect(await page.events()).toEqual([CLICKED, stay(3), stay(11)]);
+  });
+
+  test("a stay above 10 s already sent at a hide: nothing more when the late timer runs", async () => {
+    const page = await landing();
+    page.late(12_000);                          // a hidden tab's timer, held back past 10.5 s
+    page.hide();
+    page.wait(0);
+    expect(await page.events()).toEqual([CLICKED, stay(12)]);
+    expect(page.timersLeft()).toBe(0);
+  });
+
+  test("a stay of exactly 10 s sent at a hide does not count as passing: the timer still sends 11", async () => {
+    const page = await landing();
+    page.wait(10_000);
+    page.pagehide();
+    page.pageshow();
+    page.wait(500);
+    expect(await page.events()).toEqual([CLICKED, stay(10), stay(11)]);
+  });
+
+  test("the page's clock set back: the timer waits until the stay as sent passes 10 s", async () => {
+    const page = await landing();
+    page.wait(2_000);
+    page.setClock(-5_000);                      // the stay now reads -3 s
+    page.wait(PASSES - 2_000);                  // the timer's own 10.5 s: the stay reads 5.5 s
+    expect(await page.events()).toEqual([CLICKED]);
+    page.wait(4_999);
+    expect(await page.events()).toEqual([CLICKED]);
+    page.wait(1);
+    expect(await page.events()).toEqual([CLICKED, stay(11)]);
+  });
+
+  test("the tab hidden, shown, hidden again: the stay each time, longer; the form sent, then the page left while "
+       + "hidden: nothing more", async () => {
     const page = await landing();
     page.type("#password", "x");
     page.wait(20_000);
     page.hide();
-    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(20, true)]);
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(11), stay(20, true)]);
     page.wait(5_000);
     page.show();
     page.hide();
     page.submit();
     page.leave();
-    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(20, true)]);
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(11), stay(20, true), stay(25, true)]);
   });
 
   test("the page shown (visibilitychange to visible) sends nothing", async () => {
@@ -452,30 +584,93 @@ describe("the stay (with typed_no_submit): one request, sent once, at the first 
     expect(await page.events()).toEqual([CLICKED, stay(3)]);
   });
 
-  test("the form sent first: the stay then, and nothing at the hide and the leaving after", async () => {
+  test("one leaving - pagehide, then the page hidden: one request", async () => {
+    const page = await landing();
+    page.wait(3_000);
+    page.leave();
+    page.hide();
+    page.pagehide();
+    expect(await page.events()).toEqual([CLICKED, stay(3)]);
+  });
+
+  test("left for the back-forward cache, shown again from it, left again: the stay each time", async () => {
+    const page = await landing();
+    page.wait(3_000);
+    page.pagehide(true);
+    page.wait(2_000);
+    page.pageshow();
+    page.wait(2_000);
+    page.pagehide(true);
+    expect(await page.events()).toEqual([CLICKED, stay(3), stay(7)]);
+  });
+
+  test("the form sent: nothing then; the stay at the hide after it, once for the leaving", async () => {
     const page = await landing();
     page.wait(4_000);
     page.submit();
+    expect(await page.events()).toEqual([CLICKED]);
     page.hide();
     page.leave();
     expect(await page.events()).toEqual([CLICKED, stay(4)]);
   });
 
+  test("the click and the field focus never again at a hide", async () => {
+    const page = await landing();
+    page.focus("#password");
+    for (let i = 0; i < 3; i += 1) {
+      page.wait(1_000);
+      page.hide();
+      page.show();
+      page.focus("#email");
+    }
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(1), stay(2), stay(3)]);
+  });
+
   test.each([
-    [0, 0], [1_499, 1], [1_500, 2], [76_400, 76],
+    [0, 0], [1_499, 1], [1_500, 2], [9_499, 9], [76_400, 76],
   ])("%i ms on the page: %i seconds, rounded", async (ms, seconds) => {
     const page = await landing();
     page.wait(ms);
     page.leave();
-    expect(await page.events()).toEqual([CLICKED, stay(seconds)]);
+    expect(await page.events()).toEqual([CLICKED, ...(ms >= PASSES ? [stay(11)] : []), stay(seconds)]);
+  });
+
+  test.each([
+    [CAP * 1_000 + 499, CAP], [CAP * 1_000 + 500, CAP], [3 * CAP * 1_000, CAP],
+  ])("%i ms on the page: never beyond the beacon's limit, %i seconds - a longer one is refused with its batch",
+     async (ms, seconds) => {
+    const page = await landing();
+    page.type("#q", "z");
+    page.wait(ms);
+    page.leave();
+    expect(await page.events()).toEqual([CLICKED, stay(11), stay(seconds, true)]);
+  });
+
+  test("the page's clock set back before the hide: never below 0 - a stay below 0 is refused with its batch",
+       async () => {
+    const page = await landing();
+    page.type("#q", "z");
+    page.wait(1_000);
+    page.setClock(-60_000);
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(0, true)]);
   });
 
   test("counted from the script's start, not from DOMContentLoaded (and its click)", async () => {
     const page = await landing({ at: "loading", reading: 5_000 });
     await page.loaded();
-    page.wait(10_000);
+    page.wait(4_000);
     page.leave();
-    expect(await page.events()).toEqual([CLICKED, stay(15)]);
+    expect(await page.events()).toEqual([CLICKED, stay(9)]);
+  });
+
+  test("its 10 s counted from the script's start too", async () => {
+    const page = await landing({ at: "loading", reading: 5_000 });
+    await page.loaded();
+    page.wait(PASSES - 5_000 - 1);
+    expect(await page.events()).toEqual([CLICKED]);
+    page.wait(1);
+    expect(await page.events()).toEqual([CLICKED, stay(11)]);
   });
 });
 
@@ -501,18 +696,18 @@ describe("each request: {token, rid, events} to the address with ?tenant_id=, by
   test("no sendBeacon: every request by fetch - POST, JSON, keepalive, cors", async () => {
     const page = await landing({ beacon: "none" });
     page.type("#password", "x");
-    page.wait(11_000);
+    page.wait(12_000);
     page.leave();
-    expect(await page.sent()).toEqual([fetched(CLICKED), fetched(FOCUS), fetched(stay(11, true))]);
+    expect(await page.sent()).toEqual([fetched(CLICKED), fetched(FOCUS), fetched(stay(11)), fetched(stay(12, true))]);
   });
 
   test("sendBeacon throws: each request again by fetch, the same", async () => {
     const page = await landing({ beacon: "throws" });
     page.focus("#password");
-    page.wait(11_000);
+    page.wait(12_000);
     page.leave();
     expect(await page.sent()).toEqual([queued(CLICKED), fetched(CLICKED), queued(FOCUS), fetched(FOCUS),
-                                       queued(stay(11)), fetched(stay(11))]);
+                                       queued(stay(11)), fetched(stay(11)), queued(stay(12)), fetched(stay(12))]);
   });
 
   test("sendBeacon answers false (it could not queue the data): no fetch - today its answer is not read", async () => {

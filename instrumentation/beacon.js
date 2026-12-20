@@ -15,6 +15,15 @@
  *   - The only number it ever sends is elapsed seconds on the page.
  *   - It transmits: event type + (for dwell) seconds. Nothing else.
  *
+ * WHEN it reports: the click-through at load, and a credential field's first
+ * focus - each once. The stay (dwell seconds since the script started, within
+ * the platform's limits of 0 to 86,400) once when it first passes 10 s - the
+ * platform scores a stay only above 10 s - and again each time the page is
+ * hidden (another tab, the window minimised, the page left), with "typed
+ * without submitting" when typing happened and the form was not sent. So a
+ * visitor who switches tabs and comes back loses nothing; the platform keeps
+ * the longest stay and each flag once.
+ *
  * If you ever find yourself tempted to send field contents "just for realism",
  * stop: that turns an awareness tool into a credential harvester, the backend
  * will reject it, and it is exactly what this project refuses to build.
@@ -56,14 +65,24 @@
     return;
   }
 
+  // The platform scores a stay only above this many seconds (its
+  // DWELL_THRESHOLD_SECONDS), and accepts none longer than MOST_SECONDS.
+  var PASSES_SECONDS = 10;
+  var MOST_SECONDS = 86400;
+
   var start = Date.now();
   var typed = false;          // did ANY typing occur? (content never inspected)
   var focusedField = false;   // did a credential-ish field get focus?
   var submitted = false;
   var sentClick = false;
+  var away = false;           // hidden, and its stay already reported
+  var passed = false;         // a stay above PASSES_SECONDS already reported
 
+  // Whole seconds since the script started, kept within the platform's limits:
+  // a stay outside them would be refused together with the events beside it.
   function secondsOnPage() {
-    return Math.round((Date.now() - start) / 1000);
+    var seconds = Math.round((Date.now() - start) / 1000);
+    return Math.min(Math.max(seconds, 0), MOST_SECONDS);
   }
 
   // Fire-and-forget. sendBeacon survives page unload; fetch is the fallback.
@@ -124,38 +143,64 @@
   });
 
   document.addEventListener("submit", function () {
-    // GoPhish reports the submission itself (signed webhook); here it only
-    // means "don't report typed-without-submitting". Fields are never read.
+    // The server reports the submission itself (GoPhish's signed webhook, or
+    // the platform's own landing route); here it only means "don't report
+    // typed-without-submitting" from now on. Fields are never read. The page
+    // being left after the post reports the stay.
     submitted = true;
-    finalFlush();
   });
 
-  // Send dwell (+ typed_no_submit if applicable) when the visit ends.
-  function flush() {
-    var events = [{ type: "dwell", seconds: secondsOnPage() }];
-    if (typed && !submitted) {
+  // The stay - and, when the page is hidden, typed_no_submit if typing
+  // happened and the form was not sent.
+  function reportStay(hiding) {
+    var seconds = secondsOnPage();
+    var events = [{ type: "dwell", seconds: seconds }];
+    if (hiding && typed && !submitted) {
       events.push({ type: "typed_no_submit" });
     }
+    if (seconds > PASSES_SECONDS) passed = true;
     emit(events);
   }
 
   // Page-load: record the click-through immediately so it lands even on a
-  // bounce; dwell/typed are reconciled at unload.
+  // bounce.
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", emitClickOnce);
   } else {
     emitClickOnce();
   }
 
-  var flushed = false;
-  function finalFlush() {
-    if (flushed) return;
-    flushed = true;
-    flush();
+  // Each time the page is hidden - another tab, the window minimised, the page
+  // left (visibilitychange is the most reliable "leaving" signal on mobile;
+  // pagehide also covers a page kept in the back-forward cache) - the stay is
+  // reported once, until the page is shown again.
+  function hidden() {
+    if (away) return;
+    away = true;
+    reportStay(true);
   }
-  // visibilitychange(hidden) is the most reliable "leaving" signal on mobile.
+  function shown() {
+    away = false;
+  }
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "hidden") finalFlush();
+    if (document.visibilityState === "hidden") hidden(); else shown();
   });
-  window.addEventListener("pagehide", finalFlush);
+  window.addEventListener("pagehide", hidden);
+  window.addEventListener("pageshow", shown);
+
+  // The stay as it first passes PASSES_SECONDS - when the whole seconds first
+  // read one more - unless a hide has already reported a longer one. A timer
+  // can run late, never early by its own clock; if the page's clock was set
+  // back meanwhile, it waits until the stay itself has passed.
+  var PASSES_MS = (PASSES_SECONDS + 0.5) * 1000;
+  function stayPasses() {
+    if (passed) return;
+    var left = PASSES_MS - (Date.now() - start);
+    if (left > 0) {
+      setTimeout(stayPasses, left);
+      return;
+    }
+    reportStay(false);
+  }
+  setTimeout(stayPasses, PASSES_MS);
 })();
