@@ -23,7 +23,9 @@ SDK client class (anthropic.Anthropic, Client, AsyncAnthropic, AnthropicBedrock 
 anthropic._base_client.BaseClient, as eval/claude_guard.install finds them) named only in app/ai/client.py,
 the factory (5.4: "the only place a client is built"), and eval/claude_guard.py, the tests' guard that wraps
 those constructors; the API's address ("anthropic.com") written only in the factory (a docstring sends
-nothing); no star import from the AI package or the SDK (it binds names the scan cannot see).
+nothing); no star import from the AI package or the SDK (it binds names the scan cannot see). And (N3436,
+K-h1): THE PERMIT of one send (app.ai.claude.permitted - its Permit and its context variable too), which
+claude.call needs before it sends anything, granted only in caps.guarded's own body and kept in claude.py.
 
 A name is resolved through the module's imports (`from app.ai import claude [as x]`, `import app.ai.claude
 [as x]`, `from app.ai.claude import call [as y]`, the relative `from . import claude`, `from .drafting import
@@ -58,6 +60,10 @@ GUARD = "app.ai.caps.guarded"
 WRITE = "app.ai.drafting.write"
 KEY_READ = "app.ai.client.key_for_call"
 KEY_READ_AT = {("app/ai/caps.py", "guarded")}                 # where the key is read for a call (N3407)
+PERMIT = "app.ai.claude.permitted"                             # one send's permit (N3436)
+PERMIT_PARTS = {PERMIT, "app.ai.claude._PERMIT", "app.ai.claude.Permit"}       # what can grant one
+PERMIT_AT = {("app/ai/caps.py", "guarded")}                    # where it is granted
+CLAUDE_FILE = "app/ai/claude.py"                                # where the permit is kept
 SPEND_FORWARD = ("app/ai/drafting.py", "write")                # drafting.write gives its own spend= on
 SIMULATED = {"app.ai.drafting.SIMULATED", "app.ai.simulated.PROVIDER"}
 SDK = "anthropic"
@@ -76,7 +82,7 @@ CHAIN = {("app/ai/claude.py", "draft", "app.ai.claude.call"),
          ("app/ai/claude.py", "_send", "app.ai.client.built"),
          ("app/ai/drafting.py", "produce", "app.ai.drafting._from_claude"),
          ("app/ai/drafting.py", "_from_claude", "app.ai.claude.draft")}
-FOUND = {("app/ai/caps.py", "guarded", KEY_READ)}
+FOUND = {("app/ai/caps.py", "guarded", KEY_READ), ("app/ai/caps.py", "guarded", PERMIT)}
 
 
 def _module(rel: str) -> str:
@@ -297,6 +303,13 @@ def scan(rel: str, source: str) -> tuple[list, list, list, list]:
                 wrong.append((rel, node.lineno, path))
             continue
         inside = _function(node, parents)
+        permit = _watched(path, PERMIT_PARTS)
+        if permit is not None:
+            if permit == PERMIT and (rel, inside) in PERMIT_AT:
+                found.append((rel, inside, PERMIT))
+            elif rel != CLAUDE_FILE:
+                wrong.append((rel, node.lineno, permit))
+            continue
         if _watched(path, (KEY_READ,)):
             if (rel, inside) in KEY_READ_AT:
                 found.append((rel, inside, KEY_READ))
@@ -516,3 +529,27 @@ def test_the_checks_bypass_module_is_reported_whole():
               "def b(built, key):\n    return produce(built, use='claude', key=key)\n"
               "def c(key):\n    return Client(api_key=key)\n")
     assert len(scan("app/ai/zz_bypass.py", source)[0]) == 3
+
+
+# --- K-h1 (D/c70_adv5_findings.md caps-4; design call N3436): one send's permit, caps.guarded's alone ----
+@pytest.mark.parametrize("source", [
+    "from app.ai import claude\ndef f(key, r):\n    with claude.permitted(max_tokens=8000, fallback=True, "
+    "size=10**6):\n        return claude.call(key, r)\n",
+    "from app.ai.claude import permitted\ndef f():\n    return permitted(max_tokens=1, fallback=False, "
+    "size=1)\n",
+    "from app.ai import claude\ndef f():\n    claude._PERMIT.set(claude.Permit(8000, True, 10**6))\n",
+    "from app.ai import caps\ndef f():\n    return caps.claude.permitted\n",
+], ids=["granted-around-a-send", "imported", "set-by-hand", "re-exported"])
+def test_a_permit_granted_outside_the_entry_point_is_reported(source):
+    wrong = scan("app/api/made_up.py", source)[0]
+    assert {name for _, _, name in wrong} & PERMIT_PARTS, wrong
+
+
+def test_the_entry_point_grants_the_permit_and_claude_py_keeps_its_own():
+    guard = ("from app.ai import claude\ndef guarded(work):\n    with claude.permitted(max_tokens=1, "
+             "fallback=False, size=1):\n        return work()\n")
+    assert scan("app/ai/caps.py", guard)[0] == []
+    assert scan("app/ai/caps.py", guard)[3] == [("app/ai/caps.py", "guarded", PERMIT)]
+    assert len(scan("app/ai/caps.py", guard.replace("def guarded(", "def other("))[0]) == 1
+    own = "def permitted():\n    return Permit(1, False, 1), _PERMIT\n"
+    assert scan("app/ai/claude.py", own)[0] == []

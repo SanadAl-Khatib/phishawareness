@@ -15,7 +15,10 @@ R2's), the AI provider's Test call and its sample draft (K7's). In this order:
 5. give_back(db) (db/base.py): no connection held and no transaction open while the call runs (K-e's rule,
    TR-18);
 6. the call: `work(key, on_end)` - `on_end` is Caps.ended, which the call's worker runs when it ends (K-d's
-   claude.within_deadline: a Future's done-callback - it may come after this returns);
+   claude.within_deadline: a Future's done-callback - it may come after this returns) - inside
+   claude.permitted: ONE send of what was reserved for, `max_tokens`, `fallback` and `built.size` (N3436,
+   caps-4: a request that asks for more, a second send, a send after the work returned are refused by
+   claude.call before anything is sent - claude.Unreserved, a fault of the code: the whole reservation kept);
 7. the breaker told - an answer (a draft, a refusal, a stop, an answer the output gate refused) closes it, a
    failure it counts (errors.AIError.counts_in_breaker) counts; a kind that never left this PC is neither -
    then the settle (Caps.settle) in a new short transaction, committed. The settle runs whatever the call came
@@ -72,7 +75,9 @@ this run."; DRAFTS_CAP 429 with Retry-After until the next midnight UTC (N3345);
 case alone is more than the whole cap, so no day can take it (raise the cap); COST_IN_FLIGHT 429 with
 Retry-After BUSY_RETRY_S - settled + reserved + this worst case is not within the cap, but it would be without
 the reservations of the calls in flight (K-g-2, N3408: this process's calls reserved and not yet settled whose
-slots still hold their start times - LIVE): they go at their settles, in a minute; COST_CAP 429 with
+slots still hold their start times - LIVE; a call leaves it only once its settle's own write has committed or
+rolled back, N3437, caps-6), or the room is there when the row is read again (a settle committed meanwhile -
+Postgres's READ COMMITTED, N3437): they go at their settles, in a minute; COST_CAP 429 with
 Retry-After until the next midnight UTC - the rest (a reservation no call in flight holds is a crashed call's,
 kept to its day's end - the safe side - and a call settled whose worker still runs holds none: a timeout kept
 its whole worst case as cost). The server runs one process (uvicorn with no workers), so LIVE holds every call
@@ -112,7 +117,9 @@ BUSY_RETRY_S = 30                          # the Retry-After of a third call: a 
 END_WAIT_S = 1.0                           # the settle's wait for the call's worker to end (N3370)
 # this process's calls reserved and not yet settled (K-g-2, N3408): id(Caps) -> (its day, its slot, the slot's
 # start time, its worst case) - put in before the reservation commits, so a call refused after that commit
-# sees it; taken out at the settle, or when the reservation does not commit
+# sees it; taken out once the settle's own transaction has ended (`out_of_flight`, N3437: a reservation
+# refused while the settle waits to write reads the row and LIVE alike), or when the reservation does not
+# commit
 LIVE: dict[int, tuple] = {}
 _LIVE_LOCK = threading.Lock()
 
@@ -307,6 +314,8 @@ class Caps:
             raise Refused(DRAFTS_CAP, retry_after=_until_midnight(now))
         if worst > cap:
             raise Refused(COST_OVER_CAP)
+        if row.cost_micro_usd + row.reserved_micro_usd + worst <= cap:
+            raise Refused(COST_IN_FLIGHT, retry_after=BUSY_RETRY_S)     # freed since the UPDATE (N3437)
         live = self._live_reserved(db, day, now)
         if live and row.cost_micro_usd + max(row.reserved_micro_usd - live, 0) + worst <= cap:
             raise Refused(COST_IN_FLIGHT, retry_after=BUSY_RETRY_S)
@@ -396,11 +405,15 @@ class Caps:
                 return
             self._settled = True
             due = self._release_due(at_once=no_answer)
-        with _LIVE_LOCK:
-            LIVE.pop(id(self), None)                # its reservation goes with this settle (N3408)
         if due:                                                         # the locks' order: ai_provider,
             self._free_slots(db)                                        # sim_runs ...
         self._settle_day(db, *self._kept(outcome))                      # ... ai_days
+
+    def out_of_flight(self) -> None:
+        """The settle's own transaction has ended, committed or rolled back: the call is no longer in flight
+        (LIVE, N3408) - never before its write has committed (N3437, caps-6)."""
+        with _LIVE_LOCK:
+            LIVE.pop(id(self), None)
 
 
 T = TypeVar("T")
@@ -424,6 +437,10 @@ def _after(db: Session, spend, outcome) -> None:
     except BaseException:
         db.rollback()
         raise
+    finally:
+        leave = getattr(spend, "out_of_flight", None)            # a Caps's; the tests' own spends have none
+        if leave is not None:
+            leave()
 
 
 def guarded(db: Session, built, *, work: Callable[[str, Callable[[], None]], T],
@@ -443,7 +460,8 @@ def guarded(db: Session, built, *, work: Callable[[str, Callable[[], None]], T],
     spending.reserve(db, built)
     give_back(db)
     try:
-        result = work(key, spending.ended)
+        with claude.permitted(max_tokens=max_tokens, fallback=fallback, size=built.size):
+            result = work(key, spending.ended)
         outcome = result if spent is None else spent(result)
     except errors.AIError as error:
         _after(db, spending, Spent(retries_taken=error.retries_taken, error=error))

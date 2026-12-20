@@ -762,9 +762,11 @@ def _reserved(run, **options) -> caps.Caps:
 
 
 def _settle(c: caps.Caps, outcome=None) -> None:
+    """A settle as caps.guarded's `_after` makes it: committed, then out of flight (N3437)."""
     with base.SessionLocal() as db:
         c.settle(db, outcome or caps.Spent(cost_micro_usd=MEASURED))
         db.commit()
+    c.out_of_flight()
 
 
 def test_the_worker_ending_before_the_settle_frees_both_slots_at_the_settle(run):
@@ -1137,3 +1139,189 @@ def test_a_refused_reservation_leaves_nothing_for_the_sessions_next_commit(run):
             caps.Caps(run_id=run["run"]).reserve(db, built(run))
         db.commit()
     assert all_free(run) and day_row() == (50, 0, 0)
+
+
+# --- the fifth adversarial check (chat 70, D/c70_adv5_findings.md caps-4..6; design calls N3436, N3437) ----
+# caps-4 (N3436): a call is sent only as its reservation covers it - claude.call refuses, before anything is
+# sent, a request outside caps.guarded's work, a second send under one reservation, a send after its settle,
+# and a request that asks for more max_tokens, a fallback or a bigger prompt than its reservation was made for
+SAY_OK = {"model": OPUS, "max_tokens": 16, "messages": [{"role": "user", "content": "Say OK."}]}
+
+
+def test_a_draft_reserved_for_fewer_tokens_than_it_asks_is_refused_before_it_is_sent(run):
+    # D/c70_adv5_findings.md caps-4: a draft reserved as one token, no fallback, sent 8,000 max_tokens with
+    # the fallback - and took the day past the dollar cap
+    b = built(run)
+    small = by_hand(b.size, max_tokens=1, fallback=False)[1]
+    cap = 500 * 10_000
+    set_day(cost_=cap - small)
+    mock = Mock(message(usage={"input_tokens": 3_000, "output_tokens": 8_000}))
+    with base.SessionLocal() as db, pytest.raises(claude.Unreserved):
+        caps.guarded(db, b, max_tokens=1, fallback=False, work=lambda key, on_end: drafting.produce(
+            b, use=drafting.CLAUDE, key=key, http_client=mock.http, on_end=on_end))
+    assert mock.requests == [] and day_row() == (1, cap, 0)       # nothing sent; at the cap, not past it
+    assert all_free(run)
+
+
+@pytest.mark.parametrize(("max_tokens", "fallback"), [(8000, False), (7999, True)],
+                         ids=["no-fallback", "fewer"])
+def test_a_draft_reserved_for_no_fallback_or_fewer_tokens_is_refused(run, max_tokens, fallback):
+    b, mock = built(run), Mock()
+    with base.SessionLocal() as db, pytest.raises(claude.Unreserved):
+        caps.guarded(db, b, max_tokens=max_tokens, fallback=fallback,
+                     work=lambda key, on_end: drafting.produce(b, use=drafting.CLAUDE, key=key,
+                                                               http_client=mock.http, on_end=on_end))
+    assert mock.requests == []
+
+
+def test_a_second_send_under_one_reservation_is_refused(run):
+    mock = Mock()
+    with base.SessionLocal() as db, pytest.raises(claude.Unreserved, match="second"):
+        caps.guarded(db, caps.size_of(SAY_OK), max_tokens=16, fallback=False, work=lambda key, on_end: [
+            claude.call(key, SAY_OK, http_client=mock.http) for _ in range(2)])
+    assert len(mock.requests) == 1
+    assert day_row() == (1, _test_call_worst()[1], 0)            # the first sent: its whole worst case kept
+
+
+def test_a_send_after_its_settle_is_refused(run):
+    mock = Mock()
+    with base.SessionLocal() as db:
+        later = caps.guarded(db, caps.size_of(SAY_OK), max_tokens=16, fallback=False,
+                             work=lambda key, on_end: (lambda: claude.call(key, SAY_OK,
+                                                                           http_client=mock.http)),
+                             spent=lambda result: caps.Spent())
+    with pytest.raises(claude.Unreserved):
+        later()
+    assert mock.requests == []
+
+
+def test_a_send_outside_the_entry_point_is_refused(run):
+    mock = Mock()
+    with pytest.raises(claude.Unreserved):
+        claude.call(run["key"], SAY_OK, http_client=mock.http)
+    with pytest.raises(claude.Unreserved):
+        claude.draft(run["key"], model=OPUS, system="s", user="u", schema={}, http_client=mock.http)
+    assert mock.requests == []
+
+
+@pytest.mark.parametrize("asked", [
+    {**SAY_OK, "messages": [{"role": "user", "content": "x" * (cost.FRAMING_TOKENS + 1_000)}]},
+    {**SAY_OK, "max_tokens": 17}, {**SAY_OK, "fallbacks": "default"},
+    {**SAY_OK, "extra_body": {"max_tokens": 64_000}},
+], ids=["a-bigger-prompt", "more-max-tokens", "a-fallback", "extra-body"])
+def test_a_request_beyond_its_reservation_is_refused(run, asked):
+    mock = Mock()
+    with base.SessionLocal() as db, pytest.raises(claude.Unreserved):
+        caps.guarded(db, caps.size_of(SAY_OK), max_tokens=16, fallback=False,
+                     work=lambda key, on_end: claude.call(key, asked, http_client=mock.http))
+    assert mock.requests == []
+
+
+def test_a_drafts_own_request_fits_its_reservation(run):
+    # N3436's bound: the request's texts and numbers within its prompt's bytes and REQUEST_OVERHEAD - a
+    # draft's own request (its keys, the model's name, the beta's) within it, one byte more of prompt not
+    b = built(run)
+    request = claude.draft_request(model=OPUS, system=b.system, user=b.user, schema=b.schema)
+    assert claude.request_bytes(request) <= b.size + claude.REQUEST_OVERHEAD
+    assert claude.REQUEST_OVERHEAD == 512
+    room = b.size + claude.REQUEST_OVERHEAD - claude.request_bytes(request)
+
+    def sent(extra: int) -> bool:
+        mock, padded = Mock(), {**request, "system": b.system + "x" * extra}
+        with base.SessionLocal() as db:
+            try:
+                caps.guarded(db, b, work=lambda key, on_end: claude.call(key, padded, http_client=mock.http,
+                                                                         on_end=on_end),
+                             spent=lambda called: caps.Spent())
+            except claude.Unreserved:
+                pass
+        return len(mock.requests) == 1
+    assert sent(room) and not sent(room + 1)
+
+
+# caps-5 (N3437): caps.LIVE is emptied for every test (conftest's autouse) - a call one test reserved and
+# never settled is never in flight in the next
+def test_a_call_reserved_and_never_settled_by_a_test(run):
+    other = _test_call_in_flight()
+    assert id(other) in caps.LIVE
+
+
+def test_no_call_of_another_test_is_in_flight(run):
+    assert caps.LIVE == {}                            # the test before left one
+
+
+# caps-6 (N3437): a call leaves LIVE only once its settle's own write has committed (or rolled back) - so a
+# reservation refused meanwhile reads the row and LIVE alike
+def test_a_call_is_in_flight_until_its_settle_has_committed(run, monkeypatch):
+    seen, settle = [], caps.Caps.settle
+
+    def settled(self, db, outcome):
+        settle(self, db, outcome)
+        seen.append(id(self) in caps.LIVE)                       # its write not yet committed
+    monkeypatch.setattr(caps.Caps, "settle", settled)
+    write(run, Mock())
+    assert seen == [True] and caps.LIVE == {}
+
+
+def test_a_failed_settle_takes_its_call_out_of_flight_too(run, monkeypatch):
+    def no_database(self, db, kept, back):
+        raise RuntimeError("the database went away")
+    monkeypatch.setattr(caps.Caps, "_settle_day", no_database)
+    with pytest.raises(RuntimeError):
+        write(run, Mock())
+    assert caps.LIVE == {}
+
+
+def test_a_reservation_refused_while_another_calls_settle_waits_to_write_is_told_to_try_again_soon(run):
+    # D/c70_adv5_findings.md caps-6: the other call's settle took it out of LIVE before its UPDATE, which
+    # then waited for this reservation's write lock - told midnight (Retry-After 36000) for room freed a
+    # moment later
+    worst = by_hand(built(run).size)[1]
+    other = _test_call_in_flight()
+    other.ended()
+    set_day(drafts=1, cost_=500 * 10_000 - worst - 1_000, reserved=other.worst.call)
+    writing, settling = threading.Event(), {}
+    free_slots, live_reserved = caps.Caps._free_slots, caps.Caps._live_reserved
+
+    def about_to_write(self, db):
+        writing.set()                                            # the other's settle reaches its first write
+        free_slots(self, db)
+
+    def meanwhile(db, day, now):
+        settling["t"] = threading.Thread(target=_settle, args=(other, caps.Spent(cost_micro_usd=0)))
+        settling["t"].start()
+        assert writing.wait(BOUND)
+        return live_reserved(db, day, now)
+    caps.Caps._free_slots, caps.Caps._live_reserved = about_to_write, staticmethod(meanwhile)
+    try:
+        with pytest.raises(caps.Refused) as refused:
+            write(run, Mock())
+    finally:
+        caps.Caps._free_slots, caps.Caps._live_reserved = free_slots, staticmethod(live_reserved)
+    settling["t"].join(BOUND * 6)
+    assert (refused.value.kind, refused.value.headers) == (caps.COST_IN_FLIGHT, {"Retry-After": "30"})
+    assert write(run, Mock()).outcome.status == "ready"            # the other settled: room again
+
+
+def test_room_freed_between_the_reservations_update_and_its_read_is_told_to_try_again_soon(run):
+    # N3437 (Postgres's other order, caps-6: a settle that commits between this reservation's UPDATE and its
+    # read of the row - READ COMMITTED shows it at once - and leaves LIVE before the read): the room is there
+    # now, so "in a minute", never midnight. Here on SQLite by freeing it on this transaction's own
+    # connection.
+    from sqlalchemy import event
+    worst = by_hand(built(run).size)[1]
+    set_day(drafts=1, cost_=500 * 10_000 - worst, reserved=1_000)
+    freed = []
+
+    def free_after_the_update(conn, cursor, statement, parameters, context, executemany):
+        if "ai_days.drafts <" in statement and cursor.rowcount == 0 and not freed:
+            freed.append(True)
+            cursor.connection.execute("UPDATE ai_days SET reserved_micro_usd = 0")
+    event.listen(base.engine, "after_cursor_execute", free_after_the_update)
+    try:
+        with pytest.raises(caps.Refused) as refused:
+            write(run, Mock())
+    finally:
+        event.remove(base.engine, "after_cursor_execute", free_after_the_update)
+    assert freed
+    assert (refused.value.kind, refused.value.headers) == (caps.COST_IN_FLIGHT, {"Retry-After": "30"})

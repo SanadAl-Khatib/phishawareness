@@ -100,6 +100,21 @@ def _claudes_breaker_closed():
     breaker.reset()
 
 
+@pytest.fixture(autouse=True)
+def _no_claude_call_in_flight():
+    """The caps' calls in flight (app/ai/caps.py LIVE) are the process's: a call one test reserved and never
+    settled is not in flight in another (Phase 9c, K-h1 - caps-5, N3437). Emptied only where the caps are
+    imported already: this imports nothing."""
+    import sys
+    caps = sys.modules.get("app.ai.caps")
+    if caps is not None:
+        caps.LIVE.clear()
+    yield
+    caps = sys.modules.get("app.ai.caps")
+    if caps is not None:
+        caps.LIVE.clear()
+
+
 MAIL_DRAIN_S = 30          # the teardown's wait for the mail a test queued (FX115, FX129)
 
 

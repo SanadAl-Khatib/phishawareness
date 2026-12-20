@@ -21,6 +21,17 @@ plan's:
 `call(key, request)`: the same call for any request (K7's Test call: a few max_tokens, no beta) - the answer
 as the SDK parsed it, with its retries and its time.
 
+THE PERMIT (N3436, K-h1 - the fifth adversarial check's caps-4): a call is sent only as the caps' reservation
+covers it. caps.guarded - the one entry point - runs its work inside `permitted(max_tokens=, fallback=,
+size=)`, what it reserved for; `call` refuses before anything is sent (Unreserved - a fault of the code, never
+an answer: nothing is noted and the breaker is told nothing) a request made outside a permit, a second send
+under one (the SDK's own retry is the same send), a send after it (a sender kept and called after the work
+returned: the permit is the work's alone - a context variable, set for it and reset after; a thread started
+inside the work has none), and a request that asks for more than was reserved: more max_tokens, a fallback
+(`fallbacks`) when none was reserved, texts and numbers (`request_bytes`) past the prompt's bytes reserved and
+REQUEST_OVERHEAD (the request's own words - its keys, the model's name, the beta's), or an SDK option that
+could send more (`extra_body`, `extra_query`, `extra_headers`).
+
 THE BOUND (SR-09, N3128): the whole call - the client's build, both attempts and the name lookup, which has
 no timeout of its own (accounts/breach.py) - runs in a worker of this module's own pool (WORKERS, twice the
 calls K6 lets run at once) under one overall deadline, DEADLINE_S (two attempts of 60 s, their connects and a
@@ -35,11 +46,14 @@ connection back before calling (K-e's no-transaction rule).
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import re
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, TypeVar
@@ -63,6 +77,8 @@ READY, REFUSED, FAILED = m.DraftStatus.ready.value, m.DraftStatus.refused.value,
 MAX_TOKENS, OTHER_STOP, NO_TEXT, NOT_JSON = "max_tokens", "stop_reason", "no_text", "not_json"   # why failed
 _CATEGORY = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _SAFE = re.compile(r"[^A-Za-z0-9._:@/-]")
+REQUEST_OVERHEAD = 512         # a request's own words past its prompt's bytes (N3436)
+_MORE = ("extra_body", "extra_query", "extra_headers")      # SDK options that could send more than reserved
 
 T = TypeVar("T")
 
@@ -98,6 +114,64 @@ class Drafted:
     cost_micro_usd: int
     retries_taken: int
     elapsed_ms: int
+
+
+class Unreserved(RuntimeError):
+    """A send the caps' reservation does not cover - refused before anything is sent (N3436)."""
+
+
+@dataclass
+class Permit:
+    """What one reservation covers (N3436): max_tokens at most, a fallback or not, the prompt's bytes - and
+    one send."""
+    max_tokens: int
+    fallback: bool
+    size: int
+    sent: bool = False
+
+
+_PERMIT: contextvars.ContextVar[Permit | None] = contextvars.ContextVar("claude_permit", default=None)
+_PERMIT_LOCK = threading.Lock()
+
+
+@contextmanager
+def permitted(*, max_tokens: int, fallback: bool, size: int) -> Iterator[Permit]:
+    """One send of what a reservation covers, for the work run inside this block (caps.guarded's alone)."""
+    permit = Permit(max_tokens, fallback, size)
+    token = _PERMIT.set(permit)
+    try:
+        yield permit
+    finally:
+        _PERMIT.reset(token)
+
+
+def request_bytes(value) -> int:
+    """The UTF-8 bytes of a request's texts and numbers, its keys among them - all it can make a prompt of."""
+    if isinstance(value, dict):
+        return sum(request_bytes(name) + request_bytes(item) for name, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return sum(map(request_bytes, value))
+    return len(str(value).encode("utf-8"))
+
+
+def _claim(request: dict) -> None:
+    """The permit's one send taken for `request` - or Unreserved, nothing sent."""
+    permit = _PERMIT.get()
+    if permit is None:
+        raise Unreserved("a call to Claude outside the caps' one entry point (caps.guarded's work)")
+    asked = request.get("max_tokens")
+    if not isinstance(asked, int) or isinstance(asked, bool) or asked > permit.max_tokens:
+        raise Unreserved(f"max_tokens {asked!r} where {permit.max_tokens} were reserved")
+    if request.get("fallbacks") and not permit.fallback:
+        raise Unreserved("a fallback where none was reserved")
+    if any(option in request for option in _MORE):
+        raise Unreserved("an SDK option that could send what was not reserved")
+    if request_bytes(request) > permit.size + REQUEST_OVERHEAD:
+        raise Unreserved("a prompt larger than the one reserved for")
+    with _PERMIT_LOCK:
+        if permit.sent:
+            raise Unreserved("a second call under one reservation")
+        permit.sent = True
 
 
 def within_deadline(work: Callable[[], T], *, deadline_s: float = DEADLINE_S,
@@ -141,7 +215,9 @@ def _send(key: str, request: dict, http_client: httpx2.Client | None, started: f
 
 def call(key: str, request: dict, *, http_client: httpx2.Client | None = None,
          deadline_s: float = DEADLINE_S, on_end: Callable[[], None] | None = None) -> Called:
-    """One call of `request` under the overall deadline - its answer, or an AIError (noted)."""
+    """One call of `request` under the overall deadline - its answer, or an AIError (noted); Unreserved when
+    the caps' permit does not cover it (N3436)."""
+    _claim(request)
     started = time.monotonic()
     try:
         return within_deadline(partial(_send, key, request, http_client, started), deadline_s=deadline_s,

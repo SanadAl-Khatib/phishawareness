@@ -74,9 +74,18 @@ class Mock:
         return json.loads(self.requests[n].content)
 
 
+def permit(request_or_size=None):
+    """One send as caps.guarded permits it (N3436) - the client's own tests call claude.py directly: a draft's
+    max_tokens and fallback, the prompt's bytes (or a request's own)."""
+    size = (len(SYSTEM.encode()) + len(USER.encode()) + len(json.dumps(SCHEMA)) if request_or_size is None
+            else claude.request_bytes(request_or_size))
+    return claude.permitted(max_tokens=claude.DRAFT_MAX_TOKENS, fallback=True, size=size)
+
+
 def draft(mock: Mock, key: str | None = None, **options) -> claude.Drafted:
-    return claude.draft(key or made_up_key(), model=options.pop("model", OPUS), system=SYSTEM, user=USER,
-                        schema=SCHEMA, http_client=mock.http, **options)
+    with permit():
+        return claude.draft(key or made_up_key(), model=options.pop("model", OPUS), system=SYSTEM, user=USER,
+                            schema=SCHEMA, http_client=mock.http, **options)
 
 
 def overloaded() -> httpx2.Response:
@@ -117,7 +126,8 @@ def test_the_request_as_built():
 def test_a_call_sends_the_request_it_is_given():
     mock = Mock({**message(), "content": [{"type": "text", "text": "ok"}]})
     asked = {"model": OPUS, "max_tokens": 16, "messages": [{"role": "user", "content": "Hello"}]}
-    called = claude.call(made_up_key(), asked, http_client=mock.http)
+    with permit(asked):
+        called = claude.call(made_up_key(), asked, http_client=mock.http)
     assert mock.body() == asked and "anthropic-beta" not in mock.requests[0].headers
     assert (called.message.stop_reason, called.retries_taken) == ("end_turn", 0)
     assert isinstance(called.elapsed_ms, int) and called.elapsed_ms >= 0
