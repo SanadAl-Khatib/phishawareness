@@ -26,7 +26,9 @@ file get a second, Tier 2 draft), the organisation's tick and profile asked agai
 is stored with its audit row (who generated what: the provider, the model asked, the model that served,
 whether a fallback served it - N3462), and a draft that lands after the run was sent is not kept: its store
 holds the run's row, as the send's claim does (N3465). The run's answer gives each draft its preview - in
-our frame, as one person of the run will receive it (N3463) - and the kept drafts on offer.
+our frame, as one person of the run will receive it (N3463) - and the kept drafts on offer. POST
+/sim/runs/{id}/approve approves ONE draft by its id - a ready one, the newest of its kind, once, before the
+send, the run's row held first - with its audit row (SR-04, CP-08).
 
 R3 - the send (decisions 2, 4, 42; SR-04, SR-05; N3109): POST /sim/runs/{id}/send, with the "authorised"
 tick, puts each person's message, in our fixed frame (frame()), into the demo inbox - nothing leaves this PC -
@@ -154,6 +156,17 @@ SENT_WHILE_DRAFTING = ("This run was sent, halted or completed while the draft w
 SECOND_NOT_WRITTEN = ("The run's draft was written; the Tier 2 draft, for the people with no manager on "
                       "file, was not: {why}")
 KEPT_MAX = 10              # the kept drafts on offer for a run at most, the newest approval first
+# the approval (R2)
+APPROVES_BEFORE_SEND = ("A draft is approved before its run is sent, and this run is {status}. Nothing was "
+                        "approved.")
+APPROVED_AFTER_SEND = ("This run was sent, halted or completed meanwhile - a draft is approved before its "
+                       "run is sent. Nothing was approved.")
+NOT_THIS_RUNS_DRAFT = "This run has no such draft. Nothing was approved."
+APPROVED_ALREADY = "This draft is approved already - a draft is approved once. Nothing was changed."
+NOT_READY = ("Only a ready draft is approved, and this one is {status} - write another, or use the simulated "
+             "draft or a kept one. Nothing was approved.")
+NOT_THE_NEWEST = ("A newer draft of this kind was written since, and a send takes the newest - approve that "
+                  "one. Nothing was approved.")
 # a call refused before anything left this PC with one of errors.py's own kinds - as K7 answers them (N3377)
 _NOT_SENT_STATUS = {errors.NO_KEY: 409, errors.KEY_UNREADABLE: 409, errors.ENVIRONMENT: 503, errors.BUSY: 503}
 # halt and complete (R3)
@@ -206,6 +219,16 @@ _DRAFT_REFUSALS = {
           "description": "Calls to Claude are off on this server (AI_DRAFTS), the breaker is open "
                          "(Retry-After: its seconds left), the environment sets ANTHROPIC_CUSTOM_HEADERS, or "
                          "every worker that calls Claude was busy. Nothing was sent or written."},
+}
+_APPROVE_REFUSALS = {
+    **s.refusals(401, 403, 404),
+    409: {"model": s.ErrorOut,
+          "description": "The draft is not approved: its run is not a draft any more (sent, halted or "
+                         "completed - meanwhile too), it is approved already, it is not ready (refused or "
+                         "failed), or a newer draft of its kind was written since. Nothing was approved."},
+    422: {"description": "A body of the wrong shape (FastAPI's list: `draft`, an id, and nothing else) - or "
+                         "a sentence (`detail`): the run has no such draft (another run's or "
+                         "organisation's - naming nothing of it). Nothing was approved."},
 }
 _CREATE_REFUSALS = {
     **s.refusals(401, 403, 404),
@@ -746,6 +769,53 @@ def draft_run(tenant_id: str, run_id: str, body: ss.DraftIn, db: Session = Depen
     else:
         _write_kinds(db, campaign, user, kinds, body)
     db.expire_all()                      # the run's row as it is now (its slot), its drafts as stored
+    campaign, run = find_run(db, tenant_id, run_id)
+    return _run_out(db, campaign, run)
+
+
+# --- R2: the approval (SR-04; CP-08) -----------------------------------------------------------------------
+def _newest_of_kind(db: Session, campaign: m.Campaign, kind: m.DraftKind) -> m.AIDraft | None:
+    """The run's newest draft of `kind` - the one a send takes (by when it was made, then its id - _drafts'
+    order)."""
+    d = m.AIDraft
+    return (db.query(d).filter(d.tenant_id == campaign.tenant_id, d.campaign_id == campaign.id,
+                               d.kind == kind)
+            .order_by(d.created_at.desc(), d.id.desc()).first())
+
+
+@router.post("/runs/{run_id}/approve", response_model=ss.RunOut, responses=_APPROVE_REFUSALS)
+def approve_draft(tenant_id: str, run_id: str, body: ss.ApproveIn, db: Session = Depends(get_db),
+                  user: CurrentUser = Depends(_MANAGERS)):
+    """Approve ONE draft of the run - the one named, a ready one, the newest of its kind (SR-04): a send takes
+    each kind's newest draft, so a newer one made after an approval makes that kind unapproved again, and an
+    older one approved would never be sent. Once, and only before the run is sent: the run's row is held
+    first (N3465) - two approvals at once, or an approval and a send or a draft's store, take their turns, and
+    the draft is read after it. An approved draft's content never changes (nothing writes it after its
+    store). The managers approve - the creator among them (decision 42 (1)); `approved_by` the approver's
+    email; one audit row (who approved which draft - CP-08). The answer is the run, each draft with its
+    preview: in our frame, as one person of the run will receive it (N3463)."""
+    enforce_tenant(user, tenant_id)
+    campaign, _ = find_run(db, tenant_id, run_id)
+    if campaign.status != m.CampaignStatus.draft:
+        raise HTTPException(409, APPROVES_BEFORE_SEND.format(status=_value(campaign.status)))
+    _hold_unsent(db, campaign.id, APPROVED_AFTER_SEND)
+    d = m.AIDraft
+    draft = (db.query(d).filter(d.tenant_id == tenant_id, d.campaign_id == campaign.id, d.id == body.draft)
+             .first())
+    if draft is None:
+        raise HTTPException(422, NOT_THIS_RUNS_DRAFT)
+    if draft.status == m.DraftStatus.approved:
+        raise HTTPException(409, APPROVED_ALREADY)
+    if draft.status != m.DraftStatus.ready or draft.content is None:
+        raise HTTPException(409, NOT_READY.format(status=_value(draft.status)))
+    if _newest_of_kind(db, campaign, draft.kind).id != draft.id:
+        raise HTTPException(409, NOT_THE_NEWEST)
+    draft.status, draft.approved_at, draft.approved_by = m.DraftStatus.approved, _now(), user.email
+    _audit(db, tenant_id, user.email, "approve_sim_run_draft",
+           {"run": campaign.id, "draft": draft.id, "kind": _value(draft.kind),
+            "provider": _value(draft.provider), "model_asked": draft.model_asked,
+            "model_served": draft.model_served, "rescued": rescued(draft), "kept_from": draft.kept_from_id})
+    db.commit()
     campaign, run = find_run(db, tenant_id, run_id)
     return _run_out(db, campaign, run)
 

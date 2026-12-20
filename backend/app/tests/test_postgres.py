@@ -1983,3 +1983,17 @@ def test_claudes_day_counts_go_after_90_days_on_postgres():
         with base.SessionLocal() as s:              # its rows put back (the database is shared)
             s.execute(delete(m.AIDay).where(m.AIDay.day.in_(days)))
             s.commit()
+
+
+# --- Phase 9c, R-e: a run's draft and its approval at once with another request of it (R2; N3128, N3465) ---
+from app.tests import local_run_draft_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", local_run_draft_race_cases.CASES, ids=lambda case: case.__name__)
+def test_a_runs_draft_or_approval_and_another_request_at_once_on_postgres(case):
+    """Two approvals of one draft at once approve it once (the run's row held: the second waits for the
+    first's commit, then READ COMMITTED's next statement reads the draft approved); two Claude drafts of one
+    run at once write one (the caps' run slot, a conditional UPDATE under the row's lock); a draft landing
+    after the run's send is not kept (its store holds the run's row and finds it sent) -
+    local_run_draft_race_cases."""
+    case()

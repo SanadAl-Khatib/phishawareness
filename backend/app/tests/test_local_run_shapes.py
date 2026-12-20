@@ -90,8 +90,8 @@ def test_one_run_answers_the_same_run_as_the_create():
     assert _answer("/runs/{run_id}", "get", "200") == _answer("/runs", "post", "201")
 
 
-@pytest.mark.parametrize("how", ["draft", "send", "halt", "complete"])
-def test_the_draft_send_halt_and_complete_answer_the_same_run(how):
+@pytest.mark.parametrize("how", ["draft", "approve", "send", "halt", "complete"])
+def test_the_draft_approval_send_halt_and_complete_answer_the_same_run(how):
     assert _answer(f"/runs/{{run_id}}/{how}", "post", "200") == _answer("/runs", "post", "201")
 
 
