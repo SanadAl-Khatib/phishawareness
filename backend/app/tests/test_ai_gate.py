@@ -2074,12 +2074,21 @@ def test_a_label_a_cjk_full_stop_and_a_cjk_tld_that_ends_there_is_stripped(text,
     ZH_SIGN_IN + "OA" + STOP + ZH_MOBILE + "APP" + ZH_USERS_UPDATE + STOP,
     "Visit evil" + STOP + ZH_CHINA + "2 now", "Visit evil" + STOP + ZH_CHINA + "-x now",
     "Visit evil" + STOP + ZH_KERRY + _w(0x5927) + " now",
+    "Visit evil" + STOP + ZH_CHINA + RU_EXAMPLE + " now",
+    "Visit evil" + STOP + ZH_CHINA + _w(0x4EBA) + "VPN now",
 ], ids=["k-h1-gongsi-glued-to-prose", "n3431-named-cost", "the-company-vpn", "the-mobile-app", "a-digit",
-        "a-hyphen", "a-longer-word-that-is-no-tld"])
+        "a-hyphen", "a-longer-word-that-is-no-tld", "a-letter-of-another-script", "a-longer-word-then-ascii"])
 def test_a_cjk_tld_word_that_runs_on_into_a_letter_or_a_digit_names_no_tld(text):
     # N3480: K-h1's pin "gongsi-glued-to-prose" (stripped whole) and N3431's named cost ("Send the today") are
     # kept now - a browser's host would be "evil.gongsi..." to the next delimiter, no real TLD; and an ASCII
     # word glued after the TLD word ("the company VPN", "the mobile APP" - common in zh) is the label's too
+    assert gate.clean(text) == text
+
+
+def test_after_a_cjk_letter_a_sentence_that_is_one_cjk_tld_word_stays():
+    # N3480 reads a CJK TLD word after a label that is not wide alone: after a CJK letter the stop ends a
+    # sentence (N3430), whatever word follows it - here "China" and an IDEOGRAPHIC COMMA
+    text = JA_D + STOP + ZH_CHINA + _w(0x3001) + JA_SEE + STOP
     assert gate.clean(text) == text
 
 
@@ -2145,12 +2154,20 @@ def test_the_checks_english_red_flags_keep_every_word():
     ("Visit evil" + LSQ + "." + RSQ + "co" + LSQ + "." + RSQ + "uk now", "Visit now"),
     ("Visit " + RU_EXAMPLE + LGU + "." + RGU + "com now", "Visit now"),
     ("Call 10" + LGU + "." + RGU + "0" + LGU + "." + RGU + "0" + LGU + "." + RGU + "5 now", "Call now"),
+    ("Visit " + _w(0x938, 0x947, 0x935, 0x93E) + LGU + "." + RGU + "com now", "Visit now"),
+    ("Write it-desk (at) acme" + LGU + "." + RGU + "net now", "Write now"),
 ], ids=["a-cjk-stop-before-a-tld", "a-quote-then-a-bracket", "a-bracket-then-a-quote", "an-at-and-a-dot",
-        "single-quotes-twice", "a-label-of-another-script", "an-ipv4-literal"])
+        "single-quotes-twice", "a-label-of-another-script", "an-ipv4-literal", "a-label-ending-in-a-mark",
+        "a-spaced-at-before-a-quoted-dot"])
 def test_a_quote_form_glued_between_two_letters_or_digits_is_read(text, left):
     # the brief's "evil" + guillemets + "com", the single angle ones, "boss" + "at" + "acme-payroll" ... are
     # the QUOTE_PAIRS tests' and the check's guillemet address's; these are N3481's other edges
     assert gate.clean(text) == left
+
+
+def test_a_bracket_form_glued_to_a_cjk_letter_on_one_side_is_still_read():
+    # N3481 leaves the brackets as they were: glued between a CJK label and an ASCII TLD, "(.)" is a dot
+    assert gate.clean("Visit " + ZH_COMPANY + "(.)com now") == "Visit now"
 
 
 def test_a_quote_form_with_a_space_or_glued_to_a_wide_letter_reads_as_prose():
