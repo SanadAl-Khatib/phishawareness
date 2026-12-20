@@ -73,6 +73,14 @@ TIER_SUSCEPTIBILITY = {1: 1.4, 2: 1.2, 3: 1.0}
 # proposal of 365. One half-life serves the HRS and the Susceptibility Index.
 DECAY_HALF_LIFE_DAYS = 180       # w = 0.5 ** (age_days / half_life)
 
+# (d) for the Susceptibility Index (Phase 9c, D1 - the user's answer 4 at Phase 9b's Gate 1, "SI only";
+# GATE1_PHASE9C.md section 5): a campaign the person was sent and did nothing with - its only events of
+# theirs "sent" - is ignored. It is never part of the HRS or of its counts, and it counts as 0 in the
+# Susceptibility Index's own total, its weight added to the SI's denominator alone, once this many days
+# have passed since its last send, as of the moment scored: a campaign sent yesterday is not ignored yet
+# (in the team's study every event came within 4.35 days of its launch - GATE1_PHASE9B.md 4.4).
+IGNORED_AFTER_DAYS = 7
+
 # Normalisation: campaign risk r = CD * tier lands directly on the 0-100
 # band scale, capped at the scale itself. The tier coefficient accelerates
 # mid-range failures toward the cap (click on T3 27.2 vs T1 17); a full

@@ -131,7 +131,12 @@ def _person_holds(ex, row, floor, seniority, mode, alpha):
     assert ex.hrs == (round(floor, 1) if lifted else ex.hrs_before_floor)
     low, high, band = _band(ex.hrs)
     assert (ex.band, ex.band_low, ex.band_high) == (band, low, high)
-    assert ex.si == round(max(0.0, min(_added(c.rw_si for c in ex.campaigns) / ex.denominator, 100.0)), 1)
+    # the Susceptibility Index's own total (Phase 9c, D1): the scored campaigns' weights, then those of the
+    # ignored campaigns that count - a 0 each; none on the generator's data, which writes no send
+    assert ex.sum_w_si == _added([*(c.w for c in ex.campaigns), *(i.w for i in ex.ignored if i.counts)])
+    assert ex.denominator_si == max(ex.sum_w_si, 1.0)
+    assert [c.share_si for c in ex.campaigns] == [c.rw_si / ex.denominator_si for c in ex.campaigns]
+    assert ex.si == round(max(0.0, min(_added(c.rw_si for c in ex.campaigns) / ex.denominator_si, 100.0)), 1)
     assert ex.role_sensitivity == ROLE[seniority]
     assert ex.org_risk == round((ex.hrs if lifted else figure) * ex.role_sensitivity, 1)
     if ex.campaigns:   # the summary's "most damaging" is the peak's campaign

@@ -16,7 +16,8 @@ together (find_run) - and GET /sim/context answers what the run's form needs: th
 profile and the events. No answer carries a rid.
 
 R3 - the send (decisions 2, 4, 42; SR-04, SR-05; N3109): POST /sim/runs/{id}/send, with the "authorised"
-tick, puts each person's message, in our fixed frame (frame()), into the demo inbox - nothing leaves this PC.
+tick, puts each person's message, in our fixed frame (frame()), into the demo inbox - nothing leaves this PC -
+and records each person's "sent" event (source "simulation"; Phase 9c, D1 - _record_sent).
 Every person needs the approved draft of their kind - the run's own, or the Tier 2 draft for a Tier 3 run's
 person with no manager on file at the send - each kind's NEWEST draft, approved, for the run's vector and
 the kind's tier; the refusal names who. The organisation still ticked and with a profile, each person still
@@ -480,12 +481,27 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
         db.add(m.SimMessage(tenant_id=tenant_id, campaign_id=campaign.id, target_id=target.id,
                             employee_id=e.id, draft_id=sent.id, sent_at=now,
                             **frame(sent.content, e.full_name, profile.sending_domain, sender)))
+    _record_sent(db, campaign, [e for _, e in people], now)
     campaign.status = m.CampaignStatus.running
     _audit(db, tenant_id, user.email, "send_sim_run",
            {"run": campaign.id, "people": sorted(e.id for _, e in people),
             "drafts": {kind.value: newest[kind].id for kind in m.DraftKind if kind in kinds.values()}})
     db.commit()
     return _run_out(db, campaign, run)
+
+
+def _record_sent(db: Session, campaign: m.Campaign, people: list[m.Employee], at: datetime) -> None:
+    """Who was sent the run (Phase 9c, D1): one "sent" event a person at the send, source "simulation" - each
+    once, whatever its source (N3112's own check: a person with a send of this campaign on record gets none).
+    It scores nothing: a campaign whose only events are sends is ignored (scoring.engine.ignored_campaign)."""
+    e = m.InteractionEvent
+    had = set(db.scalars(select(e.employee_id).where(e.tenant_id == campaign.tenant_id,
+                                                     e.campaign_id == campaign.id,
+                                                     e.event_type == m.EventType.sent)))
+    db.add_all(m.InteractionEvent(tenant_id=campaign.tenant_id, campaign_id=campaign.id, employee_id=p.id,
+                                  event_type=m.EventType.sent, occurred_at=at,
+                                  event_metadata={"source": "simulation"})
+               for p in people if p.id not in had)
 
 
 def _was_sent(db: Session, run_id: str) -> bool:

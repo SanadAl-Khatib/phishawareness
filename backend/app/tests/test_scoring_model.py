@@ -30,11 +30,12 @@ from app.tests import test_scoring_secret_it_cannot_read as f1
 from app.tests.accounts import headers_for
 
 CONSTANTS_PY = Path(__file__).resolve().parents[1] / "scoring" / "constants.py"
-# constants.py's numbers and tables of numbers, by hand (at cd6ee35): the names the model serves
+# constants.py's numbers and tables of numbers, by hand (at cd6ee35; IGNORED_AFTER_DAYS since Phase 9c's D1):
+# the names the model serves
 NAMES = {"CD_POINTS", "DWELL_THRESHOLD_SECONDS", "CHATBOT_TURN_CAP", "CD_CAP",
          "REPORTED_AFTER_CLICK_MULTIPLIER", "PROTECTIVE_CREDIT_R", "TIER_SEVERITY", "TIER_SUSCEPTIBILITY",
-         "DECAY_HALF_LIFE_DAYS", "CAMPAIGN_RISK_CAP", "EVIDENCE_FLOOR", "BANDS", "ROLE_SENSITIVITY",
-         "DEFAULT_ROLE_SENSITIVITY"}
+         "DECAY_HALF_LIFE_DAYS", "IGNORED_AFTER_DAYS", "CAMPAIGN_RISK_CAP", "EVIDENCE_FLOOR", "BANDS",
+         "ROLE_SENSITIVITY", "DEFAULT_ROLE_SENSITIVITY"}
 
 
 @pytest.fixture
@@ -92,6 +93,7 @@ def test_the_constants_served_are_constants_pys_own(client):
     assert served["BANDS"] == {"Low": 0, "Moderate": 25, "High": 50, "Critical": 75}
     assert (served["REPORTED_AFTER_CLICK_MULTIPLIER"], served["PROTECTIVE_CREDIT_R"],
             served["EVIDENCE_FLOOR"]) == (0.4, -10.0, 1.0)
+    assert served["IGNORED_AFTER_DAYS"] == 7          # (d)'s wait (decision 25 (1))
 
 
 def test_the_constants_are_read_at_each_request(client, monkeypatch):

@@ -3,15 +3,16 @@ know is left out, as if it were not there, wherever the events are read - and no
 
 The events' kind column is Enum(EventType, native_enum=False, length=30) (db/models.py): a VARCHAR on SQLite
 and on Postgres with no database check, so a row of any kind can be stored, and SQLAlchemy raises
-LookupError when it reads a value that is no EventType member. Phase 9c plans a new kind, "sent" (GoPhish's
+LookupError when it reads a value that is no EventType member. Phase 9c adds a new kind, "sent" (GoPhish's
 "Email Sent" and 9c's own sending), with no migration (GATE1_PHASE9B.md 4.4): a rollback of the code from 9c
-to this version that keeps the database failed every reader of the column for every organisation holding
-such a row - its scoring (Recompute, the nightly step, the portal's floor write, the trends), the GoPhish
-sync's dedupe, the campaigns' funnel and Campaign alerts' mark, the integration panel - and the readers that
-count rows in the database counted it (Manage's events per campaign, a department viewer's campaigns).
+to 9b that keeps the database failed every reader of the column for every organisation holding such a row
+- its scoring (Recompute, the nightly step, the portal's floor write, the trends), the GoPhish sync's
+dedupe, the campaigns' funnel and Campaign alerts' mark, the integration panel - and the readers that count
+rows in the database counted it (Manage's events per campaign, a department viewer's campaigns).
 
 Two organisations hold the same people, campaigns and events; one of them, "Newer", holds six rows of kinds
-this version does not know as well - five "sent" (Phase 9c's) and one "error_sending" - written with SQL (a
+this version does not know as well - five "bounced" and one "error_sending", both made up (since Phase 9c's
+D1 this version knows "sent", the kind this test took until then: design call N3270) - written with SQL (a
 Core insert binds the kind as given; EventType has no such member, so the model cannot write one). Each
 reader's answer for it is the other organisation's, and the figures are derived by hand. The rows sit where
 counting them would show: a campaign that holds only such a row for a person (Ann's Summer, Bo's Spring,
@@ -62,10 +63,10 @@ GOPHISH_ID = "901"                             # Winter's campaign in GoPhish
 KNOWN = ((ANN, "Winter", "clicked", "gophish"), (ANN, "Spring", "clicked", "beacon"),
          (ANN, "Spring", "submitted", "beacon"), (BO, "Winter", "reported", "gophish"))
 # ... and in "Newer" only, at LATER: kinds no EventType holds
-UNKNOWN = ((ANN, "Winter", "sent", "gophish"), (ANN, "Spring", "sent", "gophish"),
-           (ANN, "Summer", "sent", "gophish"), (BO, "Winter", "sent", "gophish"),
-           (CY, "Summer", "sent", "gophish"), (BO, "Spring", "error_sending", None))
-UNKNOWN_COUNTS = {"error_sending": 1, "sent": 5}
+UNKNOWN = ((ANN, "Winter", "bounced", "gophish"), (ANN, "Spring", "bounced", "gophish"),
+           (ANN, "Summer", "bounced", "gophish"), (BO, "Winter", "bounced", "gophish"),
+           (CY, "Summer", "bounced", "gophish"), (BO, "Spring", "error_sending", None))
+UNKNOWN_COUNTS = {"bounced": 5, "error_sending": 1}
 
 # By hand (scoring/constants.py; engine.score_campaign, score_employee), the server's default blend of alpha
 # 0.5 (the organisations set no override); every campaign sent and scored at T weighs 1 (no decay); a
@@ -74,10 +75,10 @@ UNKNOWN_COUNTS = {"error_sending": 1, "sent": 5}
 #   penetration 15/67 = 0.224; she clicked Spring and submitted: depth 15 + 30 = 45 - risk 45.0 and 63.0,
 #   penetration 0.672. Average (15 + 45) / 2 = 30.0, peak 45.0: 0.5 x 45.0 + 0.5 x 30.0 = 37.5 - Moderate (25
 #   to 49); susceptibility (21 + 63) / 2 = 42.0; org risk 37.5 x 1.0 (no seniority); 2 campaigns scored, both
-#   engaged. Her Summer holds only a "sent": counted, a third campaign scored at risk 0 - 32.5 and 28.0.
+#   engaged. Her Summer holds only a "bounced": counted, a third campaign scored at risk 0 - 32.5 and 28.0.
 # * Bo only reported Winter: the protective credit, risk -10.0 on 1 of weight - clamped at 0: 0.0, Low; 1
 #   campaign scored, none engaged. His Spring holds only an "error_sending": counted, 2 campaigns scored.
-# * Cy has no known event: "No campaigns scored yet." - 0.0, Low; counted, his Summer's "sent" would be 1.
+# * Cy has no known event: "No campaigns scored yet." - 0.0, Low; counted, his Summer's "bounced" would be 1.
 EXPECTED = {ANN: (37.5, "Moderate", 42.0, 37.5, 2, 2), BO: (0.0, "Low", 0.0, 0.0, 1, 0),
             CY: (0.0, "Low", 0.0, 0.0, 0, 0)}
 SUMMARIES = {ANN: "HRS 37.5/100 (Moderate); susceptibility 42/100 across 2 campaign(s). Most damaging: "
@@ -267,7 +268,7 @@ def nightly_as_without(known: dict, newer: dict) -> None:
 def floor_write_as_without(client, known: dict, newer: dict) -> None:
     """The portal's floor write for Cy (it recomputes the whole organisation; the clock at T): its answer -
     his signal - and what it stores. By hand: his HRS 0.0 is held at the floor 35.0 - Moderate, org risk
-    35.0; no campaign scored (his Summer's "sent" would be one)."""
+    35.0; no campaign scored (his Summer's "bounced" would be one)."""
     answers = []
     for org in (known, newer):
         r = client.post(f"/api/v1/tenants/{org['tid']}/portal/employees/{org[CY]}/risk-floor",
@@ -400,7 +401,7 @@ def trends_as_without(client, known: dict, newer: dict) -> None:
 def said_line(org: dict) -> str:
     """The warning, as said for "Newer": its id, how many rows, each kind with its count - no address."""
     return (f"scoring: organisation {org['tid']} holds 6 event(s) of kinds this version does not know "
-            "('error_sending': 1, 'sent': 5) - left out of its scores and of every count and list, as if "
+            "('bounced': 5, 'error_sending': 1) - left out of its scores and of every count and list, as if "
             "they were not there (a newer version's, read after going back to this one?); said at most once "
             "a day")
 
@@ -481,8 +482,8 @@ def test_manages_count_by_campaign_takes_its_conditions_by_keyword_only(pair):
     own was taken for the people (employee_id IN (<a condition>): refused, a 500). By hand, "Newer"'s rows
     (KNOWN and UNKNOWN above) per campaign: of the kinds this version knows, Winter 2 (Ann's click, Bo's
     report), Spring 2 (Ann's click and submission), Summer none - not listed; Ann's alone, Winter 1 and Spring
-    2; with no condition every row counts - Winter 4 (and Ann's and Bo's "sent"), Spring 4 (and Ann's "sent",
-    Bo's "error_sending"), Summer 2 (Ann's and Cy's "sent")."""
+    2; with no condition every row counts - Winter 4 (and Ann's and Bo's "bounced"), Spring 4 (and Ann's
+    "bounced", Bo's "error_sending"), Summer 2 (Ann's and Cy's "bounced")."""
     from app.api.manage.campaigns import _counts_by_campaign
     _, newer = pair
     name = {newer[title]: title for title in CAMPAIGNS}
@@ -593,13 +594,13 @@ def test_a_kind_is_said_on_one_line_whatever_it_holds(fresh_db, monkeypatch):
     with base.SessionLocal() as s:
         s.execute(insert(m.InteractionEvent).values(
             id=str(uuid.uuid4()), tenant_id=org["tid"], campaign_id=org["Winter"], employee_id=org[ANN],
-            event_type="sent\nupkeep: a forged line", occurred_at=LATER))
+            event_type="bounced\nupkeep: a forged line", occurred_at=LATER))
         s.commit()
     with base.SessionLocal() as s:
         score_tenant_from_db(s, org["tid"], as_of=T)
     [(level, line, _)] = said.records
     assert (level, "\n" in line) == ("WARNING", False)
-    assert "holds 1 event(s) of kinds this version does not know ('sent?upkeep: a forged line': 1)" in line
+    assert "holds 1 event(s) of kinds this version does not know ('bounced?upkeep: a forged line': 1)" in line
 
 
 class _Kept(logging.Handler):
@@ -637,9 +638,9 @@ def test_a_campaign_or_a_person_deleted_takes_their_rows_of_such_kinds_too(clien
     auth = headers_for(client, newer["tid"], "org_admin")
     prefix = f"/api/v1/tenants/{newer['tid']}/manage"
     assert client.delete(f"{prefix}/campaigns/{newer['Summer']}", headers=auth).status_code == 200
-    assert _unknown_rows(newer) == {"error_sending": 1, "sent": 3}        # Ann's and Cy's Summer gone
+    assert _unknown_rows(newer) == {"bounced": 3, "error_sending": 1}     # Ann's and Cy's Summer gone
     assert client.delete(f"{prefix}/employees/{newer[BO]}", headers=auth).status_code == 200
-    assert _unknown_rows(newer) == {"sent": 2}                            # Bo's two gone: Ann's two stay
+    assert _unknown_rows(newer) == {"bounced": 2}                         # Bo's two gone: Ann's two stay
 
 
 def test_every_case_at_once(fresh_db, monkeypatch):

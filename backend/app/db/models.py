@@ -84,6 +84,7 @@ class EventType(str, enum.Enum):
     chatbot_turn = "chatbot_turn"
     chatbot_disclosure = "chatbot_disclosure"
     reported = "reported"
+    sent = "sent"      # who was sent a campaign (Phase 9c, D1; scoring.engine.ignored_campaign)
 
 
 class UserRole(str, enum.Enum):

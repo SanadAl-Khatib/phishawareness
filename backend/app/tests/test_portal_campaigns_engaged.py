@@ -43,7 +43,7 @@ BEFORE_THE_COUNT = "c7d8e9f0a1b2"     # the revision before employee_scores.camp
 # report after it earns no credit); opening and reporting do not.
 ENGAGING = ("clicked", "dwell", "field_focus", "typed_no_submit", "submitted", "download", "chatbot_turn",
             "chatbot_disclosure")
-NOT_ENGAGING = ("opened", "reported")
+NOT_ENGAGING = ("opened", "reported", "sent")     # a send alone scores nothing at all (Phase 9c, D1)
 _n = count(1)
 BACKEND = Path(__file__).resolve().parents[2]
 

@@ -99,9 +99,12 @@ def _post(client, tid, rid, *events, token=TOKEN):
 
 
 def _events(campaign_id: str) -> list[tuple[str, dict]]:
+    # the send's own "sent" rows - one a person, source "simulation" (Phase 9c, D1) - are not the route's or
+    # the beacon's: test_ignored_campaigns.py holds them
     with base.SessionLocal() as s:
         return sorted((e.event_type.value, e.event_metadata) for e in
-                      s.query(m.InteractionEvent).filter_by(campaign_id=campaign_id))
+                      s.query(m.InteractionEvent).filter_by(campaign_id=campaign_id)
+                      .filter(m.InteractionEvent.event_type != m.EventType.sent))
 
 
 def _pending(tid: str) -> int:

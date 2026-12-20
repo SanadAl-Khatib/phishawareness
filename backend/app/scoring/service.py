@@ -22,6 +22,8 @@ from app.scoring.engine import (
     CampaignScore,
     EmployeeScore,
     Event,
+    Ignored,
+    ignored_campaign,
     lift_to_floor,
     score_campaign,
     score_employee,
@@ -101,6 +103,7 @@ def score_synthetic(dataset, as_of: Optional[datetime] = None):
     camp_by_id = {c.campaign_id: c for c in dataset.campaigns}
 
     per_employee: dict[str, list[CampaignScore]] = defaultdict(list)
+    ignored: dict[str, list[Ignored]] = defaultdict(list)
     campaign_scores: list[tuple[str, CampaignScore]] = []
 
     for (emp_id, cid), events in grouped.items():
@@ -109,6 +112,10 @@ def score_synthetic(dataset, as_of: Optional[datetime] = None):
             campaign_id=cid, tier=eff_tier, vector=vector,
             campaign_date=camp_by_id[cid].campaign_date,
         )
+        sent_only = ignored_campaign(events, ctx)     # (d): never a campaign score (Phase 9c, D1)
+        if sent_only is not None:
+            ignored[emp_id].append(sent_only)
+            continue
         cs = score_campaign(events, ctx)
         per_employee[emp_id].append(cs)
         campaign_scores.append((emp_id, cs))
@@ -119,7 +126,7 @@ def score_synthetic(dataset, as_of: Optional[datetime] = None):
         cs_list = per_employee.get(emp.employee_id, [])
         employee_scores[emp.employee_id] = score_employee(
             cs_list, seniority_level=seniority.get(emp.employee_id), as_of=as_of,
-            aggregation=_agg(), blend_alpha=_alpha())
+            aggregation=_agg(), blend_alpha=_alpha(), ignored=ignored.get(emp.employee_id, ()))
 
     return employee_scores, campaign_scores
 
@@ -141,9 +148,11 @@ class TenantScoringInputs:
     _times: dict = field(default_factory=dict, repr=False)
 
     def _campaign_score(self, key: tuple[str, str],
-                        until: Optional[datetime]) -> Optional[CampaignScore]:
+                        until: Optional[datetime]) -> Optional[CampaignScore | Ignored]:
         """The campaign scored on the events that had happened by `until`
-        (all of them when None); None if there were none yet."""
+        (all of them when None); None if there were none yet; its Ignored
+        when they were all sends - never a campaign score (the engine's
+        split, engine.ignored_campaign; Phase 9c, D1)."""
         ctx, events = self.groups[key]
         if until is None:
             n = len(events)
@@ -159,7 +168,9 @@ class TenantScoringInputs:
         # set of events - which, oldest first, is always a prefix
         cs = self._campaign_scores.get((key, n))
         if cs is None:
-            cs = self._campaign_scores[(key, n)] = score_campaign(events[:n], ctx)
+            sent_only = ignored_campaign(events[:n], ctx)
+            cs = self._campaign_scores[(key, n)] = (sent_only if sent_only is not None
+                                                    else score_campaign(events[:n], ctx))
         return cs
 
     def score(self, as_of: Optional[datetime] = None,
@@ -167,15 +178,22 @@ class TenantScoringInputs:
         """(employee_scores, campaign_scores) as of `as_of` - see
         score_tenant_from_db. `until` keeps only the events that had
         happened by then - a trend point must not count a later campaign
-        (N4); the stored scores use every event."""
+        (N4); the stored scores use every event. An ignored campaign - one
+        whose events by then are all sends - is no campaign score, so no row
+        is stored for it: it weighs in its person's Susceptibility Index alone
+        (Phase 9c, D1)."""
         as_of = as_of or datetime.now(timezone.utc)
         until = as_utc(until)
 
         per_employee: dict[str, list[CampaignScore]] = defaultdict(list)
+        ignored: dict[str, list[Ignored]] = defaultdict(list)
         campaign_scores: list[tuple[str, CampaignScore]] = []
         for key in self.groups:
             cs = self._campaign_score(key, until)
             if cs is None:
+                continue
+            if isinstance(cs, Ignored):
+                ignored[key[0]].append(cs)
                 continue
             per_employee[key[0]].append(cs)
             campaign_scores.append((key[0], cs))
@@ -184,7 +202,7 @@ class TenantScoringInputs:
         for emp in self.employees:
             employee_scores[emp.id] = score_employee(
                 per_employee.get(emp.id, []), seniority_level=_seniority(emp), as_of=as_of,
-                aggregation=self.aggregation, blend_alpha=self.blend_alpha)
+                aggregation=self.aggregation, blend_alpha=self.blend_alpha, ignored=ignored.get(emp.id, ()))
 
         # Apply any per-employee baseline floor written by the remediation
         # portal (e.g. a new hire held at Moderate after onboarding). The
@@ -201,19 +219,20 @@ class TenantScoringInputs:
     def explain(self, employee_id: str, as_of: Optional[datetime] = None,
                 until: Optional[datetime] = None) -> Optional[Explanation]:
         """One person's score as of `as_of`, step by step (engine explanation.explain; Phase 9c, C1): their
-        campaigns as score() scores them - the events that had happened by `until`, in the same order -, the
-        organisation's mode and alpha, their seniority and their baseline floor. So its figures are the ones
-        score() gives them at the same `as_of`: what a Recompute then stores. None: not one of the people
-        loaded (one who left, or not asked for)."""
+        campaigns as score() scores them - the events that had happened by `until`, in the same order, the
+        ignored ones apart (D1) -, the organisation's mode and alpha, their seniority and their baseline
+        floor. So its figures are the ones score() gives them at the same `as_of`: what a Recompute then
+        stores. None: not one of the people loaded (one who left, or not asked for)."""
         emp = next((e for e in self.employees if e.id == employee_id), None)
         if emp is None:
             return None
         until = as_utc(until)
-        scores = [cs for cs in (self._campaign_score(key, until) for key in self.groups
-                                if key[0] == employee_id) if cs is not None]
-        return explain(scores, seniority_level=_seniority(emp), as_of=as_of or datetime.now(timezone.utc),
-                       aggregation=self.aggregation, blend_alpha=self.blend_alpha,
-                       risk_floor=getattr(emp, "risk_floor", None))
+        parts = [cs for cs in (self._campaign_score(key, until) for key in self.groups
+                               if key[0] == employee_id) if cs is not None]
+        return explain([cs for cs in parts if not isinstance(cs, Ignored)], seniority_level=_seniority(emp),
+                       as_of=as_of or datetime.now(timezone.utc), aggregation=self.aggregation,
+                       blend_alpha=self.blend_alpha, risk_floor=getattr(emp, "risk_floor", None),
+                       ignored=[cs for cs in parts if isinstance(cs, Ignored)])
 
     def without(self, campaign_id: str) -> TenantScoringInputs:
         """The same inputs with one campaign left out: each person's score as it would be without it (Phase
@@ -236,8 +255,11 @@ def score_tenant_from_db(session, tenant_id: str,
                          as_of: Optional[datetime] = None):
     """Score a tenant's employees from persisted InteractionEvent rows.
 
-    Uses each target's `assigned_vector` and `effective_tier` so 'mixed'
-    campaigns and Tier-3 fallbacks are scored on the concrete vector/tier.
+    Each campaign is scored on the tier and the concrete vector of
+    scored_as - the campaign's own as they are now, the tier effective for
+    the person (a Tier 3 for someone with no manager on file is Tier 2), a
+    synthetic 'mixed' campaign on the target's drawn vector - never the
+    target's stored effective_tier.
     """
     return load_tenant_inputs(session, tenant_id).score(as_of)
 

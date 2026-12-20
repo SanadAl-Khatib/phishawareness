@@ -117,14 +117,17 @@ def _rid(run_id):
 
 
 def _events(campaign_id):
+    # the send's own "sent" rows - one a person, source "simulation" (Phase 9c, D1) - are not the route's or
+    # the beacon's: test_ignored_campaigns.py holds them
     with base.SessionLocal() as s:
         return sorted((e.event_type.value, e.event_metadata) for e in
-                      s.query(m.InteractionEvent).filter_by(campaign_id=campaign_id))
+                      s.query(m.InteractionEvent).filter_by(campaign_id=campaign_id)
+                      .filter(m.InteractionEvent.event_type != m.EventType.sent))
 
 
 def _all_events():
-    with base.SessionLocal() as s:
-        return s.query(m.InteractionEvent).count()
+    with base.SessionLocal() as s:          # the send's own "sent" rows left out, as in _events
+        return s.query(m.InteractionEvent).filter(m.InteractionEvent.event_type != m.EventType.sent).count()
 
 
 def _audits(action="ingest_landing_event"):
