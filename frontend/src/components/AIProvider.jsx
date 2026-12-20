@@ -22,8 +22,9 @@ import { dayOf } from "./SignInCountries.jsx";
 //   holdSecret - G1b). The field is UNCONTROLLED (N3410, the fourth adversarial check's K8-a-2): React writes a
 //   controlled input's value into its value attribute, so the key would be in the page's HTML - DevTools, a saved
 //   copy, a CSS attribute selector -; the key lives in the field's value property alone, read through its ref at the
-//   save and emptied by setting that property, and the view keeps only whether one is typed; the three caps (provider.py's bounds, N3106 with N3371: the dollar cap from $2.00, as one
-//   draft's worst case is about $1.10 - caps.py); the organisations allowed, a tick each from the super
+//   save and emptied by setting that property, and the view keeps only whether one is typed; the three caps
+//   (provider.py's bounds, N3106 with N3371: the dollar cap from $2.00, as one draft's worst case is about $1.10 -
+//   caps.py); the organisations allowed, a tick each from the super
 //   administrator's own list (api.listOrganisations - it may fail where an organisation's secrets cannot be read:
 //   then those allowed now are said and kept as they are, K-c's found item); the authenticator code
 //   (one-time-code), asked when the save holds a new key or a change of the ticks, and for the removal (N3105) - a
@@ -178,9 +179,18 @@ export default function AIProvider() {
     listOrganisations().then((list) => current() && setOrgs(list)).catch((e) => current() && setOrgsErr(e.message));
   }, [latestOrgs]);
   useEffect(() => { loadOrgs(); }, [loadOrgs]);
-  // the status again after a change or a call - the form as typed stays
-  const reread = () => getAIProvider().then((s) => { setStatus(s); setStatusErr(""); })
-    .catch((e) => setStatusErr(`The status could not be read again: ${e.message}`));
+  // the status again after a change or a call - the form as typed stays. ONE WRITER of the status at a time (hooks.js
+  // useLatest, audit M9; the fourth adversarial check's K8-a-1, N3411): the first read, a read again, a save's and a
+  // removal's answer each take their turn from `latest` - only the newest writes, so a read again that answers after
+  // a save or a removal that began later never puts back what they changed (a key, the ticks)
+  const reread = () => {
+    const current = latest();
+    getAIProvider().then((s) => {
+      if (!current()) return;
+      setStatus(s);
+      setStatusErr("");
+    }).catch((e) => current() && setStatusErr(`The status could not be read again: ${e.message}`));
+  };
 
   // the key field emptied: its value property - the only place the key is (N3410)
   const emptyKey = useCallback(() => {
@@ -235,12 +245,13 @@ export default function AIProvider() {
       return codeField.current?.focus();
     }
     setBusy("save");
+    const current = latest();                            // the status's newest writer now (N3411)
     try {
       const s = await saveAIProvider({ model: form.model, ...caps.values, tenant_ids: ticked,
                                        ...(coded ? { key, code: code.trim() } : {}) });
       emptyKey(); setKeyLine("");
       if (coded) setCode("");
-      fill(s);
+      if (current()) fill(s);
       setSaid(key ? SAVED_KEY : SAVED);
     } catch (ex) {
       if (ex.code === UNREAD_CHANGE) {                   // saved, its answer unread: the key is not held on screen
@@ -251,6 +262,7 @@ export default function AIProvider() {
       } else {
         setErr(refusalText(ex));
         if (coded && spent(ex)) setCode("");             // each code works once
+        reread();                                        // ... and the status it overtook is read again (N3411)
       }
     } finally { setBusy(""); }
   }
@@ -264,8 +276,10 @@ export default function AIProvider() {
     }
     if (!window.confirm(REMOVE_ASK)) return;
     setBusy("remove");
+    const current = latest();                            // the status's newest writer now (N3411)
     try {
-      setStatus(await removeAIKey(code.trim()));
+      const s = await removeAIKey(code.trim());
+      if (current()) setStatus(s);
       setCode("");
       setSaid(REMOVED);
     } catch (ex) {

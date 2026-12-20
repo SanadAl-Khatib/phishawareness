@@ -20,7 +20,7 @@ import {
   DRAFT, FRESH, GET, ORGS, ORGS_READ, PUT, REMOVE, ROOT, SAMPLE, SAMPLED, SIMULATED_SAMPLE, STATUS, TEST, backend,
   capsRefusals, failureKinds, pyStrings,
 } from "../test/aiProvider.js";
-import { fakeServer, signIn } from "../test/server.js";
+import { deferred, fakeServer, signIn } from "../test/server.js";
 import { localDateTime } from "../time.js";
 
 installAway();
@@ -109,6 +109,97 @@ describe("the status", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByRole("heading", { level: 2, name: "Status" });
     expect(server.sent(GET)).toHaveLength(2);
+  });
+});
+
+// K8-a-1 (the fourth adversarial check, N3411): a status read again after a call is overtaken by a save or a removal
+// that answers first - its late answer must not overwrite the newer status (hooks.useLatest, audit M9)
+describe("a status read again that answers late", () => {
+  const NO_KEY = { status: 409, body: { detail: failureKinds().no_key } };
+  test("after a save that answered first: dropped - the key the save set stays said", async () => {
+    const held = deferred();
+    const { server, user } = await shown({ [GET]: [{ body: FRESH }, () => held.promise, { body: STATUS }],
+                                           [TEST]: NO_KEY, [PUT]: { body: STATUS } });
+    await click(user, tryIt(), "Test");                              // refused: the status read again - held
+    await waitFor(() => expect(server.sent(GET)).toHaveLength(2));
+    await user.type(field(settings(), KEY_FIELD), KEY);
+    await user.type(field(settings(), CODE), "123456");
+    await click(user, settings(), "Save");
+    await waitFor(() => expect(saidIn(settings())).toHaveTextContent("Saved. The new key"));
+    await act(async () => { held.resolve({ body: FRESH }); });
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
+    expect(panel("Status")).toHaveTextContent(`The key: set on ${localDateTime(STATUS.key_set_at)}`);
+    expect(within(settings()).getByRole("button", { name: "Remove the key" })).toBeInTheDocument();
+  });
+
+  test("after a save of the ticks: dropped - a save of the caps alone then asks for no code and sends none",
+    async () => {
+      const held = deferred();
+      const now = { ...STATUS, ticked: [{ id: "t1", name: "Contoso" }] };
+      const { server, user } = await shown({ [GET]: [{ body: STATUS }, () => held.promise, { body: now }],
+        [TEST]: { body: { ok: true, ms: 800, model: "claude-opus-5-5", status: "ok" } },
+        [PUT]: [{ body: now }, { body: now }] });
+      await click(user, tryIt(), "Test");
+      await waitFor(() => expect(server.sent(GET)).toHaveLength(2));
+      await user.click(await within(settings()).findByRole("checkbox", { name: "Fabrikam" }));
+      await user.type(field(settings(), CODE), "123456");
+      await click(user, settings(), "Save");
+      await waitFor(() => expect(server.sent(PUT)).toHaveLength(1));
+      await waitFor(() => expect(saidIn(settings())).toHaveTextContent("Saved."));
+      await act(async () => { held.resolve({ body: STATUS }); });                 // the old ticks, late
+      await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
+      await retype(user, settings(), "People in a run", "4");
+      await user.type(field(settings(), CODE), "654321");
+      await click(user, settings(), "Save");
+      await waitFor(() => expect(server.sent(PUT)).toHaveLength(2));
+      expect(asSent(server, PUT)[1]).toEqual({ ...FORM_AS_IS, per_run_cap: 4, tenant_ids: ["t1"] });
+      expect(field(settings(), CODE)).toHaveValue("654321");                       // not used
+    });
+
+  test("one that fails late says nothing over the newer status", async () => {
+    const held = deferred();
+    const { server, user } = await shown({ [GET]: [{ body: STATUS }, () => held.promise, { body: STATUS }],
+                                           [TEST]: NO_KEY, [PUT]: { body: STATUS } });
+    await click(user, tryIt(), "Test");
+    await waitFor(() => expect(server.sent(GET)).toHaveLength(2));
+    await click(user, settings(), "Save");
+    await waitFor(() => expect(saidIn(settings())).toHaveTextContent("Saved."));
+    await act(async () => { held.resolve({ status: 500, body: { detail: "late" } }); });
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
+    expect(panel("Status")).not.toHaveTextContent("could not be read again");
+  });
+
+  test("after a removal that answered first: dropped - no key stays said", async () => {
+    const held = deferred();
+    const { server, user } = await shown({ [GET]: [{ body: STATUS }, () => held.promise, { body: FRESH }],
+                                           [TEST]: NO_KEY, [REMOVE]: { body: FRESH } });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await click(user, tryIt(), "Test");
+    await waitFor(() => expect(server.sent(GET)).toHaveLength(2));
+    await user.type(field(settings(), CODE), "123456");
+    await click(user, settings(), "Remove the key");
+    await waitFor(() => expect(saidIn(settings())).toHaveTextContent("The key was removed."));
+    await act(async () => { held.resolve({ body: STATUS }); });
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
+    expect(panel("Status")).toHaveTextContent("The key: none is set");
+  });
+
+  test("a refused save reads the status again - the one it overtook is not lost", async () => {
+    const held = deferred();
+    const counted = { ...STATUS, today: { ...STATUS.today, drafts: 4 } };
+    const { server, user } = await shown({ [GET]: [{ body: STATUS }, () => held.promise, { body: counted }],
+      [TEST]: { body: { ok: true, ms: 800, model: "claude-opus-5-5", status: "ok" } },
+      [PUT]: { status: 403, body: { detail: "That code is not right.", code: "wrong_code" } } });
+    await click(user, tryIt(), "Test");
+    await waitFor(() => expect(server.sent(GET)).toHaveLength(2));
+    await user.type(field(settings(), KEY_FIELD), KEY);
+    await user.type(field(settings(), CODE), "123456");
+    await click(user, settings(), "Save");
+    await waitFor(() => expect(server.sent(GET)).toHaveLength(3));
+    await waitFor(() => expect(panel("Status")).toHaveTextContent("4 of 50 drafts"));
+    await act(async () => { held.resolve({ body: STATUS }); });
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
+    expect(panel("Status")).toHaveTextContent("4 of 50 drafts");
   });
 });
 
