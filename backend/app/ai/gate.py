@@ -454,7 +454,6 @@ PROSE_BEFORE_DOT = frozenset((
     "centre", "center", "bright", "dark", "polka", "blinking", "flashing", "coloured", "colored",
     "status", "update", "install", "download", "upgrade", "use", "using", "learn", "remember", "join",
     "build", "run", "classic"))
-_DIGIT = re.compile(r"\d")
 _SPACED_DOT = re.compile(r"(?<=[^\W_])[ ]+[.%s][ ]+(?=(?ai:%s)(?![\w\-]))" % ("".join(CJK_STOPS), _TLDS))
 # one of COMMON_TLDS in lower case, ending there - an address's after a CJK label and a CJK full stop (N3430)
 _LOWER_TLD = re.compile(r"(?:%s)(?![A-Za-z0-9_\-])" % _TLDS)
@@ -628,12 +627,10 @@ def _vanities(text: str) -> str:
 
 
 def _dot_word(match: re.Match) -> str:
-    """"<label> dot <TLD>" read as "<label>.<TLD>" where the label is an address's - a hyphen or a digit in
-    it, or no word of PROSE_BEFORE_DOT (N3433) - else as it is."""
+    """"<label> dot <TLD>" read as "<label>.<TLD>" where the label is an address's - no word of
+    PROSE_BEFORE_DOT, which holds no hyphen nor digit (N3433) - else as it is."""
     label = match.group(1)
-    if "-" in label or _DIGIT.search(label) or label.lower() not in PROSE_BEFORE_DOT:
-        return label + "."
-    return match.group()
+    return label + "." if label.lower() not in PROSE_BEFORE_DOT else match.group()
 
 
 def _defanged(match: re.Match) -> str:

@@ -701,3 +701,9 @@ def test_the_factory_reads_the_key_column_and_names_the_address():
 def test_every_binding_of_a_name_and_a_module_level_alias_are_followed(rel, source):
     # D/c70_adv5_findings.md caps-3: each was [] (zz_b, zz_e, scripts/zz_c), and each sent with AI_DRAFTS off
     assert scan(rel, source)[0], scan(rel, source)
+
+
+def test_a_class_named_like_a_sender_holds_no_chain_in_its_body():
+    # N3438: a class's own body is in no def - a class named `call` in claude.py is no sender
+    source = "def _send(k):\n    return 1\nclass call:\n    sent = _send\n"
+    assert len(scan("app/ai/claude.py", source)[0]) == 1

@@ -1807,3 +1807,34 @@ def test_the_legacy_references_are_html5s_and_an_ampersand_in_prose_stays():
     assert gate.LEGACY_REFERENCES == frozenset(name for name in html.entities.html5 if not name.endswith(";"))
     for text in ["AT&T and R&D", "Q&A", "H&M and M&S", "Tom & Jerry"]:
         assert gate.clean(text) == text
+
+
+# --- the mutation check's tests for K-h1 (N3431, N3432, N3433) ---------------------------------------------
+def test_a_cjk_sentence_that_starts_with_a_cjk_tld_word_stays():
+    # N3431's "after a letter that is not wide": after a CJK letter the stop ends a sentence, a CJK_TLDS word
+    # after it ("the company ...", "China ...") or not
+    for text in [ZH_EXPIRES + STOP + ZH_COMPANY + ZH_LEARN_MORE + STOP, JA_D + STOP + ZH_CHINA + JA_SEE]:
+        assert gate.clean(text) == text
+
+
+def test_a_label_of_another_script_before_a_cjk_tld_is_stripped():
+    # N3431: a non-wide label of any script - an IDN label in Cyrillic before the Chinese for "China"
+    assert gate.clean("visit " + RU_EXAMPLE + STOP + ZH_CHINA + " now") == "visit now"
+
+
+@pytest.mark.parametrize("text", ["Call (800) 555-HELP today", "Ring 0800-Helpdesk today",
+                                  "Call +1 800 555 HELP today"])
+def test_a_phone_shaped_prefix_reads_digits_then_letters_and_any_case_after_a_separator(text):
+    # N3432: "(800)" and "0800-" are phone-shaped - their groups read as "+1 800"'s are, not a code alone's
+    assert gate.clean(text) == text.split()[0] + " today"
+
+
+def test_the_word_dot_before_a_word_that_is_no_tld_stays():
+    # N3433: "<label> dot <word>" is read only before one of COMMON_TLDS
+    assert gate.clean("Call Mark dot Lee about it") == "Call Mark dot Lee about it"
+
+
+def test_one_and_a_bracketed_code_glued_is_phone_shaped_and_an_8xx_code_that_is_no_toll_free_one_is_a_count():
+    # N3432's edges: "1(800)" with no space; 850 is no toll-free code - "850 STUDENTS" is a count
+    assert gate.clean("Call 1(800) FLOWERS today") == "Call today"
+    assert gate.clean("OVER 850 STUDENTS ENROLLED") == "OVER 850 STUDENTS ENROLLED"
