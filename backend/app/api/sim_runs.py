@@ -22,12 +22,13 @@ Every person needs the approved draft of their kind - the run's own, or the Tier
 person with no manager on file at the send - each kind's NEWEST draft, approved, for the run's vector and
 the kind's tier; the refusal names who. The organisation still ticked and with a profile, each person still
 active and on a reserved domain - checked again; a run with nobody left in it (a roster delete removes a
-person's targets) is not sent. A run is sent once and never after it ended: its row's sent_at is written only
-while it is empty and the run has not ended, so two sends never both store (N3213). POST .../halt - the kill
-switch - and .../complete end a running run (running -> halted, running -> completed), once and only after
-its send, each with its audit row; neither asks the tick (N3201). GET .../messages answers the run's messages
-as the demo inbox shows them, each with its link made on read - none when the person's target has no rid
-(N3214).
+person's targets) is not sent, nor one with more people than the people per run saved now (the super admin
+may have lowered it since the create - R7, N3422). A run is sent once and never after it ended: its row's
+sent_at is written only while it is empty and the run has not ended, so two sends never both store (N3213).
+POST .../halt - the kill switch - and .../complete end a running run (running -> halted, running ->
+completed), once and only after its send, each with its audit row; neither asks the tick (N3201). GET
+.../messages answers the run's messages as the demo inbox shows them, each with its link made on read - none
+when the person's target has no rid (N3214).
 
 R3's link (N3110): a message's only link is message_link(rid) - `<base>/sim/l?rid=<rid>`, our own landing
 page on this PC. The base, landing_base(), is SIM_LANDING_BASE when it is http://127.0.0.1:<port> or
@@ -109,6 +110,9 @@ OFF_TO_SEND = ("A local run reaches made-up people only - every address must be 
                "(.example, .test, .invalid or .localhost), and these are not now: {names}. Nothing was sent.")
 NOBODY_TO_SEND = ("This run has nobody in it now - everyone it was made for has been removed from the "
                   "roster since - so there is no one to send it to. Nothing was sent.")
+OVER_THE_CAP_TO_SEND = ("A run is sent to at most {cap} people now - the people per run on the AI provider "
+                        "screen, lowered since this run was made - and this one has {n}: make a smaller run. "
+                        "Nothing was sent.")
 ENDED_BEFORE_SENT = ("This run was halted or completed before it was sent, and an ended run never runs. "
                      "Nothing was sent.")
 NOT_APPROVED = ("Each person needs the approved draft of their kind - the newest draft of that kind, "
@@ -128,8 +132,9 @@ _SEND_REFUSALS = {
     409: {"model": s.ErrorOut,
           "description": "The run cannot be sent: it is not a draft (a run is sent once, and an ended run "
                          "never runs), the super administrator no longer allows the organisation, it has no "
-                         "company profile, it has nobody in it, or someone has no approved draft of their "
-                         "kind (named). Nothing was sent."},
+                         "company profile, it has nobody in it, it has more people than the people per run "
+                         "saved now, or someone has no approved draft of their kind (named). Nothing was "
+                         "sent."},
     422: {"description": "A body of the wrong shape (FastAPI's list: `authorized` is true or false, nothing "
                          "else) - or a sentence (`detail`): the authorised tick not given, someone who left "
                          "since the run was made, an address off the reserved domains (named). Nothing was "
@@ -450,6 +455,9 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
     people = _people(db, campaign)
     if not people:                       # R1 refuses an empty run; a roster delete can empty it after (N3213)
         raise HTTPException(409, NOBODY_TO_SEND)
+    cap = people_cap(db)                 # the cap saved now - lowered since the create, maybe (N3422)
+    if len(people) > cap:
+        raise HTTPException(409, OVER_THE_CAP_TO_SEND.format(cap=cap, n=len(people)))
     left = [e for _, e in people if not e.active]
     if left:
         raise HTTPException(422, LEFT_TO_SEND.format(names=_names(left)))
@@ -553,8 +561,8 @@ def run_messages(tenant_id: str, run_id: str, db: Session = Depends(get_db),
                  user: CurrentUser = Depends(_MANAGERS)):
     """The run's messages as the demo inbox shows them (R3; BD-16), by name - none before the send: each in
     our frame as the send stored it, with its link made here from the landing base and the person's target's
-    rid (sim_messages stores no link) - none when the target has no rid (Manage's edit of the campaign's
-    GoPhish link blanks them, until R7 refuses it: no link that could record - N3214) -, whether the
+    rid (sim_messages stores no link) - none when the target has no rid (no link that could record - N3214;
+    Manage's edit and the link route no longer blank a local run's rids since R7, sim_guards) -, whether the
     simulated provider wrote its draft, and, until R8, no open or report. The messages in one query, whatever
     their number."""
     enforce_tenant(user, tenant_id)
