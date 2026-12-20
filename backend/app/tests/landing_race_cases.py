@@ -6,16 +6,24 @@ Each case lets two requests of one person pass every look-up before either asks 
 opens of a running local run's link (GET /sim/l - "clicked"), two sends of its form (POST /sim/l -
 "submitted"), two beacon posts of a flag ("field_focus") or of the same stay ("dwell") for a GoPhish
 campaign's recipient. Unheld, each asks "stored already?", hears "no", and stores: two rows, two audit rows.
-recipients.record_landing_events holds the person's target row first (hold_target - a no-op UPDATE of the
-row): the second request waits there for the first one's commit - on SQLite for the database's write lock,
-on Postgres for the row's lock - then reads what the first stored, and stores nothing.
+recipients.record_landing_events asks first, and when something would be stored holds the person's target row
+(hold_target - a no-op UPDATE of the row) and asks again under the hold: the second request waits there for
+the first one's commit - on SQLite for the database's write lock, on Postgres for the row's lock - then reads
+what the first stored, and stores nothing.
 
 The two requests' statements are put in step by the engine's own events (in_step): each request's first step
-towards storing - the hold, or (unheld) its "stored already?" read - waits until both have come that far; and
-a request about to store waits until the other has read what is stored, or is inside its hold (where it waits
-for this one's lock). So the unheld code always shows both rows, never by chance, and the held code never
+towards storing - its first "stored already?" read, or the hold - waits until both have come that far; and a
+request about to store waits until the other has come to its own store too, or is inside its hold (where it
+waits for this one's lock). So the unheld code always shows both rows, never by chance - each request has read
+all it reads before either stores, however many times it asks (R-d2: it asks twice) - and the held code never
 waits for a lock it holds itself. A request is told apart by its database connection. A step waits at most
 WAIT seconds; any wait that ran out is named in the result, and every case expects none.
+
+And a request that would store nothing takes no lock (the fifth adversarial check's rd-2): while another
+writer holds it - on SQLite any writer, the database's write lock (a directory sync, a CSV import, the nightly
+recompute); on Postgres the person's target row - a repeat open of the link, a repeat send of the form, the
+beacon's repeat click, a repeat flag, a shorter or an equal stay answer at once, as they did before R-d,
+instead of waiting for the lock and answering 500 (nothing_to_store_waits_for_no_lock).
 """
 from __future__ import annotations
 
@@ -76,15 +84,16 @@ class _Step:
             if who not in self.actors:
                 if len(self.actors) == 2:
                     return
-                self.actors[who] = {"done": set(), "holding": False}
+                self.actors[who] = {"holding": False, "storing": False}
                 self.cond.notify_all()
                 self._wait("the first step", lambda: len(self.actors) == 2)
             me = self.actors[who]
             if kind == "hold":
                 me["holding"] = True
             elif kind == "store":
+                me["storing"] = True
                 other = next(a for k, a in self.actors.items() if k != who)
-                self._wait("the store", lambda: "read" in other["done"] or other["holding"])
+                self._wait("the store", lambda: other["storing"] or other["holding"])
             self.cond.notify_all()
 
     def after(self, conn, cursor, statement, parameters, context, executemany):
@@ -96,7 +105,6 @@ class _Step:
             if me is None:
                 return
             me["holding"] = False
-            me["done"].add(kind)
             self.cond.notify_all()
 
 
@@ -216,3 +224,68 @@ def two_beacon_posts_of_the_same_stay_record_it_once():
 
 CASES = [two_opens_of_the_link_record_clicked_once, two_sends_of_the_form_record_submitted_once,
          two_beacon_posts_of_a_flag_record_it_once, two_beacon_posts_of_the_same_stay_record_it_once]
+
+
+# --- the fifth adversarial check's rd-2: a request that stores nothing takes no lock ------------------------
+
+def _answer(request, page: bool = False):
+    """A request's status code - and, for the link's GET, whether it got the sign-in page with the beacon (not
+    the teaching page, nor an error page)."""
+    r = request()
+    return (r.status_code, '<script src="/sim/beacon.js"' in r.text) if page else r.status_code
+
+
+def nothing_to_store_waits_for_no_lock(held) -> None:
+    """A running local run's person whose click, form, field focus and a stay of 30 s are stored; then, while
+    another writer holds the lock (`held(tenant_id, campaign_id)` - a context manager of the test's own: the
+    lock held, and the app's database waits for it only a moment), every request that would store nothing
+    answers at once and stores nothing - the link's GET its sign-in page, the form's POST its teaching page,
+    the beacon 202. A hide's report of the same stay with the typing for the first time - one event old, the
+    next new - waits for the lock and gives up (500): the lock is real, and every event of a batch is asked.
+    Once the lock is free, its typing is stored."""
+    tid, cid, rid = _person(local_run=True)
+
+    def pc():
+        return TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000),
+                          raise_server_exceptions=False)
+
+    def beacon(*events):
+        return lambda: TestClient(app, raise_server_exceptions=False).post(
+            BEACON.format(tid), json={"token": TOKEN, "rid": rid, "events": list(events)})
+
+    def link():
+        return pc().get(f"/sim/l?rid={rid}")
+
+    def form():
+        return pc().post(f"/sim/l?rid={rid}")
+
+    stay, focus = {"type": "dwell", "seconds": 30}, {"type": "field_focus"}
+    typed = {"type": "typed_no_submit"}
+    try:
+        _expect([_answer(link, page=True), _answer(form), _answer(beacon(focus)), _answer(beacon(stay))],
+                [(200, True), 200, 202, 202])
+        stored = ([("clicked", None, "landing"), ("dwell", 30.0, "beacon"), ("field_focus", None, "beacon"),
+                   ("submitted", None, "landing")],
+                  [("landing-beacon", "ingest_beacon_events", 1),
+                   ("landing-beacon", "ingest_beacon_events", 1),
+                   ("landing-route", "ingest_landing_event", "clicked"),
+                   ("landing-route", "ingest_landing_event", "submitted")])
+        _expect(_stored(tid, cid), stored)
+        with held(tid, cid):
+            _expect({"the link opened again": _answer(link, page=True),
+                     "the form sent again": _answer(form),
+                     "the beacon's click (the GET's already)": _answer(beacon({"type": "clicked"})),
+                     "the field focus again": _answer(beacon(focus)),
+                     "a shorter stay": _answer(beacon({"type": "dwell", "seconds": 5})),
+                     "the same stay": _answer(beacon(stay)),
+                     "the same stay and the focus again": _answer(beacon(stay, focus))},
+                    {"the link opened again": (200, True), "the form sent again": 200,
+                     "the beacon's click (the GET's already)": 202, "the field focus again": 202,
+                     "a shorter stay": 202, "the same stay": 202, "the same stay and the focus again": 202})
+            _expect(_answer(beacon(stay, typed)), 500)
+            _expect(_stored(tid, cid), stored)
+        _expect(_answer(beacon(stay, typed)), 202)
+        _expect(_stored(tid, cid), (sorted([*stored[0], ("typed_no_submit", None, "beacon")]),
+                                    sorted([*stored[1], ("landing-beacon", "ingest_beacon_events", 1)])))
+    finally:
+        _clear(tid, cid)

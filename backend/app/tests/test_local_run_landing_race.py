@@ -1,17 +1,27 @@
 """Phase 9c, R-d (the second adversarial check's R-c-1; audit M4; TR-01, N3112; PLAN_PHASE9C_BUILD.md section
 12: "Each event once, whatever its source"): two landing-page requests of one person at the same moment store
 one event and one audit row - two opens of a local run's link, two sends of its form, two beacon posts of a
-flag or of the same stay. recipients.record_landing_events holds the person's target row before it asks what
-is stored already (hold_target), so the second request waits for the first one's commit and then reads its
-row. Two real connections on the test's own SQLite file (fresh_db) - test_postgres.py runs the same cases on
-Postgres (landing_race_cases).
+flag or of the same stay. recipients.record_landing_events, when something would be stored, holds the person's
+target row (hold_target) and asks again what is stored already, so the second request waits for the first
+one's commit and then reads its row. Two real connections on the test's own SQLite file (fresh_db) -
+test_postgres.py runs the same cases on Postgres (landing_race_cases).
 
 And a person's target gone between the look-up and the hold (its run deleted meanwhile) stores nothing: the
 hold finds no row (design call N3391).
+
+And a request that would store nothing takes no lock (R-d2 - the fifth adversarial check's rd-2): while
+another connection holds SQLite's write lock (a raw BEGIN IMMEDIATE - as a directory sync, a CSV import or the
+nightly recompute holds it for its whole run), a repeat open of the link, a repeat send of the form, the
+beacon's repeat click, a repeat flag and a shorter or an equal stay answer at once and store nothing; before,
+each waited for the lock (30 s) and answered 500. The app's busy timeout is shortened to LOCK_WAIT for that
+test only, so a request that does wait gives up at once (design call N3440).
 """
+import sqlite3
+from contextlib import contextmanager
+
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import create_engine, event
 
 import app.db.base as base
 from app.db import models as m
@@ -52,3 +62,32 @@ def test_a_run_deleted_between_the_look_up_and_the_hold_stores_nothing(fresh_db)
         assert s.get(m.Campaign, cid) is None
         assert s.query(m.InteractionEvent).count() == 0
         assert s.query(m.AuditLog).filter_by(tenant_id=tid, action="ingest_landing_event").count() == 0
+
+
+LOCK_WAIT = 1       # seconds: the app's busy timeout in the test below (its own is 30 - base.engine_options)
+
+
+def test_a_request_that_stores_nothing_answers_at_once_while_another_writer_holds_the_lock(fresh_db):
+    """The fifth adversarial check's rd-2 (its probe, as a test): another connection holds SQLite's write lock
+    - the database's, whichever rows it writes - while the requests come (landing_race_cases)."""
+
+    @contextmanager
+    def held(tenant_id, campaign_id):
+        url = fresh_db.url.render_as_string(hide_password=False)
+        options = base.engine_options(url)
+        waits = {**options["connect_args"], "timeout": LOCK_WAIT}
+        short = create_engine(url, **{**options, "connect_args": waits})
+        holder = sqlite3.connect(fresh_db.url.database, timeout=5, isolation_level=None)
+        holder.execute("BEGIN IMMEDIATE")
+        base.engine = short
+        base.SessionLocal.configure(bind=short)
+        try:
+            yield
+        finally:
+            base.SessionLocal.configure(bind=fresh_db)
+            base.engine = fresh_db
+            holder.execute("ROLLBACK")
+            holder.close()
+            short.dispose()
+
+    cases.nothing_to_store_waits_for_no_lock(held)

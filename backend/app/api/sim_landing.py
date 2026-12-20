@@ -23,10 +23,11 @@ teaching page and nothing is recorded. GET records "clicked" once (record_landin
 TR-01, N3112) and serves our fixed page - static/sim_landing.html, based on instrumentation/
 example_landing.html, its fields without names so a sent form carries an empty body; a link_only run the
 teaching page at once. POST records "submitted" once - record_landing_events asked to store it once -
-reads no body and refuses one (the teaching page, nothing recorded), and answers the teaching page. Each
-"already stored?" read comes after the person's target row is held (recipients.hold_target), so two requests
-at once store one event (R-c-1). Each event stored writes an audit row, as the beacon's do (N3216). No text
-of Claude's ever reaches a page: both are fixed files.
+reads no body and refuses one (the teaching page, nothing recorded), and answers the teaching page. The
+"already stored?" read that decides comes after the person's target row is held (recipients.hold_target), so
+two requests at once store one event (R-c-1); a request with nothing new to store - a repeat open or send -
+takes no hold, and answers at once whoever holds the database's lock (rd-2, N3440). Each event stored writes
+an audit row, as the beacon's do (N3216). No text of Claude's ever reaches a page: both are fixed files.
 
 Each page has its own headers (SR-13): the Content-Security-Policy of R4 with a new nonce each answer - the
 nonce alone in script-src, no 'self' - `Referrer-Policy: no-referrer`, `Cache-Control: no-store`

@@ -1893,6 +1893,41 @@ def test_two_landing_requests_of_one_person_at_once_record_once_on_postgres(case
     """The second adversarial check's R-c-1: two opens of a local run's link, two sends of its form, two
     beacon posts of a flag or of the same stay, each past every look-up before either asks what is stored -
     one event and one audit row. recipients.hold_target's UPDATE takes the person's target row lock (FOR NO
-    KEY UPDATE's strength) before the read: the second request waits for the first's commit, and READ
-    COMMITTED's next statement sees its row (landing_race_cases)."""
+    KEY UPDATE's strength) before the read that decides: the second request waits for the first's commit, and
+    READ COMMITTED's next statement sees its row (landing_race_cases)."""
     case()
+
+
+def test_a_request_that_stores_nothing_waits_for_no_lock_on_postgres():
+    """The fifth adversarial check's rd-2 on Postgres (R-d2): another transaction holds the person's target
+    row - as a sync's or an import's write of it would; here hold_target's own no-op UPDATE - while the
+    requests come. The app's sessions wait for a lock at most a second (lock_timeout), so a request that waits
+    gives up at once: each request that stores nothing answers at once - before R-d2 each waited for the row
+    and answered 500 (landing_race_cases; design call N3440)."""
+    from contextlib import contextmanager
+
+    from sqlalchemy import update
+
+    @contextmanager
+    def held(tenant_id, campaign_id):
+        options = base.engine_options(PG)
+        args = dict(options["connect_args"])
+        args["options"] = f"{args.get('options', '')} -c lock_timeout=1000".strip()
+        short = create_engine(PG, **{**options, "connect_args": args})
+        own, bind = base.engine, base.SessionLocal.kw.get("bind")
+        holder = own.connect()
+        tx = holder.begin()
+        t = m.CampaignTarget
+        holder.execute(update(t).where(t.campaign_id == campaign_id).values(effective_tier=t.effective_tier))
+        base.engine = short
+        base.SessionLocal.configure(bind=short)
+        try:
+            yield
+        finally:
+            base.SessionLocal.configure(bind=bind)
+            base.engine = own
+            tx.rollback()
+            holder.close()
+            short.dispose()
+
+    landing_race_cases.nothing_to_store_waits_for_no_lock(held)

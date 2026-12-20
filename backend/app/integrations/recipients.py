@@ -202,20 +202,36 @@ def records_landing(db, campaign_id: str) -> bool:
 
 def hold_target(db, target: m.CampaignTarget) -> bool:
     """The recipient's target row held until the transaction ends, before
-    anything asks what is stored for them (the second adversarial check's
-    R-c-1; audit M4): a no-op UPDATE of the row. On SQLite it takes the
-    database's write lock - as the transaction's first write: the driver
-    opens the transaction there, so the reads before it do not count; on
-    Postgres the row's lock, of FOR NO KEY UPDATE's strength (no key column
-    changes), so an insert checking a foreign key to the row never waits. A
-    second request for the same person waits here until the first commits,
-    then reads what it stored. False: the row is gone - its campaign or
-    person deleted since it was looked up - and nothing may be stored for it
-    (design calls N3390, N3391)."""
+    record_landing_events asks again what is stored for them (the second
+    adversarial check's R-c-1; audit M4): a no-op UPDATE of the row. On
+    SQLite it takes the database's write lock - as the transaction's first
+    write: the driver opens the transaction there, so the reads before it do
+    not count; on Postgres the row's lock, of FOR NO KEY UPDATE's strength
+    (no key column changes), so an insert checking a foreign key to the row
+    never waits. A second request for the same person waits here until the
+    first commits, then reads what it stored. False: the row is gone - its
+    campaign or person deleted since it was looked up - and nothing may be
+    stored for it (design calls N3390, N3391)."""
     t = m.CampaignTarget
     held = db.execute(update(t).where(t.id == target.id).values(effective_tier=t.effective_tier)
                       .execution_options(synchronize_session=False))
     return held.rowcount == 1
+
+
+def _new(db, target: m.CampaignTarget, ev: dict, once: Collection[str]) -> bool:
+    """Would this event be stored, by what is stored now? A flag (or a kind
+    in `once`) not yet recorded for the recipient, a stay longer than their
+    longest so far, any other kind always."""
+    kind = ev["type"]
+    prior = db.query(m.InteractionEvent).filter_by(
+        campaign_id=target.campaign_id, employee_id=target.employee_id,
+        event_type=m.EventType(kind))
+    if kind == "dwell":
+        best = max((e.value or 0 for e in prior), default=None)
+        return best is None or (ev.get("seconds") or 0) > best
+    if kind in _FLAG_EVENTS or kind in once:
+        return prior.first() is None
+    return True
 
 
 def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
@@ -224,30 +240,28 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
     """Store landing-page events for a recipient - each only once (audit M4):
     a flag already recorded (by the beacon, the landing route or GoPhish) is
     skipped, and a dwell time is kept only when it beats the longest one so
-    far - under the recipient's row lock (hold_target), taken before the
-    first look at what is stored, so two requests at once never both find a
-    flag "not stored yet" (R-c-1). `source` - where they came from, kept in
-    each row's metadata: the beacon (its events, and those that waited for
-    their rid), or "landing", the local runs' landing route (N3112, TR-01).
-    `once` - kinds also stored at most once, beside the flags: the landing
-    route's "submitted", which is otherwise added at every call (TR-01).
-    Returns how many rows were added - none when the recipient's row is
-    gone."""
-    if not events or not hold_target(db, target):
+    far. It asks first; only when something would be stored does it hold
+    the recipient's row (hold_target) and ask again under the hold, where it
+    decides - so two requests at once never both find a flag "not stored
+    yet" (R-c-1), and a request that stores nothing - a repeat click, flag or
+    form, a shorter stay - takes no lock and never waits for another writer
+    (the fifth adversarial check's rd-2; design call N3440). `source` - where
+    they came from, kept in each row's metadata: the beacon (its events, and
+    those that waited for their rid), or "landing", the local runs' landing
+    route (N3112, TR-01). `once` - kinds also stored at most once, beside the
+    flags: the landing route's "submitted", which is otherwise added at every
+    call (TR-01). Returns how many rows were added - none when nothing is new
+    or the recipient's row is gone."""
+    if not any(_new(db, target, ev, once) for ev in events):
+        return 0
+    if not hold_target(db, target):
         return 0
     stored = 0
     for ev in events:
+        if not _new(db, target, ev, once):
+            continue
         kind = ev["type"]
         seconds = ev.get("seconds")
-        prior = db.query(m.InteractionEvent).filter_by(
-            campaign_id=target.campaign_id, employee_id=target.employee_id,
-            event_type=m.EventType(kind))
-        if kind == "dwell":
-            best = max((e.value or 0 for e in prior), default=None)
-            if best is not None and (seconds or 0) <= best:
-                continue
-        elif (kind in _FLAG_EVENTS or kind in once) and prior.first() is not None:
-            continue
         db.add(m.InteractionEvent(
             tenant_id=target.tenant_id, campaign_id=target.campaign_id,
             employee_id=target.employee_id, event_type=m.EventType(kind),
