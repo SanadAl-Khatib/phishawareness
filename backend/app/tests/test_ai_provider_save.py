@@ -17,11 +17,13 @@ allowed and, optionally, a new key.
   refused every draft for ever);
   the model one of the two offered; each organisation one that exists, listed once.
 * The key: write-only - kept encrypted, never sent back (its pieces in no answer); blank keeps the one there
-  is. Accepted only in the API key's form - `sk-ant-api`, two digits, `-`, then 80-300 characters of
-  [A-Za-z0-9_-] (SR-11); another `sk-ant-` kind (admin, oat, ort, sid, ...) refused with the plan's sentence,
-  anything else malformed with its own, a key with a space or a control character with its own - never
-  quoting the value. Refused while this server's ENCRYPTION_KEY is a published value (an old key that is one
-  does not stop it: the new key is encrypted with ENCRYPTION_KEY).
+  is. Accepted only in an API key's form - `sk-ant-api`, two digits, `-`, or `sk-ant-usr-` (the Console's API
+  key linked to a user account, seen 20 Dec 2026 - K-h, N3450), then 80-300 characters of [A-Za-z0-9_-]
+  (SR-11); another `sk-ant-` kind (admin, oat, ort, sid, ...) refused with the plan's sentence, anything
+  else - a value of an API key's kind out of its form among them - malformed with its own, a key with a space
+  or a control character with its own - never quoting the value. Refused while this server's ENCRYPTION_KEY
+  is a published value (an old key that is one does not stop it: the new key is encrypted with
+  ENCRYPTION_KEY).
 * Every refusal of the body comes before the code: the code is not used, and the same code then works.
 * A key that cannot be read with this server's ENCRYPTION_KEY never stops a save: the model, the caps and the
   ticks are saved beside it, and a new key replaces it - nothing reads the old one.
@@ -62,8 +64,9 @@ own_key, clock, install = cases.own_key, cases.clock, cases.install        # the
 CODE_NEEDED = ("A new key, or a change of the organisations allowed, needs the code your authenticator app "
                "shows now. Nothing was saved.")
 NOT_AN_API_KEY = "This is not an API key - create one under API keys in the Console. Nothing was saved."
-MALFORMED = ("This is not a Claude API key: one starts with sk-ant-api, two digits and a dash, then 80 to "
-             "300 letters, digits, dashes or underscores. Copy it again from the Console. Nothing was saved.")
+MALFORMED = ("This is not a Claude API key: one starts with sk-ant-api and two digits and a dash, or with "
+             "sk-ant-usr-, then 80 to 300 letters, digits, dashes or underscores. Copy it again from the "
+             "Console. Nothing was saved.")
 SPACES = ("A Claude API key holds no spaces, line breaks or other invisible characters - copy it again from "
           "the Console. Nothing was saved.")
 PUBLISHED = ("This server's ENCRYPTION_KEY is a value published with PhishAwareness, so anyone with a copy "
@@ -355,16 +358,36 @@ def test_a_key_and_ticks_in_one_save_take_one_code(install):
     assert stored_key() == key and [tid for tid, _ in ticks()] == [install["tid"]]
 
 
+API_KINDS = [pytest.param("api03", id="the API key"), pytest.param("api01", id="the API key of 01"),
+             pytest.param("usr", id="the user-linked API key")]
+
+
+@pytest.mark.parametrize("kind", API_KINDS)
 @pytest.mark.parametrize("length", [80, 300])
-def test_the_api_keys_form_is_accepted_at_its_edges(install, length):
+def test_each_api_keys_form_is_accepted_at_its_edges(install, length, kind):
+    """`sk-ant-api` and two digits, or `sk-ant-usr` (K-h, N3450): each with 80 and 300 characters after it."""
     root = Console(install["root"])
-    key = made_up_key(length)
+    key = made_up_key(length, kind=kind)
     assert root.put(key=key, code=root.code()).status_code == 200
     assert stored_key() == key
 
 
+def test_the_consoles_user_linked_key_is_saved_dashes_and_underscores_inside_it(install):
+    """K-h: the Console's API key linked to a user account (20 Dec 2026) - `sk-ant-usr-` and about 95
+    characters, dashes and underscores among them (a made-up body here, never a real key) - saved, on the
+    record, never sent back."""
+    root = Console(install["root"])
+    key = "sk-ant-usr-" + "Ab1_-" * 19                     # 95 characters after its kind
+    r = root.put(key=key, code=root.code())
+    assert r.status_code == 200 and r.json()["key_set"] is True
+    assert holds_any(r.text, key) == []
+    assert stored_key() == key and crypto.looks_encrypted(raw_key()) and key not in raw_key()
+    assert _saved() == [(None, install["root"]["email"], "ai_key_set", {"replaced": False})]
+
+
 def _not_api_keys() -> list:
-    return [pytest.param(kind, id=kind) for kind in ("admin01", "oat01", "ort01", "sid01", "xyz99", "apx03")]
+    return [pytest.param(kind, id=kind) for kind in ("admin01", "oat01", "ort01", "sid01", "xyz99", "apx03",
+                                                     "us", "usx01", "user", "USR", "API03", "adminusr")]
 
 
 @pytest.mark.parametrize("kind", _not_api_keys())
@@ -379,12 +402,22 @@ def test_another_kind_of_anthropic_key_is_refused_with_the_plans_sentence(instal
 
 
 def _malformed() -> list:
-    good = made_up_key()
-    body = good.split("-", 3)[3]
+    # a body that never starts with a dash: "sk-ant-api03" + body would otherwise be a key of the form
+    # (token_urlsafe's alphabet holds "-": one collection in 64 - K-h's find)
+    body = "K" + made_up_key().split("-", 3)[3][1:]
+    good = f"sk-ant-api03-{body}"
     return [pytest.param(value, id=name) for name, value in [
         ("79 characters", made_up_key(79)), ("301 characters", made_up_key(301)),
         ("one digit", f"sk-ant-api3-{body}"), ("three digits", f"sk-ant-api033-{body}"),
+        ("no digits", f"sk-ant-api-{body}"),
         ("no dash after the digits", f"sk-ant-api03{body}"), ("letters for digits", f"sk-ant-apiAB-{body}"),
+        # the user-linked form (K-h, N3450): a value of its kind out of its form says how a key looks
+        ("a user-linked key of 79 characters", made_up_key(79, kind="usr")),
+        ("a user-linked key of 301 characters", made_up_key(301, kind="usr")),
+        ("a user-linked key with two digits", f"sk-ant-usr01-{body}"),
+        ("no dash after usr", f"sk-ant-usr{body}"),
+        ("a user-linked key with a plus", f"sk-ant-usr-{body[:-1]}+"),
+        ("a user-linked key with a full stop", f"sk-ant-usr-{body[:40]}.{body[41:]}"),
         ("a plus", f"sk-ant-api03-{body[:-1]}+"), ("an equals sign", f"sk-ant-api03-{body[:-1]}="),
         ("a full stop", f"sk-ant-api03-{body[:40]}.{body[41:]}"),
         ("a letter with an accent", f"{good[:-1]}\u00e9"),
@@ -413,6 +446,7 @@ def _with_spaces() -> list:
         ("a no-break space", f"{good}\u00a0"), ("a zero-width space", f"{good[:20]}\u200b{good[20:]}"),
         ("a right-to-left mark", f"\u200f{good}"), ("a line separator", f"{good}\u2028"),
         ("Bearer in front", f"Bearer {good}"),
+        ("a user-linked key with a line break after it", f"{made_up_key(kind='usr')}\n"),
         ("an OAuth token with a space", f" {made_up_key(kind='oat01')}")]]
 
 

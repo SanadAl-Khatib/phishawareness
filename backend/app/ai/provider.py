@@ -10,10 +10,15 @@ in code: a run never reaches more, whatever is stored), drafts a day 1-200, US c
 dollar cap's floor is $2.00 (K-f-2, N3371 - N3106 said $0.10), as one draft's worst case (caps.py, N3107) is
 about $0.92-$1.10 - a lower cap refused every draft for ever while the Test call still passed.
 
-`key_problem(value)`: what is wrong with a key typed in (SR-11), or None - accepted only in the API key's
-form: `sk-ant-api`, two digits, `-`, then 80-300 characters of [A-Za-z0-9_-]. Anthropic's SDK 2.x sends the
-key as `Authorization: Bearer`, so another kind of credential pasted here (an OAuth token, an Admin key)
-would be sent as one: every other `sk-ant-` kind is refused as not an API key.
+`key_problem(value)`: what is wrong with a key typed in (SR-11), or None - accepted only in an API key's
+form: `sk-ant-api`, two digits, `-`, or `sk-ant-usr-`, then 80-300 characters of [A-Za-z0-9_-]. The second
+is the Claude Console's API key linked to a user account (K-h, N3450): seen on 20 Dec 2026 under Settings >
+Keys > API keys, the form the Console now issues ("A key acts as the user or service account it's linked
+to"), `sk-ant-usr-` then about 95 characters with dashes and underscores inside - the save refused it until
+then. Anthropic's SDK 2.x sends the key as `Authorization: Bearer`, so another kind of credential pasted here
+(an OAuth token, an Admin key) would be sent as one: every other `sk-ant-` kind is refused as not an API key.
+A value of an API key's kind (`sk-ant-api...`, `sk-ant-usr...`) out of its form is malformed: its message
+says how a key looks (N3451).
 
 `utc_day(now)`: the day the day counts (`ai_days`) are kept by - the UTC day, as the country lookup's (N3108).
 
@@ -49,8 +54,9 @@ def _column_default(name: str):
 
 DEFAULTS = {"model": _column_default("model"), **{name: _column_default(name) for name in CAPS}}
 
-KEY_FORM = re.compile(r"sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{80,300}")
 ANTHROPIC_PREFIX = "sk-ant-"
+API_KINDS = ("api", "usr")            # after sk-ant-: the API key's kind, the user-linked one's (N3450)
+KEY_FORM = re.compile(r"sk-ant-(?:api[0-9]{2}|usr)-[A-Za-z0-9_-]{80,300}")
 SPACES, NOT_AN_API_KEY, MALFORMED = "spaces", "not_an_api_key", "malformed"
 
 
@@ -58,11 +64,12 @@ def key_problem(value: str) -> str | None:
     """What is wrong with `value` as the install's Claude key, or None: SPACES - a space, a line break or
     another invisible character (Unicode's separators and control, format, unassigned and private-use
     characters - categories Z and C) anywhere in it; NOT_AN_API_KEY - another kind of Anthropic credential
-    (`sk-ant-` not followed by `api`); MALFORMED - anything else not in the API key's form. Nothing of the
-    value is ever said: the caller answers with a sentence of its own."""
+    (`sk-ant-` followed by neither `api` nor `usr`); MALFORMED - anything else not in an API key's form.
+    Nothing of the value is ever said: the caller answers with a sentence of its own."""
     if any(ch.isspace() or unicodedata.category(ch)[0] in "ZC" for ch in value):
         return SPACES
-    if value.startswith(ANTHROPIC_PREFIX) and not value.startswith(ANTHROPIC_PREFIX + "api"):
+    if value.startswith(ANTHROPIC_PREFIX) and not value.startswith(
+            tuple(ANTHROPIC_PREFIX + kind for kind in API_KINDS)):
         return NOT_AN_API_KEY
     return None if KEY_FORM.fullmatch(value) else MALFORMED
 

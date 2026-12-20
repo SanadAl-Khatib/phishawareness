@@ -198,8 +198,9 @@ _said: dict[str, list] = {}        # the kind -> [the UTC day it was last said, 
 
 
 def scrub(text: str, key: str | None = None) -> str:
-    """`text` without the key: what follows its kind (`sk-ant-api03-`), alone or in the whole key - or the
-    whole value when it has no kind - and without any other `sk-ant-` value."""
+    """`text` without the key: what follows its kind (`sk-ant-api03-`, or `sk-ant-usr-` - the Console's key
+    linked to a user account, K-h), alone or in the whole key - or the whole value when it has no kind - and
+    without any other `sk-ant-` value."""
     if key:
         body = key.split("-", 3)[3] if key.count("-") >= 3 else key
         text = text.replace(body or key, "<the key>")

@@ -3,8 +3,9 @@ key is never in an answer, an audit detail or a log line - nor anywhere else the
 write, but encrypted in its own column.
 
 One walk through every endpoint of K3-K4 with every way a key can come in: saved, read back, kept by a blank,
-replaced, refused (a wrong code, its admin twin, a line break after it, a space in it, too short, under a
-published ENCRYPTION_KEY), then removed - a wrong code first. Afterwards, nothing holds the key, what follows
+replaced - by a key of the Console's user-linked form, `sk-ant-usr-` (K-h) -, refused (a wrong code, its admin
+twin, a line break after it, a space in it, too short, under a published ENCRYPTION_KEY), then removed - a
+wrong code first. Afterwards, nothing holds the key, what follows
 its kind, its last 8 characters (its tail) or the first 8 after its kind: every answer's status line, headers
 and body; every log record of every logger, at DEBUG (the app's own namespace heard too - its handler stops
 it once the app has started); every value of every table of the database, the audit log included (the key's
@@ -60,7 +61,7 @@ def test_the_key_is_never_in_an_answer_a_log_line_or_a_stored_value(install, own
     caplog.set_level(logging.DEBUG)
     caplog.set_level(logging.DEBUG, logger=LOGGER_NAME)
     root, root2 = Console(install["root"]), Console(install["root2"])
-    first, second = made_up_key(), made_up_key(120)
+    first, second = made_up_key(), made_up_key(120, kind="usr")         # the second of the user-linked form
     refused = [made_up_key(), made_up_key()]
 
     assert root.put(key=first, tenant_ids=[install["tid"]], code=root.code()).status_code == 200

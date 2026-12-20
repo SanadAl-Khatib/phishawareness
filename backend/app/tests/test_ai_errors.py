@@ -231,17 +231,32 @@ def test_the_line_names_the_kind_and_the_apis_codes_never_its_text(lines):
     assert NEVER_SAID not in line
 
 
-def test_the_key_is_scrubbed_from_the_line(lines):
-    key = made_up_key()
+@pytest.mark.parametrize("kind", [pytest.param("api03", id="the API key"),
+                                  pytest.param("usr", id="the user-linked API key")])       # K-h, N3450
+def test_the_key_is_scrubbed_from_the_line(lines, kind):
+    key = made_up_key(kind=kind)
     exc = sdk_error(answered(401, _body(key, "x", key), {"request-id": key}), key=key)
     errors.note(errors.from_exception(exc), key=key, now=DAY)
-    other = made_up_key()                          # a key the caller did not name: its form alone scrubs it
+    other = made_up_key(kind=kind)                 # a key the caller did not name: its form alone scrubs it
     errors.note(errors.AIError(errors.SERVER, status=500, request_id=other, error_type=other), now=DAY)
     assert len(lines()) == 2
     assert not holds_any(lines()[0], key) and not holds_any(lines()[1], other)
     body = key.split("-", 3)[3]                    # the key without its kind, alone
     errors.note(errors.AIError(errors.HTTP, status=409, request_id=body), key=key, now=DAY)
     assert not holds_any(lines()[2], key)
+
+
+@pytest.mark.parametrize("kind", [pytest.param("api03", id="the API key"),
+                                  pytest.param("usr", id="the user-linked API key")])       # K-h, N3450
+def test_the_scrub_cuts_what_follows_the_kind_and_every_other_key(kind):
+    """errors.scrub: what follows the key's kind (`sk-ant-api03-` or `sk-ant-usr-`) goes, alone or in the
+    whole key - the kind left is then a key's form and goes too - and so does any other key of either kind."""
+    key = made_up_key(kind=kind)
+    body = key.split("-", 3)[3]
+    others = [made_up_key(kind=other) for other in ("api03", "usr")]
+    text = f"[{key}] [{body}] [{others[0]}] [{others[1]}]"
+    assert errors.scrub(text, key) == "[<a key><the key>] [<the key>] [<a key>] [<a key>]"
+    assert errors.scrub(text) == f"[<a key>] [{body}] [<a key>] [<a key>]"      # no key named: its form alone
 
 
 def test_a_line_holds_no_line_break_from_the_api(lines):

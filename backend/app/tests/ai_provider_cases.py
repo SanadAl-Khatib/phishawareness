@@ -36,7 +36,8 @@ CAPS = {"per_run_cap": 10, "daily_draft_cap": 50, "daily_cost_cap_cents": 500}  
 
 def made_up_key(length: int = 90, kind: str = "api03") -> str:
     """A made-up value of the form `sk-ant-<kind>-` + `length` characters of [A-Za-z0-9_-] (token_urlsafe's
-    alphabet) - random, built here, never a real key. The default is the API key's form (K4)."""
+    alphabet) - random, built here, never a real key. The default is the API key's form (K4); `kind="usr"`
+    the Console's API key linked to a user account (K-h)."""
     body = ""
     while len(body) < length:
         body += secrets.token_urlsafe(length)

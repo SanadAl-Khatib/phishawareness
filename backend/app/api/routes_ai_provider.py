@@ -69,9 +69,9 @@ KEY_REFUSED = {
                       "again from the Console. Nothing was saved."),
     provider.NOT_AN_API_KEY: ("This is not an API key - create one under API keys in the Console. "
                               "Nothing was saved."),                        # the plan's sentence (SR-11)
-    provider.MALFORMED: ("This is not a Claude API key: one starts with sk-ant-api, two digits and a dash, "
-                         "then 80 to 300 letters, digits, dashes or underscores. Copy it again from the "
-                         "Console. Nothing was saved."),
+    provider.MALFORMED: ("This is not a Claude API key: one starts with sk-ant-api and two digits and a "
+                         "dash, or with sk-ant-usr-, then 80 to 300 letters, digits, dashes or underscores. "
+                         "Copy it again from the Console. Nothing was saved."),    # both forms (K-h, N3452)
 }
 PUBLISHED_KEY = ("This server's ENCRYPTION_KEY is a value published with PhishAwareness, so anyone with a "
                  "copy of its database could read a key saved now. Give this install its own keys "
