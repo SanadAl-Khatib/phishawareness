@@ -32,6 +32,11 @@ const FORM = { model: "claude-sonnet-5-5", per_run_cap: 5, daily_draft_cap: 20, 
                tenant_ids: ["t1"] };
 
 describe("the status (GET /api/v1/ai-provider, AIProviderOut)", () => {
+  test("a leap day is a real day", async () => {
+    signedIn({ [GET]: { body: { ...STATUS, today: { ...STATUS.today, day: "2028-02-29" } } } });
+    await expect(getAIProvider()).resolves.toMatchObject({ today: { day: "2028-02-29" } });
+  });
+
   test("every answer the backend gives is read - a key set and tested, and none yet", async () => {
     signedIn({ [GET]: [{ body: STATUS }, { body: FRESH }] });
     await expect(getAIProvider()).resolves.toEqual(STATUS);
@@ -57,6 +62,9 @@ describe("the status (GET /api/v1/ai-provider, AIProviderOut)", () => {
     ["a last test failed whose status is ok", { last_test: { ...STATUS.last_test, ok: false } }],
     ["a last test failed with no status", { last_test: { ...STATUS.last_test, ok: false, status: null } }],
     ["no today", { today: null }], ["today's day not a day", { today: { ...STATUS.today, day: "20 Dec" } }],
+    // K8-a-3: a day of the calendar that does not exist (Date rolls it on: "2026-02-31" would be drawn as 3 March)
+    ["today's day not a real one", { today: { ...STATUS.today, day: "2026-02-31" } }],
+    ["today's day the 30th of February", { today: { ...STATUS.today, day: "2028-02-30" } }],
     ["today's drafts below zero", { today: { ...STATUS.today, drafts: -1 } }],
     ["today's cost not whole", { today: { ...STATUS.today, cost_micro_usd: 0.5 } }],
     ["today's reserved missing", { today: { ...STATUS.today, reserved_micro_usd: undefined } }],
