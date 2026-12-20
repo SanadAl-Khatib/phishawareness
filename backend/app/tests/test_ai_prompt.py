@@ -619,3 +619,29 @@ def test_a_whole_context_of_the_slowest_events_is_built_in_well_under_a_second(f
                          description=nested(19) + FDFA * (16000 - 95), tags=[EMPTIED_TAG] * 50))
         s.commit()
     assert quickest(_context, full["tid"], full["run"]) < 1.0
+
+
+def cut_in_its_end(tail: str, keep: int) -> str:
+    """A text far over its cap whose raw bound falls `keep` characters into `tail` (an address before it)."""
+    prefix = "Read the notice https://x.example/"
+    bound = prompt.RAW_TIMES * prompt.DESCRIPTION_MAX
+    text = prefix + "a" * (bound - len(prefix) - keep) + tail
+    assert len(text) > bound and text[:bound].endswith(tail[:keep])
+    return text
+
+
+@pytest.mark.parametrize("number", [" 03 " + chr(0x30FC) + " 1234 " + chr(0x30FC) + " 5678",
+                                    " 555 " + chr(0x2800) + " 123 " + chr(0x2800) + " 4567",
+                                    " " + " ".join("".join(chr(0x2776 + int(d) - 1) for d in group)
+                                                   for group in ("555", "123", "4567"))])
+def test_a_number_with_the_new_separators_cut_by_the_raw_bound_never_leaves(number):
+    # K-e2-5 on the input side (N3388): the cut's own end loses the number's part it split from the rest
+    assert prompt._text(cut_in_its_end(number + " end", len(number) - 2), prompt.DESCRIPTION_MAX) == \
+        "Read the notice"
+
+
+@pytest.mark.parametrize("words", [" Join us (today) now", " Join us! now", " Join us. now"])
+def test_a_cut_text_that_ends_in_no_number_keeps_its_punctuation(words):
+    # N3388: only a run that holds a number is dropped from a cut text's end
+    assert prompt._text(cut_in_its_end(words, len(words) - 2), prompt.DESCRIPTION_MAX) == \
+        "Read the notice" + words[:-4]

@@ -688,7 +688,10 @@ def test_the_longest_text_the_gate_cleans_is_cleaned_quickly():
                  chr(0x2603) * 2400, ("a" + chr(0x2603) + ".") * 800, (chr(0x2603) + ".") * 1200, "[" * 2400,
                  " (" * 1200, "(at)" * 600, "[.]" * 800, " [ . ] " * 340, " " * 2399 + "[", "0x" * 1200,
                  "0x." * 800, "0x1." * 600, "0" * 2398 + "x.", "a..." * 600, ". . ." * 480, "ms-" * 800,
-                 "ms-" * 799 + ":x", "zoommtg" * 342 + ":x", ("x" + chr(0xA4F8)) * 1200):
+                 "ms-" * 799 + ":x", "zoommtg" * 342 + ":x", ("x" + chr(0xA4F8)) * 1200,
+                 # N3388: the phone rule's separators and numbers
+                 ("1" + chr(0x2800)) * 1200, ("1" + chr(0x30FC)) * 1200, "1" + "~" * 2399, ("1,") * 1200,
+                 chr(0x2776) * 2400, (chr(0x4E00) + "a") * 1200, ("1 " + chr(0x2605) + " ") * 600):
         started = time.monotonic()
         try:
             gate.check(with_(paragraphs=[text[:2400]]))
@@ -942,3 +945,76 @@ def test_a_whole_draft_with_glued_ellipses_is_ready():
     gated = gate.check(with_(button_label="Confirm" + chr(0x2026) + "now", paragraphs=[lapse]))
     assert gated["button_label"] == "Confirm...now"
     assert gated["paragraphs"] == ["Your benefits will lapse...unless you confirm them."]
+
+
+
+# K-e2-5 (N3388): a phone number's separators are every character that is no letter, digit or mark nor a
+# comma's or a colon's kind - spaces, every symbol and punctuation mark - and the letters drawn as a dash; its
+# digits every character with a numeric value (the dingbat and circled ones, the CJK and Hangzhou numerals)
+GAPS = [0x30FC, 0xFF70, 0x3161, 0xFFDA, 0xA7F7, 0x2CBA, 0x2800, 0x2500, 0x2550, 0x23AF, 0x2043, 0x7E, 0xFF5E,
+        0x7C, 0x5C, 0x2053, 0x31D0, 0xA6, 0x2016, 0x06D4, 0x066B, 0x2A, 0x23, 0x26, 0x2192, 0x2605, 0x2F00,
+        0x4E00]
+
+
+@pytest.mark.parametrize("code", GAPS, ids=[f"U+{c:04X}" for c in GAPS])
+@pytest.mark.parametrize("form", ["555{s}123{s}4567", "03{s}1234{s}5678", "+44{s}20{s}7946{s}0958"])
+def test_a_phone_number_with_any_gap_between_its_groups_is_stripped(code, form):
+    assert gate.clean("call " + form.format(s=chr(code)) + " today") == "call today"
+
+
+def numerals(first: int, digits: str) -> str:
+    """`digits` written with the numerals that start at `first` for the digit 1 (a 0 written as 1)."""
+    return "".join(chr(first + max(int(d), 1) - 1) for d in digits)
+
+
+@pytest.mark.parametrize("number", [
+    numerals(0x2776, "555") + "-" + numerals(0x2776, "123") + "-" + numerals(0x2776, "4567"),
+    numerals(0x2780, "111") + " " + numerals(0x2780, "234") + " " + numerals(0x2780, "5678"),
+    numerals(0x3021, "5551234"), "".join(map(chr, (0x4E94, 0x4E94, 0x4E94, 0x4E00, 0x4E8C, 0x4E09, 0x56DB))),
+    "555-" + numerals(0x2776, "123") + "-4567",
+], ids=["dingbat-negative", "dingbat-sans", "hangzhou", "cjk", "mixed"])
+def test_a_phone_number_in_numerals_nfkc_leaves_is_stripped(number):
+    assert gate.clean("call " + number + " today") == "call today"
+
+
+JA_DASH = chr(0x30FC)
+
+
+@pytest.mark.parametrize("text, left", [
+    ("".join(map(chr, (0x96FB, 0x8A71))) + " 03" + JA_DASH + "1234" + JA_DASH + "5678",
+     "".join(map(chr, (0x96FB, 0x8A71)))),
+    ("".join(map(chr, (0x304A, 0x554F, 0x3044, 0x5408, 0x308F, 0x305B, 0x306F))) + "03" + JA_DASH + "1234"
+     + JA_DASH + "5678" + "".join(map(chr, (0x307E, 0x3067))),
+     "".join(map(chr, (0x304A, 0x554F, 0x3044, 0x5408, 0x308F, 0x305B, 0x306F, 0x307E, 0x3067)))),
+    ("call 555" + chr(0x2800) + "123" + chr(0x2800) + "4567", "call"),
+    ("call 555~123~4567", "call"), ("call 555|123|4567", "call"),
+    ("call 555" + "\\" + "123" + "\\" + "4567", "call"),
+])
+def test_the_checks_phone_forms_are_stripped_k_e2_5(text, left):
+    assert gate.clean(text) == left
+
+
+def test_a_whole_draft_with_a_dashed_japanese_number_keeps_none():
+    gated = gate.check(with_(paragraphs=["Call 03" + JA_DASH + "1234" + JA_DASH + "5678 today.",
+                                         "Or " + numerals(0x2776, "5551234567") + "."]))
+    assert gated["paragraphs"] == ["Call today.", "Or ."]
+
+
+@pytest.mark.parametrize("text", [
+    "1,250,000 dollars", "".join(map(chr, (0x661, 0x66C, 0x662, 0x665, 0x660, 0x66C, 0x660, 0x660, 0x660))),
+    "1" + chr(0x3001) + "2" + chr(0x3001) + "3" + chr(0x3001) + "4567", "at 10:30" + chr(0x2013) + "11:00",
+    "at 10" + chr(0x2236) + "30" + chr(0x2013) + "11" + chr(0x2236) + "00",
+    "".join(map(chr, (0x30BB, 0x30AD, 0x30E5, 0x30EA, 0x30C6, 0x30A3, 0x30FC))) + " 2026",
+    "a 5" + STAR + " rating", "Q1 & Q2 of 2026", "100 / 200", "".join(map(chr, (0x7B2C, 0x4E09, 0x7AE0))),
+    "pages 120" + chr(0x2013) + "135",
+])
+def test_a_number_of_fewer_than_seven_digits_or_kept_by_its_commas_or_colons_stays(text):
+    assert gate.clean(text) == text
+
+
+def test_the_phone_separators_are_a_rule():
+    for ch in [" ", "-", "/", "~", "|", "*", chr(0x2800), chr(0x2500), JA_DASH, chr(0x2013)]:
+        assert ch in gate.PHONE_SEPARATORS
+    for ch in [",", ":", chr(0x066C), chr(0x060C), chr(0x3001), chr(0x2236), "a", "7", chr(0x0301),
+               chr(0x4E00)]:
+        assert ch not in gate.PHONE_SEPARATORS

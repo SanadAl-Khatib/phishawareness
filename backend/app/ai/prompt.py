@@ -282,11 +282,13 @@ def _text(value, cap: int) -> str | None:
 
 
 def _no_number_at_the_end(text: str) -> str:
-    """`text` without the run of digits and of the phone rule's separators (spaces included) that ends it."""
+    """`text` without the run of numbers and of the phone rule's separators (spaces included) that ends it -
+    when that run holds a number (N3388: every punctuation mark parts a number's groups now, and a cut text
+    that ends "Join us!" keeps its "!")."""
     end = len(text)
-    while end and (text[end - 1].isdecimal() or text[end - 1] in gate.PHONE_SEPARATORS):
+    while end and (text[end - 1].isnumeric() or text[end - 1] in gate.PHONE_SEPARATORS):
         end -= 1
-    return text[:end]
+    return text[:end] if any(ch.isnumeric() for ch in text[end:]) else text
 
 
 def _tags(value) -> tuple[str, ...]:

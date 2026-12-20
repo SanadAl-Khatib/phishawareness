@@ -52,9 +52,11 @@ settled by then fails the draft as "unstable"). One pass, in order:
   "com", "xn--p1ai", and "com-", "com2", "c0m" too) and the last part before it that is not empty holds a
   letter, a digit or such a symbol (N3363: "evil-.com", "evil..com"; a dot lookalike - DOT_LOOKALIKES, N3386 -
   is a dot here): stripped from where the run starts, whatever starts it (N3339: "...evil.com",
-  "_dmarc.example.com", "x-.evil.com"); a phone-like number - a run of digits (any script's) and separators
-  holding 7 or more digits: a space ( ) . + as before, every dash and underscore, the minus signs, the
-  slashes, the middle dots (PHONE_SEPARATORS, N3364);
+  "_dmarc.example.com", "x-.evil.com"); a phone-like number - a run of numbers (every character with a
+  numeric value: any script's digits, the circled and dingbat ones, the CJK numerals - N3388) and separators
+  holding 7 or more numbers: every character that is no letter, number or mark nor of a comma's or a colon's
+  kind - spaces, every symbol and punctuation mark, N3364's dashes, slashes and middle dots among them - and
+  the letters drawn as a dash (PHONE_SEPARATORS, DASH_LETTERS, N3388);
 - spaces collapsed, the ends trimmed.
 
 The time (N3339, N3381): each pattern tries only where a run of the characters it reads starts - a scheme's
@@ -117,6 +119,15 @@ _IGNORABLE = frozenset(chr(c) for low, high in IGNORABLE_RANGES for c in range(l
 # DOT (letters). Each is read as a dot by the domain rule only - the text keeps it.
 DOT_LOOKALIKES = frozenset(map(chr, (0x0701, 0x0702, 0xA4F8, 0xA60E, 0x10A50, 0x1D16D, 0x2022, 0x2027, 0x2219,
                                      0x22C5, 0x16EB, 0x2E31, 0x10101, 0x2E33)))
+# A phone number's groups (N3388, K-e2-5): its separators are every character that is no letter, digit or mark
+# nor of a comma's or a colon's kind, and these letters drawn as a dash, which NFKC leaves (names checked with
+# unicodedata 15.0.0): KATAKANA-HIRAGANA PROLONGED SOUND MARK (typed for the hyphen in Japanese numbers - NFKC
+# maps the halfwidth one to it), HANGUL JUNGSEONG EU (NFKC's form of HANGUL LETTER EU and its halfwidth one),
+# LATIN EPIGRAPHIC LETTER SIDEWAYS I, COPTIC CAPITAL LETTER DIALECT-P NI. Never a separator: the comma's kind
+# (",", ARABIC COMMA, ARABIC THOUSANDS SEPARATOR, IDEOGRAPHIC COMMA - "1,250,000") nor the colon's (":",
+# RATIO, MODIFIER LETTER COLON - a time).
+DASH_LETTERS = frozenset(map(chr, (0x30FC, 0x1173, 0xA7F7, 0x2CBA)))
+COMMAS, COLONS = frozenset(map(chr, (0x060C, 0x066C, 0x3001))), frozenset(map(chr, (0x2236, 0xA789)))
 CACHE_MAX = 20_000              # characters whose value a table keeps (past it, each is worked out each time)
 
 
@@ -147,20 +158,24 @@ def _seen(ch: str) -> str | None:
 
 
 def _kind(ch: str) -> str:
-    """A character's kind, one ASCII character the rules' patterns read (N3381): "a" a letter, "9" a decimal
-    digit, "n" another number (a circled or a Roman one, ...), "m" a combining mark, "s" a symbol or a
-    punctuation mark that is not ASCII, " " a space, "c" anything else (none is left after `_visible`); an
-    ASCII symbol or punctuation mark is its own kind - and a dot lookalike is "." (DOT_LOOKALIKES)."""
+    """A character's kind, one ASCII character the rules' patterns read (N3381): "a" a letter, "k" a letter
+    with a numeric value (the CJK numerals), "d" a letter drawn as a dash (DASH_LETTERS), "9" a decimal digit,
+    "n" another number (a circled or a dingbat one, ...), "m" a combining mark, "s" a symbol or a punctuation
+    mark that is not ASCII, "," and ":" a comma's and a colon's kind (COMMAS, COLONS), " " a space, "c"
+    anything else (none is left after `_visible`); an ASCII symbol or punctuation mark is its own kind - and a
+    dot lookalike is "." (DOT_LOOKALIKES)."""
     if ch in DOT_LOOKALIKES:
         return "."
     if ch.isspace():
         return " "
     if ch.isalpha():
-        return "a"
+        return "k" if ch.isnumeric() else "d" if ch in DASH_LETTERS else "a"
     if ch.isdecimal():
         return "9"
     if ch.isnumeric():
         return "n"
+    if ch in COMMAS or ch in COLONS:
+        return "," if ch in COMMAS else ":"
     if ch.isascii():
         return ch if ch.isprintable() else "c"
     family = unicodedata.category(ch)[0]
@@ -168,7 +183,7 @@ def _kind(ch: str) -> str:
 
 
 _SEEN, _KINDS = _Table(_seen), _Table(_kind)
-_LONE_MARKS = re.compile(r"(?<![am])m+")       # marks after no letter (nor after a letter's own marks)
+_LONE_MARKS = re.compile(r"(?<![akdm])m+")     # marks after no letter (nor after a letter's own marks)
 
 
 def _cut(text: str, spans) -> str:
@@ -243,20 +258,18 @@ _DEFANGED = re.compile(r"(?<!\s)\s*+[\[({]\s*(://|\.|(?ai:dot)|@|(?ai:at)|:)\s*[
 # each pattern with what a text must hold for it to match - a text without it is not scanned
 _ADDRESSES = ((_SCHEME_NAMED, ":"), (_SCHEME_SLASH, ":"), (_WWW, "."), (_AT, "@"), (_IPV6, ":"), (_IPV4, "."))
 TLD_LETTERS = (2, 63)
-# what a reader takes for a gap between a number's digit groups (N3364): a space, a bracket, "." and "+" as
-# before; every dash (Unicode's Pd - UnicodeData.txt 15.0.0, this Python's, and 16.0's U+10D6E) and every
-# connector (Pc - the underscores); the minus signs, the slashes and the middle dots that NFKC leaves as they
-# are (it maps U+207B, U+208B to U+2212, U+FF0F to "/", U+0387 to U+00B7, U+FF65 to U+30FB). Never a comma
-# ("1,250,000 dollars") nor a colon (a time).
-PHONE_SEPARATORS = frozenset(" ().+" + "".join(map(chr, (
-    0x002D, 0x058A, 0x05BE, 0x1400, 0x1806, 0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2E17,   # Pd
-    0x2E1A, 0x2E3A, 0x2E3B, 0x2E40, 0x2E5D, 0x301C, 0x3030, 0x30A0, 0xFE31, 0xFE32, 0xFE58, 0xFE63,
-    0xFF0D, 0x10D6E, 0x10EAD,
-    0x005F, 0x203F, 0x2040, 0x2054, 0xFE33, 0xFE34, 0xFE4D, 0xFE4E, 0xFE4F, 0xFF3F,                   # Pc
-    0x2212, 0x02D7, 0x2796,                                                          # the minus signs
-    0x002F, 0x2044, 0x2215, 0x29F8,                                                  # the slashes
-    0x00B7, 0x2022, 0x2027, 0x2219, 0x22C5, 0x30FB))))                               # the middle dots
-_PHONE = re.compile(r"[+(]?\d(?:[" + "".join(map(re.escape, sorted(PHONE_SEPARATORS))) + r"]*\d)*")
+class _Separators:
+    """`ch in PHONE_SEPARATORS`: whether a character parts a phone number's digit groups - N3388's rule (no
+    letter but DASH_LETTERS, no digit or other number, no mark, no comma's or colon's kind), read on its
+    kind; N3364's list (every dash and underscore, the minus signs, the slashes, the middle dots) is in it."""
+
+    def __contains__(self, ch: str) -> bool:
+        return len(ch) == 1 and _KINDS[ord(ch)] not in "ak9nm,:c"
+
+
+PHONE_SEPARATORS = _Separators()
+# on the kinds: a number (any with a numeric value), then separators and numbers, ending with a number
+_PHONE = re.compile(r"[+(]?[9kn](?:[^ak9nm,:]*[9kn])*")
 PHONE_DIGITS = 7
 _SPACES = re.compile(r"\s+")
 
@@ -271,14 +284,15 @@ _SPACES = re.compile(r"\s+")
 # run starts, whatever starts it (N3339: "...evil.com", "_dmarc.example.com"); the token is cut from there.
 # Each part is read from its start once (the atomic group), so the time is linear.
 _DOMAIN = re.compile(
-    r"(?<![a9nms._\-])[a9nms._\-]*?"                   # from where the run starts
-    r"(?<![a9nms_\-])(?>[m_\-]*[a9ns][a9nms_\-]*)"     # a part, whole, holding a letter, a digit or a symbol
+    r"(?<![akd9nms._\-])[akd9nms._\-]*?"               # from where the run starts
+    r"(?<![akd9nms_\-])(?>[m_\-]*[akd9ns][akd9nms_\-]*)"   # a part, whole, holding a letter, digit or symbol
     r"\.\.?(?!\.)"                                      # its dot - or two; three are an ellipsis (N3385)
-    r"a[a9nm]{%d,%d}(?![a9nm])" % (TLD_LETTERS[0] - 1, TLD_LETTERS[1] - 1))   # the TLD's label
+    r"[akd][akd9nm]{%d,%d}(?![akd9nm])" % (TLD_LETTERS[0] - 1, TLD_LETTERS[1] - 1))   # the TLD's label
 
 
-def _no_domains(text: str) -> str:
-    """`text` with each token that holds a domain cut where the domain's run starts."""
+def _no_domains_nor_phones(text: str) -> str:
+    """`text` with each token that holds a domain cut where the domain's run starts, then without each run of
+    numbers and separators holding PHONE_DIGITS numbers or more - both read on the kinds."""
     kinds = text.translate(_KINDS)
     spans, end = [], 0
     for found in _DOMAIN.finditer(kinds):
@@ -287,7 +301,11 @@ def _no_domains(text: str) -> str:
         end = kinds.find(" ", found.end())
         end = len(kinds) if end < 0 else end
         spans.append((found.start(), end))
-    return _cut(text, spans) if spans else text
+    if spans:
+        text, kinds = _cut(text, spans), _cut(kinds, spans)
+    phones = [found.span() for found in _PHONE.finditer(kinds)
+              if sum(map(found.group().count, "9kn")) >= PHONE_DIGITS]
+    return _cut(text, phones) if phones else text
 
 
 def _hex_ipv4(match: re.Match) -> str:
@@ -297,10 +315,6 @@ def _hex_ipv4(match: re.Match) -> str:
 def _defanged(match: re.Match) -> str:
     inner = match.group(1)
     return {"dot": ".", "at": "@"}.get(inner.lower(), inner)
-
-
-def _phone(match: re.Match) -> str:
-    return "" if sum(ch.isdecimal() for ch in match.group()) >= PHONE_DIGITS else match.group()
 
 
 def _markup(text: str) -> str:
@@ -326,8 +340,7 @@ def _one_pass(text: str) -> str:
             text = pattern.sub("", text)
     if "0x" in text or "0X" in text:
         text = _IPV4_HEX.sub(_hex_ipv4, text)
-    text = _no_domains(text)
-    text = _PHONE.sub(_phone, text)
+    text = _no_domains_nor_phones(text)
     return _SPACES.sub(" ", text).strip()
 
 
