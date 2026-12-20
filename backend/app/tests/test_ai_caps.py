@@ -425,6 +425,47 @@ def test_a_settled_call_whose_worker_still_runs_holds_no_room(run):
     other.ended()
 
 
+def _held_room(run, other: caps.Caps, day: date = DAY) -> None:
+    """The day's counts as when `other`'s reservation alone holds the room a draft needs."""
+    worst = by_hand(built(run).size)[1]
+    set_day(drafts=1, cost_=500 * 10_000 - worst - 1_000, reserved=other.worst.call, day=day)
+
+
+def test_a_call_in_flight_counts_only_while_its_slot_holds_its_start_and_is_not_stale(run, clock):
+    """N3408 (the mutation check): a call of this process counts as in flight only while its slot still holds
+    its own start time, five minutes at most - a slot another call took, or one gone stale (a crash, the
+    five-minute rule), holds no room of its: the draft is told midnight."""
+    set_provider(call_slot_a_at=T)                                   # slot a another's: the call takes b
+    other = _test_call_in_flight()
+    set_provider(call_slot_a_at=None)
+    assert call_slots() == (None, T)
+    _held_room(run, other)
+    with pytest.raises(caps.Refused) as in_flight:
+        write(run, Mock())
+    assert in_flight.value.kind == caps.COST_IN_FLIGHT               # its slot holds its start: in flight
+    set_provider(call_slot_b_at=T - timedelta(seconds=1))           # another call's now
+    with pytest.raises(caps.Refused) as taken:
+        write(run, Mock())
+    assert taken.value.kind == caps.COST_CAP
+    set_provider(call_slot_b_at=T)
+    clock[0] = T + caps.STALE + timedelta(seconds=1)                # its own still, but stale
+    with pytest.raises(caps.Refused) as stale:
+        write(run, Mock())
+    assert stale.value.kind == caps.COST_CAP
+
+
+def test_a_call_in_flight_holds_no_room_on_another_day(run, clock):
+    """N3408: a call reserved at 23:59 UTC holds the room of its own day - a draft just after midnight whose
+    day's room is held is told midnight, not "in a minute"."""
+    clock[0] = datetime(2026, 12, 19, 23, 59, tzinfo=timezone.utc)
+    other = _test_call_in_flight()
+    clock[0] = datetime(2026, 12, 20, 0, 1, tzinfo=timezone.utc)
+    _held_room(run, other, day=date(2026, 12, 20))
+    with pytest.raises(caps.Refused) as refused:
+        write(run, Mock())
+    assert refused.value.kind == caps.COST_CAP
+
+
 @pytest.mark.parametrize("other", [None, T - caps.STALE - timedelta(seconds=1)], ids=["free", "stale"])
 def test_a_reservation_no_call_in_flight_holds_is_kept_to_midnight(run, other):
     """A reservation left by a call that crashed (K-f-1, not freed - the safe side) with no call in flight:

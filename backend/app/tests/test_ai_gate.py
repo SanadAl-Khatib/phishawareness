@@ -1310,7 +1310,7 @@ def test_a_vanity_phone_number_is_stripped(text, left):
 @pytest.mark.parametrize("text", ["by 0800 GMT", "Form 1099-MISC is ready", "the 1040-SR form",
                                   "over 800 STAFF", "in 1800 BC", "+1 FOR ALL", "1 800 Mitarbeiter",
                                   "Q4 2026 OKR", "the 2026 HR TEAM", "COVID-19 TEST", "Model 300-XL",
-                                  "Call 1-800 now"])
+                                  "Call 1-800 now", "Dial 1-800-HR now"])
 def test_numbers_beside_capitals_that_are_no_vanity_number_stay(text):
     assert gate.clean(text) == text
 
@@ -1392,3 +1392,20 @@ def test_an_at_sign_named_in_brackets_joins_no_words():
 ])
 def test_a_spaced_defanged_form_beside_an_address_is_stripped_still(text, left):
     assert gate.clean(text) == left
+
+
+# --- the mutation check's tests for K-h0 (N3402, N3404) -----------------------------------------------------
+@pytest.mark.parametrize("lead", [0x2013, 0x2212, 0x20AC, 0x00A3], ids=["en-dash", "minus", "euro", "pound"])
+def test_a_domain_after_a_joiner_or_a_currency_sign_is_cut_from_where_its_run_starts(lead):
+    # N3339's "whatever starts it" with N3402's kinds: a joiner ("j") and a currency sign ("y") are in a
+    # domain's run as every other symbol that is not ASCII ("s") - the run, and the cut, start at them, also
+    # where the domain's own part starts after a dot that follows one
+    c = chr(lead)
+    assert gate.clean("visit " + c + "evil.com now") == "visit now"
+    assert gate.clean("visit " + c + "." + c + "evil.com now") == "visit now"
+
+
+def test_a_plus_one_before_capitals_is_no_vanity_number():
+    # N3404's three digits: "+1" agreeing, then words in capitals - seven letters and a word of four capitals,
+    # but one digit
+    assert gate.clean("+1 THANKS EVERYONE") == "+1 THANKS EVERYONE"
