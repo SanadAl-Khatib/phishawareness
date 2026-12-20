@@ -28,8 +28,9 @@ is stored with its audit row (who generated what: the provider, the model asked,
 whether a fallback served it - N3462), and a draft that lands after the run was sent is not kept: its store
 holds the run's row, as the send's claim does (N3465). A draft stored, or a kept draft copied, as Manage
 deletes the run - or the kept draft's own run - answers the run's 404, or "not on offer", never a 500 (the
-eighth adversarial check's re-1 and re-2; N3490-N3492). The run's answer gives each draft its preview - in
-our frame, as one person of the run will receive it (N3463) - and the kept drafts on offer. POST
+eighth adversarial check's re-1 and re-2; N3490-N3492); a Claude call made whose draft is not kept - its run
+sent or deleted meanwhile - has an audit row of its own (re-5, N3496). The run's answer gives each draft its
+preview - in our frame, as one person of the run will receive it (N3463) - and the kept drafts on offer. POST
 /sim/runs/{id}/approve approves ONE draft by its id - a ready one, the newest of its kind, once, before the
 send, the run's row held first - with its audit row (SR-04, CP-08). A kind's newest is of its drafts with
 content: an attempt Claude refused, or one that failed, is no draft of it (the manager's call N3325).
@@ -678,15 +679,51 @@ def _draft_audit(d: m.AIDraft, use: str) -> dict:
             "events": list(d.events_used or []), "kept_from": d.kept_from_id}
 
 
+# what a call to Claude came to, in its "not kept" audit row - all null when the route cannot know it (N3496)
+NOT_KNOWN = dict.fromkeys(("status", "model_asked", "model_served", "rescued", "cost_micro_usd"))
+
+
+class _NotKept(Exception):
+    """The store of a Claude draft found its run sent or gone (`then`'s hold): the refusal to answer, and what
+    the call came to as the store saw it - for its "not kept" audit row (re-5)."""
+
+    def __init__(self, refusal: HTTPException, row: m.AIDraft):
+        super().__init__(refusal.detail)
+        self.refusal = refusal
+        self.why = "deleted" if refusal.status_code == 404 else "sent"
+        self.called = {"status": _value(row.status), "model_asked": row.model_asked,
+                       "model_served": row.model_served, "rescued": rescued(row),
+                       "cost_micro_usd": row.cost_micro_usd}
+
+
+def _not_kept(db: Session, tenant_id: str, run_id: str, user: CurrentUser, kind: m.DraftKind, called: dict,
+              why: str) -> None:
+    """A call to Claude made - the organisation's profile and events sent, its cost counted on the day -
+    whose draft was not kept: the run sent (why "sent" - sent, halted or completed meanwhile) or deleted
+    ("deleted") while it was being written. Who asked for it, the provider, the models and the cost (spec
+    :213, CP-08 - the eighth adversarial check's re-5), in its own audit row and its own transaction: the
+    store's was rolled back, so nothing else records it (design call N3496)."""
+    _audit(db, tenant_id, user.email, "draft_sim_run_not_kept",
+           {"run": run_id, "kind": kind.value, "use": drafting.CLAUDE,
+            "provider": m.DraftProvider.anthropic.value, **called, "why": why})
+    db.commit()
+
+
 def _stored(user: CurrentUser, use: str):
     """drafting.write's `then` - the store's last step, in its transaction: a call that never left this PC
     is no draft (every worker busy: nothing was sent, and the caps gave its count back - N3343; as K7 answers
-    it, N3377); the run's row held, still not sent (N3465); the audit row."""
+    it, N3377); the run's row held, still not sent (N3465) - a Claude draft's call made, its run sent or gone:
+    _NotKept, for its own audit row (re-5); the audit row."""
     def then(db: Session, row: m.AIDraft) -> None:
         kind = errors.KINDS.get(row.error_kind or "")
         if row.provider == m.DraftProvider.anthropic and kind is not None and not kind.sent:
             raise HTTPException(_NOT_SENT_STATUS.get(row.error_kind, 503), kind.sentence)
-        _hold_unsent(db, row.campaign_id, SENT_WHILE_DRAFTING)
+        try:
+            _hold_unsent(db, row.campaign_id, SENT_WHILE_DRAFTING)
+        except HTTPException as refused:
+            if row.provider == m.DraftProvider.anthropic:
+                raise _NotKept(refused, row) from None
+            raise
         _audit(db, row.tenant_id, user.email, "draft_sim_run", _draft_audit(row, use))
     return then
 
@@ -694,21 +731,30 @@ def _stored(user: CurrentUser, use: str):
 def _write(db: Session, campaign: m.Campaign, user: CurrentUser, kind: m.DraftKind,
            body: ss.DraftIn) -> drafting.Stored:
     """One draft of `kind` written by K's code (drafting.write - the caps inside it, no spend given) and
-    stored; each of its refusals answered with its own status and sentence, nothing sent or stored."""
-    run_id = campaign.id                  # its own: a failed store's rollback expires the campaign's row
+    stored; each of its refusals answered with its own status and sentence, nothing sent or stored - a Claude
+    call made whose draft is not kept (its run sent or deleted meanwhile) with its own audit row (re-5)."""
+    run_id, tenant_id = campaign.id, campaign.tenant_id     # kept: a failed store's rollback expires the row
+    asked = drafting.model_saved(db) if body.use == drafting.CLAUDE else None    # the model the call will ask
     try:
-        return drafting.write(db, tenant_id=campaign.tenant_id, campaign_id=run_id, actor=user.email,
+        return drafting.write(db, tenant_id=tenant_id, campaign_id=run_id, actor=user.email,
                               kind=kind.value, use=body.use, event_ids=body.events,
                               then=_stored(user, body.use))
-    except IntegrityError:     # the run deleted between the store's read of it and its INSERT (re-1, N3490)
-        if _row_of(db, run_id) is not None:
+    except _NotKept as not_kept:                  # its store found the run sent or gone, after the call
+        _not_kept(db, tenant_id, run_id, user, kind, not_kept.called, not_kept.why)
+        raise not_kept.refusal from None
+    except (IntegrityError, drafting.RunGone) as gone:
+        # the run deleted during the call (RunGone: the store's read), or between that read and its INSERT
+        # (its foreign key - re-1, N3490); any other IntegrityError is raised as it is
+        if isinstance(gone, IntegrityError) and _row_of(db, run_id) is not None:
             raise
+        if body.use == drafting.CLAUDE:           # the call's outcome stays in drafting.write (N3496)
+            _not_kept(db, tenant_id, run_id, user, kind, {**NOT_KNOWN, "model_asked": asked}, "deleted")
         raise HTTPException(404, RUN_NOT_FOUND) from None
     except caps.Refused as refused:
         raise HTTPException(refused.status, refused.message, headers=refused.headers or None) from None
     except errors.AIError as refused:             # the key read, before anything was reserved or sent (CP-13)
         raise HTTPException(_NOT_SENT_STATUS.get(refused.kind, 503), refused.message) from None
-    except (prompt.NotALocalRun, drafting.RunGone):
+    except prompt.NotALocalRun:                   # gone before the call: nothing sent
         raise HTTPException(404, RUN_NOT_FOUND) from None
     except prompt.NotTicked:
         raise HTTPException(409, NOT_TICKED_TO_DRAFT) from None

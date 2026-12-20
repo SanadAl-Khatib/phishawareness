@@ -9,13 +9,14 @@ SQLite tests (test_local_run_draft_races.py) and test_postgres.py:
   for this run.", nothing sent for it; the first is stored;
 - a Claude draft and the run's send at once: the send, made while the draft is being written, sends the
   approved draft; the draft, landing after it, is not kept (409) - its store holds the run's row and finds it
-  sent - and its call stays counted.
+  sent - and its call stays counted, with an audit row of its own (re-5).
 
 And a draft or a kept copy as Manage deletes a run (manage.campaigns.delete_campaign, another console user's
 request - the eighth adversarial check's re-1 and re-2; design calls N3490-N3492):
 
 - the run deleted between the store's read of it and its INSERT (the INSERT fails its foreign key): the run's
-  404, never a 500, nothing stored - for the simulated draft and for Claude's (its call counted);
+  404, never a 500, nothing stored - for the simulated draft and for Claude's (its call counted and
+  audited);
 - the kept copy's SOURCE - another run's approved Claude draft - deleted with its run as the copy holds this
   run's row: read again under the hold, it is gone - 422 "not on offer", nothing stored;
 - the source's run deleted just after that read: the source is held by it (FOR KEY SHARE on Postgres; SQLite's
@@ -218,6 +219,7 @@ def a_draft_landing_after_the_runs_send_is_not_kept():
     assert (drafted[0].status_code, drafted[0].json()) == (409, {"detail": sim_runs.SENT_WHILE_DRAFTING})
     assert _drafts(run_id) == [("main", "approved")] and counted == 1       # not kept; its call counted
     assert _audits(tid, "draft_sim_run") == 0
+    assert _audits(tid, "draft_sim_run_not_kept") == 1      # the call made has its own audit row (re-5)
 
 
 # --- a draft or a kept copy as Manage deletes a run (re-1, re-2; N3490-N3492) ------------------------------
@@ -304,6 +306,7 @@ def a_draft_stored_as_manage_deletes_its_run_is_not_found():
             assert _drafts(run_id) == []
         counted = _day_drafts()
     assert _audits(tid, "draft_sim_run") == 0 and counted == 1        # Claude's call made: counted
+    assert _audits(tid, "draft_sim_run_not_kept") == 1                # ... and audited (re-5); not the other
 
 
 def a_kept_copy_whose_source_manage_deletes_is_not_on_offer():

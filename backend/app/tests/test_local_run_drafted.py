@@ -63,6 +63,7 @@ from app.tests.local_runs import (
 
 own_key, claude = ai_provider_cases.own_key, ai_smoke_cases.claude                   # the shared fixtures
 OPUS, SONNET, OPUS_48 = "claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-4-8"
+NOT_KEPT = "draft_sim_run_not_kept"                  # a Claude call made whose draft was not kept (re-5)
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
 BOSS = "zed.boss@acme.example"
 
@@ -709,6 +710,7 @@ def test_a_call_that_never_left_this_pc_is_no_draft(client, acme, operator, clau
     run = a_run(client, acme, auth)
 
     def busy(work, *, deadline_s, on_end=None):
+        _sent_meanwhile(run["id"])()           # ... and the run sent meanwhile: still nothing left this PC
         if on_end is not None:
             on_end()
         raise errors.AIError(errors.BUSY, why="no worker free")
@@ -716,6 +718,7 @@ def test_a_call_that_never_left_this_pc_is_no_draft(client, acme, operator, clau
     r = post_draft(client, acme, run["id"], auth)
     assert (r.status_code, r.json()) == (503, {"detail": errors.KINDS[errors.BUSY].sentence})
     assert rows(run["id"]) == [] and audits() == [] and today()[0] == 0
+    assert audits(NOT_KEPT) == []                                # no call made: no "not kept" row (re-5)
 
 
 # --- a draft and a send at once (N3465; R-b's note) ---------------------------------------------------------
@@ -733,7 +736,10 @@ def _sent_meanwhile(run_id):
 @pytest.mark.parametrize("use", ["claude", "simulated"])
 def test_a_draft_that_lands_after_the_run_was_sent_is_not_kept(client, acme, operator, claude, monkeypatch,
                                                                use):
-    auth, _ = operator
+    """Not kept, no draft_sim_run row - and a Claude call made and paid for writes its own audit row, in its
+    own transaction: who asked, the provider, the models, the cost, why it was not kept (re-5, CP-08; it
+    changes this test's "no audit row" for Claude - design call N3496). The simulated draft sent nothing."""
+    auth, account = operator
     run = a_run(client, acme, auth)
     if use == "claude":
         claude.during = _sent_meanwhile(run["id"])
@@ -749,10 +755,40 @@ def test_a_draft_that_lands_after_the_run_was_sent_is_not_kept(client, acme, ope
     assert rows(run["id"]) == [] and audits() == []
     if use == "claude":
         assert today()[0] == 1                       # the call was made: it stays counted (its settle stands)
+        assert audits(NOT_KEPT) == [(acme, account["email"], {        # the mock's default answer: Opus's
+            "run": run["id"], "kind": "main", "use": "claude", "provider": "anthropic", "status": "ready",
+            "model_asked": SONNET, "model_served": OPUS, "rescued": False,
+            "cost_micro_usd": 1_000 * 4 + 500 * 20, "why": "sent"})]
+    else:
+        assert audits(NOT_KEPT) == []
+
+
+def test_a_rescued_call_not_kept_says_the_model_that_served_it(client, acme, operator, claude):
+    """re-5 with the key sitting's case: Claude Opus 5.5 declined and the fallback's claude-opus-4-8 wrote the
+    draft, and the run was sent meanwhile - the "not kept" row keeps both models, the rescue and the cost of
+    both attempts."""
+    auth, _ = operator
+    with base.SessionLocal() as s:
+        s.execute(update(m.AIProvider).values(model=OPUS))
+        s.commit()
+    run = a_run(client, acme, auth)
+    usage = {"input_tokens": 1_000, "output_tokens": 500, "iterations": [
+        {"type": "message", "model": OPUS, "input_tokens": 1_000, "output_tokens": 0},
+        {"type": "fallback_message", "model": OPUS_48, "input_tokens": 1_000, "output_tokens": 500}]}
+    claude.answers = [message(model=OPUS_48, usage=usage)]
+    claude.during = _sent_meanwhile(run["id"])
+    assert post_draft(client, acme, run["id"], auth).status_code == 409
+    ((_, _, detail),) = audits(NOT_KEPT)
+    assert (detail["model_asked"], detail["model_served"], detail["rescued"], detail["cost_micro_usd"]) == (
+        OPUS, OPUS_48, True, 1_000 * 4 + 0 * 20 + 1_000 * 5 + 500 * 25)
 
 
 def test_a_run_deleted_while_its_draft_is_written_is_not_found(client, acme, operator, claude):
-    auth, _ = operator
+    """The run's 404, nothing stored - and the call made writes its "not kept" row (re-5): what this route
+    knows of it - the model asked (the one saved); drafting.write keeps the rest of its outcome to itself when
+    its store finds the run gone, so the status, the model that served, the rescue and the cost are null
+    (design call N3496 - the cost is counted on the day all the same)."""
+    auth, account = operator
     run = a_run(client, acme, auth)
 
     def delete():
@@ -765,6 +801,11 @@ def test_a_run_deleted_while_its_draft_is_written_is_not_found(client, acme, ope
     assert (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND})
     with base.SessionLocal() as s:
         assert s.query(func.count(m.AIDraft.id)).scalar() == 0
+    assert audits() == [] and today()[0] == 1
+    assert audits(NOT_KEPT) == [(acme, account["email"], {
+        "run": run["id"], "kind": "main", "use": "claude", "provider": "anthropic", "status": None,
+        "model_asked": SONNET, "model_served": None, "rescued": None, "cost_micro_usd": None,
+        "why": "deleted"})]
 
 
 def test_an_integrity_error_of_anything_but_the_runs_delete_is_raised(client, acme, operator, monkeypatch):
@@ -876,11 +917,12 @@ def test_a_run_deleted_before_its_prompt_is_built_is_not_found(client, acme, ope
     assert claude.requests == [] and today() is None
 
 
-@pytest.mark.parametrize("write", ["kept", "simulated"])
+@pytest.mark.parametrize("write", ["kept", "simulated", "claude"])
 def test_a_run_gone_at_its_drafts_hold_is_not_found(client, acme, operator, claude, fresh_db, write):
     """The run's row gone when its draft's store, or its kept copy, holds it (another transaction's delete
-    committed - what Postgres's READ COMMITTED shows): the run's 404, nothing stored."""
-    auth, _ = operator
+    committed - what Postgres's READ COMMITTED shows): the run's 404, nothing stored - Claude's call made has
+    its "not kept" row, why "deleted", with what the store saw of it (re-5)."""
+    auth, account = operator
     source_id = _approved_claude_draft(client, acme, auth)
     run = a_run(client, acme, auth)
 
@@ -890,11 +932,15 @@ def test_a_run_gone_at_its_drafts_hold_is_not_found(client, acme, operator, clau
             raw.execute("DELETE FROM sim_runs WHERE campaign_id = ?", (run["id"],))
     event.listen(fresh_db, "before_cursor_execute", delete)
     try:
-        body = {"use": "kept", "draft": source_id} if write == "kept" else {"use": "simulated"}
+        body = {"use": "kept", "draft": source_id} if write == "kept" else {"use": write}
         r = post_draft(client, acme, run["id"], auth, **body)
     finally:
         event.remove(fresh_db, "before_cursor_execute", delete)
     assert (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND})
     assert rows(run["id"]) == [] and audits() == []
+    assert audits(NOT_KEPT) == ([] if write != "claude" else [(acme, account["email"], {
+        "run": run["id"], "kind": "main", "use": "claude", "provider": "anthropic", "status": "ready",
+        "model_asked": SONNET, "model_served": OPUS, "rescued": False, "cost_micro_usd": 1_000 * 4 + 500 * 20,
+        "why": "deleted"})])
     with base.SessionLocal() as s:
         assert s.get(m.SimRun, run["id"]) is not None             # the refusal rolled the delete back too
