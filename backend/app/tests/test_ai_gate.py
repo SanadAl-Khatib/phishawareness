@@ -1568,3 +1568,76 @@ def test_an_ascii_word_ending_a_sentence_before_a_cjk_tld_word_is_read_as_an_add
     # N3431's cost, named - the safe side where the two cannot be told apart: "...PDF" U+3002 "gongsi ..." (a
     # sentence that starts with "the company") reads as the domain "PDF.gongsi"
     assert gate.clean("Send the PDF" + STOP + ZH_COMPANY + ZH_LEARN_MORE + " today") == "Send the today"
+
+
+# gate-2 and gate-7 (N3432): ONE vanity rule - a phone prefix written as a phone number's ("+1 800", "1-800",
+# "1 (800)", "(800)", "0800-") before letters of any case after a separator, or of capitals, that make six
+# keys or more; a code alone (a toll-free 8xx, "1800", Australia's 1300, a UK code before a space or glued)
+# before one word of seven capitals or more (six after 1300) - so the number compounds and counts of English
+# prose keep their figures
+@pytest.mark.parametrize("text", [
+    "Please read the 800-word policy summary before Friday.", "Our 1300-strong team is moving to the portal.",
+    "Read the 850-page handbook update.", "Join the 1800-calorie wellness challenge this month.",
+    "The 1850-seat hall is closed for repairs.", "Earn +100 BONUS POINTS today!", "Claim +250-point bonus",
+    "+500 BONUS POINTS", "WIN +250 CREDITS NOW", "The system shuts down at 0800 HOURS tomorrow.",
+    "Report to reception by 0830 HOURS.", "1800 STAFF must reply by Friday.", "All 1300 STAFF must act now.",
+    "An 800-strong workforce relies on this system.", "Write a 1300-word report.",
+    "+200 FREE MINUTES", "Get 1800 FREE POINTS", "In 1800 SHIPS sailed", "Our 1300-Strong Team",
+    "Join the 1800-Calorie Challenge", "an 800-calorie meal", "Earn 800 POINTS today", "Score +100 BONUS",
+    "OVER 800 STAFF HAVE ALREADY UPDATED", "Your " + chr(0x20AC) + "1.800 PAYROLL BONUS",
+    "the $800 PAYROLL BONUS", "2,800 FLOWERS were sent",
+], ids=["800-word", "1300-strong", "850-page", "1800-calorie", "1850-seat", "bonus-points", "250-point",
+        "button-bonus", "credits", "0800-hours", "0830-hours", "1800-staff", "1300-staff", "800-strong",
+        "1300-word", "free-minutes", "1800-free-points", "1800-ships", "title-case-strong",
+        "title-case-calorie", "800-calorie", "800-points", "score-bonus", "all-capitals", "euro-thousands",
+        "dollars", "thousands-comma"])
+def test_number_compounds_and_counts_before_capitals_keep_their_figures(text):
+    # D/c70_adv5_findings.md gate-2: "Please read the policy summary", "Earn today!", "must reply by Friday."
+    assert gate.clean(text) == text
+
+
+@pytest.mark.parametrize("button", ["+500 BONUS POINTS", "+250 CREDITS", "Get +100 BONUS",
+                                    "Read 800-word guide"])
+def test_a_button_label_of_such_a_phrase_is_ready(button):
+    # gate-2: gate_emptied:button_label - the draft failed
+    assert gate.check(with_(button_label=button))["button_label"] == button
+
+
+HYPHEN, NB_HYPHEN, EN_DASH = chr(0x2010), chr(0x2011), chr(0x2013)
+GREEK_O, CYRILLIC_A = chr(0x039F), chr(0x0410)
+
+
+@pytest.mark.parametrize("number", [
+    "1-800-FLOWERS", "0800-HELPDESK", "1-800-PAYROLL", "(800) FLOWERS", "800 FLOWERS", "1800FLOWERS",
+    "0800HELPDESK", "1" + EN_DASH + "800" + EN_DASH + "FLOWERS",
+    "1" + NB_HYPHEN + "800" + NB_HYPHEN + "FLOWERS",
+    "1" + HYPHEN + "800" + HYPHEN + "FLOWERS", "1 (800) FLOWERS", "+1 (800) FLOWERS", "1.800.FLOWERS",
+    "1-800-flowers", "1" + chr(0xB7) + "800" + chr(0xB7) + "FLOWERS", "1/800/FLOWERS", "1_800_FLOWERS",
+    "1-800-FL" + GREEK_O + "WERS", "1-800-P" + CYRILLIC_A + "YROLL", "1 800 " + EN_DASH + " FLOWERS",
+    "+1-800-FLOWERS", "800-PAYROLL", "800-555-HELP", "1300-SMILES", "+44 800 HELPDESK",
+], ids=["flowers", "helpdesk", "payroll", "bracketed", "spaced", "glued", "glued-uk", "en-dash",
+        "non-breaking-hyphen", "hyphen", "one-bracketed", "plus-one-bracketed", "dotted", "lower-case",
+        "middle-dot", "slashes", "underscores", "greek-capital", "cyrillic-capital", "spaced-en-dash",
+        "plus-one-dashed", "800-dashed", "800-digits-then-letters", "1300-dashed", "uk-country-code"])
+def test_a_vanity_number_in_any_of_its_forms_is_stripped(number):
+    # D/c70_adv5_findings.md gate-7: each from "(800) FLOWERS" on was kept
+    assert gate.clean("Call " + number + " today") == "Call today"
+
+
+@pytest.mark.parametrize("text", ["Dial 1-800-HR now", "Call 1-800 now", "Call 1 800 Flowers today",
+                                  "1 800 Mitarbeiter", "the 1-850-seat hall", "Call 1-800-F L O W E R S"])
+def test_a_number_too_short_to_dial_or_a_word_that_is_no_keypads_stays(text):
+    # N3432's edges: "1-800-HR" is six to dial (N3404); after a space a keypad's word is in capitals
+    assert gate.clean(text) == text
+
+
+def test_the_vanity_rule_counts_its_keys_after_the_code():
+    # N3432's two counts: six keys after a phone-shaped prefix ("+1 800 HR HELP"), seven capitals in a
+    # code alone's one word ("800 FLOWERS"; "800 POINTS" is a count) - six after 1300 ("1300 SMILES")
+    assert gate.SUBSCRIBER_KEYS == 6 and gate.WORD_KEYS == 7
+    assert gate.clean("Call +1 800 HR HELP now") == "Call now"
+    assert gate.clean("Call +1 800 HR HEL now") == "Call +1 800 HR HEL now"
+    assert gate.clean("Call 800 PAYROLL now") == "Call now"
+    assert gate.clean("Call 800 PAYROL now") == "Call 800 PAYROL now"
+    assert gate.clean("Call 1300 SMILES now") == "Call now"
+    assert gate.clean("Call 1300 SMILE now") == "Call 1300 SMILE now"

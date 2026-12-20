@@ -62,7 +62,9 @@ settled by then fails the draft as "unstable"). One pass, in order:
   "-mailto:"); `www.`; a token holding an "@" (every email address); an IPv6 literal (with "::" or eight
   groups, bracketed or not, with its port) and an IPv4 one (four short numbers, which slip under the phone
   rule, and the WHATWG forms with a hex part - "0x7f.1", "0x0a000005", N3384 -, a dot lookalike a dot there
-  too, N3403); a vanity number ("1-800-FLOWERS", "0800-HELPDESK" - _VANITY, N3404); a domain - a run of
+  too, N3403); a vanity number ("1-800-FLOWERS", "0800-HELPDESK", "(800) FLOWERS", "800 FLOWERS" - _VANITY,
+  N3404, N3432: never an English number compound or count - "800-word", "+100 BONUS POINTS", "0800 HOURS",
+  "1800 STAFF"); a domain - a run of
   letters (any script's, with their marks - an IDN written in its own letters is a domain too, N3331, N3362),
   digits, symbols and punctuation that are not ASCII (a browser opens "snowman.net" as an IDN host, N3383),
   `.`, `-` and `_` in which a part between two dots - or two dots: three are an ellipsis (N3385) -, or after
@@ -426,15 +428,42 @@ _ADDRESSES = ((_SCHEME_NAMED, ":"), (_SCHEME_SLASH, ":"), (_WWW, "."), (_AT, "@"
 # an IPv4 literal is read with the dot lookalikes as dots (N3403, K-e3-7: "10" LISU TONE MYA TI "0" ... is
 # 10.0.0.5 to a reader, as the domain rule reads "acme-payroll" + it + "net")
 _AS_DOTS = str.maketrans(dict.fromkeys(DOT_LOOKALIKES, "."))
-# a vanity number (N3404, K-e3-4: "1-800-FLOWERS"): a phone prefix - "+" and a country code; "1" and a North
-# American toll-free code (8 and two digits), or such a code alone before a dash or a dot; the UK's free and
-# local-rate ones (08 or 03 and two digits); Australia's 1300 and 1800 - then groups of digits or letters, a
-# group of letters after a dash or a dot of any case, after a space of capitals alone (the keypad's letters:
-# "1 800 Mitarbeiter" is 1,800 people); stripped as `_vanity` says
-_KEYPAD_WORD = re.compile(r"[.\-][ .\-()]*[A-Za-z]{2}|[A-Z]{4}")
-_VANITY = re.compile(r"(?<![\w+])(?:\+\d{1,3}|1[ .\-]?8\d\d|8\d\d(?=[.\-])|0[38]\d\d|1[38]00)"
-                     r"(?:[ ()]*[.\-][ .\-()]*(?:\d+|[A-Za-z]{2,})(?![A-Za-z0-9])"
-                     r"|[ ()]+(?:\d+(?![A-Za-z])|[A-Z]{2,}(?![A-Za-z0-9])))+")
+# A vanity number (N3404, K-e3-4; N3432, gate-2 and gate-7: one rule that strips the keypad's numbers and
+# keeps the number compounds and counts of English prose). Its prefix, either PHONE-SHAPED - "+" and a
+# country code before a group of digits ("+1 800", "+44 800", "+1 (800)"); "1", a separator or a space, and
+# a North American code of 8 and two digits, bracketed or not ("1-800", "1 800", "1.800", "1 (800)"); such a
+# code in brackets ("(800)"); a UK free or local-rate code (08 or 03 and two digits) before a separator
+# ("0800-", "0845.") - or a CODE ALONE: a toll-free one (800, 833, 844, 855, 866, 877, 888), "1" glued to it
+# ("1800"), Australia's 1300 and 1800, a UK code before a space or glued ("0800 ", "0800H"). Never after a
+# letter, a digit, "+", "." or "," (a larger number: "2,800", "1.800") or a currency sign ("$800"). Then its
+# groups of digits or letters (`_vanity_end`), apart by spaces, brackets and the separators
+# (VANITY_SEPARATORS: "-", ".", "/", "_", the middle dots, every dash - an en dash, a non-breaking hyphen
+# (NFKC's U+2010) - and the minus signs): a group of letters in capitals (any script's: "FL" + Greek Omicron
+# + "WERS"), or of any case after a separator when the prefix is phone-shaped ("1-800-Flowers"; "1 800
+# Mitarbeiter" is 1,800 people, "800-word" and "1300-strong" are compounds). A vanity number when, after a
+# phone-shaped prefix, its groups hold a group of letters and SUBSCRIBER_KEYS keys or more ("+1 800 HR
+# HELP"; "1-800-HR" is six to dial, N3404); after a code alone, its first group is a word of WORD_KEYS
+# capitals or more (six after 1300: "1300 SMILES") - or, after a separator, its groups are digits and
+# capitals that make as many ("800-PAYROLL", "800-555-HELP"): "800 FLOWERS" is stripped, "800 STAFF", "800
+# POINTS", "0800 HOURS" and "1800 FREE POINTS" are counts and times. Stripped from the prefix to the end of
+# the group that makes the keys. Cost: a count of seven capitals after a code alone ("OUR 1300-STRONG TEAM",
+# "AT 0800 TOMORROW" - a text in capitals) is read as a vanity number; one of six letters after 800 or 1800
+# is not ("800 HELPME")
+SUBSCRIBER_KEYS = 6             # a vanity number's keys after a phone-shaped prefix, at least (N3432)
+WORD_KEYS = 7                   # its one word after a code alone, at least - but after 1300 (N3432)
+VANITY_SEPARATORS = "".join(sorted({".", "-", "/", "_", chr(0xB7), chr(0x30FB), chr(0x2212), chr(0x2796),
+                                    chr(0x02D7), *(chr(c) for c in range(0x10000)
+                                                   if unicodedata.category(chr(c)) == "Pd")}))
+_CURRENCY = "".join(chr(c) for c in range(0x10000) if unicodedata.category(chr(c)) == "Sc")
+_VSEP = "[%s]" % re.escape(VANITY_SEPARATORS)
+_VGAP = r"(?:[ ()]|%s)" % _VSEP
+_VANITY = re.compile(
+    r"(?<![\w+.,%s])(?:(?P<shaped>\+\d{1,3}+%s+\(?\d++\)?|1(?:[ ]*%s[ ]*|[ ]+)\(?8\d\d\)?"
+    r"|1[ ]*\(8\d\d\)|\(8\d\d\)|0[38]\d\d(?=[ ]*%s))"
+    r"|(?P<alone>1?8(?:00|33|44|55|66|77|88)|1[38]00|0[38]\d\d))(?!\d)"
+    r"(?=(?:%s*+\d++){0,3}+%s*+[^\W\d_])"         # letters within its first groups: else no vanity number
+    % (re.escape(_CURRENCY), _VGAP, _VSEP, _VSEP, _VGAP, _VGAP))
+_VANITY_GROUP = re.compile(r"(%s*)(\d+|[^\W\d_]+)" % _VGAP)
 TLD_LETTERS = (2, 63)
 class _Separators:
     """`ch in PHONE_SEPARATORS`: whether a character can part a phone number's digit groups - N3388's rule (no
@@ -507,14 +536,48 @@ def _ipv4s(text: str) -> str:
     return text
 
 
-def _vanity(match: re.Match) -> str:
-    """A vanity number's run stripped - when it holds 3 digits or more, PHONE_DIGITS characters a keypad dials
-    and a keypad's word: letters after a dash or a dot, or four capitals or more ("0800 GMT" is a time)."""
-    found = match.group()
-    digits, letters = sum(map(str.isdigit, found)), sum(map(str.isalpha, found))
-    if digits >= 3 and digits + letters >= PHONE_DIGITS and _KEYPAD_WORD.search(found):
-        return ""
-    return found
+def _vanity_end(text: str, match: re.Match) -> int | None:
+    """Where the vanity number whose prefix `match` found ends - None when it is none (N3432): its groups read
+    one by one, at most four - each after a gap of spaces, brackets and VANITY_SEPARATORS (glued: the first
+    alone)."""
+    shaped = match.group("shaped") is not None
+    keys = SUBSCRIBER_KEYS if shaped else WORD_KEYS - (match.group() == "1300")
+    counted, letters, dashed, at = 0, False, False, match.end()
+    for n in range(4):
+        group = _VANITY_GROUP.match(text, at)
+        if group is None:
+            return None
+        gap, word = group.groups()
+        separated = gap.strip(" ()") != ""
+        if n == 0:
+            dashed = separated
+        elif not gap or not (shaped or dashed):
+            return None                # glued after the first; a code alone and a space: its first word only
+        if word.isdigit():
+            if not (shaped or dashed):
+                return None
+        elif not ((word.isupper() and len(word) >= 2) or (shaped and separated)):
+            return None                # no keypad's word: "1 800 Mitarbeiter", "800-word", "+1 FOR"
+        else:
+            letters = True
+        counted += len(word)
+        at = group.end()
+        if counted >= keys:
+            return at if letters else None          # all digits: the phone rule's
+    return None
+
+
+def _vanities(text: str) -> str:
+    """`text` without its vanity numbers (N3432) - each prefix tried once, in a run another left whole too."""
+    spans, end = [], 0
+    for found in _VANITY.finditer(text):
+        if found.start() < end:
+            continue                                   # in a vanity number already cut
+        stop = _vanity_end(text, found)
+        if stop is not None:
+            spans.append((found.start(), stop))
+            end = stop
+    return _cut(text, spans) if spans else text
 
 
 def _defanged(match: re.Match) -> str:
@@ -565,7 +628,7 @@ def _one_pass(text: str) -> str:
     for pattern, needs in _ADDRESSES:
         if needs in text:
             text = pattern.sub("", text)
-    text = _VANITY.sub(_vanity, _ipv4s(text))
+    text = _vanities(_ipv4s(text))
     text = _no_domains_nor_phones(text)
     return _SPACES.sub(" ", text).strip()
 
