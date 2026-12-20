@@ -700,3 +700,34 @@ def test_a_cut_text_keeps_its_fullwidth_full_stops():
     text = unit * 300
     assert len(text) > prompt.RAW_TIMES * prompt.DESCRIPTION_MAX
     assert prompt._text(text, prompt.DESCRIPTION_MAX) == unit * 52 + JA_A[:12]          # 52 x 19 + 12 = 1000
+
+
+def brace_nest(cap: int) -> str:
+    """K-e3-3's nest at the raw bound: each round of the old gate stripped its innermost pair alone."""
+    k = (prompt.RAW_TIMES * cap - 5) // 4
+    return "Ok " + "}{" * k + "}}" + "{}" * k
+
+
+def percent_nest(cap: int) -> str:
+    d = (prompt.RAW_TIMES * cap - 3) // 3
+    return "Ok " + "%" * d + "2E" * d
+
+
+@pytest.mark.parametrize("nest", [brace_nest, percent_nest], ids=["braces", "percent"])
+def test_a_markup_nest_an_organisation_typed_is_dropped_in_well_under_a_tenth_of_a_second(nest):
+    # D/c69_adv3_findings.md K-e3-3: 140-170 ms for one description (N3401 - the markup's rounds bounded a
+    # pass): a nest deeper than all the passes' rounds never settles, and nothing of it is sent
+    for cap in (prompt.DESCRIPTION_MAX, prompt.TITLE_MAX, prompt.TAG_MAX):
+        assert prompt._text(nest(cap), cap) is None
+        assert quickest(prompt._text, nest(cap), cap) < 0.1
+
+
+def test_a_whole_context_of_markup_nests_is_built_in_well_under_half_a_second(full):
+    # the check's ten events of brace nests (description, title, 20 tags): 1.7 s of CPU a draft request
+    with base.SessionLocal() as s:
+        for n in range(prompt.EVENTS_MAX):
+            s.add(_event(full["tid"], brace_nest(prompt.TITLE_MAX), day=n + 1,
+                         description=brace_nest(prompt.DESCRIPTION_MAX),
+                         tags=[brace_nest(prompt.TAG_MAX)] * 20))
+        s.commit()
+    assert quickest(_context, full["tid"], full["run"]) < 0.5

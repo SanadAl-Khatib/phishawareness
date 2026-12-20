@@ -693,7 +693,11 @@ def test_the_longest_text_the_gate_cleans_is_cleaned_quickly():
                  "ms-" * 799 + ":x", "zoommtg" * 342 + ":x", ("x" + chr(0xA4F8)) * 1200,
                  # N3388: the phone rule's separators and numbers
                  ("1" + chr(0x2800)) * 1200, ("1" + chr(0x30FC)) * 1200, "1" + "~" * 2399, ("1,") * 1200,
-                 chr(0x2776) * 2400, (chr(0x4E00) + "a") * 1200, ("1 " + chr(0x2605) + " ") * 600):
+                 chr(0x2776) * 2400, (chr(0x4E00) + "a") * 1200, ("1 " + chr(0x2605) + " ") * 600,
+                 # N3400-N3401: the CJK full stops, the brace and percent nests
+                 (chr(0x3002) + "a") * 1200, ("a" + chr(0x3002)) * 1200, (chr(0x4E00) + chr(0x3002)) * 1200,
+                 "a" + chr(0x3002) + "-" * 2398, chr(0xFF0E) * 2400, ("1" + chr(0xFF0E)) * 1200,
+                 "}{" * 599 + "}}", "%" * 800 + "2E" * 800):
         started = time.monotonic()
         try:
             gate.check(with_(paragraphs=[text[:2400]]))
@@ -757,19 +761,26 @@ def draft_of(text_for) -> dict:
                    else text_for(CAPS[name])) for name in schema.FIELDS}
 
 
-def test_a_nested_reference_is_stripped_in_one_pass():
-    assert gate._one_pass("Keep " + nested(19) + " this") == "Keep this"
-    assert gate._one_pass("Keep " + nested(480) + " this") == "Keep this"
+def test_a_nested_reference_is_stripped_eight_levels_a_pass():
+    # N3381, then N3401 (K-e3-3): nineteen levels in three passes; a nest deeper than all the passes' rounds
+    # fails the draft at once
+    assert gate.clean("Keep " + nested(19) + " this") == "Keep this"
+    assert failed(with_(paragraphs=["Keep " + nested(470) + " this"])) == "gate_unstable:paragraphs"
 
 
-def test_nested_markup_of_every_kind_is_stripped_in_one_pass():
-    # a reference, a percent-escape and a template brace, each made whole by stripping the one inside it ("}"
-    # beside "%" is no brace pair, so none is stripped before its turn)
+def every_kind_nest(levels: int) -> str:
+    """A reference, a percent-escape and a template brace, each made whole by stripping the one inside it ("}"
+    beside "%" is no brace pair, so none is stripped before its turn) - a round strips three levels."""
     text = ""
-    for n in range(60):
+    for n in range(levels):
         text = ("&a" + text + "mp;", "%" + text + "2E", "}" + text + "}")[n % 3]
-    assert gate._one_pass("Keep " + text + " this") == "Keep this"
-    assert gate.clean("Keep " + text + " this") == "Keep this"
+    return text
+
+
+def test_nested_markup_of_every_kind_is_stripped_in_a_pass_of_eight_rounds():
+    assert gate._one_pass("Keep " + every_kind_nest(24) + " this") == "Keep this"
+    assert gate._one_pass("Keep " + every_kind_nest(25) + " this") == "Keep &amp; this"
+    assert gate.clean("Keep " + every_kind_nest(60) + " this") == "Keep this"
 
 
 def test_the_alternation_takes_a_pass_a_level():
@@ -1152,3 +1163,58 @@ def test_a_draft_with_an_address_beside_cjk_prose_keeps_none():
     gated = gate.check(with_(paragraphs=[JA_A + STOP + " evil" + STOP + "com " + JA_B + STOP,
                                          "Or " + JA_EXAMPLE + STOP + "com now."]))
     assert gated["paragraphs"] == [JA_A + STOP + " " + JA_B + STOP, "Or now."]
+
+
+# K-e3-3 (N3401): the markup's rounds in a pass are bounded (MARKUP_ROUNDS), the rest left to the next pass -
+# a nest of braces, percent-escapes or references that each round unwraps by one level no longer costs (depth)
+# x (length) in one pass: what has not settled after the last pass fails the draft at once ("unstable")
+FILLER = " https://x"                  # stripped whole: a field of it and a nest that settles is ready
+
+
+def padded(body: str, cap: int) -> str:
+    """`body` and as many FILLERs as its field's raw bound takes."""
+    return body + FILLER * ((4 * cap - len(body)) // len(FILLER))
+
+
+def brace_nest(cap: int, k: int | None = None) -> str:
+    """The check's nest: each round of the old gate stripped its innermost pair alone, which made the next."""
+    k = (4 * cap - 5) // 4 if k is None else min(k, (4 * cap - 5) // 4)
+    return padded("Ok " + "}{" * k + "}}" + "{}" * k, cap)
+
+
+def percent_nest(cap: int, d: int | None = None) -> str:
+    d = (4 * cap - 3) // 3 if d is None else min(d, (4 * cap - 3) // 3)
+    return padded("Ok " + "%" * d + "2E" * d, cap)
+
+
+def reference_nest(cap: int, d: int | None = None) -> str:
+    d = (4 * cap - 3) // 5 if d is None else min(d, (4 * cap - 3) // 5)
+    return padded("Ok " + nested(d), cap)
+
+
+@pytest.mark.parametrize("text_for", [brace_nest, percent_nest, reference_nest],
+                         ids=["braces", "percent", "references"])
+def test_a_markup_nest_of_any_depth_is_gated_in_well_under_a_tenth_of_a_second(text_for):
+    # D/c69_adv3_findings.md K-e3-3: 53 ms a paragraph and 240 ms a whole ready draft for the braces
+    assert quickest(gate.check, with_(paragraphs=[text_for(600)])) < 0.1
+    assert quickest(gate.check, draft_of(text_for)) < 0.1
+
+
+@pytest.mark.parametrize("text_for", [lambda cap: brace_nest(cap, 15), lambda cap: percent_nest(cap, 32),
+                                      lambda cap: reference_nest(cap, 32)],
+                         ids=["braces", "percent", "references"])
+def test_the_deepest_nest_that_settles_is_gated_quickly_and_ready(text_for):
+    # the most rounds a field can take and still settle - MARKUP_ROUNDS in each pass but the last, which must
+    # change nothing (2 x 15 + 1 rounds for the braces, 32 for the others): every field of the draft processed
+    # whole, each at its raw bound
+    draft = draft_of(text_for)
+    assert gate.check(draft)["paragraphs"] == ["Ok"] * 4
+    assert quickest(gate.check, draft) < 0.1
+
+
+def test_the_markup_is_stripped_at_most_eight_rounds_a_pass():
+    assert gate.MARKUP_ROUNDS == 8
+    assert gate._one_pass("Keep " + nested(8) + " this") == "Keep this"
+    assert gate._one_pass("Keep " + nested(9) + " this") == "Keep &amp; this"
+    assert gate.clean("Keep " + nested(8 * 4) + " this") == "Keep this"      # the fifth pass: nothing left
+    assert failed(with_(subject="Keep " + nested(8 * 4 + 1))) == "gate_unstable:subject"

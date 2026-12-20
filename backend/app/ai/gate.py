@@ -31,8 +31,9 @@ settled by then fails the draft as "unstable"). One pass, in order:
 - HTML tags (`<` then a letter, `/`, `!` or `?`, up to the next `>`) stripped, then any angle bracket left;
   character references (`&name;`, `&#64;`, `&#x40;`, the numeric ones with or without their `;`) and
   percent-escapes (`%2E`, `%E3%80%82` - "%" and two hex digits, N3365) stripped, never decoded - so none can
-  make an address -, and template braces `{{`, `}}`, `{%`, `%}`: these three again until none is left, within
-  the pass (N3381: a reference nested 19 deep took 19 passes);
+  make an address -, and template braces `{{`, `}}`, `{%`, `%}`: these three again until none is left, at
+  most MARKUP_ROUNDS rounds a pass - the rest is the next pass's (N3381: a reference nested 19 deep took 19
+  passes; N3401, K-e3-3: a nest of braces unwrapped by a pair a round took 1,200 rounds in one pass);
 - the CJK full stops - U+3002, U+FF61 (NFKC's U+3002) and U+FF0E - read as a domain's dot, written ".",
   where a browser would read one and a reader would too (SR-14): between two ASCII letters or digits
   ("evil" U+3002 "com", "10" U+3002 "0" ...), and before a label that starts with a letter or digit of no
@@ -71,9 +72,10 @@ The time (N3339, N3381): each pattern tries only where a run of the characters i
 run of letters, digits, `+`, `.` and `-` once, whatever leads it -, a scheme's letters are folded in ASCII
 alone, and no Python loop reads a text character by character: each character's kind is read once and kept
 (`_Table`), and the domain rule is one pattern over the kinds, each part read from its start once. So a pass
-is linear; the markup's rounds within a pass are (depth) x (length), and the passes at most MAX_PASSES - a
-text at most RAW_TIMES its cap (its NFKC form too) costs a few milliseconds at worst (the tests' slowest
-drafts: well under a tenth of a second).
+is linear, and so is each round of the markup's, at most MARKUP_ROUNDS a pass (N3401); the passes at most
+MAX_PASSES - a text at most RAW_TIMES its cap (its NFKC form too) costs a few milliseconds at worst, and a
+nest deeper than the rounds of all the passes fails the draft at once (the tests' slowest drafts: well under
+a tenth of a second, ready or failed).
 """
 from __future__ import annotations
 
@@ -86,6 +88,7 @@ SCHEMA, COUNT, LENGTH, NUL, EMPTIED, UNSTABLE = "schema", "count", "length", "nu
 EXTRA = "extra"                 # a field not in the schema, never named by its own key
 RAW_TIMES = 4                   # a text (or its NFKC form) over this many times its cap fails uncleaned
 MAX_PASSES = 5                  # passes of the stripping before a text that keeps changing fails (N3381)
+MARKUP_ROUNDS = 8               # the markup's rounds in a pass, at most - the rest is the next pass's (N3401)
 
 
 class GateFailed(Exception):
@@ -375,15 +378,17 @@ def _defanged(match: re.Match) -> str:
 
 def _markup(text: str) -> str:
     """`text` without HTML tags and angle brackets, then without character references, percent-escapes and
-    template braces until none is left (N3381): stripping one can make another whole ("&&amp;amp;", "%%2E2E",
-    "&a%2Emp;"), and each round is a pattern's scan, not a pass of the gate. No tag can be made again: no
-    angle bracket is left."""
+    template braces - again until none is left, at most MARKUP_ROUNDS rounds (N3381, N3401): stripping one
+    can make another whole ("&&amp;amp;", "%%2E2E", "&a%2Emp;", "}{}}{}"), and each round is a pattern's scan,
+    not a pass of the gate; what is left after the last round is the next pass's - a text still changing
+    after MAX_PASSES passes fails. No tag can be made again: no angle bracket is left."""
     text = _ANGLE.sub("", _TAG.sub("", text))
-    while True:
+    for _ in range(MARKUP_ROUNDS):
         after = _BRACES.sub("", _PERCENT.sub("", _REFERENCE.sub("", text)))
         if after == text:
-            return text
+            break
         text = after
+    return text
 
 
 def _one_pass(text: str) -> str:
