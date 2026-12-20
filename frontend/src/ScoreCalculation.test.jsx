@@ -39,7 +39,8 @@ const table = (text, name) => {
   return Object.fromEntries([...body.matchAll(/"?(\w+)"?: (-?\d+(?:\.\d+)?)/g)].map(([, k, v]) => [k, Number(v)]));
 };
 const SCALARS = ["DWELL_THRESHOLD_SECONDS", "CHATBOT_TURN_CAP", "CD_CAP", "REPORTED_AFTER_CLICK_MULTIPLIER",
-  "PROTECTIVE_CREDIT_R", "DECAY_HALF_LIFE_DAYS", "CAMPAIGN_RISK_CAP", "EVIDENCE_FLOOR", "DEFAULT_ROLE_SENSITIVITY"];
+  "PROTECTIVE_CREDIT_R", "DECAY_HALF_LIFE_DAYS", "CAMPAIGN_RISK_CAP", "EVIDENCE_FLOOR", "DEFAULT_ROLE_SENSITIVITY",
+  "IGNORED_AFTER_DAYS"];     // IGNORED_AFTER_DAYS: D1's (the page says when an ignored campaign counts)
 const TABLES = ["CD_POINTS", "TIER_SEVERITY", "TIER_SUSCEPTIBILITY", "ROLE_SENSITIVITY"];
 function constantsNow() {
   const text = constantsPy();
@@ -111,7 +112,8 @@ describe("the constants it is pinned to, as constants.py has them today", () => 
     expect(c.BANDS).toEqual({ Low: 0, Moderate: 25, High: 50, Critical: 75 });
     expect(Object.fromEntries(SCALARS.map((k) => [k, c[k]]))).toEqual({ DWELL_THRESHOLD_SECONDS: 10,
       CHATBOT_TURN_CAP: 30, CD_CAP: 100, REPORTED_AFTER_CLICK_MULTIPLIER: 0.4, PROTECTIVE_CREDIT_R: -10,
-      DECAY_HALF_LIFE_DAYS: 180, CAMPAIGN_RISK_CAP: 100, EVIDENCE_FLOOR: 1, DEFAULT_ROLE_SENSITIVITY: 1 });
+      DECAY_HALF_LIFE_DAYS: 180, CAMPAIGN_RISK_CAP: 100, EVIDENCE_FLOOR: 1, DEFAULT_ROLE_SENSITIVITY: 1,
+      IGNORED_AFTER_DAYS: 7 });
     expect(c.ROLE_SENSITIVITY).toEqual({ Exec: 2.0, Director: 1.6, Manager: 1.3, Staff: 1.0 });
     expect(defaults()).toEqual({ mode: "blend", alpha: 0.5 });
   });
@@ -137,8 +139,9 @@ describe("the page, from the scoring model read", () => {
       "Layer 3 - the decay. w = 0.5^(age_days / 180), and a campaign's residual today is r x w. average = sum(r x w) "
         + "/ max(sum(w), 1) - the evidence floor makes a lone, old campaign fade; peak = max(r x w); blend = alpha x "
         + "peak + (1 - alpha) x average. This organisation's HRS is the blend, alpha 0.5, from 0 to 100.",
-      "The Susceptibility Index is the same average over the Susceptibility Index's r: sum(r_si x w) / max(sum(w), "
-        + "1). The organisation risk is HRS x role sensitivity - Exec x2, Director x1.6, Manager x1.3, Staff x1, "
+      "The Susceptibility Index is the same average over the Susceptibility Index's r: sum(r_si x w) / max(sum(w) + "
+        + "w_ignored, 1), w_ignored the weight of each campaign the person was only sent, from 7 days after its "
+        + "send - it counts as 0 there, and never in the HRS. The organisation risk is HRS x role sensitivity - Exec x2, Director x1.6, Manager x1.3, Staff x1, "
         + "anyone else x1.",
     ]);
     for (const sign of MINUS_FOR_TIMES) expect(panel("The formula").textContent).not.toMatch(sign);
@@ -162,7 +165,9 @@ describe("the page, from the scoring model read", () => {
       "    hrs_average = max(0.0, min(num / den_f, 100.0))\n",
       "        worst = max(residuals)\n",
       "    blend = alpha * hrs_peak + (1 - alpha) * hrs_average\n",
-      "    susceptibility = max(0.0, min(num_sus / den_f, 100.0))\n",
+      "        if counts:\n            den_si += w\n",                     // an ignored campaign: the SI's alone (D1)
+      "    den_si_f = max(den_si, C.EVIDENCE_FLOOR)\n",
+      "    susceptibility = max(0.0, min(num_sus / den_si_f, 100.0))\n",
       "org_risk=hrs * role_sensitivity",
     ]) expect(e, rule.trim()).toContain(rule);
     // a Tier 3 campaign for someone with no manager on file is weighed as Tier 2

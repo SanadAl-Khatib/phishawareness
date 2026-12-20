@@ -91,7 +91,9 @@ function Formula({ model }) {
         This organisation's HRS is {MODE[model.mode]}{model.mode === "blend" ? `, alpha ${figure(model.alpha)}` : ""},
         from 0 to 100.</P>
       <P><strong>The Susceptibility Index</strong> is the same average over the Susceptibility Index's r:{" "}
-        <code>sum(r_si x w) / max(sum(w), {figure(c.EVIDENCE_FLOOR)})</code>. <strong>The organisation risk</strong>{" "}
+        <code>sum(r_si x w) / max(sum(w) + w_ignored, {figure(c.EVIDENCE_FLOOR)})</code>, w_ignored the weight of each
+        campaign the person was only sent, from {c.IGNORED_AFTER_DAYS} days after its send - it counts as 0 there, and
+        never in the HRS. <strong>The organisation risk</strong>{" "}
         is <code>HRS x role sensitivity</code> - {roles}, anyone else x{figure(c.DEFAULT_ROLE_SENSITIVITY)}.</P>
     </Panel>
   );
