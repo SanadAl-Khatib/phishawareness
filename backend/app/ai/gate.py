@@ -20,8 +20,7 @@ red_flags an empty list when none were given) - or GateFailed. In this order:
 settled by then fails the draft as "unstable"). One pass, in order:
 
 - NFKC first - it maps the fullwidth and compatibility forms (dots, "@", digits, letters) to their plain ones
-  -, then U+3002 and U+FF61, the two ideographic full stops NFKC leaves (it maps U+FF61 to U+3002), to "."
-  (SR-14): what a browser would read as a domain's dot is a dot here too;
+  - but for the fullwidth full stop U+FF0E, which is kept for the next rule (`normalized`);
 - control, bidi and zero-width characters removed: a line break or a tab becomes a space, every other
   character of Unicode's categories Cc (control), Cf (format - the bidi controls U+202A-202E, U+2066-2069,
   U+200E-200F and U+061C, the zero-width U+200B-200D, U+2060 and U+FEFF, the soft hyphen, the tag
@@ -34,6 +33,15 @@ settled by then fails the draft as "unstable"). One pass, in order:
   percent-escapes (`%2E`, `%E3%80%82` - "%" and two hex digits, N3365) stripped, never decoded - so none can
   make an address -, and template braces `{{`, `}}`, `{%`, `%}`: these three again until none is left, within
   the pass (N3381: a reference nested 19 deep took 19 passes);
+- the CJK full stops - U+3002, U+FF61 (NFKC's U+3002) and U+FF0E - read as a domain's dot, written ".",
+  where a browser would read one and a reader would too (SR-14): between two ASCII letters or digits
+  ("evil" U+3002 "com", "10" U+3002 "0" ...), and before a label that starts with a letter or digit of no
+  CJK script and does not run into one (an IDN label before an ASCII TLD, a Hindi or Russian one); before a
+  CJK letter, or a word that runs into one, each is the full stop that ends a sentence in Japanese and
+  Chinese, which put no space after it, and the text keeps it (N3400, K-e3-1: two sentences read as a domain
+  emptied every ja and zh paragraph). Not read as a dot, the cost: an IDN of CJK labels written with the stop
+  (a reader reads two sentences), and an ASCII TLD glued to the CJK prose after it - the same as a sentence
+  that starts with an acronym;
 - the defanged forms a person reads as an address - "[.]", "(dot)", "[at]", "(at)", "[:]", ... (_DEFANGED,
   N3386) - read as the dot, "@" or colon they stand for;
 - every address stripped, with what follows it up to the next space: a scheme without `//` of those a link can
@@ -96,7 +104,9 @@ class GateFailed(Exception):
 
 
 # --- the characters -----------------------------------------------------------------------------------------
-_DOTS = {0x3002: ".", 0xFF61: "."}
+# the CJK full stops (N3400): U+3002 IDEOGRAPHIC FULL STOP - NFKC's form of U+FF61, the halfwidth one - and
+# U+FF0E FULLWIDTH FULL STOP, which NFKC would make "." and `normalized` keeps
+CJK_STOPS = (chr(0x3002), chr(0xFF0E))
 _AS_SPACE = frozenset(["\t", "\n", "\x0b", "\x0c", "\r", chr(0x85), chr(0x2028), chr(0x2029)])
 # Unicode's Default_Ignorable_Code_Point (DerivedCoreProperties.txt 15.0.0, the version of this Python's
 # unicodedata; 16.0 and 17.0 list the same ranges): invisible by definition, whatever their category - the
@@ -205,6 +215,52 @@ def _visible(text: str) -> str:
     if "m" not in kinds:
         return text
     return _cut(text, (found.span() for found in _LONE_MARKS.finditer(kinds)))
+
+
+def normalized(text: str) -> str:
+    """`text` in NFKC - but for U+FF0E, the fullwidth full stop, which NFKC would make "." (N3400: in
+    Japanese and Chinese it ends a sentence; `_stops` reads it as a dot only where a domain's would stand).
+    Split at it, each part normalised: it composes with nothing, so the parts' forms are the whole's."""
+    if CJK_STOPS[1] not in text:
+        return unicodedata.normalize("NFKC", text)
+    return CJK_STOPS[1].join(unicodedata.normalize("NFKC", part) for part in text.split(CJK_STOPS[1]))
+
+
+def _wide(ch: str) -> bool:
+    """A letter or number of the scripts written with no space between words - Han, Hiragana, Katakana (its
+    prolonged sound mark too), Hangul, Bopomofo, Yi: those Unicode's East Asian Width (UAX #11) calls Wide or
+    Fullwidth (N3400)."""
+    return (ch.isalpha() or ch.isnumeric()) and unicodedata.east_asian_width(ch) in ("W", "F")
+
+
+def _stop_kind(ch: str) -> str:
+    """A character's kind for the CJK full stops' rule: "S" a stop, "A" an ASCII letter or digit, "w" a wide
+    letter or number (`_wide`), "l" another letter, digit or mark, "h" "-" or "_", " " anything else."""
+    if ch in CJK_STOPS:
+        return "S"
+    if ch.isascii():
+        return "A" if ch.isalnum() else "h" if ch in "-_" else " "
+    if _wide(ch):
+        return "w"
+    return "l" if ch.isalnum() or unicodedata.category(ch)[0] == "M" else " "
+
+
+_STOP_KINDS = _Table(_stop_kind)
+# a stop between two ASCII letters or digits, or before a label that starts with a letter or digit of no wide
+# script and does not run into a wide one - each read whole (possessive), so the time is linear
+_STOP_AS_DOT = re.compile(r"(?<=A)S(?=A)|S(?=[Al][Alh]*+(?!w))")
+
+
+def _stops(text: str) -> str:
+    """`text` with each CJK full stop that stands where a domain's dot would written "." (N3400); every other
+    one kept as it is."""
+    if CJK_STOPS[0] not in text and CJK_STOPS[1] not in text:
+        return text
+    pieces, at = [], 0
+    for found in _STOP_AS_DOT.finditer(text.translate(_STOP_KINDS)):
+        pieces += [text[at:found.start()], "."]
+        at = found.end()
+    return "".join(pieces) + text[at:] if pieces else text
 
 
 # --- the patterns -------------------------------------------------------------------------------------------
@@ -331,8 +387,7 @@ def _markup(text: str) -> str:
 
 
 def _one_pass(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text).translate(_DOTS)
-    text = _markup(_visible(text))
+    text = _stops(_markup(_visible(normalized(text))))
     if "[" in text or "(" in text or "{" in text:
         text = _DEFANGED.sub(_defanged, text)
     for pattern, needs in _ADDRESSES:
@@ -411,7 +466,7 @@ def check(content) -> dict:
             _counted(name, content[name])
     for name, text in _texts(content):
         bound = RAW_TIMES * schema.CAPS[name]
-        if len(text) > bound or len(unicodedata.normalize("NFKC", text)) > bound:
+        if len(text) > bound or len(normalized(text)) > bound:
             raise GateFailed(LENGTH, name)          # the NFKC form too: U+FDFA is 18 characters (N3380)
     for name, text in _texts(content):
         if "\x00" in text:

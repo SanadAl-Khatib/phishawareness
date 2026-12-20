@@ -673,3 +673,30 @@ def test_a_tag_the_cut_leaves_open_is_dropped_and_a_closed_one_is_stripped_as_ev
                         prompt.DESCRIPTION_MAX) == "Read the notice Join us"
     assert prompt._text(cut_in_its_end(" Join <b>us</b> today now", len(" Join <b>us</b> today n")),
                         prompt.DESCRIPTION_MAX) == "Read the notice Join us today"
+
+
+# --- the third adversarial check (chat 69, D/c69_adv3_findings.md K-e3-1, -3 and -9; N3400-N3409) ----------
+STOP, FULL_STOP = chr(0x3002), chr(0xFF0E)
+JA_A = "".join(map(chr, (0x798F, 0x5229, 0x539A, 0x751F, 0x306E, 0x767B, 0x9332, 0x671F, 0x9650, 0x304C,
+                         0x8FD1, 0x3065, 0x3044, 0x3066, 0x3044, 0x307E, 0x3059)))
+JA_B = "".join(map(chr, (0x4E0B, 0x306E, 0x30DC, 0x30BF, 0x30F3, 0x304B, 0x3089, 0x624B, 0x7D9A, 0x304D,
+                         0x3092, 0x5B8C, 0x4E86, 0x3057, 0x3066, 0x304F, 0x3060, 0x3055, 0x3044)))
+JA_NOTICE = "".join(map(chr, (0x5E74, 0x672B, 0x8ABF, 0x6574, 0x306E, 0x304A, 0x77E5, 0x3089, 0x305B)))
+JA_FRIDAY = "".join(map(chr, (0x671F, 0x9650, 0x306F, 0x91D1, 0x66DC, 0x65E5)))
+
+
+def test_japanese_and_chinese_prose_an_organisation_typed_leaves_whole():
+    # K-e3-1 (N3400): each was None - two sentences read as a domain and cut to the next space
+    paragraph = JA_A + STOP + JA_B + STOP
+    assert prompt._text(paragraph, prompt.DESCRIPTION_MAX) == paragraph
+    assert prompt._text(JA_NOTICE + STOP + JA_FRIDAY, prompt.TITLE_MAX) == JA_NOTICE + STOP + JA_FRIDAY
+    title = JA_NOTICE + FULL_STOP + JA_FRIDAY
+    assert prompt._text(title, prompt.TITLE_MAX) == title
+
+
+def test_a_cut_text_keeps_its_fullwidth_full_stops():
+    # the raw bound's NFKC is the gate's own (gate.normalized): U+FF0E is not made "." there either
+    unit = JA_A + FULL_STOP + " "
+    text = unit * 300
+    assert len(text) > prompt.RAW_TIMES * prompt.DESCRIPTION_MAX
+    assert prompt._text(text, prompt.DESCRIPTION_MAX) == unit * 52 + JA_A[:12]          # 52 x 19 + 12 = 1000

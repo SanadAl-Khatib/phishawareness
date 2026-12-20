@@ -41,7 +41,6 @@ end it too (N3366).
 from __future__ import annotations
 
 import json
-import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -256,8 +255,8 @@ class TooManyEvents(ValueError):
 def _text(value, cap: int) -> str | None:
     """What an organisation typed, as it may leave: cleaned by the output gate's own stripping and cut to
     `cap` characters - or None when nothing is left. A text far over its cap - RAW_TIMES its cap, or its NFKC
-    form so (N3380) - is cut at a space BEFORE the cleaning (it bounds the work, and a number or an address
-    cut in two could slip under the rules), and
+    form so (N3380; the gate's NFKC, which keeps the fullwidth full stop - N3400) - is cut at a space BEFORE
+    the cleaning (it bounds the work, and a number or an address cut in two could slip under the rules), and
     what it ends in after the cleaning loses its last digits and separators - the part of a phone number
     written with spaces that the cut may have split from the rest ("555 123" of "555 123 4567", N3366); a tag
     the cut leaves open - its "<" with no ">" after it - is dropped with the cut, as the whole tag would have
@@ -267,7 +266,7 @@ def _text(value, cap: int) -> str | None:
         return None
     bound = RAW_TIMES * cap
     cut = len(value) > bound
-    value = unicodedata.normalize("NFKC", value[:bound])        # its NFKC form bounded too (N3380)
+    value = gate.normalized(value[:bound])      # its NFKC form bounded too (N3380) - the gate's own (N3400)
     cut = cut or len(value) > bound
     if cut:
         head = value[:bound].rsplit(maxsplit=1)

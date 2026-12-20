@@ -5,12 +5,12 @@ provider's - passes the output gate before it is stored.
 - The answer's schema: subject, sender_role, greeting, paragraphs, button_label and sign_off required,
   red_flags optional, `additionalProperties: false`; no length or array limit in it (structured outputs take
   none - the counts and the caps are the gate's).
-- The gate, every rule its own test: the schema; NFKC first, then U+3002 and U+FF61 to "."; NUL fails the
-  draft; control, bidi and zero-width characters removed; HTML tags and character references stripped;
-  template braces stripped; every address stripped - a scheme with `//` or one of the named ones, `www.`, a
-  domain with a TLD (ASCII, `xn--` or a script's own letters), an email address, an IPv4 or IPv6 literal, a
-  phone-like number - the rules repeated until nothing changes; then the counts and the length caps on what is
-  left; a field emptied by the stripping fails it.
+- The gate, every rule its own test: the schema; NFKC first; the CJK full stops (U+3002, U+FF61, U+FF0E) a
+  domain's "." where one would stand (N3400); NUL fails the draft; control, bidi and zero-width characters
+  removed; HTML tags and character references stripped; template braces stripped; every address stripped - a
+  scheme with `//` or one of the named ones, `www.`, a domain with a TLD (ASCII, `xn--` or a script's own
+  letters), an email address, an IPv4 or IPv6 literal, a phone-like number - the rules repeated until nothing
+  changes; then the counts and the length caps on what is left; a field emptied by the stripping fails it.
 - One test per lookalike form (SR-14): a fullwidth or compatibility dot or "@", U+3002 and U+FF61, an IP
   literal, a scheme without `//`.
 
@@ -19,6 +19,7 @@ Every invisible or lookalike character is built with chr() - the file stays ASCI
 from __future__ import annotations
 
 import time
+import unicodedata
 
 import pytest
 
@@ -162,7 +163,7 @@ def test_nul_in_a_list_item_fails_the_draft(field):
     assert failed(with_(**{field: ["One.", "Two" + chr(0)]})) == f"gate_nul:{field}"
 
 
-# --- NFKC first, then U+3002 and U+FF61 to "." (SR-14) ------------------------------------------------------
+# --- NFKC first; the CJK full stops "." where a domain's dot would stand (SR-14, N3400) ---------------------
 def test_each_field_is_nfkc_normalised():
     fullwidth_hello = "".join(chr(0xFF00 + ord(c) - 0x20) for c in "Hello")
     assert gate.check(with_(greeting=fullwidth_hello + ","))["greeting"] == "Hello,"
@@ -181,8 +182,9 @@ def test_a_lookalike_at_makes_an_email_that_is_stripped(at):
     assert cleaned(f"someone{at}evil") == "Keep this"
 
 
-def test_the_two_ideographic_stops_become_dots():
-    assert gate.clean("one" + chr(0x3002) + " two" + chr(0xFF61)) == "one. two."
+def test_the_ideographic_stops_become_dots_where_a_domains_would_stand():
+    # N3400 (K-e3-1): between two ASCII letters or digits - elsewhere the next test's section says
+    assert gate.clean("No" + chr(0x3002) + "1 and v" + chr(0xFF61) + "2") == "No.1 and v.2"
 
 
 # --- control, bidi and zero-width characters removed --------------------------------------------------------
@@ -1058,3 +1060,95 @@ def test_slash_dates_and_dashed_year_ranges_stay_stripped(text, left):
     # K-e2-2, N3385: the plan's rule counts digits (7 or more, with separators), not what they mean - the
     # system prompt asks for dates in words and no number over four digits
     assert gate.clean(text) == left
+
+
+# --- the third adversarial check (chat 69, D/c69_adv3_findings.md K-e3-1..9; design calls N3400-N3409) -----
+# K-e3-1 (N3400): a CJK full stop - U+3002, its halfwidth form U+FF61 (NFKC's U+3002) and the fullwidth
+# U+FF0E - ends a sentence in Japanese and Chinese, which put no space after it: before a CJK letter, or
+# before a word that runs into one, it is a full stop and the text keeps it; it is a domain's dot between two
+# ASCII letters or digits, and before a label of another script that ends there (SR-14)
+STOP, HALF_STOP, FULL_STOP = chr(0x3002), chr(0xFF61), chr(0xFF0E)
+JA_A = "".join(map(chr, (0x798F, 0x5229, 0x539A, 0x751F, 0x306E, 0x767B, 0x9332, 0x671F, 0x9650, 0x304C,
+                         0x8FD1, 0x3065, 0x3044, 0x3066, 0x3044, 0x307E, 0x3059)))
+JA_B = "".join(map(chr, (0x4E0B, 0x306E, 0x30DC, 0x30BF, 0x30F3, 0x304B, 0x3089, 0x624B, 0x7D9A, 0x304D,
+                         0x3092, 0x5B8C, 0x4E86, 0x3057, 0x3066, 0x304F, 0x3060, 0x3055, 0x3044)))
+JA_C = "".join(map(chr, (0x304A, 0x652F, 0x6255, 0x3044, 0x60C5, 0x5831, 0x3092, 0x78BA, 0x8A8D, 0x3057,
+                         0x3066, 0x304F, 0x3060, 0x3055, 0x3044)))
+JA_D = "".join(map(chr, (0x671F, 0x9650, 0x306F, 0x91D1, 0x66DC, 0x65E5, 0x3067, 0x3059)))
+ZH_A = "".join(map(chr, (0x8BF7, 0x5728, 0x5468, 0x4E94, 0x524D, 0x786E, 0x8BA4, 0x60A8, 0x7684, 0x9009,
+                         0x62E9)))
+ZH_B = "".join(map(chr, (0x903E, 0x671F, 0x5C06, 0x65E0, 0x6CD5, 0x66F4, 0x6539)))
+ZH_HELLO = "".join(map(chr, (0x60A8, 0x597D)))
+ZH_HR = "".join(map(chr, (0x4EBA, 0x529B, 0x8D44, 0x6E90, 0x90E8, 0x63D0, 0x9192, 0x60A8)))
+ZH_C = "".join(map(chr, (0x5E74, 0x5EA6, 0x798F, 0x5229, 0x767B, 0x8BB0, 0x5373, 0x5C06, 0x622A, 0x6B62)))
+ZH_D = "".join(map(chr, (0x8BF7, 0x70B9, 0x51FB, 0x4E0B, 0x65B9, 0x6309, 0x94AE, 0x5B8C, 0x6210, 0x767B,
+                         0x8BB0)))
+JA_CONFIRM = "".join(map(chr, (0x3054, 0x78BA, 0x8A8D, 0x304F, 0x3060, 0x3055, 0x3044)))
+JA_NEXT = "".join(map(chr, (0x6B21, 0x3078)))
+JA_GREETING = "".join(map(chr, (0x304A, 0x75B2, 0x308C, 0x69D8, 0x3067, 0x3059)))
+JA_REGARDS = "".join(map(chr, (0x3088, 0x308D, 0x3057, 0x304F, 0x304A, 0x9858, 0x3044, 0x3044, 0x305F, 0x3057,
+                               0x307E, 0x3059)))
+JA_DESK = "".join(map(chr, (0x30B5, 0x30FC, 0x30D3, 0x30B9, 0x30C7, 0x30B9, 0x30AF)))
+JA_SEE = "".join(map(chr, (0x3092, 0x3054, 0x89A7, 0x304F, 0x3060, 0x3055, 0x3044)))
+JA_EXAMPLE = "".join(map(chr, (0x4F8B, 0x3048)))
+JA_TEST = "".join(map(chr, (0x30C6, 0x30B9, 0x30C8)))
+JA_DETAILS = "".join(map(chr, (0x8A73, 0x3057, 0x304F, 0x306F)))
+KO_A = "".join(map(chr, (0xD655, 0xC778, 0xD558, 0xC138, 0xC694)))
+KO_B = "".join(map(chr, (0xB2E4, 0xC74C)))
+RU_EXAMPLE = "".join(map(chr, (0x43F, 0x440, 0x438, 0x43C, 0x435, 0x440)))
+RU_RF = chr(0x440) + chr(0x444)
+CJK_PROSE = [
+    JA_A + STOP + JA_B + STOP, JA_C + STOP + JA_D + STOP, ZH_A + STOP + ZH_B + STOP,
+    ZH_HELLO + chr(0xFF0C) + ZH_HR + chr(0xFF1A) + ZH_C + STOP + ZH_D + STOP,
+    JA_CONFIRM + FULL_STOP + JA_NEXT, JA_C + HALF_STOP + JA_D, KO_A + STOP + KO_B,
+    JA_REGARDS + STOP + "IT" + JA_DESK, JA_D + STOP + "PDF" + JA_SEE + STOP, JA_D + STOP + "2026" + JA_D,
+    JA_GREETING + STOP, "PDF" + STOP + JA_NEXT,
+]
+
+
+@pytest.mark.parametrize("text", CJK_PROSE, ids=["ja", "ja-2", "zh", "zh-punctuated", "ja-fullwidth-stop",
+                                                 "ja-halfwidth-stop", "ko", "ja-sign-off", "ja-acronym",
+                                                 "ja-number", "ja-greeting", "ascii-then-ja"])
+def test_cjk_prose_keeps_its_sentences_and_its_full_stops(text):
+    # D/c69_adv3_findings.md K-e3-1: each of these was emptied - the stop read as a dot, the next sentence as
+    # an IDN TLD, and the cut ran to the next space, which CJK prose has none of
+    kept = FULL_STOP.join(unicodedata.normalize("NFKC", part) for part in text.split(FULL_STOP))
+    assert gate.clean(text) == kept
+
+
+@pytest.mark.parametrize("address", [
+    "evil" + STOP + "com", "evil" + HALF_STOP + "com", "evil" + FULL_STOP + "com",
+    "login" + STOP + "evil" + STOP + "co", "www" + STOP + "evil" + STOP + "com",
+    STOP.join(["10", "0", "0", "1"]),
+    JA_EXAMPLE + STOP + "com", JA_EXAMPLE + STOP + "com/x", JA_EXAMPLE + STOP + "com" + STOP,
+    EXAMPLE_HI + STOP + BHARAT_HI, RU_EXAMPLE + STOP + RU_RF, "evil" + STOP + "com" + JA_SEE,
+    JA_DETAILS + "evil" + STOP + "com" + JA_SEE, "evil" + FULL_STOP + "example" + FULL_STOP + "co",
+], ids=["evil-com", "halfwidth", "fullwidth", "login-evil-co", "www", "ipv4", "ja-label-com", "ja-label-path",
+        "ja-label-com-stop", "hindi", "russian", "ascii-glued-to-ja", "ja-around", "fullwidth-twice"])
+def test_an_address_written_with_a_cjk_full_stop_is_stripped(address):
+    assert gate.clean("visit " + address + " now") == "visit now"
+
+
+def test_a_cjk_full_stop_is_a_dot_only_before_a_label():
+    # before a space or at the end it is no dot, and the text keeps it; between two ASCII letters or digits it
+    # is one, written as a dot
+    assert gate.clean("one" + STOP + " two" + HALF_STOP) == "one" + STOP + " two" + STOP
+    assert gate.clean("No" + STOP + "1 pick") == "No.1 pick"
+    assert gate.clean(JA_D + STOP + JA_TEST) == JA_D + STOP + JA_TEST       # a CJK label after it: a sentence
+
+
+def test_a_whole_japanese_and_chinese_draft_is_ready_with_its_stops():
+    ja = {"subject": JA_D, "sender_role": "IT" + JA_DESK, "greeting": JA_GREETING + STOP,
+          "paragraphs": [JA_A + STOP + JA_B + STOP, JA_C + STOP + JA_D + STOP], "button_label": JA_NEXT,
+          "sign_off": JA_REGARDS + STOP + "IT" + JA_DESK,
+          "red_flags": [JA_D + STOP + JA_B + STOP, JA_A + STOP]}
+    assert gate.check(ja) == ja
+    zh = {**ja, "paragraphs": [ZH_A + STOP + ZH_B + STOP, ZH_C + STOP + ZH_D + STOP],
+          "red_flags": [ZH_C + STOP + ZH_B + STOP, ZH_D + STOP]}
+    assert gate.check(zh) == zh
+
+
+def test_a_draft_with_an_address_beside_cjk_prose_keeps_none():
+    gated = gate.check(with_(paragraphs=[JA_A + STOP + " evil" + STOP + "com " + JA_B + STOP,
+                                         "Or " + JA_EXAMPLE + STOP + "com now."]))
+    assert gated["paragraphs"] == [JA_A + STOP + " " + JA_B + STOP, "Or now."]
