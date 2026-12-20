@@ -1797,6 +1797,53 @@ def test_the_query_that_finds_a_kept_nul_finds_it_and_nothing_else():
 
 
 # --- Phase 9c, K6 (K-f): the caps' reservation at the edge, two at once (5.5's race; SR-03, SR-08) ---------
+def test_the_ai_providers_key_decrypts_only_in_its_one_read_on_postgres():
+    """N3327 (K-h3 - the eighth adversarial check's kh2-2), on Postgres - where the ORM's INSERT returns the
+    server's defaults: the save's writes of the key (a first INSERT, an assignment) and the removal's UPDATE
+    never decrypt it; client.key_for_call reads it inside its one read (models.ai_key_read); any other load -
+    an entity with undefer("*"), a Core select of the table - raises models.AIKeyRefused; the column is the
+    migration's TEXT. The install's row is put back as it was, raw."""
+    from sqlalchemy import delete, select, text, update
+    from sqlalchemy.orm import undefer
+
+    from app.ai import client
+    from app.tests.ai_provider_cases import made_up_key
+
+    p, row_id, key = m.AIProvider, m.AI_PROVIDER_ROW, made_up_key()
+    raw = text("SELECT * FROM ai_provider WHERE id = :id")                # what is stored, no type's reading
+    with base.SessionLocal() as s:
+        before = s.execute(raw, {"id": row_id}).mappings().first()
+        s.execute(delete(p).where(p.id == row_id))
+        s.commit()
+    try:
+        with base.SessionLocal() as s:
+            s.add(m.AIProvider(id=row_id, api_key=key))                  # the first save
+            s.commit()
+            row = s.get(p, row_id)
+            row.api_key, row.model = key, "claude-sonnet-5-5"             # a new key: an assignment
+            s.commit()
+            assert s.execute(text("SELECT data_type FROM information_schema.columns WHERE table_name = "
+                                  "'ai_provider' AND column_name = 'api_key'")).scalar() == "text"
+        with base.SessionLocal() as s:
+            assert client.key_for_call(s) == key
+        with base.SessionLocal() as s, pytest.raises(m.AIKeyRefused):
+            s.scalars(select(p).options(undefer("*"))).one()
+        with base.SessionLocal() as s, pytest.raises(m.AIKeyRefused):
+            s.execute(select(p.__table__)).one()
+        with base.SessionLocal() as s:
+            s.execute(update(p).where(p.id == row_id).values(api_key=None))          # the removal
+            s.commit()
+            assert s.execute(raw, {"id": row_id}).mappings().one()["api_key"] is None
+    finally:
+        with base.SessionLocal() as s:
+            s.execute(delete(p).where(p.id == row_id))
+            if before is not None:
+                names = list(before.keys())
+                s.execute(text(f"INSERT INTO ai_provider ({', '.join(names)}) "
+                               f"VALUES ({', '.join(':' + name for name in names)})"), dict(before))
+            s.commit()
+
+
 @pytest.mark.parametrize("case", ["drafts", "dollars", "run", "calls"])
 def test_reservations_at_the_edge_at_once_one_is_refused_on_postgres(monkeypatch, case):
     """Claude's calls reserved at the same moment in sessions of their own (app/ai/caps.Caps.reserve), each

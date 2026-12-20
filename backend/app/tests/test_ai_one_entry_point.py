@@ -33,9 +33,10 @@ it, AIProvider.__table__.c.api_key, which a Core select decrypts as well) named 
 (client.key_for_call) and in the status's "is it set" (routes_ai_provider._key_stored, never decrypted), and
 THE KEY'S TABLE (AIProvider.__table__ and AIProvider.__mapper__ - `.c['api_key']`, a select of the whole
 table: each returns the key decrypted, the column's deferred raiseload covers the ORM's entity loads alone)
-named only there and in provider._column_default, which reads the form's defaults, never a value; no star
-import from the AI package or the SDK
-(it binds names the scan cannot see). And (N3436,
+named only there and in provider._column_default, which reads the form's defaults, never a value; THE KEY'S
+ONE READ (N3327, N3505 - K-h3, the eighth check's kh2-2: app.db.models.ai_key_read and its context variable,
+inside which alone the column's own type decrypts) opened only in client.key_for_call and kept in models.py;
+no star import from the AI package or the SDK (it binds names the scan cannot see). And (N3436,
 K-h1): THE PERMIT of one send (app.ai.claude.permitted - its Permit, its context variable and `_claim`, which
 takes its send, too), which claude.call needs before it sends anything, granted only in caps.guarded's own
 body and kept in claude.py.
@@ -57,11 +58,16 @@ def); getattr, importlib, `__import__`, exec; a module of scripts/ or eval/ that
 scripts.helpers import send` - those modules are never imported: they run code at import); a sender passed in
 from another function, or reached on what a call returns (`claude.Quick().draft(...)` - Quick's own body is
 read: its use of `call` is reported there); the key read through a row (`db.get(AIProvider, ...).api_key` -
-the column is deferred with raiseload: it raises); the key's table reached some other way - through the
-metadata (`Base.metadata.tables[...]`), sqlalchemy.inspect(AIProvider), a table or a column made by name with
-the secret's type (`sa.table`, `sa.column`), a raw text read decrypted by hand (crypto.decrypt) - which a
-refusal in the column's own type would close at run time (models.py's, not this scan's: N3484); an address
-built from parts (an f-string). And rule 2 lets
+the column is deferred with raiseload: it raises) or loaded with it, the key named by a string or not at all
+(`select(AIProvider).options(undefer("*"))`, `db.get(..., options=[undefer("*")])`, `db.refresh(row,
+["api_key"])` - the eighth check's kh2-2); the key's table reached some other way - through the metadata
+(`Base.metadata.tables[...]`), sqlalchemy.inspect(AIProvider), a table made by name (`sa.table`) holding the
+key's own column. BEHIND THESE THE COLUMN'S OWN TYPE STANDS (N3327, K-h3): models.AIKeySecret decrypts only
+inside models.ai_key_read(), which client.key_for_call alone opens (watched here, above) - every such load
+raises models.AIKeyRefused at run time, before any plaintext exists. Seen by neither, declared: a column made
+by name with EncryptedSecret itself (`sa.column("api_key", EncryptedSecret())` - not the key's own type) and
+a raw text read decrypted by hand (crypto.decrypt) - each a deliberate decrypt of what the column stores; an
+address built from parts (an f-string). And rule 2 lets
 a sender that claims the permit inside work= through - several sends, a sender kept and called after the
 settle, a request asking for more than was reserved: claude.call's permit refuses those at run time, before
 anything is sent (N3436); and a client built for anything but the send claude.call claimed - a sender passed
@@ -95,6 +101,10 @@ KEY_COLUMN_AT = {("app/ai/client.py", "key_for_call"),         # the factory's r
                  ("app/api/routes_ai_provider.py", "_key_stored")}   # the status's "is it set" (no decrypt)
 KEY_TABLE = ("app.db.models.AIProvider.__table__", "app.db.models.AIProvider.__mapper__")   # (N3484)
 KEY_TABLE_AT = KEY_COLUMN_AT | {("app/ai/provider.py", "_column_default")}     # the form's defaults
+KEY_GRANT = "app.db.models.ai_key_read"                        # the key's one read (N3327, N3505) -
+KEY_GRANT_PARTS = {KEY_GRANT, "app.db.models._AI_KEY_READ"}    # and its context variable
+KEY_GRANT_AT = {("app/ai/client.py", "key_for_call")}          # where it is opened
+MODELS_FILE = "app/db/models.py"                               # where it is kept
 ADDRESS = "app.ai.client.BASE_URL"                             # the API's address (N3438)
 PERMIT = "app.ai.claude.permitted"                             # one send's permit (N3436)
 PERMIT_PARTS = {PERMIT, "app.ai.claude._PERMIT", "app.ai.claude.Permit",       # what can grant one -
@@ -122,7 +132,8 @@ CHAIN = {("app/ai/claude.py", "draft", "app.ai.claude.call"),
          ("app/ai/claude.py", "_send", "app.ai.client.built"),
          ("app/ai/drafting.py", "produce", "app.ai.drafting._from_claude"),
          ("app/ai/drafting.py", "_from_claude", "app.ai.claude.draft")}
-FOUND = {("app/ai/caps.py", "guarded", KEY_READ), ("app/ai/caps.py", "guarded", PERMIT)}
+FOUND = {("app/ai/caps.py", "guarded", KEY_READ), ("app/ai/caps.py", "guarded", PERMIT),
+         ("app/ai/client.py", "key_for_call", KEY_GRANT)}
 
 
 def _module(rel: str) -> str:
@@ -396,6 +407,11 @@ def _reference(rel, own, path, node, inside, parents, names):
         if permit == PERMIT and (rel, inside) in PERMIT_AT:
             return "found", (rel, inside, PERMIT)
         return ("ok", None) if rel == CLAUDE_FILE else ("wrong", (rel, node.lineno, permit))
+    grant = _watched(path, KEY_GRANT_PARTS)            # N3505: the column's one decrypt (N3327)
+    if grant is not None:
+        if grant == KEY_GRANT and (rel, inside) in KEY_GRANT_AT:
+            return "found", (rel, inside, KEY_GRANT)
+        return ("ok", None) if rel == MODELS_FILE else ("wrong", (rel, node.lineno, grant))
     if _watched(path, (KEY_READ,)):
         if (rel, inside) in KEY_READ_AT:
             return "found", (rel, inside, KEY_READ)
@@ -821,3 +837,39 @@ def test_the_forms_defaults_are_read_through_the_table_and_the_factory_may_read_
     assert scan("app/ai/client.py", key.replace("_column_default", "key_for_call"))[0] == []
     other_table = "from app.db import models as m\ndef f():\n    return m.AIDay.__table__\n"
     assert scan("app/ai/caps.py", other_table)[0] == []                # another table: nothing of the key
+
+
+# --- K-h3 (D/c70_adv8_findings.md kh2-2; design call N3505): the key's one read - models.ai_key_read and its
+# context variable, inside which alone the column's own type decrypts (N3327) - opened only in
+# client.key_for_call, kept in models.py
+@pytest.mark.parametrize("rel, source", [
+    ("app/api/made_up.py", "from app.db import models as m\ndef status(db):\n    with m.ai_key_read():\n"
+                           "        return db.get(m.AIProvider, m.AI_PROVIDER_ROW)\n"),
+    ("app/api/made_up.py", "from app.db.models import ai_key_read as opened\ndef f(read):\n"
+                           "    with opened():\n        return read()\n"),
+    ("app/api/made_up.py", "from app.db.models import _AI_KEY_READ\ndef f():\n    _AI_KEY_READ.set(True)\n"),
+    ("app/api/made_up.py", "from app.db import models\nGRANT = models.ai_key_read\n"),
+    ("app/ai/client.py", "from app.db import models as m\ndef built(key):\n    with m.ai_key_read():\n"
+                         "        return key\n"),
+    ("scripts/made_up.py", "from app.db import models as m\nwith m.ai_key_read():\n    pass\n"),
+], ids=["opened-in-a-route", "by-another-name", "its-context-variable", "a-module-constant",
+        "in-the-factorys-other-function", "in-scripts"])
+def test_the_keys_one_read_is_opened_nowhere_else(rel, source):
+    # the grant is what decrypts the column now: opened elsewhere, any load there would read the key
+    wrong = scan(rel, source)[0]
+    assert [name for _, _, name in wrong] in ([KEY_GRANT], ["app.db.models._AI_KEY_READ"]), wrong
+
+
+def test_the_factorys_read_opens_the_grant_and_models_keeps_it():
+    read = ("from sqlalchemy import select\nfrom app.db import models as m\ndef key_for_call(db):\n"
+            "    with m.ai_key_read():\n        return db.execute(select(m.AIProvider.api_key)).scalar()\n")
+    wrong, _, _, found = scan("app/ai/client.py", read)
+    assert wrong == [] and found == [("app/ai/client.py", "key_for_call", KEY_GRANT)]
+    assert sorted(name for _, _, name in scan("app/ai/client.py", read.replace("key_for_call", "other"))[0]) \
+        == [KEY_COLUMN, KEY_GRANT]
+    kept = ("from contextlib import contextmanager\nfrom contextvars import ContextVar\n"
+            "_AI_KEY_READ = ContextVar('ai_key_read', default=False)\n@contextmanager\ndef ai_key_read():\n"
+            "    token = _AI_KEY_READ.set(True)\n    yield\n    _AI_KEY_READ.reset(token)\n"
+            "class AIKeySecret:\n    def process_result_value(self, value, dialect):\n"
+            "        return _AI_KEY_READ.get()\n")
+    assert scan("app/db/models.py", kept)[0] == []          # its own definitions and uses

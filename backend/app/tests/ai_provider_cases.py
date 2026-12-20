@@ -147,9 +147,10 @@ def under_another_key(key: str) -> str:
 
 
 def stored_key():
-    """The key as the client factory reads it (K5): the column alone, decrypted."""
+    """The key as the client factory reads it (K5): the column alone, decrypted - inside its one read
+    (models.ai_key_read, N3327: any other load of the column raises)."""
     from sqlalchemy import select
-    with base.SessionLocal() as s:
+    with base.SessionLocal() as s, m.ai_key_read():
         return s.execute(select(m.AIProvider.api_key).where(m.AIProvider.id == m.AI_PROVIDER_ROW)).scalar()
 
 

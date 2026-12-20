@@ -25,7 +25,8 @@ is refused, claude.Unreserved, nothing built):
   the kind `environment`, before the key is read (N3303).
 
 `key_for_call(db)`: the stored key, read by its column alone - `select(AIProvider.api_key)`, the
-`_portal_token_read` pattern; the column is deferred with raiseload (SR-12) - decrypted here and nowhere else.
+`_portal_token_read` pattern; the column is deferred with raiseload (SR-12) - decrypted here and nowhere else:
+inside models.ai_key_read(), the one read its type, models.AIKeySecret, decrypts in (N3327, K-h3).
 A CryptoError (the key saved under another ENCRYPTION_KEY, or one this server's cannot open) becomes the kind
 `key_unreadable` - "cannot be read with this server's key - enter it again"; no key, `no_key`. It is read
 BEFORE the caps' reservation (K6), so a call that cannot be made reserves and sends nothing (CP-13); the
@@ -94,8 +95,9 @@ def key_for_call(db: Session) -> str:
     try:
         _environment_refuses()
         try:
-            key = db.execute(select(m.AIProvider.api_key)
-                             .where(m.AIProvider.id == m.AI_PROVIDER_ROW)).scalar()
+            with m.ai_key_read():                      # the column's one decrypt (N3327)
+                key = db.execute(select(m.AIProvider.api_key)
+                                 .where(m.AIProvider.id == m.AI_PROVIDER_ROW)).scalar()
         except CryptoError:
             raise errors.AIError(errors.KEY_UNREADABLE) from None
         if not key:

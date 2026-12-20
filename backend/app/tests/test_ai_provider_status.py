@@ -185,7 +185,7 @@ def test_the_status_opens_while_the_key_cannot_be_read(install):
     key = made_up_key()
     saved_row(model=SONNET, key_set_at=T, key_set_by="root@install.test", per_run_cap=3)
     stored = under_another_key(key)
-    with base.SessionLocal() as s, pytest.raises(CryptoError):            # the premise: it cannot be read
+    with base.SessionLocal() as s, pytest.raises(CryptoError), m.ai_key_read():   # the premise: unreadable
         s.execute(select(m.AIProvider.api_key)).scalar_one()
     r = Console(install["root"]).get()
     assert r.status_code == 200, r.text

@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import enum
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timezone
 
 from sqlalchemy import (
@@ -889,6 +892,46 @@ AI_PROVIDER_ROW = "install"                 # the one row's id, always (SR-12) -
 AI_DEFAULT_MODEL = "claude-opus-5-5"        # the model a new row starts with (decision 13)
 
 
+# The key's one read (N3327, K-h3 - the eighth adversarial check's kh2-2; S1's column, its run-time
+# guard): the column's own type decrypts only inside `ai_key_read()`, which app.ai.client.key_for_call
+# alone opens for its `select(AIProvider.api_key)` (the scan, test_ai_one_entry_point.py, keeps it there).
+# Any other load of the column - an entity with undefer("*") or db.get(..., options=[undefer("*")]),
+# db.refresh(row, ["api_key"]), a Core select of the table or its Column, through the metadata or
+# sqlalchemy.inspect - raises AIKeyRefused before any plaintext exists, whatever the column holds. The
+# writes (an INSERT, an assignment, an UPDATE's value) and a read of what is stored (type_coerce(api_key,
+# String()), a raw SQL read - crypto's re-keying) never run the type's result processing. A context
+# variable: per thread, so a block in one request opens nothing in another; reset when the block ends, an
+# error's end too.
+_AI_KEY_READ: ContextVar[bool] = ContextVar("ai_key_read", default=False)
+
+
+class AIKeyRefused(RuntimeError):
+    """The install's Claude key decrypted outside its one read (N3327) - the code's fault, never the user's
+    (not a CryptoError: client.key_for_call reads that as a key to enter again)."""
+
+
+@contextmanager
+def ai_key_read() -> Iterator[None]:
+    """The key's one read: inside this block alone AIProvider.api_key decrypts (client.key_for_call's)."""
+    token = _AI_KEY_READ.set(True)
+    try:
+        yield
+    finally:
+        _AI_KEY_READ.reset(token)
+
+
+class AIKeySecret(EncryptedSecret):
+    """EncryptedSecret for the install's Claude key alone: decrypted only inside `ai_key_read()` (N3327) -
+    refused before crypto.decrypt is reached. The same TEXT column and the same Fernet token (no migration);
+    re-keyed with the other secrets (crypto._secret_columns finds it as an EncryptedSecret)."""
+    cache_ok = True
+
+    def process_result_value(self, value, dialect):
+        if not _AI_KEY_READ.get():
+            raise AIKeyRefused("the AI provider's key is read only by app.ai.client.key_for_call (N3327)")
+        return super().process_result_value(value, dialect)
+
+
 class AIProviderKind(str, enum.Enum):
     """The install's AI provider (decision 13): Claude, through Anthropic's API - this version's only one."""
     anthropic = "anthropic"
@@ -903,9 +946,11 @@ class AIProvider(Base):
     secrets (app/crypto.py walks the models and reads each table's rows by `id`). Deferred WITH raiseload, in
     the model (a query's defer() is undone by a rollback - TR-19): a row loaded for its status never decrypts
     it, and reading `row.api_key` on it raises, so no status read, serialiser or audit diff can decrypt it
-    unseen (SR-12). The client factory reads it alone - `select(AIProvider.api_key)`; the status asks only
-    whether it is set - `type_coerce(AIProvider.api_key, String())`. Who set it (an email, as the audit log
-    names actors) and when.
+    unseen (SR-12). The client factory reads it alone - `select(AIProvider.api_key)`, inside `ai_key_read()`:
+    its type, AIKeySecret, decrypts nowhere else, so a load that undoes the deferral (undefer("*"),
+    refresh(row, ["api_key"]), a select of the table) raises AIKeyRefused (N3327); the status asks only
+    whether it is set - `type_coerce(AIProvider.api_key, String())`, never decrypted. Who set it (an email,
+    as the audit log names actors) and when.
 
     The model; the caps - people per run, drafts a (UTC) day, US cents a day (decision 7, N3106); who saved
     the form last. The last Test: when, whether it answered, how long it took, with which model, and a status
@@ -919,7 +964,7 @@ class AIProvider(Base):
         default=AIProviderKind.anthropic, server_default=AIProviderKind.anthropic.value)
     model: Mapped[str] = mapped_column(String(64), nullable=False, default=AI_DEFAULT_MODEL,
                                        server_default=AI_DEFAULT_MODEL)
-    api_key: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True,
+    api_key: Mapped[str | None] = mapped_column(AIKeySecret, nullable=True, deferred=True,
                                                 deferred_raiseload=True)
     key_set_at: Mapped[datetime | None] = mapped_column(TZDateTime())
     key_set_by: Mapped[str | None] = mapped_column(String(200))     # actor, like AuditLog.actor
