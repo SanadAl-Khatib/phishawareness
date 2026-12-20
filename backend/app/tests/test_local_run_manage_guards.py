@@ -295,3 +295,31 @@ def test_the_link_route_links_a_campaign_that_is_not_a_local_run_as_before(clien
     assert (r.status_code, r.json()) == (200, {"campaign_id": cid, "external_ref": ref})
     assert calls["forget_rids"] == [(cid,)]
     assert [rid for _, rid in _state(cid)[7]] == [None, None]
+
+
+# --- a value Manage does not know: refused before any rule (the manager's question, chat 70) ----------------
+# CampaignUpdate's own validators (schemas.py: VALID_STATUS, VALID_VECTORS, VALID_TIERS) answer it as a 422 -
+# so m.CampaignStatus(...) and m.AttackVector(...) never meet one, for a local run as for any campaign.
+UNKNOWN = [{"status": "bogus"}, {"status": ""}, {"status": "Running"}, {"attack_vector": "bogus"},
+           {"attack_vector": ""}, {"tier": 7}, {"tier": 0}]
+
+
+@pytest.mark.parametrize("body", UNKNOWN, ids=lambda body: repr(body))
+@pytest.mark.parametrize("kind", ["local run", "campaign"])
+def test_a_value_manage_does_not_know_is_a_422_and_changes_nothing(client, acme, operator, calls, body, kind):
+    cid = _run(client, acme, operator, "running") if kind == "local run" else _gophish_campaign(
+        client, acme, operator)
+    before = _state(cid)
+    r = _patch(client, acme, cid, operator, body)
+    assert r.status_code == 422, r.text
+    [problem] = r.json()["detail"]
+    assert problem["loc"] == ["body", next(iter(body))]
+    assert _state(cid) == before
+    assert calls == {"forget_rids": [], "link_problem": []}
+
+
+def test_the_values_manage_knows_are_the_models_own():
+    """What makes the 422 whole: each value set the edit accepts is its column's enum's, no more, no less."""
+    from app.api import schemas
+    assert schemas.VALID_STATUS == {s.value for s in m.CampaignStatus}
+    assert schemas.VALID_VECTORS == {v.value for v in m.AttackVector}
