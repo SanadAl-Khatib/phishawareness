@@ -28,8 +28,13 @@ anthropic._base_client.BaseClient, as eval/claude_guard.install finds them) name
 the factory (5.4: "the only place a client is built"), and eval/claude_guard.py, the tests' guard that wraps
 those constructors; the API's address ("anthropic.com") written only in the factory (a docstring sends
 nothing) - and, N3438 (caps-1), named only there (app.ai.client.BASE_URL); THE KEY'S COLUMN
-(app.db.models.AIProvider.api_key) named only in the factory's read (client.key_for_call) and in the status's
-"is it set" (routes_ai_provider._key_stored, never decrypted); no star import from the AI package or the SDK
+(app.db.models.AIProvider.api_key, and - N3484, K-h2, the seventh check's caps-2 - the table's own Column for
+it, AIProvider.__table__.c.api_key, which a Core select decrypts as well) named only in the factory's read
+(client.key_for_call) and in the status's "is it set" (routes_ai_provider._key_stored, never decrypted), and
+THE KEY'S TABLE (AIProvider.__table__ and AIProvider.__mapper__ - `.c['api_key']`, a select of the whole
+table: each returns the key decrypted, the column's deferred raiseload covers the ORM's entity loads alone)
+named only there and in provider._column_default, which reads the form's defaults, never a value; no star
+import from the AI package or the SDK
 (it binds names the scan cannot see). And (N3436,
 K-h1): THE PERMIT of one send (app.ai.claude.permitted - its Permit, its context variable and `_claim`, which
 takes its send, too), which claude.call needs before it sends anything, granted only in caps.guarded's own
@@ -52,7 +57,11 @@ def); getattr, importlib, `__import__`, exec; a module of scripts/ or eval/ that
 scripts.helpers import send` - those modules are never imported: they run code at import); a sender passed in
 from another function, or reached on what a call returns (`claude.Quick().draft(...)` - Quick's own body is
 read: its use of `call` is reported there); the key read through a row (`db.get(AIProvider, ...).api_key` -
-the column is deferred with raiseload: it raises); an address built from parts (an f-string). And rule 2 lets
+the column is deferred with raiseload: it raises); the key's table reached some other way - through the
+metadata (`Base.metadata.tables[...]`), sqlalchemy.inspect(AIProvider), a table or a column made by name with
+the secret's type (`sa.table`, `sa.column`), a raw text read decrypted by hand (crypto.decrypt) - which a
+refusal in the column's own type would close at run time (models.py's, not this scan's: N3484); an address
+built from parts (an f-string). And rule 2 lets
 a sender that claims the permit inside work= through - several sends, a sender kept and called after the
 settle, a request asking for more than was reserved: claude.call's permit refuses those at run time, before
 anything is sent (N3436); and a client built for anything but the send claude.call claimed - a sender passed
@@ -80,9 +89,12 @@ GUARD = "app.ai.caps.guarded"
 WRITE = "app.ai.drafting.write"
 KEY_READ = "app.ai.client.key_for_call"
 KEY_READ_AT = {("app/ai/caps.py", "guarded")}                 # where the key is read for a call (N3407)
-KEY_COLUMN = "app.db.models.AIProvider.api_key"                # the key's column (N3438)
+KEY_COLUMN = "app.db.models.AIProvider.api_key"                # the key's column (N3438) -
+KEY_COLUMNS = (KEY_COLUMN, "app.db.models.AIProvider.__table__.c.api_key")      # and the table's (N3484)
 KEY_COLUMN_AT = {("app/ai/client.py", "key_for_call"),         # the factory's read
                  ("app/api/routes_ai_provider.py", "_key_stored")}   # the status's "is it set" (no decrypt)
+KEY_TABLE = ("app.db.models.AIProvider.__table__", "app.db.models.AIProvider.__mapper__")   # (N3484)
+KEY_TABLE_AT = KEY_COLUMN_AT | {("app/ai/provider.py", "_column_default")}     # the form's defaults
 ADDRESS = "app.ai.client.BASE_URL"                             # the API's address (N3438)
 PERMIT = "app.ai.claude.permitted"                             # one send's permit (N3436)
 PERMIT_PARTS = {PERMIT, "app.ai.claude._PERMIT", "app.ai.claude.Permit",       # what can grant one -
@@ -388,8 +400,11 @@ def _reference(rel, own, path, node, inside, parents, names):
         if (rel, inside) in KEY_READ_AT:
             return "found", (rel, inside, KEY_READ)
         return "wrong", (rel, node.lineno, KEY_READ)
-    if _watched(path, (KEY_COLUMN,)):                  # N3438, caps-1
+    if _watched(path, KEY_COLUMNS):                    # N3438, caps-1; N3484, caps-2
         return ("ok", None) if (rel, inside) in KEY_COLUMN_AT else ("wrong", (rel, node.lineno, KEY_COLUMN))
+    table = _watched(path, KEY_TABLE)                  # N3484: every column of it, the key's among them
+    if table is not None:
+        return ("ok", None) if (rel, inside) in KEY_TABLE_AT else ("wrong", (rel, node.lineno, table))
     if _watched(path, (ADDRESS,)):
         return ("ok", None) if rel in CLIENT_FILES else ("wrong", (rel, node.lineno, ADDRESS))
     sender = _watched(path, SENDERS)
@@ -771,3 +786,38 @@ def test_rule_two_lets_the_claiming_senders_through():
         source = HEAD + GUARDED_CALL.format("work=lambda key, on_end: " + target)
         wrong, guarded, _, _ = scan("app/api/made_up.py", source)
         assert wrong == [] and len(guarded) == 1, (target, wrong)
+
+
+# --- K-h2 (D/c70_adv7_findings.md caps-2; design call N3484): the key's column through its table - the
+# table's own Column, the AIProvider table and its mapper - named only where the key's column may be ---------
+KEY_SELECT = "from sqlalchemy import select\nfrom app.db import models as m\ndef key(db):\n    return "
+
+
+@pytest.mark.parametrize("source", [
+    KEY_SELECT + "db.execute(select(m.AIProvider.__table__.c.api_key)).scalar()\n",
+    KEY_SELECT + "db.execute(select(m.AIProvider.__table__.c['api_key'])).scalar()\n",
+    KEY_SELECT + "dict(db.execute(select(m.AIProvider.__table__)).mappings().one())\n",
+    "from app.db.models import AIProvider\ndef key(db):\n"
+    "    return db.execute(AIProvider.__table__.select())\n",
+    KEY_SELECT + "db.execute(select(m.AIProvider.__mapper__.c.api_key)).scalar()\n",
+    "from app.db import models as m\ncolumn = m.AIProvider.__mapper__.columns['api_key']\n",
+    "from app.db import models as m\nkey_column = m.AIProvider.__table__.c.api_key\n",
+], ids=["the-tables-column", "by-its-name", "the-whole-table", "the-tables-select", "the-mappers-column",
+        "the-mappers-columns", "a-module-constant"])
+def test_the_key_column_through_its_table_is_reported(source):
+    # D/c70_adv7_findings.md caps-2: the first three returned the decrypted key - a Core select decrypts it,
+    # the deferred raiseload covers the ORM's entity loads alone - and the scan said wrong=[]
+    assert len(scan("app/api/made_up.py", source)[0]) == 1, scan("app/api/made_up.py", source)[0]
+
+
+def test_the_forms_defaults_are_read_through_the_table_and_the_factory_may_read_the_key_by_it():
+    defaults = ("from app.db import models as m\ndef _column_default(name):\n"
+                "    return m.AIProvider.__table__.c[name].default.arg\n")
+    assert scan("app/ai/provider.py", defaults)[0] == []              # provider.DEFAULTS: never a value
+    assert len(scan("app/ai/provider.py", defaults.replace("_column_default", "other"))[0]) == 1
+    assert len(scan("app/api/made_up.py", defaults)[0]) == 1
+    key = defaults.replace("c[name].default.arg", "c.api_key")         # the key's Column: the column's rule
+    assert len(scan("app/ai/provider.py", key)[0]) == 1
+    assert scan("app/ai/client.py", key.replace("_column_default", "key_for_call"))[0] == []
+    other_table = "from app.db import models as m\ndef f():\n    return m.AIDay.__table__\n"
+    assert scan("app/ai/caps.py", other_table)[0] == []                # another table: nothing of the key
