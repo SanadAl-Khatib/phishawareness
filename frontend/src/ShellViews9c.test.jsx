@@ -14,6 +14,7 @@ import App from "./App.jsx";
 import * as api from "./api.js";
 import { fakeServer, sections, signIn } from "./test/server.js";
 import { MODEL, MODEL_READ } from "./test/explanation.js";
+import { GET as AI_STATUS_READ, STATUS as AI_STATUS } from "./test/aiProvider.js";
 
 vi.mock("./components/EmployeeDrawer.jsx", async () => {
   const { createElement: h } = await import("react");
@@ -76,8 +77,9 @@ describe("the three views (N3116)", () => {
   });
 
   test("the super administrator: AI provider with no organisation open - and with one", async () => {
+    // the AI provider's view is built (K8) - it reads its status and the organisations
     const { user } = await console_({ role: "super_admin", tenant_id: null, email: "root@example.test" },
-      { "GET /api/v1/organisations": { body: ORGS } });
+      { "GET /api/v1/organisations": { body: ORGS }, [AI_STATUS_READ]: { body: AI_STATUS } });
     await screen.findByRole("heading", { level: 1, name: "Organisations" });
     const link = within(sections()).getByRole("link", { name: "AI provider" });
     expect(link).toHaveAttribute("href", "#/aiprovider");
@@ -85,7 +87,7 @@ describe("the three views (N3116)", () => {
     await user.click(link);
     await waitFor(() => expect(h1()).toHaveTextContent("AI provider"));
     expect(window.location.hash).toBe("#/aiprovider");
-    expect(screen.getByText(STUB)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Status" })).toBeInTheDocument();
   });
 });
 

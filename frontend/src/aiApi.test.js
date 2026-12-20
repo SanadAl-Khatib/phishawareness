@@ -198,6 +198,13 @@ describe("the sample draft (POST /api/v1/ai-provider/sample)", () => {
     await expect(sampleDraft({})).rejects.toMatchObject({ code: UNREAD_CHANGE, message: SAMPLE_UNREAD });
   });
 
+  test("a simulated sample may name no model asked (it asked none) - Claude's must", async () => {
+    signedIn({ [SAMPLE]: [{ body: { ...SIMULATED_SAMPLE, model_asked: null } }, { body: { ...SAMPLED,
+      model_asked: null } }] });
+    await expect(sampleDraft({ use: "simulated" })).resolves.toEqual({ ...SIMULATED_SAMPLE, model_asked: null });
+    await expect(sampleDraft({})).rejects.toMatchObject({ code: UNREAD_CHANGE, message: SAMPLE_UNREAD });
+  });
+
   test("simulated: the simulated provider's, or labelled by the server - else Claude's", () => {
     expect(isSimulated(SIMULATED_SAMPLE)).toBe(true);
     expect(isSimulated({ ...SIMULATED_SAMPLE, label: null })).toBe(true);

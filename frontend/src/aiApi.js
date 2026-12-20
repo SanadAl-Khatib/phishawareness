@@ -41,7 +41,9 @@ const texts = (list) => Array.isArray(list) && list.every(aText);
 const draftShaped = (d) => aRecord(d) && ["subject", "sender_role", "greeting", "button_label", "sign_off"]
   .every((k) => aText(d[k])) && texts(d.paragraphs) && texts(d.red_flags);
 const attemptShaped = (u) => aText(u.type) && aText(u.model) && aCount(u.input_tokens) && aCount(u.output_tokens);
-const sampleShaped = (s) => aRecord(s) && PROVIDERS.includes(s.provider) && aText(s.model_asked)
+// the model asked: Claude's sample names it; the simulated one asked none and may name none (K-h0's K-g-4 - N3176)
+const sampleShaped = (s) => aRecord(s) && PROVIDERS.includes(s.provider)
+  && (aText(s.model_asked) || (s.model_asked === null && s.provider === "simulated"))
   && noneOr(s.model_served, aText) && noneOr(s.draft, draftShaped) && listOf(attemptShaped)(s.usage)
   && aCount(s.cost_micro_usd) && aCount(s.ms)
   && ["stop_reason", "refusal_category", "error_kind", "label"].every((k) => noneOr(s[k], aText));
