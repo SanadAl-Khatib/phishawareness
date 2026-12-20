@@ -53,19 +53,23 @@ settled by then fails the draft as "unstable"). One pass, in order:
   `http://x`) - each scheme with any run of digits, `.`, `+` and `-` before it (N3339: "...javascript:",
   "-mailto:"); `www.`; a token holding an "@" (every email address); an IPv6 literal (with "::" or eight
   groups, bracketed or not, with its port) and an IPv4 one (four short numbers, which slip under the phone
-  rule, and the WHATWG forms with a hex part - "0x7f.1", "0x0a000005", N3384); a domain - a run of letters
-  (any script's, with their marks - an IDN written in its own letters is a domain too, N3331, N3362), digits,
-  symbols and punctuation that are not ASCII (a browser opens "snowman.net" as an IDN host, N3383), `.`, `-`
-  and `_` in which a part between two dots - or two dots: three are an ellipsis (N3385) -, or after the last,
-  reads as a TLD (it starts with a label of two to 63 letters, digits and marks that starts with a letter -
-  "com", "xn--p1ai", and "com-", "com2", "c0m" too) and the last part before it that is not empty holds a
-  letter, a digit or such a symbol (N3363: "evil-.com", "evil..com"; a dot lookalike - DOT_LOOKALIKES, N3386 -
-  is a dot here): stripped from where the run starts, whatever starts it (N3339: "...evil.com",
-  "_dmarc.example.com", "x-.evil.com"); a phone-like number - a run of numbers (every character with a
-  numeric value: any script's digits, the circled and dingbat ones, the CJK numerals - N3388) and separators
-  holding 7 or more numbers: every character that is no letter, number or mark nor of a comma's or a colon's
-  kind - spaces, every symbol and punctuation mark, N3364's dashes, slashes and middle dots among them - and
-  the letters drawn as a dash (PHONE_SEPARATORS, DASH_LETTERS, N3388);
+  rule, and the WHATWG forms with a hex part - "0x7f.1", "0x0a000005", N3384 -, a dot lookalike a dot there
+  too, N3403); a vanity number ("1-800-FLOWERS", "0800-HELPDESK" - _VANITY, N3404); a domain - a run of
+  letters (any script's, with their marks - an IDN written in its own letters is a domain too, N3331, N3362),
+  digits, symbols and punctuation that are not ASCII (a browser opens "snowman.net" as an IDN host, N3383),
+  `.`, `-` and `_` in which a part between two dots - or two dots: three are an ellipsis (N3385) -, or after
+  the last, reads as a TLD (it starts with a label of two to 63 letters, digits and marks that starts with a
+  letter - "com", "xn--p1ai", and "com-", "com2", "c0m" too) and the last part before it that is not empty
+  holds a letter, a digit or such a symbol (N3363: "evil-.com", "evil..com"; a dot lookalike - DOT_LOOKALIKES,
+  N3386 - is a dot here): stripped from where the run starts, whatever starts it (N3339: "...evil.com",
+  "_dmarc.example.com", "x-.evil.com"); a phone-like number - a run of numbers (every character with a numeric
+  value: any script's digits, the circled and dingbat ones, the CJK numerals - N3388) and gaps holding 7 or
+  more numbers, each gap GLUED - no space in it: of characters that are no letter, number or mark nor of a
+  comma's or a colon's kind nor a currency sign (every other symbol and punctuation mark, N3364's dashes,
+  slashes and middle dots among them), of modifier letters and letters drawn as a dash, and marks - or SPACED:
+  spaces and the joiners alone (JOINERS: the dashes, slashes, dots, brackets, lines and blanks a number is
+  written with), so "2026 & 2027" and an amount beside its currency sign keep their figures (PHONE_SEPARATORS,
+  DASH_LETTERS, N3388, N3402);
 - spaces collapsed, the ends trimmed.
 
 The time (N3339, N3381): each pattern tries only where a run of the characters it reads starts - a scheme's
@@ -132,14 +136,33 @@ _IGNORABLE = frozenset(chr(c) for low, high in IGNORABLE_RANGES for c in range(l
 # DOT (letters). Each is read as a dot by the domain rule only - the text keeps it.
 DOT_LOOKALIKES = frozenset(map(chr, (0x0701, 0x0702, 0xA4F8, 0xA60E, 0x10A50, 0x1D16D, 0x2022, 0x2027, 0x2219,
                                      0x22C5, 0x16EB, 0x2E31, 0x10101, 0x2E33)))
-# A phone number's groups (N3388, K-e2-5): its separators are every character that is no letter, digit or mark
-# nor of a comma's or a colon's kind, and these letters drawn as a dash, which NFKC leaves (names checked with
-# unicodedata 15.0.0): KATAKANA-HIRAGANA PROLONGED SOUND MARK (typed for the hyphen in Japanese numbers - NFKC
-# maps the halfwidth one to it), HANGUL JUNGSEONG EU (NFKC's form of HANGUL LETTER EU and its halfwidth one),
-# LATIN EPIGRAPHIC LETTER SIDEWAYS I, COPTIC CAPITAL LETTER DIALECT-P NI. Never a separator: the comma's kind
-# (",", ARABIC COMMA, ARABIC THOUSANDS SEPARATOR, IDEOGRAPHIC COMMA - "1,250,000") nor the colon's (":",
-# RATIO, MODIFIER LETTER COLON - a time).
-DASH_LETTERS = frozenset(map(chr, (0x30FC, 0x1173, 0xA7F7, 0x2CBA)))
+# A phone number's groups (N3388, K-e2-5; N3402, K-e3-6): its separators are every character that is no
+# letter, digit or mark nor of a comma's or a colon's kind, every modifier letter (Unicode's Lm - a tatweel, a
+# length or tone mark, KATAKANA-HIRAGANA PROLONGED SOUND MARK, typed for the hyphen in Japanese numbers: no
+# word writes one between two digits) and these letters drawn as a stroke, which NFKC leaves (names checked
+# with unicodedata 15.0.0): HANGUL JUNGSEONG EU (NFKC's form of HANGUL LETTER EU and its halfwidth one),
+# LATIN EPIGRAPHIC LETTER SIDEWAYS I, COPTIC CAPITAL LETTER DIALECT-P NI, BOPOMOFO LETTER I, CANADIAN
+# SYLLABICS FINAL SHORT HORIZONTAL STROKE and FINAL DOUBLE SHORT VERTICAL STROKES, LATIN LETTER DENTAL CLICK,
+# RUNIC LETTER ISAZ IS ISS I, TIFINAGH LETTER YAN, LISU LETTER I, the DEVANAGARI, SHARADA and NANDINAGARI
+# HEADSTROKEs, and the Duployan affixes drawn as a line (U+1BC70-1BC75, U+1BC86, U+1BC88, U+1BC96, U+1BC98).
+# Never a separator: the comma's kind (",", ARABIC COMMA, ARABIC THOUSANDS SEPARATOR, IDEOGRAPHIC COMMA -
+# "1,250,000") nor the colon's (":", RATIO, MODIFIER LETTER COLON - a time), nor a currency sign (an amount's
+# own, N3402).
+DASH_LETTERS = frozenset(map(chr, (0x30FC, 0x1173, 0xA7F7, 0x2CBA, 0x3127, 0x1428, 0x1426, 0x01C0, 0x16C1,
+                                   0x2D4F, 0xA4F2, 0xA8FB, 0x111DC, 0x119E3, 0x1BC70, 0x1BC71, 0x1BC72,
+                                   0x1BC73, 0x1BC74, 0x1BC75, 0x1BC86, 0x1BC88, 0x1BC96, 0x1BC98)))
+# The joiners (N3402, K-e3-2): what a number is written with when spaces stand around its separators - besides
+# the spaces, the dashes and connectors (Pd, Pc), the letters drawn as a dash, the dots and ASCII's - / ( ) +
+# _ ~ | backslash: the minus signs (MINUS SIGN, MODIFIER LETTER MINUS SIGN, HEAVY MINUS SIGN), the slashes
+# (FRACTION SLASH, DIVISION SLASH, BIG SOLIDUS), the middle dots no lookalike takes (MIDDLE DOT, KATAKANA
+# MIDDLE DOT), and the lines and blanks K-e2-5 named: HYPHEN BULLET, SWUNG DASH, DOUBLE VERTICAL LINE, BROKEN
+# BAR, HORIZONTAL LINE EXTENSION, VERTICAL LINE EXTENSION, DIVIDES, CJK STROKE H, BRAILLE PATTERN BLANK,
+# ARABIC FULL STOP, ARABIC DECIMAL SEPARATOR, the LIGHT, MEDIUM and HEAVY VERTICAL BARs, and the box drawing
+# block (U+2500-257F). Any other symbol or punctuation mark ("&", "!", "#", an arrow, a star) parts a number
+# only glued between its digits ("555&123&4567"), never with a space beside it ("2026 & 2027").
+JOINERS = frozenset(map(chr, (0x2212, 0x02D7, 0x2796, 0x2044, 0x2215, 0x29F8, 0x00B7, 0x30FB, 0x2043, 0x2053,
+                              0x2016, 0x00A6, 0x23AF, 0x23D0, 0x2223, 0x31D0, 0x2800, 0x06D4, 0x066B, 0x2758,
+                              0x2759, 0x275A, *range(0x2500, 0x2580))))
 COMMAS, COLONS = frozenset(map(chr, (0x060C, 0x066C, 0x3001))), frozenset(map(chr, (0x2236, 0xA789)))
 CACHE_MAX = 20_000              # characters whose value a table keeps (past it, each is worked out each time)
 
@@ -172,17 +195,20 @@ def _seen(ch: str) -> str | None:
 
 def _kind(ch: str) -> str:
     """A character's kind, one ASCII character the rules' patterns read (N3381): "a" a letter, "k" a letter
-    with a numeric value (the CJK numerals), "d" a letter drawn as a dash (DASH_LETTERS), "9" a decimal digit,
-    "n" another number (a circled or a dingbat one, ...), "m" a combining mark, "s" a symbol or a punctuation
-    mark that is not ASCII, "," and ":" a comma's and a colon's kind (COMMAS, COLONS), " " a space, "c"
-    anything else (none is left after `_visible`); an ASCII symbol or punctuation mark is its own kind - and a
-    dot lookalike is "." (DOT_LOOKALIKES)."""
+    with a numeric value (the CJK numerals), "d" a modifier letter or a letter drawn as a dash (Lm,
+    DASH_LETTERS), "9" a decimal digit, "n" another number (a circled or a dingbat one, ...), "m" a combining
+    mark, "j" a joiner that is not ASCII (Pd, Pc, JOINERS), "y" a currency sign that is not ASCII (Sc), "s"
+    another symbol or punctuation mark that is not ASCII, "," and ":" a comma's and a colon's kind (COMMAS,
+    COLONS), " " a space, "c" anything else (none is left after `_visible`); an ASCII symbol or punctuation
+    mark is its own kind - and a dot lookalike is "." (DOT_LOOKALIKES)."""
     if ch in DOT_LOOKALIKES:
         return "."
     if ch.isspace():
         return " "
     if ch.isalpha():
-        return "k" if ch.isnumeric() else "d" if ch in DASH_LETTERS else "a"
+        if ch.isnumeric():
+            return "k"
+        return "d" if ch in DASH_LETTERS or unicodedata.category(ch) == "Lm" else "a"
     if ch.isdecimal():
         return "9"
     if ch.isnumeric():
@@ -191,8 +217,14 @@ def _kind(ch: str) -> str:
         return "," if ch in COMMAS else ":"
     if ch.isascii():
         return ch if ch.isprintable() else "c"
-    family = unicodedata.category(ch)[0]
-    return "m" if family == "M" else "s" if family in "SP" else "c"
+    category = unicodedata.category(ch)
+    if category[0] == "M":
+        return "m"
+    if category == "Sc":
+        return "y"
+    if category in ("Pd", "Pc") or ch in JOINERS:
+        return "j"
+    return "s" if category[0] in "SP" else "c"
 
 
 _SEEN, _KINDS = _Table(_seen), _Table(_kind)
@@ -315,20 +347,37 @@ _IPV4_HEX = re.compile(r"(?<![0-9A-Za-z_.])(?:%s\.){0,3}%s\.?(?::[0-9]{1,5})?(?!
 # any case, with spaces inside and around (taken with it: "it-desk (at) acme (dot) net" is one address)
 _DEFANGED = re.compile(r"(?<!\s)\s*+[\[({]\s*(://|\.|(?ai:dot)|@|(?ai:at)|:)\s*[\])}]\s*")
 # each pattern with what a text must hold for it to match - a text without it is not scanned
-_ADDRESSES = ((_SCHEME_NAMED, ":"), (_SCHEME_SLASH, ":"), (_WWW, "."), (_AT, "@"), (_IPV6, ":"), (_IPV4, "."))
+_ADDRESSES = ((_SCHEME_NAMED, ":"), (_SCHEME_SLASH, ":"), (_WWW, "."), (_AT, "@"), (_IPV6, ":"))
+# an IPv4 literal is read with the dot lookalikes as dots (N3403, K-e3-7: "10" LISU TONE MYA TI "0" ... is
+# 10.0.0.5 to a reader, as the domain rule reads "acme-payroll" + it + "net")
+_AS_DOTS = str.maketrans(dict.fromkeys(DOT_LOOKALIKES, "."))
+# a vanity number (N3404, K-e3-4: "1-800-FLOWERS"): a phone prefix - "+" and a country code; "1" and a North
+# American toll-free code (8 and two digits), or such a code alone before a dash or a dot; the UK's free and
+# local-rate ones (08 or 03 and two digits); Australia's 1300 and 1800 - then groups of digits or letters, a
+# group of letters after a dash or a dot of any case, after a space of capitals alone (the keypad's letters:
+# "1 800 Mitarbeiter" is 1,800 people); stripped as `_vanity` says
+_KEYPAD_WORD = re.compile(r"[.\-][ .\-()]*[A-Za-z]{2}|[A-Z]{4}")
+_VANITY = re.compile(r"(?<![\w+])(?:\+\d{1,3}|1[ .\-]?8\d\d|8\d\d(?=[.\-])|0[38]\d\d|1[38]00)"
+                     r"(?:[ ()]*[.\-][ .\-()]*(?:\d+|[A-Za-z]{2,})(?![A-Za-z0-9])"
+                     r"|[ ()]+(?:\d+(?![A-Za-z])|[A-Z]{2,}(?![A-Za-z0-9])))+")
 TLD_LETTERS = (2, 63)
 class _Separators:
-    """`ch in PHONE_SEPARATORS`: whether a character parts a phone number's digit groups - N3388's rule (no
-    letter but DASH_LETTERS, no digit or other number, no mark, no comma's or colon's kind), read on its
-    kind; N3364's list (every dash and underscore, the minus signs, the slashes, the middle dots) is in it."""
+    """`ch in PHONE_SEPARATORS`: whether a character can part a phone number's digit groups - N3388's rule (no
+    letter but the modifier letters and DASH_LETTERS, no digit or other number, no mark, no comma's or colon's
+    kind) and no currency sign (N3402), read on its kind; N3364's list (every dash and underscore, the minus
+    signs, the slashes, the middle dots) is in it. With a space beside it, only a joiner does (N3402)."""
 
     def __contains__(self, ch: str) -> bool:
-        return len(ch) == 1 and _KINDS[ord(ch)] not in "ak9nm,:c"
+        return len(ch) == 1 and _KINDS[ord(ch)] not in "ak9nm,:cy$"
 
 
 PHONE_SEPARATORS = _Separators()
-# on the kinds: a number (any with a numeric value), then separators and numbers, ending with a number
-_PHONE = re.compile(r"[+(]?[9kn](?:[^ak9nm,:]*[9kn])*")
+# on the kinds: a number (any with a numeric value), then gaps and numbers, ending with a number; a gap is
+# GLUED - no space in it: any separators, marks among them (a mark on a dash letter or a numeral hides
+# nothing, K-e3-6) - or SPACED: spaces and the joiners alone (N3402); each read whole (possessive), so the
+# time is linear
+_GLUED, _SPACED = r"[^ak9n,:cy$ ]*+", r"[ jdm.\-/()+_~|\\]*+"
+_PHONE = re.compile(r"[+(]?[9kn](?:(?:%s|%s)[9kn])*" % (_GLUED, _SPACED))
 PHONE_DIGITS = 7
 _SPACES = re.compile(r"\s+")
 
@@ -343,8 +392,9 @@ _SPACES = re.compile(r"\s+")
 # run starts, whatever starts it (N3339: "...evil.com", "_dmarc.example.com"); the token is cut from there.
 # Each part is read from its start once (the atomic group), so the time is linear.
 _DOMAIN = re.compile(
-    r"(?<![akd9nms._\-])[akd9nms._\-]*?"               # from where the run starts
-    r"(?<![akd9nms_\-])(?>[m_\-]*[akd9ns][akd9nms_\-]*)"   # a part, whole, holding a letter, digit or symbol
+    r"(?<![akd9nmsjy._\-])[akd9nmsjy._\-]*?"            # from where the run starts
+    r"(?<![akd9nmsjy_\-])(?>[m_\-]*[akd9nsjy][akd9nmsjy_\-]*)"     # a part, whole, holding a letter, a
+                                                                # digit or a symbol ("s", "j" or "y")
     r"\.\.?(?!\.)"                                      # its dot - or two; three are an ellipsis (N3385)
     r"[akd][akd9nm]{%d,%d}(?![akd9nm])" % (TLD_LETTERS[0] - 1, TLD_LETTERS[1] - 1))   # the TLD's label
 
@@ -367,8 +417,29 @@ def _no_domains_nor_phones(text: str) -> str:
     return _cut(text, phones) if phones else text
 
 
-def _hex_ipv4(match: re.Match) -> str:
-    return "" if "0x" in match.group().lower() else match.group()
+def _ipv4s(text: str) -> str:
+    """`text` without its IPv4 literals - four short numbers, and the WHATWG forms with a hex part - read with
+    the dot lookalikes as dots (N3403)."""
+    dotted = text.translate(_AS_DOTS) if any(dot in text for dot in DOT_LOOKALIKES) else text
+    if "." not in dotted and "0x" not in dotted and "0X" not in dotted:
+        return text
+    spans = [found.span() for found in _IPV4.finditer(dotted)]
+    if spans:
+        text, dotted = _cut(text, spans), _cut(dotted, spans)
+    if "0x" in dotted or "0X" in dotted:
+        text = _cut(text, [found.span() for found in _IPV4_HEX.finditer(dotted)
+                           if "0x" in found.group().lower()])
+    return text
+
+
+def _vanity(match: re.Match) -> str:
+    """A vanity number's run stripped - when it holds 3 digits or more, PHONE_DIGITS characters a keypad dials
+    and a keypad's word: letters after a dash or a dot, or four capitals or more ("0800 GMT" is a time)."""
+    found = match.group()
+    digits, letters = sum(map(str.isdigit, found)), sum(map(str.isalpha, found))
+    if digits >= 3 and digits + letters >= PHONE_DIGITS and _KEYPAD_WORD.search(found):
+        return ""
+    return found
 
 
 def _defanged(match: re.Match) -> str:
@@ -398,8 +469,7 @@ def _one_pass(text: str) -> str:
     for pattern, needs in _ADDRESSES:
         if needs in text:
             text = pattern.sub("", text)
-    if "0x" in text or "0X" in text:
-        text = _IPV4_HEX.sub(_hex_ipv4, text)
+    text = _VANITY.sub(_vanity, _ipv4s(text))
     text = _no_domains_nor_phones(text)
     return _SPACES.sub(" ", text).strip()
 

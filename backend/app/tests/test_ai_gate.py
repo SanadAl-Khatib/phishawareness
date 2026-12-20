@@ -697,7 +697,11 @@ def test_the_longest_text_the_gate_cleans_is_cleaned_quickly():
                  # N3400-N3401: the CJK full stops, the brace and percent nests
                  (chr(0x3002) + "a") * 1200, ("a" + chr(0x3002)) * 1200, (chr(0x4E00) + chr(0x3002)) * 1200,
                  "a" + chr(0x3002) + "-" * 2398, chr(0xFF0E) * 2400, ("1" + chr(0xFF0E)) * 1200,
-                 "}{" * 599 + "}}", "%" * 800 + "2E" * 800):
+                 "}{" * 599 + "}}", "%" * 800 + "2E" * 800,
+                 # N3402-N3404: the gaps, the currency signs, the modifier letters, the vanity numbers, IPv4
+                 (" 1 &") * 600, ("1" + chr(0x20AC)) * 1200, ("1" + chr(0x0640)) * 1200, ("1 - ") * 600,
+                 ("1" + chr(0x0640) + chr(0x064E)) * 800, "1-800-" + "A" * 2394, "+1 " + "AB " * 799,
+                 "0800" + "-AB" * 798, "1-800" + "-1" * 1197, ("10" + chr(0x2022)) * 800, "1 " * 1199 + "X"):
         started = time.monotonic()
         try:
             gate.check(with_(paragraphs=[text[:2400]]))
@@ -1218,3 +1222,109 @@ def test_the_markup_is_stripped_at_most_eight_rounds_a_pass():
     assert gate._one_pass("Keep " + nested(9) + " this") == "Keep &amp; this"
     assert gate.clean("Keep " + nested(8 * 4) + " this") == "Keep this"      # the fifth pass: nothing left
     assert failed(with_(subject="Keep " + nested(8 * 4 + 1))) == "gate_unstable:subject"
+
+
+# K-e3-2 (N3402): a phone number's gap between two groups of numbers is GLUED - no space in it - of any
+# separators N3388 takes but a currency sign, or SPACED - spaces with only the joiners a number is written
+# with (the dashes and connectors, the minus signs, the slashes, the dots, the brackets, "+", "~", "|", "\",
+# the lines and blanks, the letters drawn as a dash): so amounts beside a currency sign, "&", "!", an arrow
+# or "#" keep their figures, and every phone form of K-e2-5 (glued) is stripped still
+@pytest.mark.parametrize("text", [
+    "Claim your " + chr(0xA3) + "500" + chr(0x2013) + chr(0xA3) + "1000 holiday bonus before Friday.",
+    "Claim your $1000-$2000 bonus today", "A bonus of " + chr(0x20AC) + "500 " + chr(0x2013) + " "
+    + chr(0x20AC) + "1000 is waiting", "Ihre Pr" + chr(0xE4) + "mie von 1.000 " + chr(0x20AC) + " "
+    + chr(0x2013) + " 2.000 " + chr(0x20AC) + " wartet.", "Su bono de 500 " + chr(0x20AC) + " " + chr(0x2013)
+    + " 1.000 " + chr(0x20AC) + " le espera.", "Rates for 2026 & 2027 are now available.",
+    "Rates rise in 2026! 2027 brings more", "Your bonus: " + chr(0x20AC) + "1.500 " + chr(0x2192) + " "
+    + chr(0x20AC) + "2.000", "Ticket #4521 / #7788", "from 1.500 " + chr(0x2192) + " 2.000 points",
+    chr(0xA5) + "1200" + chr(0xFF5E) + chr(0xA5) + "3400", "1500" + chr(0x20B9) + " - 2500" + chr(0x20B9),
+], ids=["pound-range", "dollar-range", "euro-spaced", "de", "es", "ampersand", "exclamation", "arrow-euro",
+        "tickets", "arrow", "yen-tilde", "rupee"])
+def test_amounts_beside_a_currency_sign_or_a_spaced_symbol_keep_their_figures(text):
+    # D/c69_adv3_findings.md K-e3-2: each lost its figures ("Claim your " + pound + " holiday bonus")
+    assert gate.clean(text) == unicodedata.normalize("NFKC", text)
+
+
+@pytest.mark.parametrize("form", ["555 {s} 123 {s} 4567", "(555) 123{s}4567", "+44 20 {s} 7946 {s} 0958"])
+@pytest.mark.parametrize("code", [0x2D, 0x2E, 0x2F, 0x5F, 0x7E, 0x7C, 0x5C, 0x2013, 0x2212, 0x00B7, 0x2022,
+                                  0x2800, 0x2500, 0x30FC, 0x0640])
+def test_a_spaced_phone_number_with_a_joiner_is_stripped(code, form):
+    assert gate.clean("call " + form.format(s=chr(code)) + " today") == "call today"
+
+
+@pytest.mark.parametrize("text", ["555 & 123 & 4567", "555 # 123 # 4567", "2026 ! 2027", "555 " + chr(0x2192)
+                                  + " 123", chr(0x20AC) + "555" + chr(0x20AC) + "123" + chr(0x20AC) + "4567"])
+def test_a_spaced_symbol_or_a_currency_sign_parts_numbers(text):
+    assert gate.clean(text) == text
+
+
+def test_the_phone_separators_hold_no_currency_sign():
+    for ch in ["$", chr(0x20AC), chr(0xA3), chr(0xA5), chr(0x20B9)]:
+        assert ch not in gate.PHONE_SEPARATORS
+    for ch in ["&", "#", "!", chr(0x2192), chr(0x2013), chr(0x2800)]:
+        assert ch in gate.PHONE_SEPARATORS                  # in a glued gap still
+
+
+# K-e3-6 (N3402): every modifier letter (Unicode's Lm - a tatweel, a length or tone mark, the prolonged sound
+# mark) and the letters drawn as a stroke are a gap between digits, and a combining mark in a gap or on a
+# numeral hides nothing
+@pytest.mark.parametrize("code", [0x0640, 0x07FA, 0x02CD, 0x02C9, 0x3127, 0x1428, 0x01C0, 0x16C1, 0x02C8,
+                                  0x2D4F, 0xA4F2, 0xA8FB, 0x1426, 0x30FC, 0x1173])
+def test_a_letter_drawn_as_a_stroke_between_digits_parts_a_phone_number(code):
+    assert gate.clean("call 555" + chr(code) + "123" + chr(code) + "4567 today") == "call today"
+
+
+@pytest.mark.parametrize("text", [
+    "call 555" + chr(0x30FC) + chr(0x0301) + "1234" + chr(0x30FC) + chr(0x0301) + "567 today",
+    "call " + "".join(map(chr, (0x4E94, 0x4E94, 0x4E94, 0x302A, 0x4E00, 0x4E8C, 0x4E09, 0x56DB))) + " today",
+    "call 555" + chr(0x0640) + chr(0x064E) + "123" + chr(0x0640) + "4567 today",
+], ids=["prolonged-mark-acute", "cjk-tone-mark", "tatweel-fatha"])
+def test_a_combining_mark_in_a_phone_number_hides_nothing(text):
+    assert gate.clean(text) == "call today"
+
+
+def test_a_modifier_letter_in_a_word_stays():
+    for word in ["".join(map(chr, (0x645, 0x640, 0x62D, 0x640, 0x645, 0x62F))), "Hawai" + chr(0x02BB) + "i",
+                 "".join(map(chr, (0x4EBA, 0x3005))), "x" + chr(0x02D0) + "y"]:
+        assert gate.clean(word + " 2026") == word + " 2026"
+
+
+# K-e3-4 (N3404): a vanity number - a phone prefix (a country code, a North American toll-free code, the UK's
+# and Australia's free and local-rate ones), then groups of digits and of the keypad's letters
+@pytest.mark.parametrize("text, left", [
+    ("Call 1-800-FLOWERS today", "Call today"), ("Call 1-800-PAYROLL today", "Call today"),
+    ("Ring 0800-HELPDESK now", "Ring now"), ("Call +1 800 HR HELP now", "Call now"),
+    ("Call 1-800-555-HELP now", "Call now"), ("Call 1 800 FLOWERS now", "Call now"),
+    ("Call 800-PAYROLL now", "Call now"), ("Call 1300 SMILES now", "Call now"),
+    ("Call 1-800-Flowers now", "Call now"), ("Call 0845.HELP.DESK now", "Call now"),
+], ids=["flowers", "payroll", "helpdesk", "spaced", "digits-then-letters", "spaced-flowers", "800", "au",
+        "title-case-dashed", "dotted"])
+def test_a_vanity_phone_number_is_stripped(text, left):
+    # D/c69_adv3_findings.md K-e3-4: each was kept, or "-HELP" left
+    assert gate.clean(text) == left
+
+
+@pytest.mark.parametrize("text", ["by 0800 GMT", "Form 1099-MISC is ready", "the 1040-SR form",
+                                  "over 800 STAFF", "in 1800 BC", "+1 FOR ALL", "1 800 Mitarbeiter",
+                                  "Q4 2026 OKR", "the 2026 HR TEAM", "COVID-19 TEST", "Model 300-XL",
+                                  "Call 1-800 now"])
+def test_numbers_beside_capitals_that_are_no_vanity_number_stay(text):
+    assert gate.clean(text) == text
+
+
+# K-e3-7 (N3403): an IPv4 literal written with the gate's own dot lookalikes (DOT_LOOKALIKES, N3386)
+@pytest.mark.parametrize("text", ["Go to 10" + chr(0xA4F8) + "0" + chr(0xA4F8) + "0" + chr(0xA4F8) + "5 now",
+                                  "Go to 8" + chr(0x2022) + "8" + chr(0x2022) + "8" + chr(0x2022) + "8 now",
+                                  "Go to 127" + chr(0x2027) + "0" + chr(0x2027) + "0" + chr(0x2027) + "1 now",
+                                  "Go to 0x7f" + chr(0x2219) + "1 now",
+                                  "Go to 10.0" + chr(0x22C5) + "0.5 now"],
+                         ids=["lisu", "bullet", "hyphenation-point", "hex-bullet-operator", "dot-operator"])
+def test_an_ipv4_literal_with_dot_lookalikes_is_stripped(text):
+    assert gate.clean(text) == "Go to now"
+
+
+def test_a_list_with_dot_lookalikes_is_no_ipv4_literal():
+    bullet = chr(0x2022)
+    for text in [bullet + " Item 1", "1 " + bullet + " 2 " + bullet + " 3 " + bullet + " 4",
+                 "step 1" + bullet + "2"]:
+        assert gate.clean(text) == text
