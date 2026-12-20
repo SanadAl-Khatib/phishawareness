@@ -179,9 +179,10 @@ def local_run_recording():
     """The rule of a local run whose links record (Phase 9c, R4-R5; 4.5, 4.7,
     decision 43): its campaign running AND its own sim_runs row sent and
     neither halted nor completed. The run's own row as well as the campaign's
-    status: Manage's edit can put a campaign's status back (until R7 guards a
-    local run), and the kill switch must hold whatever it says - a draft set
-    running by hand, or a halted or completed run put back, records nothing
+    status: the kill switch must hold whatever the status says - Manage's edit
+    could put a campaign's status back before R7 (api/sim_guards refuses it
+    for a local run since), and a status written by hand still can: a draft
+    set running, or a halted or completed run put back, records nothing
     (design call N3210). A SQL clause over Campaign and SimRun - the landing
     route's lookup and the beacon's check (records_landing) use this one."""
     c, r = m.Campaign, m.SimRun

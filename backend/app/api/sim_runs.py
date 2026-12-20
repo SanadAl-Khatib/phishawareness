@@ -10,10 +10,12 @@ organisation the super admin ticked on the AI provider screen (`ai_provider_tena
 profile, of `credential_harvest` or `link_only`, for one department's active people or for picked people -
 each the organisation's own (one query by organisation), active and on a reserved domain - 1 to min(the
 saved per-run cap, MAX_PEOPLE) of them. It makes the campaign (no GoPhish link, status draft), its sim_runs
-row, one target a person carrying our own rid, and an audit row. A refusal makes nothing. GET /sim/runs
-lists the organisation's runs, GET /sim/runs/{id} answers one - found by its id and the organisation
-together (find_run) - and GET /sim/context answers what the run's form needs: the tick, the newest company
-profile and the events. No answer carries a rid.
+row, one target a person carrying our own rid, and an audit row. A refusal makes nothing. The create and the
+send take the organisation's lock - the roster writers' - before they read its people (lock_people; rf-1).
+GET /sim/runs lists the organisation's runs, GET /sim/runs/{id} answers one - found by its id and the
+organisation together (find_run) - and GET /sim/context answers what the run's form needs: the tick, the
+newest company profile and the events. No answer carries a rid. A write of the send or an end that finds the
+run gone - deleted in Manage meanwhile - answers the run's 404, never another cause (rf-2).
 
 R3 - the send (decisions 2, 4, 42; SR-04, SR-05; N3109): POST /sim/runs/{id}/send, with the "authorised"
 tick, puts each person's message, in our fixed frame (frame()), into the demo inbox - nothing leaves this PC -
@@ -236,6 +238,21 @@ def newest_profile(db: Session, tenant_id: str):
                       .order_by(p.created_at.desc(), p.id.desc()).limit(1)).first()
 
 
+def lock_people(db: Session, tenant_id: str) -> None:
+    """The organisation's lock - the one every roster writer takes before it writes (tenancy.lock_roster) -
+    taken by a run's create and send before they read its people (the sixth adversarial check's rf-1): a
+    roster delete then waits for the run's commit, or the run reads the roster after the delete's - never a
+    person deleted between the read and the write (a FOREIGN KEY failure, a 500). lock_roster's two
+    statements, the row's id selected, never the row (design call N3460; N2985's pattern, as
+    routes_portal._lock_organisation): loading it decrypts the organisation's six secret columns, and one
+    this server cannot read would fail every create and send (N2984). Postgres: the row FOR NO KEY UPDATE;
+    SQLite: a no-op UPDATE of its name - the database's write lock, taken as the request's first write."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name)
+                   .execution_options(synchronize_session=False))
+    db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True))
+
+
 def find_run(db: Session, tenant_id: str, run_id: str) -> tuple[m.Campaign, m.SimRun]:
     """A local run of the organisation in the path - its campaign and its sim_runs row - by its id AND the
     organisation, in one query: another organisation's run, or a campaign that is not a local run, is 404
@@ -412,6 +429,7 @@ def create_run(tenant_id: str, body: ss.RunCreate, db: Session = Depends(get_db)
     """A new local run (R1) - its campaign, its sim_runs row, one target a person and the audit row."""
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
+    lock_people(db, tenant_id)           # before the people are read (rf-1)
     if not is_ticked(db, tenant_id):
         raise HTTPException(409, NOT_TICKED)
     if newest_profile(db, tenant_id) is None:
@@ -442,6 +460,7 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
     """Send the run (R3): each person's message in our frame, from the newest approved draft of their kind,
     into the demo inbox - nothing leaves this PC - and the run is running from now on."""
     enforce_tenant(user, tenant_id)
+    lock_people(db, tenant_id)           # first: whatever it reads after, a roster delete waits for (rf-1)
     campaign, run = find_run(db, tenant_id, run_id)
     if not body.authorized:
         raise HTTPException(422, NOT_AUTHORISED)
@@ -454,6 +473,7 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
         raise HTTPException(409, NO_PROFILE_TO_SEND)
     people = _people(db, campaign)
     if not people:                       # R1 refuses an empty run; a roster delete can empty it after (N3213)
+        _still_there(db, campaign.id)    # ... and the run's own delete empties it too (rf-2)
         raise HTTPException(409, NOBODY_TO_SEND)
     cap = people_cap(db)                 # the cap saved now - lowered since the create, maybe (N3422)
     if len(people) > cap:
@@ -481,7 +501,7 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
                                 m.SimRun.halted_at.is_(None), m.SimRun.completed_at.is_(None))
                          .values(sent_at=now, sent_by=user.email))
     if claimed.rowcount != 1:            # the run's own row says it was sent or ended - meanwhile too (N3213)
-        raise HTTPException(409, SENT_ALREADY if _was_sent(db, campaign.id) else ENDED_BEFORE_SENT)
+        _refused_write(db, campaign.id, sent=SENT_ALREADY, not_sent=ENDED_BEFORE_SENT)
     for target, e in people:
         target.effective_tier = tiers[target.id]
         sent = newest[kinds[target.id]]
@@ -512,10 +532,20 @@ def _record_sent(db: Session, campaign: m.Campaign, people: list[m.Employee], at
                for p in people if p.id not in had)
 
 
-def _was_sent(db: Session, run_id: str) -> bool:
-    """Whether the run's own row says it was sent - read again after a write of the send or an end that it
-    refused, to say which refusal it is."""
-    return db.execute(select(m.SimRun.sent_at).where(m.SimRun.campaign_id == run_id)).scalar() is not None
+def _still_there(db: Session, run_id: str):
+    """The run's own row, read again - or the run's 404 when it is gone: its campaign deleted in Manage
+    meanwhile, committed after the request found it (the sixth adversarial check's rf-2) - never a refusal
+    that names another cause."""
+    row = db.execute(select(m.SimRun.sent_at).where(m.SimRun.campaign_id == run_id)).first()
+    if row is None:
+        raise HTTPException(404, RUN_NOT_FOUND)
+    return row
+
+
+def _refused_write(db: Session, run_id: str, *, sent: str, not_sent: str):
+    """A write of the send or an end that found no row to write: which refusal it is, read again - the run
+    gone (404, rf-2), its own row sent (`sent`), or not (`not_sent`)."""
+    raise HTTPException(409, sent if _still_there(db, run_id).sent_at is not None else not_sent)
 
 
 def _end(db: Session, tenant_id: str, run_id: str, user: CurrentUser, ended: m.CampaignStatus,
@@ -534,7 +564,7 @@ def _end(db: Session, tenant_id: str, run_id: str, user: CurrentUser, ended: m.C
                              m.SimRun.halted_at.is_(None), m.SimRun.completed_at.is_(None))
                       .values({at: _now(), by: user.email}))
     if done.rowcount != 1:               # the run's own row says it ended, or was never sent - meanwhile too
-        raise HTTPException(409, ENDED_ALREADY if _was_sent(db, campaign.id) else NEVER_SENT)
+        _refused_write(db, campaign.id, sent=ENDED_ALREADY, not_sent=NEVER_SENT)
     campaign.status = ended
     _audit(db, tenant_id, user.email, action, {"run": campaign.id})
     db.commit()
