@@ -1018,3 +1018,43 @@ def test_the_phone_separators_are_a_rule():
     for ch in [",", ":", chr(0x066C), chr(0x060C), chr(0x3001), chr(0x2236), "a", "7", chr(0x0301),
                chr(0x4E00)]:
         assert ch not in gate.PHONE_SEPARATORS
+
+
+# --- the mutation check's tests for K-e3 (N3380-N3389) ------------------------------------------------------
+def test_a_text_settles_within_five_passes_or_fails():
+    # N3381: MAX_PASSES 5 - alternation(3) needs four changing passes and a fifth that changes nothing
+    assert gate.MAX_PASSES == 5
+    assert gate.check(with_(subject="Ok " + alternation(3)))["subject"] == "Ok"
+    assert failed(with_(subject="Ok " + alternation(4))) == "gate_unstable:subject"
+
+
+def test_the_kinds_tables_keep_at_most_cache_max_characters(monkeypatch):
+    # N3381: a text of many scripts' characters fills the tables to their bound, never past it - and the
+    # characters past it are read all the same (tables of the test's own: the shared ones stay as they were)
+    monkeypatch.setattr(gate, "_KINDS", gate._Table(gate._kind))
+    monkeypatch.setattr(gate, "_SEEN", gate._Table(gate._seen))
+    letters = [chr(c) for c in [*range(0x3400, 0x4DC0), *range(0x4E00, 0xA000)] if not chr(c).isnumeric()]
+    text = " ".join(letters[:gate.CACHE_MAX + 5000])              # CJK ideographs: letters, NFKC-stable
+    assert gate.clean(text) == text
+    assert len(gate._KINDS) <= gate.CACHE_MAX and len(gate._SEEN) <= gate.CACHE_MAX
+
+
+@pytest.mark.parametrize("text", ["see (.NET) now", "it's 'quoted'.", 'say "hi".', "a (b).c", "x!.y",
+                                  "tea.(com)"])
+def test_an_ascii_symbol_beside_a_dot_holds_no_domain(text):
+    # N3383: no registry takes an ASCII symbol in a label, and these are prose
+    assert gate.clean(text) == text
+
+
+def test_the_hex_rule_strips_only_a_literal_with_a_hex_part():
+    assert gate.clean("0x1 and 3.5 days, version 2.4.1 or 127.1") == "and 3.5 days, version 2.4.1 or 127.1"
+
+
+@pytest.mark.parametrize("text, left", [
+    ("Enrol by 12/31/2026.", "Enrol by ."), ("the 2026" + chr(0x2013) + "2027 plan year", "the plan year"),
+    ("dated 11/15/2026 today", "dated today"), ("from 2026/2027 on", "from on"),
+])
+def test_slash_dates_and_dashed_year_ranges_stay_stripped(text, left):
+    # K-e2-2, N3385: the plan's rule counts digits (7 or more, with separators), not what they mean - the
+    # system prompt asks for dates in words and no number over four digits
+    assert gate.clean(text) == left

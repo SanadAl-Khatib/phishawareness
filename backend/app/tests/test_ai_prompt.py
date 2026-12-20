@@ -601,6 +601,15 @@ def test_the_checks_slowest_texts_leave_in_well_under_a_tenth_of_a_second(value,
 EMPTIED_TAG = "www" + nested(19) + "." + chr(0x3316) * 23      # "www." whole only once the nest is gone
 
 
+def test_a_text_within_the_raw_bound_whose_nfkc_form_is_far_over_it_is_cleaned_quickly():
+    # N3380: the raw form within the bound (3,700 characters), its NFKC form 66,000 - cut to the bound before
+    # the five passes an alternation takes, not cleaned whole
+    value = "Ok " + alternation(3) + " " + FDFA * 3700
+    assert len(value) <= prompt.RAW_TIMES * prompt.DESCRIPTION_MAX
+    assert len(unicodedata.normalize("NFKC", value)) > 16 * prompt.RAW_TIMES * prompt.DESCRIPTION_MAX
+    assert quickest(prompt._text, value, prompt.DESCRIPTION_MAX) < 0.1
+
+
 def test_tags_are_read_to_a_bound_whatever_is_emptied():
     # 50 tags each emptied only at the last pass took 5 s; a tag list is read to TAGS_READ items (N3382)
     emptied = EMPTIED_TAG
@@ -662,5 +671,5 @@ def test_a_raw_cut_inside_a_tag_lets_no_number_leave(tail, inside):
 def test_a_tag_the_cut_leaves_open_is_dropped_and_a_closed_one_is_stripped_as_ever():
     assert prompt._text(cut_in_its_end(" Join us <b class=x> now", len(" Join us <b class=x")),
                         prompt.DESCRIPTION_MAX) == "Read the notice Join us"
-    assert prompt._text(cut_in_its_end(" Join <b>us</b> now", len(" Join <b>us</b> n")),
-                        prompt.DESCRIPTION_MAX) == "Read the notice Join us"
+    assert prompt._text(cut_in_its_end(" Join <b>us</b> today now", len(" Join <b>us</b> today n")),
+                        prompt.DESCRIPTION_MAX) == "Read the notice Join us today"
