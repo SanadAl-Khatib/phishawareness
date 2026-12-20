@@ -10,7 +10,8 @@ from starting (the tests turn it off).
   used, revoked or expired more than KEEP ago; allowances (Phase 7b) that
   ended - removed or run out - more than KEEP ago, and the lookup's remembered
   answers older than NETWORK_KEEP and its days' counts older than KEEP
-  (UTC days). Nothing else - never the audit
+  (UTC days); Claude's day counts (ai_days - Phase 9c, R7, decision 44)
+  older than KEEP, the same way. Nothing else - never the audit
   log, the two-step tables or any other record. In batches of BATCH rows,
   each its own short transaction; a busy database ("database is locked") is
   logged and the next run tries again: the cleanup counts as done only when
@@ -149,6 +150,8 @@ def _old(now: datetime):
         ("networks", n, n.answered_at < now - NETWORK_KEEP),
         # ... and the lookup's days' counts after 90 days (step 3b)
         ("lookup_days", m.CountryLookupDay, m.CountryLookupDay.day < (now - KEEP).date()),
+        # Phase 9c, R7 (decision 44): Claude's day counts after 90 days, as the lookup's (UTC days, N3108)
+        ("ai_days", m.AIDay, m.AIDay.day < (now - KEEP).date()),
     )
 
 
