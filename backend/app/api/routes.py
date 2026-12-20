@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.api import schemas as s
 from app.api.schemas import _FORBIDDEN_KEYS, EVENT_TYPES
 from app.api.security import CurrentUser, enforce_tenant, require_roles, require_roles_or_scope
+from app.api.sim_guards import refuse_link
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
@@ -227,6 +228,7 @@ def link_gophish_campaign(tenant_id: str, campaign_id: str,
     camp = db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).first()
     if not camp:
         raise HTTPException(404, "campaign not found")
+    refuse_link(db, camp)       # a local run is never linked, whatever the ref (Phase 9c, R7)
     if is_mixed(camp.attack_vector):
         raise HTTPException(422, MIXED_GOPHISH_ERROR)
     if req.external_ref != camp.external_ref:

@@ -19,6 +19,7 @@ from app.api.security import (
     visible_campaign_filter,
     visible_employee_ids,
 )
+from app.api.sim_guards import refuse_edit
 from app.db import models as m
 from app.db.base import get_db
 from app.integrations.recipients import (
@@ -103,6 +104,9 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
     c = db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).first()
     if not c:
         raise HTTPException(404, "campaign not found")
+    # a local run (Phase 9c, R7): no GoPhish link - not even "" - and its status, tier and vector its own
+    refuse_edit(db, c, status=body.status, tier=body.tier, vector=body.attack_vector,
+                external_ref=body.external_ref)
     linked = body.external_ref if body.external_ref is not None else c.external_ref
     vector = body.attack_vector if body.attack_vector is not None else c.attack_vector
     if linked and is_mixed(vector):
