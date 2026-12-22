@@ -581,6 +581,24 @@ def test_a_call_with_no_answer_keeps_the_whole_reservation(run, answer):
     assert day_row() == (1, by_hand(built(run).size)[1], 0)
 
 
+@pytest.mark.parametrize("body", [{}, {"type": "error", "error": {"type": "api_error", "message": "x"}},
+                                  {**message(), "usage": None}],
+                         ids=["an empty object", "an error object", "no usage"])
+def test_a_200_that_is_no_message_keeps_the_whole_reservation_and_is_a_failure(run, body):
+    """The final review's AI-2: each was a draft that cost $0, its reservation released, and told the breaker
+    that Claude works."""
+    for n in (1, 2, 3):
+        stored = write(run, Mock(httpx2.Response(200, json=body)))
+        assert (stored.outcome.status, stored.outcome.error_kind) == ("failed", errors.ANSWER)
+        assert day_row() == (n, n * by_hand(built(run).size)[1], 0)
+    with base.SessionLocal() as s:
+        kinds = s.execute(select(m.AIDraft.status, m.AIDraft.error_kind, m.AIDraft.content)).all()
+    assert [(status.value, *rest) for status, *rest in kinds] == [("failed", "answer", None)] * 3
+    with pytest.raises(caps.Refused) as refused:
+        write(run, Mock())
+    assert refused.value.kind == caps.BREAKER
+
+
 @pytest.mark.parametrize(("status", "type_"), [
     (400, "invalid_request_error"), (401, "authentication_error"), (402, "billing_error"),
     (403, "permission_error"), (404, "not_found_error"), (429, "rate_limit_error")])

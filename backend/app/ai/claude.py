@@ -17,7 +17,10 @@ plan's:
   JSON (N3542: on the 5.6 models an earlier one may hold unfinished JSON) and returned as it is: the output
   gate is K-e's, nothing is gated here; any other stop - the 5.6 models' `schema_enforcement_failed`, an
   answer that never matched the schema, among them -, an answer with no text, a text that is not JSON -
-  failed (N3308). A body that is no message at all is the kind `answer`.
+  failed (N3308). A body that is no message at all is the kind `answer`, its reservation kept - also a JSON
+  object that is none (`{}`, an error object), of which the SDK builds a message unchecked, and a message
+  whose tokens cannot be counted (cost.countable): never a draft, nor a Test's "ok", that cost nothing
+  (N3687);
 - `response.model` is the model that served; a `fallback_message` entry in `usage.iterations` marks a rescued
   draft (unless the whole chain refused); the cost is cost.py's sum over the iterations.
 
@@ -225,6 +228,12 @@ def _ms_since(started: float) -> int:
     return int((time.monotonic() - started) * 1000)
 
 
+def _is_message(answer) -> bool:
+    """Whether a 200's body, as the SDK parsed it, is a message whose cost can be counted (N3687): the SDK's
+    class says nothing - it builds one of any JSON object."""
+    return getattr(answer, "type", None) == "message" and cost.countable(getattr(answer, "usage", None))
+
+
 def _send(key: str, request: dict, http_client: httpx2.Client | None, started: float,
           permit: Permit | None = None) -> Called:
     """The call itself, in a worker: the client built for it and closed after it - only for the request
@@ -246,7 +255,7 @@ def _send(key: str, request: dict, http_client: httpx2.Client | None, started: f
         if error is None:
             raise
         raise error from None
-    if not isinstance(message, anthropic.types.beta.BetaMessage):
+    if not _is_message(message):
         raise errors.AIError(errors.ANSWER, status=raw.status_code, retries_taken=raw.retries_taken)
     return Called(message, raw.retries_taken, _ms_since(started))
 

@@ -136,6 +136,20 @@ def test_any_200_answer_passes(keyed, claude, answer):
     assert r.json() == {"ok": True, "ms": MS, "model": SONNET, "status": "ok"}
 
 
+@pytest.mark.parametrize("body", [
+    {}, {"type": "error", "error": {"type": "api_error", "message": "x"}},
+    {k: v for k, v in message().items() if k != "usage"}],
+    ids=["an empty object", "an error object", "no usage"])
+def test_a_200_that_is_no_message_is_never_ok(keyed, claude, body):
+    """The final review's AI-2: a Test that says "ok" of these would say the key works on an answer that is
+    not Claude's."""
+    claude.answers = [body]
+    r = Console(keyed["root"]).key_test()
+    assert (r.status_code, r.json()) == (200, {"ok": False, "ms": MS, "model": SONNET, "status": "answer"})
+    assert last_test() == (NOW, False, MS, SONNET, "answer")
+    assert day_row() == (1, _worst(), 0)                               # its reservation kept
+
+
 def test_it_is_counted_in_the_caps_like_a_draft_at_its_own_worst_case(keyed, claude):
     seen = []
     claude.during = lambda: seen.append((day_row(), smoke_cases.call_slots()))

@@ -16,6 +16,12 @@ the attempt that served, so it is used only when the answer has no iterations - 
 `attempt_cost(attempt)`, `total(attempts)`: input and cache reads at the input rate, cache writes at twice it
 (the dearer of the two write rates - never under the bill), output at the output rate (N3306).
 
+`countable(usage)`: whether an answer's tokens can be counted at all - asked by claude.py before the answer
+is taken for one (N3687, H-a - the final review's AI-2): the SDK builds its objects unchecked, and `attempts`
+would count a missing number, or one that is no number, as nought. The input and output tokens of the usage
+and of each of its iterations are whole numbers, nought or more; the cache's too, or null where there are
+none.
+
 `worst_case(size, max_tokens=, attempts=, fallback=)`: K6's worst case of a call, reserved before it is sent
 (PLAN_PHASE9C_BUILD.md 5.5; SR-03, N3107). The prompt's tokens are bounded by `size`, its UTF-8 bytes (a token
 covers at least one byte), plus FRAMING_TOKENS for the API's own framing of the request (the schema's grammar,
@@ -135,6 +141,23 @@ def _count(source, name: str) -> int:
 def _attempt(source, type_: str, model: str) -> Attempt:
     return Attempt(type_, model, _count(source, "input_tokens"), _count(source, "output_tokens"),
                    _count(source, "cache_creation_input_tokens"), _count(source, "cache_read_input_tokens"))
+
+
+def _whole(source, name: str, *, none_is_nought: bool = False) -> bool:
+    value = getattr(source, name, None)
+    if value is None:
+        return none_is_nought
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def countable(usage) -> bool:
+    """Whether the tokens of an answer whose usage is `usage` can be counted (module docstring)."""
+    iterations = getattr(usage, "iterations", None) or []
+    return isinstance(iterations, list) and all(
+        _whole(source, "input_tokens") and _whole(source, "output_tokens")
+        and _whole(source, "cache_creation_input_tokens", none_is_nought=True)
+        and _whole(source, "cache_read_input_tokens", none_is_nought=True)
+        for source in (usage, *iterations))
 
 
 def attempts(usage, *, model_asked: str, model_served: str | None) -> tuple[Attempt, ...]:

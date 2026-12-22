@@ -8,7 +8,8 @@ refusals by category; the fallback" and "one overall deadline"; SR-03, SR-09, N3
 - The raw answer's `retries_taken` says whether the SDK's one retry ran (SR-03).
 - The stop reason before the text: `refusal` - refused, its category kept and logged; `max_tokens` - failed;
   `end_turn` - the last text block parsed as JSON and returned as it is (the output gate is K-e's); any other
-  stop, no text, a text that is not JSON - failed. An answer that is no message at all: the kind `answer`.
+  stop, no text, a text that is not JSON - failed. An answer that is no message at all, or whose tokens cannot
+  be counted: the kind `answer` (the final review's AI-2).
 - The model that served; a `fallback_message` iteration marks a rescued draft, priced over both attempts.
 - Each error kind raised as an AIError (never the SDK's own), noted once; a timeout.
 - The overall deadline: the whole call in a worker of its own; past it the caller gets `timeout` while the
@@ -226,6 +227,57 @@ def test_an_answer_that_is_no_message_is_the_kind_answer(body, ctype):
     with pytest.raises(errors.AIError) as failed:
         draft(mock)
     assert failed.value.kind == errors.ANSWER and failed.value.keeps_reservation
+
+
+ITERATION = {"type": "message", "input_tokens": 1_000, "output_tokens": 500, "cache_creation_input_tokens": 0,
+             "cache_read_input_tokens": 0}
+NO_MESSAGE = {                 # a 200 whose JSON is an object, but no message whose cost can be counted
+    "an empty object": {},
+    "an error object": {"type": "error", "error": {"type": "api_error", "message": "x"}, "request_id": "r1"},
+    "a message's fields, another type": {**message(), "type": "completion"},
+    "no type": {k: v for k, v in message().items() if k != "type"},
+    "no usage": {k: v for k, v in message().items() if k != "usage"},
+    "a null usage": {**message(), "usage": None},
+    "a usage that is a text": {**message(), "usage": "1000"},
+    "an empty usage": {**message(), "usage": {}},
+    "no output tokens": message(usage={"input_tokens": 1_000}),
+    "null input tokens": message(usage={"input_tokens": None, "output_tokens": 500}),
+    "tokens in a text": message(usage={"input_tokens": "1000", "output_tokens": 500}),
+    "a part of a token": message(usage={"input_tokens": 1_000, "output_tokens": 500.5}),
+    "true tokens": message(usage={"input_tokens": 1_000, "output_tokens": True}),
+    "fewer than none": message(usage={"input_tokens": 1_000, "output_tokens": -500}),
+    "cache writes in words": message(usage={"input_tokens": 1, "output_tokens": 1,
+                                            "cache_creation_input_tokens": "many"}),
+    "cache reads in a list": message(usage={"input_tokens": 1, "output_tokens": 1,
+                                            "cache_read_input_tokens": [9000]}),
+    "an iteration with no tokens": message(usage={"input_tokens": 1, "output_tokens": 1, "iterations": [
+        ITERATION, {"type": "fallback_message", "model": "claude-opus-4-8"}]}),
+    "an iteration's tokens in words": message(usage={"input_tokens": 1, "output_tokens": 1, "iterations": [
+        {**ITERATION, "output_tokens": "many"}]}),
+    "iterations that are no list": message(usage={"input_tokens": 1, "output_tokens": 1, "iterations": 2}),
+}
+
+
+@pytest.mark.parametrize("body", NO_MESSAGE.values(), ids=NO_MESSAGE)
+def test_a_200_that_is_no_message_that_can_be_counted_is_the_kind_answer(body):
+    """The SDK builds its message from any JSON object, unchecked: `{}` was a draft that cost nothing."""
+    mock = Mock(httpx2.Response(200, json=body))
+    with pytest.raises(errors.AIError) as failed:
+        draft(mock)
+    assert (failed.value.kind, failed.value.status) == (errors.ANSWER, 200)
+    assert failed.value.keeps_reservation and not failed.value.keeps_by_attempt
+    assert len(mock.requests) == 1
+
+
+@pytest.mark.parametrize("usage", [
+    {"input_tokens": 1_000, "output_tokens": 500, "cache_creation_input_tokens": None,
+     "cache_read_input_tokens": None, "iterations": None},
+    {"input_tokens": 1_000, "output_tokens": 500, "iterations": []},
+    {"input_tokens": 9, "output_tokens": 9, "iterations": [ITERATION], "a_field_of_tomorrow": {"x": 1}},
+], ids=["nulls where the API allows them", "no iterations", "a field we do not know"])
+def test_a_message_whose_tokens_can_be_counted_is_an_answer(usage):
+    drafted = draft(Mock({**message(usage=usage), "a_field_of_tomorrow": "x"}))
+    assert (drafted.status, drafted.cost_micro_usd) == ("ready", 14_000)              # 1,000 x 4 + 500 x 20
 
 
 # --- the model that served, the rescue, the cost ------------------------------------------------------------
