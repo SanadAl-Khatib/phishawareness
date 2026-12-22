@@ -248,5 +248,7 @@ def link_gophish_campaign(tenant_id: str, campaign_id: str,
     camp.external_ref = req.external_ref
     _audit(db, tenant_id, user.email, "link_gophish",
            {"campaign": campaign_id, "external_ref": req.external_ref})
+    from app.api.manage.campaigns import write_or_gone
+    write_or_gone(db, campaign_id)      # deleted meanwhile - GoPhish may just have been asked: its 404
     db.commit()
     return {"campaign_id": campaign_id, "external_ref": req.external_ref}

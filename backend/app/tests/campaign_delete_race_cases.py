@@ -29,6 +29,7 @@ from app.api import sim_runs
 from app.api.manage import campaigns as manage_campaigns
 from app.api.two_step import BUSY
 from app.db import models as m
+from app.integrations import gophish_admin
 from app.main import app
 from app.tests.gophish_race_cases import STORE, Told
 from app.tests.landing_race_cases import BEACON, TOKEN, _pc
@@ -294,8 +295,13 @@ def a_delete_as_the_scores_are_computed_again_takes_them_too():
 
 def _edited(told: Told, auth: dict, change: dict):
     """Manage's edit of the campaign, to be called: its answer, and the field it changed."""
-    path, (field,) = f"/api/v1/tenants/{told.tid}/manage/campaigns/{told.cid}", change
+    path, field = f"/api/v1/tenants/{told.tid}/manage/campaigns/{told.cid}", next(iter(change), "name")
     return lambda: _said(_client().patch(path, headers=auth, json=change), field)
+
+
+def _audited(told: Told, action: str) -> int:
+    with base.SessionLocal() as s:
+        return s.query(m.AuditLog).filter_by(tenant_id=told.tid, action=action).count()
 
 
 def a_delete_as_its_link_is_changed_waits_for_the_edit():
@@ -310,13 +316,43 @@ def a_delete_as_its_link_is_changed_waits_for_the_edit():
 
 def an_edit_as_its_campaign_is_deleted_finds_it_gone():
     """The edit has read the campaign when the delete comes, and ends before the edit writes: 404 - for its
-    name, and for its link (which writes the recipients too)."""
-    for change in ({"name": "Renamed"}, {"external_ref": ""}):
+    name, for its link (which writes the recipients too), and for an edit of nothing or of what is stored
+    already, which writes no row of the campaign (the tenth adversarial check's D10-3)."""
+    for change in ({"name": "Renamed"}, {"external_ref": ""}, {}, {"name": "Race"}, {"status": "running"},
+                   {"tier": 2}):
         told = Told()
         auth, _ = signed_in(told.tid, "operator")
         _holds(at_once(_edited(told, auth, change),
                        lambda told=told, auth=auth: deleted(told.tid, told.cid, auth),
                        "SELECT campaigns.", _after), ((404, "campaign not found"), (200, told.cid)), told.cid)
+        assert _audited(told, "update_campaign") == 0, change
+
+
+def a_link_made_as_its_campaign_is_deleted_finds_it_gone():
+    """The other way to link a campaign, POST .../campaigns/{id}/link (D10-4): deleted while GoPhish is asked
+    whether the new campaign is there - and, for the link it has already, which asks nothing, right after its
+    read. 404, and no link on the audit trail."""
+    for ref in ("another", "the same"):
+        told = Told()
+        auth, _ = signed_in(told.tid, "operator")
+        said: list = []
+
+        def link(told=told, auth=auth, ref=ref):
+            return _said(_client().post(f"/api/v1/tenants/{told.tid}/campaigns/{told.cid}/link", headers=auth,
+                                        json={"external_ref": told.ref if ref == "the same" else "9001"}),
+                         "external_ref")
+
+        def delete(*_args, told=told, auth=auth, said=said):
+            said.append(deleted(told.tid, told.cid, auth))       # None: GoPhish has no problem with the link
+        if ref == "another":
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr(gophish_admin, "link_problem", delete)
+                answer = link()
+        else:
+            with _after("SELECT campaigns.", delete):
+                answer = link()
+        _holds((answer, *said), ((404, "campaign not found"), (200, told.cid)), told.cid)
+        assert _audited(told, "link_gophish") == 0, ref
 
 
 def a_delete_right_after_an_edit_leaves_the_edit_its_answer():
@@ -365,6 +401,7 @@ CASES = [a_delete_as_the_run_is_sent_waits_for_the_send, a_send_as_the_run_is_de
          a_delete_as_the_scores_are_computed_again_takes_them_too,
          a_delete_as_its_link_is_changed_waits_for_the_edit,
          an_edit_as_its_campaign_is_deleted_finds_it_gone,
+         a_link_made_as_its_campaign_is_deleted_finds_it_gone,
          a_delete_right_after_an_edit_leaves_the_edit_its_answer,
          a_second_delete_at_once_finds_the_campaign_gone]
 

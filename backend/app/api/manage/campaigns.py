@@ -123,6 +123,22 @@ def create_campaign(tenant_id: str, body: s.CampaignCreate,
     return _campaign_out(db, c)
 
 
+def write_or_gone(db: Session, campaign_id: str) -> None:
+    """An edit of the campaign written, and its row held until the commit - or the campaign's 404, nothing
+    kept, when a delete of it ended since the edit read it (Phase 9c, D-b; N3529). The row is asked for
+    whether or not the edit changed one of its values: one that changes none writes no row that could be
+    missed (N3607). Manage's edit and the link route (routes.link_gophish_campaign) end with it."""
+    try:
+        db.flush()
+        there = db.execute(select(m.Campaign.id).where(m.Campaign.id == campaign_id)
+                           .with_for_update(key_share=True)).first() is not None
+    except StaleDataError:
+        there = False
+    if not there:
+        db.rollback()
+        raise HTTPException(404, "campaign not found")
+
+
 @router.patch("/campaigns/{campaign_id}", response_model=s.CampaignOut)
 def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
                     db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
@@ -149,17 +165,12 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
         c.status = m.CampaignStatus(body.status)
     if body.scheduled_at is not None:
         c.scheduled_at = body.scheduled_at
-    # a delete of the campaign at the same moment (Phase 9c, D-b; N3529): ended before this write, the
-    # campaign is not found; and the answer is read before the commit, while the campaign's row is held
-    try:
-        if body.external_ref is not None and body.external_ref != c.external_ref:
-            c.external_ref = body.external_ref
-            forget_rids(db, c.id)     # they belonged to the previously linked campaign
-        _audit(db, tenant_id, user.email, "update_campaign", {"id": campaign_id})
-        db.flush()
-    except StaleDataError:
-        db.rollback()
-        raise HTTPException(404, "campaign not found") from None
+    if body.external_ref is not None and body.external_ref != c.external_ref:
+        c.external_ref = body.external_ref
+        forget_rids(db, c.id)     # they belonged to the previously linked campaign
+    _audit(db, tenant_id, user.email, "update_campaign", {"id": campaign_id})
+    write_or_gone(db, campaign_id)
+    # the answer is read before the commit, while the campaign's row is held: a delete waits for it
     db.refresh(c)
     out = _campaign_out(db, c)
     db.commit()
