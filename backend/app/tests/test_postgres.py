@@ -2288,3 +2288,20 @@ def test_a_launch_and_another_write_at_once_on_postgres(client, case):
     """A person deleted between the launch's read of the roster and its INSERT failed the foreign key after
     GoPhish had launched: the launch holds the organisation's row, as the sync does (launch_race_cases)."""
     case()
+
+
+# --- Phase 9c, I-b: Manage's deletes take their own organisation's rows and no other's (N3725, N3726) ------
+from app.tests import delete_own_rows_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", delete_own_rows_cases.CASES, ids=lambda case: case.__name__)
+def test_a_delete_takes_its_own_organisations_rows_alone_on_postgres(client, case):
+    """Everything of the person or of the campaign, and nothing else (delete_own_rows_cases)."""
+    case()
+
+
+@pytest.mark.parametrize("case, table", delete_own_rows_cases.NAMED, ids=delete_own_rows_cases.IDS)
+def test_a_delete_never_takes_another_organisations_row_on_postgres(client, case, table):
+    """A row of another organisation's that names the person or the campaign: the foreign key keeps what it
+    refers to, and nothing goes."""
+    case(table)

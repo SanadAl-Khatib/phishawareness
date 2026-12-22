@@ -204,7 +204,9 @@ def delete_campaign(tenant_id: str, campaign_id: str,
     db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
     db.query(m.CampaignTarget).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
     db.query(m.CampaignScoreRow).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
-    db.delete(c)
+    # a statement, not the ORM's delete of the object: that one took every event and target left that names
+    # the campaign, another organisation's too (N3726)
+    db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).delete(synchronize_session=False)
     _audit(db, tenant_id, user.email, "delete_campaign", {"id": campaign_id})
     db.commit()
     return {"deleted": campaign_id, "note": "run recompute to refresh employee scores"}

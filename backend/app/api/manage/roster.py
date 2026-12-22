@@ -136,13 +136,14 @@ def delete_employee(tenant_id: str, employee_id: str,
     hold_for_delete(db, tenant_id, person, select(t.id).where(t.tenant_id == tenant_id,
                                                               t.employee_id == employee_id),
                     "employee not found")
-    e = db.get(m.Employee, employee_id)
     db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
     # their local runs' messages go with their targets, by the database's cascade (Phase 9c, R7; decision 44)
     db.query(m.CampaignTarget).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
     db.query(m.CampaignScoreRow).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
     db.query(m.EmployeeScoreRow).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
-    db.delete(e)
+    # a statement, not the ORM's delete of the object: that one took every event left that names the person,
+    # another organisation's too (N3726)
+    db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).delete(synchronize_session=False)
     _audit(db, tenant_id, user.email, "delete_employee", {"id": employee_id})
     db.commit()
     return {"deleted": employee_id}
