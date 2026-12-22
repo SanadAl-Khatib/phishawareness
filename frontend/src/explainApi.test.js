@@ -124,7 +124,8 @@ describe("a run's explanation", () => {
 
   test("is read from the run's own address, and every answer the backend gives passes as it is: a run not sent yet has "
     + "no score before it, one whose people have all left has none", async () => {
-    for (const body of [explainedRun(SENT), ana({ hrs_before: null, band_before: null }), explainedRun(SENT, []),
+    for (const body of [explainedRun(SENT), ana({ hrs_before: null, band_before: null }), ana({ risk_floor: 64.7 }),
+      explainedRun(SENT, []),
       explainedRun(RUN)]) {
       const { server, answer } = read(body);
       expect(await answer).toEqual(body);
@@ -150,6 +151,7 @@ describe("a run's explanation", () => {
     ["the depth no number", ana({ cd: null })],
     ["the risk no number", ana({ r: "74.1" })],
     ["a report rule unknown", ana({ report_rule: "reported" })],
+    ["the floor no number", ana({ risk_floor: "64.7" })],
   ])("%s: no proper answer", async (_, body) => {
     await expect(read(body).answer).rejects.toThrow(NOT_PROPER);
   });

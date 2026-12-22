@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useState } from "react";
 import { getScoringModel } from "../../explainApi.js";
 import { figure } from "../../figures.js";
 import { useLatest } from "../../hooks.js";
+import { FLOOR_HOLDS } from "../ScoreExplanation.jsx";
 import ScrollBox from "../ScrollBox.jsx";
 import { BandChip, Meter } from "../shared.jsx";
 import { PROTECTIVE, workedOut } from "./calculation.js";
@@ -17,6 +18,7 @@ import { whenOf } from "./trace.js";
 // - The figures are the server's: the steps' depth the trace's; the equation and the scores the run's explanation's, as a
 //   Recompute stores them - depth, tier and r of one answer, the tier the one the person is scored on NOW (N3332).
 // - The trace lists everyone, the explanation those who have not left (tr-2): who is missing there is not scored.
+// - Where the portal's floor holds the HRS it is no mode's figure of the campaigns: said, as in the drawer (N3654).
 const MODE = {
   average: "is the average of all their campaigns, older ones counting less, so a mild one can lower it.",
   peak: "is the worst of all their campaigns, older ones counting less.",
@@ -24,6 +26,7 @@ const MODE = {
 };
 const DEPTH = "the depth (CD)";
 const RISK = "the risk of this campaign (r)";
+const isFloored = (mine) => mine.risk_floor !== null && mine.risk_floor !== undefined;
 const signed = (n) => (n > 0 ? `+${figure(n, 1)}` : figure(n, 1));
 
 function Steps({ steps, sentAt }) {
@@ -109,7 +112,9 @@ function One({ person: p, run, model, scores }) {
                 : `Without this run it would be ${mine.hrs_without_run.toFixed(1)} now: the run's share is `
                   + `${signed(mine.run_share)}.`}
             </p>
-            <p className="calc-how faint">The HRS {MODE[model.mode]}</p>
+            <p className="calc-how faint">
+              {isFloored(mine) ? `The ${FLOOR_HOLDS} ${mine.risk_floor.toFixed(1)}.` : `The HRS ${MODE[model.mode]}`}
+            </p>
           </>
         )}
         {scores && !mine && (

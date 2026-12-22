@@ -11,7 +11,8 @@
 //   campaigns they were only sent (N3562). Held to the person asked for (N3256).
 // - A run's explanation (the run's view, C6): each of its people who has not left - the HRS and band before the run,
 //   the same now, and now without it; and the run's own score of them, as a Recompute stores it (N3332): the tier they
-//   are scored on now, the depth, r and the report rule. Held to the run asked for. Polled with the live trace
+//   are scored on now, the depth, r and the report rule; and the portal's floor, when it holds the HRS now (N3654).
+//   Held to the run asked for. Polled with the live trace
 //   (simulations/useRunPoll.js): the server counts no poll as activity.
 // - The scoring model (the page, C5; the run's view, C6): today's constants by their names in constants.py (BANDS as
 //   each band's lower bound - N3350), the organisation's mode and alpha, and the study's learned values by column
@@ -53,7 +54,7 @@ export const getExplanation = async (tid, eid, days = 0) => asShaped(
 const isNone = (v) => v === null || v === undefined;
 const personScored = (p) => aText(p.employee_id)
   && numbers(p, ["hrs_now", "hrs_without_run", "run_share", "cd", "r"]) && BANDS.includes(p.band_now)
-  && [1, 2, 3].includes(p.tier) && noneOr(p.report_rule, (rule) => RULES.includes(rule))
+  && [1, 2, 3].includes(p.tier) && noneOr(p.report_rule, (rule) => RULES.includes(rule)) && noneOr(p.risk_floor, aNumber)
   // before the run: a score with its band, or neither (a run not sent yet)
   && (isNone(p.hrs_before) ? isNone(p.band_before) : aNumber(p.hrs_before) && BANDS.includes(p.band_before));
 const runExplained = (x) => aRecord(x) && noneOr(x.started_at, aTime) && listOf(personScored)(x.people);

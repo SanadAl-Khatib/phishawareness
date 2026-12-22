@@ -28,6 +28,8 @@ const MODE = { average: "the average", peak: "the peak", blend: "the blend" };
 const CAPPED = { chatbot_turn: "the chatbot's turns", depth: "the depth", risk: "r as it is added up",
   risk_si: "the Susceptibility Index's r as it is added up" };
 const AFTER_R = ["chatbot_turn", "depth"];
+// what holds an HRS the portal's floor lifted - a run's calculation says it too (simulations/RunCalculation.jsx)
+export const FLOOR_HOLDS = "remediation portal's baseline floor holds it at";
 
 function Line({ words, value }) {
   return (
@@ -137,7 +139,7 @@ export default function ScoreExplanation({ explanation: x, onCalculation }) {
         <Line words={`scored by ${MODE[x.mode]}${score === figure(x[x.mode]) ? "" : `: ${score}`}`}
               value={`HRS ${figure(x[x.mode], 1)}`} />
         {x.risk_floor !== null && x.risk_floor !== undefined && (
-          <Line words="the remediation portal's baseline floor holds it at" value={`HRS ${figure(x.risk_floor, 1)}`} />
+          <Line words={`the ${FLOOR_HOLDS}`} value={`HRS ${figure(x.risk_floor, 1)}`} />
         )}
         <div className="ladder-caption">
           <span>HRS {figure(x.hrs, 1)} <BandChip band={x.band} /></span>

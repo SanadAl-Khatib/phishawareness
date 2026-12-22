@@ -13,10 +13,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import RunView from "./RunView.jsx";
 import { workedOut } from "./calculation.js";
+import ScoreExplanation from "../ScoreExplanation.jsx";
 import { POLL_MS } from "./useRunPoll.js";
 import { localClock } from "../../time.js";
 import { backend } from "../../test/aiProvider.js";
-import { MODEL, MODEL_READ, RUN_EXPLANATION_READ, RUN_SCORES, calculated, explainedRun } from "../../test/explanation.js";
+import {
+  MODEL, MODEL_READ, RUN_EXPLANATION_READ, RUN_SCORES, calculated, explained, explainedRun,
+} from "../../test/explanation.js";
 import {
   CONTEXT, HALTED, MANAGER, MESSAGES, MESSAGES_READ, PEOPLE, RUN_READ, SENT, TRACE_READ, trace, traced,
 } from "../../test/simRuns.js";
@@ -264,6 +267,23 @@ describe("under the inbox and the trace", () => {
     expect(panel()).toHaveTextContent('The whole formula, with every weight: "How this score is calculated", in the menu.');
   });
 });
+
+// the fourteenth check's fig-2: the HRS is the floor then, and no mode's figure of the campaigns
+test("the portal's floor holds the HRS: said, in the drawer's words, in place of what the mode does - for them alone",
+  async () => {
+    const floored = { ...RUN_SCORES[0], hrs_before: 25, band_before: "Moderate", hrs_now: 25, band_now: "Moderate",
+      hrs_without_run: 25, run_share: 0, tier: 1, cd: 22.8, r: 22.8, risk_floor: 25.04 };
+    const { user } = drawn(SENT, calculated(SENT, [floored, ...RUN_SCORES.slice(1)]));
+    await ready();
+    const how = () => panel().querySelector(".calc-how").textContent;
+    expect(scores()[1]).toEqual(["HRS now", "25.0", "Moderate"]);
+    expect(how()).toBe("The remediation portal's baseline floor holds it at 25.0.");
+    expect(panel().querySelectorAll(".calc-how")).toHaveLength(1);
+    await user.click(calc().getByRole("button", { name: "Cy Tran" }));
+    expect(how()).toMatch(/^The HRS blends the worst and the average/);
+    const { container } = render(<ScoreExplanation explanation={explained({ risk_floor: 60, hrs: 60 })} />);
+    expect(container).toHaveTextContent("the remediation portal's baseline floor holds it atHRS 60");
+  });
 
 describe("as it comes", () => {
   test("read on the trace's own poll - one round, one timer - and the points once", async () => {

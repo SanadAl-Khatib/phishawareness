@@ -124,9 +124,9 @@ export const MODEL = {
 //   average (49.0 - 10) / 1.8909 = 20.62 and the peak 49.0: HRS 34.8.
 // - e3 (Cy) had none: HRS 0. He opened, clicked and reported: CD 17 x 0.4 = 6.8, x 1.3 = r 8.84: HRS 8.8.
 // Each with the run's own score of them, as a Recompute stores it: the tier it is weighed by now, the depth, r and the
-// report rule (N3332).
+// report rule (N3332). The portal's floor lifts none of them (`risk_floor`: a number only when it holds the HRS now).
 const scored = (employee_id, before, band_before, now, band_now, run_share, own) => ({ employee_id, hrs_before: before,
-  band_before, hrs_now: now, band_now, hrs_without_run: before, run_share, ...own });
+  band_before, hrs_now: now, band_now, hrs_without_run: before, run_share, risk_floor: null, ...own });
 export const RUN_SCORES = [
   scored("e1", 20.2, "Low", 64.7, "High", 44.5, { tier: 2, cd: 57, r: 74.1, report_rule: null }),
   scored("e2", 49, "Moderate", 34.8, "Moderate", -14.2, { tier: 2, cd: 0, r: -10, report_rule: "protective" }),
