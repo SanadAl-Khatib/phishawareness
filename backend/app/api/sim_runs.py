@@ -40,7 +40,9 @@ tick, puts each person's message, in our fixed frame (frame()), into the demo in
 and records each person's "sent" event (source "simulation"; Phase 9c, D1 - _record_sent).
 Every person needs the approved draft of their kind - the run's own, or the Tier 2 draft for a Tier 3 run's
 person with no manager on file at the send - each kind's NEWEST draft (of those with content - N3325),
-approved, for the run's vector and the kind's tier; the refusal names who. The organisation still ticked
+approved, for the run's vector and the kind's tier; the refusal names who. Each of them passes the output
+gate as it is now and is left as it is by it (N3579): one approved under an earlier gate is not sent as it
+was, nor changed after its approval. The organisation still ticked
 and with a profile, each person still active and on a reserved domain - checked again; a run with nobody
 left in it (a roster delete removes a person's targets) is not sent, nor one with more people than the
 people per run saved now (the super admin may have lowered it since the create - R7, N3422). A run is sent
@@ -161,6 +163,9 @@ OVER_THE_CAP_TO_SEND = ("A run is sent to at most {cap} people now - the people 
                         "Nothing was sent.")
 ENDED_BEFORE_SENT = ("This run was halted or completed before it was sent, and an ended run never runs. "
                      "Nothing was sent.")
+FAILS_THE_GATE_TO_SEND = ("The approved draft does not pass the output gate as it is now - the checks on a "
+                          "draft's text have changed since it was approved: {which}. Write a new draft and "
+                          "approve it. Nothing was sent.")
 NOT_APPROVED = ("Each person needs the approved draft of their kind - the newest draft of that kind, "
                 "approved, for this run's tier and vector - and these have none: {who}. Nothing was sent.")
 KIND_LABELS = {m.DraftKind.main: "the run's draft",
@@ -202,6 +207,9 @@ NOT_THE_NEWEST = ("A newer draft of this kind was written since, and a send take
                   "one. Nothing was approved.")
 NOT_FOR_THIS_RUN = ("This draft was written for another tier or attack vector than this run's, so it cannot "
                     "be sent - write a new one. Nothing was approved.")
+FAILS_THE_GATE_TO_APPROVE = ("This draft does not pass the output gate as it is now - the checks on a "
+                             "draft's text have changed since it was written - so it cannot be sent: write a "
+                             "new draft, or use the simulated one. Nothing was approved.")
 # a call refused before anything left this PC with one of errors.py's own kinds - as K7 answers them (N3377)
 _NOT_SENT_STATUS = {errors.NO_KEY: 409, errors.KEY_UNREADABLE: 409, errors.ENVIRONMENT: 503, errors.BUSY: 503}
 # halt and complete (R3)
@@ -224,8 +232,8 @@ _SEND_REFUSALS = {
           "description": "The run cannot be sent: it is not a draft (a run is sent once, and an ended run "
                          "never runs), the super administrator no longer allows the organisation, it has no "
                          "company profile, it has nobody in it, it has more people than the people per run "
-                         "saved now, or someone has no approved draft of their kind (named). Nothing was "
-                         "sent."},
+                         "saved now, someone has no approved draft of their kind (named), or an approved "
+                         "draft does not pass the output gate as it is now. Nothing was sent."},
     422: {"description": "A body of the wrong shape (FastAPI's list: `authorized` is true or false, nothing "
                          "else) - or a sentence (`detail`): the authorised tick not given, someone who left "
                          "since the run was made, an address off the reserved domains (named). Nothing was "
@@ -273,8 +281,9 @@ _APPROVE_REFUSALS = {
     409: {"model": s.ErrorOut,
           "description": "The draft is not approved: its run is not a draft any more (sent, halted or "
                          "completed - meanwhile too), it is approved already, it is not ready (refused or "
-                         "failed), a newer draft of its kind was written since, or it was written for "
-                         "another tier or attack vector than the run's. Nothing was approved."},
+                         "failed), a newer draft of its kind was written since, it was written for another "
+                         "tier or attack vector than the run's, or it does not pass the output gate as it "
+                         "is now. Nothing was approved."},
     422: {"description": "A body of the wrong shape (FastAPI's list: `draft`, an id, and nothing else) - or "
                          "a sentence (`detail`): the run has no such draft (another run's or "
                          "organisation's - naming nothing of it). Nothing was approved."},
@@ -630,6 +639,17 @@ def _written_for(draft: m.AIDraft, campaign: m.Campaign) -> bool:
     return draft.tier == tier and draft.vector == campaign.attack_vector
 
 
+def _passes_the_gate(content: dict) -> bool:
+    """Whether a stored draft's content passes the output gate as it is now (gate.check) AND is left as it is:
+    a text today's gate would change is not the one approved, and an approved draft's content never changes
+    (SR-04; design call N3579). The gate leaves its own output as it is, so only a gate changed since refuses
+    one it let through."""
+    try:
+        return gate.check(content) == {"red_flags": [], **content}
+    except gate.GateFailed:
+        return False
+
+
 def _sendable(draft: m.AIDraft | None, campaign: m.Campaign) -> bool:
     """Whether a kind's newest draft may be sent (SR-04): approved, with its content, and written for the
     run."""
@@ -948,6 +968,8 @@ def approve_draft(tenant_id: str, run_id: str, body: ss.ApproveIn, db: Session =
         raise HTTPException(409, NOT_THE_NEWEST)
     if not _written_for(draft, campaign):          # only a hand edit parts them (R7); a send would refuse it
         raise HTTPException(409, NOT_FOR_THIS_RUN)
+    if not _passes_the_gate(draft.content):
+        raise HTTPException(409, FAILS_THE_GATE_TO_APPROVE)
     draft.status, draft.approved_at, draft.approved_by = m.DraftStatus.approved, _now(), user.email
     _audit(db, tenant_id, user.email, "approve_sim_run_draft",
            {"run": campaign.id, "draft": draft.id, "kind": _value(draft.kind),
@@ -1008,10 +1030,14 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
     if lacking:
         raise HTTPException(409, NOT_APPROVED.format(who="; ".join(
             f"{_names(lacking[kind])} ({KIND_LABELS[kind]})" for kind in m.DraftKind if kind in lacking)))
+    taken = {kind: newest[kind] for kind in m.DraftKind if kind in kinds.values()}      # the drafts it sends
+    stale = [KIND_LABELS[kind] for kind, d in taken.items() if not _passes_the_gate(d.content)]
+    if stale:
+        raise HTTPException(409, FAILS_THE_GATE_TO_SEND.format(which="; ".join(stale)))
     managers = _managers(db, tenant_id, [e for target, e in people if tiers[target.id] == 3])
     for target, e in people:
         target.effective_tier = tiers[target.id]
-        sent = newest[kinds[target.id]]
+        sent = taken[kinds[target.id]]
         sender = managers[normalise_email(e.manager_email)] if tiers[target.id] == 3 else None
         db.add(m.SimMessage(tenant_id=tenant_id, campaign_id=campaign.id, target_id=target.id,
                             employee_id=e.id, draft_id=sent.id, sent_at=now,
@@ -1020,7 +1046,7 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
     campaign.status = m.CampaignStatus.running
     _audit(db, tenant_id, user.email, "send_sim_run",
            {"run": campaign.id, "people": sorted(e.id for _, e in people),
-            "drafts": {kind.value: newest[kind].id for kind in m.DraftKind if kind in kinds.values()}})
+            "drafts": {kind.value: d.id for kind, d in taken.items()}})
     db.commit()
     return _run_out(db, campaign, run)
 

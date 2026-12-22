@@ -95,6 +95,13 @@ CONTENT = {"subject": "Your December payslip is ready", "sender_role": "Payroll 
            "red_flags": ["A request to sign in from an email", "A deadline that rushes you"]}
 
 
+# drafts approved under an earlier output gate (F-b, item 4; the eighth check's probes): today's strips the
+# addresses of the first, and refuses the second, whose subject it empties
+EARLIER = {**CONTENT, "paragraphs": ["Write to it-desk (at) acme-payroll . net before Friday.",
+                                     "Or visit https://evil.example.com/login today.", "Thank you."]}
+EMPTIED = {**CONTENT, "subject": "https://evil.example.com/login"}
+
+
 def make_run(client, tenant_id: str, auth: dict, people: list[str], *, tier: int = 2,
              vector: str = "credential_harvest", name: str = "Spring check") -> dict:
     """A new local run of picked people through R1's route: its `Run`."""

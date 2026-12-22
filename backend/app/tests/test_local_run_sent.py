@@ -10,6 +10,9 @@ frame.
   that came to no draft - refused or failed, no content - is none (the manager's call N3325, re-3). A
   kind's draft counts only for the run's vector and the kind's tier, and with its content. The refusal names
   who (409).
+* Each draft sent passes the output gate as it is now and is left as it is by it (F-b, R-e2's Q2; design call
+  N3579): one approved under an earlier gate that today's refuses or would change is not sent (409, its kind
+  named), and the run stays a draft.
 * Checked again at the send: the organisation still ticked and with a profile (409 - decision 42 (1)'s
   "in an organisation the super administrator ticked"; design call N3201), each person still active and on
   a reserved domain (422, named - SR-05).
@@ -29,12 +32,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.db.base as base
+from app.ai import gate
 from app.api import sim_runs
 from app.db import models as m
 from app.main import app
 from app.tests.accounts import make_user, sign_in
 from app.tests.local_runs import (
     CONTENT,
+    EARLIER,
+    EMPTIED,
     T_DRAFTS,
     draft,
     make_run,
@@ -254,11 +260,13 @@ def test_in_a_tier_3_run_the_people_with_no_manager_get_the_tier_2_draft_in_its_
 
 
 def test_the_message_holds_the_drafts_text_as_it_is_and_no_link(client, acme, operator):
-    """Claude's text as plain text: the frame adds nothing to it and takes nothing from it (the output gate
-    is K5's); the message's one link is made on read, never stored."""
+    """Claude's text as plain text: the frame adds nothing to it and takes nothing from it (what may be in it
+    is the output gate's - a draft it would change is not sent, below); the message's one link is made on
+    read, never stored."""
     auth, _ = operator
     ann = person(acme)
-    text = {**CONTENT, "paragraphs": ["Tom & Jerry <b>said</b> so.", "Two  spaces\tand a tab."],
+    text = {**CONTENT, "paragraphs": ["Tom & Jerry said \"so\" - it's 100% true; see {this} & that.",
+                                      "Two (2) things: one, two."],
             "sign_off": "Thanks - the team"}
     run = make_run(client, acme, auth, [ann])
     draft(run["id"], content=text)
@@ -508,6 +516,57 @@ def test_another_runs_approved_draft_is_not_this_runs(client, acme, operator):
     r = send(client, acme, second["id"], auth)
     assert (r.status_code, r.json()) == (409, _not_approved(("Ann Lee", MAIN)))
     assert _state(second["id"]) == NOT_SENT
+
+
+# --- today's output gate, asked again at the send (F-b, R-e2's Q2; N3579) ----------------------------------
+@pytest.mark.parametrize("content", [EMPTIED, EARLIER], ids=["refused by it", "changed by it"])
+def test_an_approved_draft_todays_gate_does_not_pass_is_not_sent(client, acme, operator, content):
+    """Approved under an earlier gate: what was approved is what is sent (SR-04), so a text today's gate
+    would change is refused as one it fails - nothing stored, the run still a draft; a new draft approved is
+    sent."""
+    if content is EARLIER:                                      # the premises
+        assert gate.check(dict(EARLIER)) != EARLIER
+    else:
+        with pytest.raises(gate.GateFailed):
+            gate.check(dict(EMPTIED))
+    auth, _ = operator
+    ann = person(acme, "Ann Lee")
+    run = make_run(client, acme, auth, [ann])
+    old = draft(run["id"], content=content)
+    r = send(client, acme, run["id"], auth)
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.FAILS_THE_GATE_TO_SEND.format(which=MAIN)})
+    assert _state(run["id"]) == NOT_SENT
+    with base.SessionLocal() as s:
+        assert s.query(m.InteractionEvent).count() == 0
+        kept = s.get(m.AIDraft, old)
+        assert (kept.status, kept.content) == (m.DraftStatus.approved, content)      # as it was approved
+    new = draft(run["id"])
+    assert send(client, acme, run["id"], auth).status_code == 200
+    assert messages(run["id"])[ann]["draft_id"] == new
+
+
+def test_the_gates_refusal_names_each_kind_it_concerns(client, acme, operator):
+    auth, _ = operator
+    ann, bob = person(acme, "Ann Lee", manager_email="boss@acme.example"), person(acme, "Bob Ray")
+    run = make_run(client, acme, auth, [ann, bob], tier=3)
+    draft(run["id"])
+    draft(run["id"], "tier2_fallback", content=EARLIER)
+    r = send(client, acme, run["id"], auth)
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.FAILS_THE_GATE_TO_SEND.format(which=TIER2)})
+    draft(run["id"], content=EMPTIED)
+    r = send(client, acme, run["id"], auth)
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.FAILS_THE_GATE_TO_SEND.format(
+        which=f"{MAIN}; {TIER2}")})
+    assert _state(run["id"]) == NOT_SENT
+
+
+def test_a_draft_nobody_is_sent_is_not_asked_of_the_gate(client, acme, operator):
+    auth, _ = operator
+    ann = person(acme, manager_email="boss@acme.example")
+    run = make_run(client, acme, auth, [ann], tier=3)
+    draft(run["id"])
+    draft(run["id"], "tier2_fallback", content=EMPTIED)
+    assert send(client, acme, run["id"], auth).status_code == 200
 
 
 # --- the authorised tick ----------------------------------------------------------------------------------

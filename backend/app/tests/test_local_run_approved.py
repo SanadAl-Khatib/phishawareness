@@ -12,7 +12,8 @@ POST /api/v1/tenants/{tid}/sim/runs/{id}/approve - body {draft: id} - answers `R
   its kind's newest (N3325, re-3); an approved draft's content never changes. A kept copy starts ready and
   needs this run's approval.
 * Never an approval the send then refuses (F-b): a draft written for another tier or vector than the run's -
-  only a hand edit parts them (R7) - is refused with its own sentence (design call N3578).
+  only a hand edit parts them (R7) - is refused with its own sentence (design call N3578), and so is a ready
+  draft of an earlier output gate that today's refuses or would change (N3579).
 * `approved_by` is the approver's email; one audit row: who approved which draft (CP-08). The answer shows
   each draft in our frame as one person of the run will receive it (its preview).
 * The managers approve - the creator among them (decision 42 (1)); department viewers 403.
@@ -36,6 +37,8 @@ from app.tests.ai_provider_cases import made_up_key
 from app.tests.ai_smoke_cases import message
 from app.tests.local_runs import (
     CONTENT,
+    EARLIER,
+    EMPTIED,
     draft,
     make_run,
     messages,
@@ -269,6 +272,17 @@ def test_an_older_draft_of_another_tier_hears_of_the_newer_one(client, acme, ope
     draft(run["id"], status="ready", at=T0 + timedelta(minutes=5))
     r = approve(client, acme, run["id"], auth, older)
     assert (r.status_code, r.json()) == (409, {"detail": sim_runs.NOT_THE_NEWEST})
+
+
+@pytest.mark.parametrize("content", [EMPTIED, EARLIER], ids=["refused by it", "changed by it"])
+def test_a_ready_draft_todays_gate_does_not_pass_is_not_approved(client, acme, operator, content):
+    """N3579: written before the gate changed and approved after it - the send would refuse it."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)
+    old = draft(run["id"], status="ready", content=content)
+    r = approve(client, acme, run["id"], auth, old)
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.FAILS_THE_GATE_TO_APPROVE})
+    assert (row(old).status, row(old).content) == (m.DraftStatus.ready, content) and audits() == []
 
 
 # --- the draft named is the run's own (SR-05) ---------------------------------------------------------------
