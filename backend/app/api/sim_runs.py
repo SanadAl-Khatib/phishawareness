@@ -64,8 +64,11 @@ takes no lock and answers the same Message (N3511).
 R9 - the live trace (decision 23 (1); SR-02, N3121): GET .../trace - for each of the run's people when each
 signal first came, their longest stay and, computed on read by the engine's own score_campaign on the tier and
 vector the scores use (service.scored_as), the compromise depth and the penetration ratio: the figures a
-Recompute then stores. It writes nothing, reads as often for one person as for all, and is polled: it
-authenticates with require_roles_quiet, so a poll never keeps a session alive.
+Recompute then stores for each active person who did more than receive the message. It stores none for one
+who has left: the run's explanation leaves them out too (N3113), the trace - as the run's other reads - does
+not.
+It writes nothing, reads as often for one person as for all, and is polled: it authenticates with
+require_roles_quiet, so a poll never keeps a session alive.
 
 R3's link (N3110): a message's only link is message_link(rid) - `<base>/sim/l?rid=<rid>`, our own landing
 page on this PC. The base, landing_base(), is SIM_LANDING_BASE when it is http://127.0.0.1:<port> or
@@ -1054,18 +1057,21 @@ def _end(db: Session, tenant_id: str, run_id: str, user: CurrentUser, ended: m.C
     """A running run ended - `ended` halted or completed: its who and when written only while its row says
     it was sent and has not ended (two ends at once never both store; a run whose status Manage's edit set
     to running without a send is never ended, so it can never be sent after an end - N3213), the campaign's
-    status, and one audit row (who, when, the run - CP-08). The tick is not asked (N3201)."""
+    status, and one audit row (who, when, the run - CP-08). The run's row is held first and the clock read
+    after it (design call N3576; the ninth adversarial check's W3): an end that waited for another writer is
+    dated when it took effect, not before an event let in meanwhile. The tick is not asked (N3201)."""
     enforce_tenant(user, tenant_id)
     campaign, run = find_run(db, tenant_id, run_id)
     if campaign.status != m.CampaignStatus.running:
         raise HTTPException(409, refusal.format(status=_value(campaign.status)))
-    at, by = f"{ended.value}_at", f"{ended.value}_by"
-    done = db.execute(update(m.SimRun)
+    held = db.execute(update(m.SimRun)
                       .where(m.SimRun.campaign_id == campaign.id, m.SimRun.sent_at.is_not(None),
                              m.SimRun.halted_at.is_(None), m.SimRun.completed_at.is_(None))
-                      .values({at: _now(), by: user.email}))
-    if done.rowcount != 1:               # the run's own row says it ended, or was never sent - meanwhile too
+                      .values(created_by=m.SimRun.created_by).execution_options(synchronize_session=False))
+    if held.rowcount != 1:               # the run's own row says it ended, or was never sent - meanwhile too
         _refused_write(db, campaign.id, sent=ENDED_ALREADY, not_sent=NEVER_SENT)
+    setattr(run, f"{ended.value}_at", _now())
+    setattr(run, f"{ended.value}_by", user.email)
     campaign.status = ended
     _audit(db, tenant_id, user.email, action, {"run": campaign.id})
     db.commit()

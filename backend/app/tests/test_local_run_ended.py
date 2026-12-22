@@ -8,15 +8,18 @@
   could set it until R7). A halted or completed run is never sent again.
 * The kill switch works whatever the super administrator's tick says (N3201: the tick is asked at the send,
   never to stop a run).
+* An end is dated once it holds the run's row, not when it was asked: what was let in before it is dated
+  before it (F-b, the ninth adversarial check's W3; design call N3576).
 * The messages stay (the demo inbox still shows them). That the run's links then record nothing is R4-R5's
   (batch R-c).
 * The managers only (decision 42 (1)); department viewers 403; another organisation's run 404; by cookie,
   the session's CSRF value.
 """
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 import app.db.base as base
 from app.api import sim_runs
@@ -104,6 +107,33 @@ def test_a_running_run_ends_with_its_who_and_when_and_one_audit_row(client, acme
         assert (getattr(row, by), getattr(row, at)) == (account["email"], datetime.fromisoformat(ended[at]))
     assert _audits(how) == [(acme, account["email"], {"run": running["id"]})]
     assert len(messages(running["id"])) == 2                      # the inbox still shows them
+
+
+@pytest.mark.parametrize("how", [HALT, COMPLETE])
+def test_an_end_is_dated_after_what_was_recorded_before_it(client, fresh_db, acme, operator, running, how,
+                                                           monkeypatch):
+    """W3: the end asked at 9:00:00 waits for the run's row (SQLite: for the database's write lock) while an
+    Open asked at 9:00:05 is let in first; it holds the row at 9:00:06 - its time, after the Open's."""
+    auth, _ = operator
+    asked = datetime(2026, 12, 22, 9, 0, tzinfo=timezone.utc)
+    clock, opened = [asked], []
+    monkeypatch.setattr(sim_runs, "_now", lambda: clock[0])
+    message = next(iter(messages(running["id"]).values()))["id"]
+
+    def an_open_first(conn, cursor, statement, parameters, context, executemany):
+        if not opened and statement.lstrip().startswith("UPDATE sim_runs"):
+            clock[0] = asked + timedelta(seconds=5)
+            opened.append(client.post(runs_path(acme, f"/{running['id']}/messages/{message}/open"),
+                                      headers=auth).json()["opened_at"])
+            clock[0] = asked + timedelta(seconds=6)
+    event.listen(fresh_db, "before_cursor_execute", an_open_first)
+    try:
+        r = _end(client, acme, running["id"], auth, how)
+    finally:
+        event.remove(fresh_db, "before_cursor_execute", an_open_first)
+    assert r.status_code == 200, r.text
+    assert (datetime.fromisoformat(opened[0]), datetime.fromisoformat(r.json()[f"{ENDED[how]}_at"])) == (
+        asked + timedelta(seconds=5), asked + timedelta(seconds=6))
 
 
 @pytest.mark.parametrize("how", [HALT, COMPLETE])

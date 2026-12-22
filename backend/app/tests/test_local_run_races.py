@@ -265,12 +265,12 @@ def test_a_run_gone_at_its_sends_write_is_not_found(client, acme, operator, fres
     assert _counts(run["id"]) == before == ("draft", True, 0, 0, 0)      # the refusal rolled it all back
 
 
-@pytest.mark.parametrize("how, write", [("halt", "UPDATE sim_runs SET halted_at"),
-                                        ("complete", "UPDATE sim_runs SET completed_at")])
-def test_a_run_gone_at_its_ends_write_is_not_found(client, acme, operator, fresh_db, how, write):
+@pytest.mark.parametrize("how", ["halt", "complete"])
+def test_a_run_gone_at_its_ends_write_is_not_found(client, acme, operator, fresh_db, how):
+    """The end's first write holds the run's row (N3576): gone there, not found."""
     run = sent_run(client, acme, operator, [person(acme, "Ann Lee")])
     before = _counts(run["id"])
-    with _gone(fresh_db, run["id"], write):
+    with _gone(fresh_db, run["id"], "UPDATE sim_runs SET created_by"):
         r = client.post(runs_path(acme, f"/{run['id']}/{how}"), headers=operator)
     assert (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND})
     assert _counts(run["id"]) == before

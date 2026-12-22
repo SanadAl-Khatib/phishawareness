@@ -5,7 +5,8 @@
   typed, sent the form and reported it - each the first in time of its kind, null without one -; their longest
   stay in whole seconds; and the compromise depth and the penetration ratio, computed on read by the engine's
   own score_campaign on the tier and vector the scores use (service.scored_as): the figures a Recompute then
-  stores.
+  stores for each active person who did more than receive the message (tr-2: for one who has left it stores
+  nothing, and the run's explanation leaves them out - N3113; the trace shows every person of the run).
 * `status` - the run's, read before its events: once it is not "running", every event the run will ever have
   is in the same answer, so the console stops polling on it (N3514) - none is stored for a run that ended
   while it waited (N3575: test_local_run_end_races; on Postgres one past its last question when the end
@@ -224,9 +225,15 @@ def test_the_longest_stay_in_whole_seconds_agrees_with_the_depth(client, acme, o
 
 def test_the_depth_is_what_a_recompute_then_stores(client, acme, operator):
     """The trace and the scores read the same events by the same rule: each person's depth and ratio in the
-    trace are their campaign score's."""
+    trace are their campaign score's - of the active people who did more than receive it; one who left since
+    keeps their line in the trace and has no score."""
     people = [person(acme, name) for name in ("Ann Lee", "Bob Ray", "Cy Dunn", "Di Fox")]
-    run = sent_run(client, acme, operator, people)["id"]
+    left = person(acme, "Ed Moss")
+    run = sent_run(client, acme, operator, [*people, left])["id"]
+    _events(acme, run, left, ("clicked", 2))
+    with base.SessionLocal() as s:
+        s.get(m.Employee, left).active = False
+        s.commit()
     _events(acme, run, people[0], ("opened", 1), ("clicked", 2), ("dwell", 20, 18), ("submitted", 30))
     _events(acme, run, people[1], ("reported", 5))
     _events(acme, run, people[2], ("clicked", 2), ("field_focus", 3), ("reported", 5))
@@ -236,7 +243,7 @@ def test_the_depth_is_what_a_recompute_then_stores(client, acme, operator):
     scored = {who: (cs.compromise_depth, cs.penetration_ratio) for who, cs in scored}
     assert set(scored) == set(people[:3])                    # Di was sent it and did nothing: no score at all
     traced = {p["employee_id"]: (p["compromise_depth"], p["penetration_ratio"]) for p in got["people"]}
-    assert traced == {**scored, people[3]: (0, 0)}
+    assert traced == {**scored, people[3]: (0, 0), left: (15, 0.224)}
 
 
 def test_each_person_is_scored_on_the_tier_and_vector_the_scores_use(client, acme, operator, monkeypatch):
