@@ -195,7 +195,7 @@ def test_connection(tenant):
     return out
 
 
-def _time_of(said) -> datetime | None:
+def time_of(said) -> datetime | None:
     """A time as GoPhish says it, in UTC - None when it says none: nothing, a text that is no time, or the
     year 1, as Go writes a time that was never set."""
     try:
@@ -210,13 +210,13 @@ def launched_at(gc: dict) -> datetime | None:
     campaign's age is counted from (N3774) - a time still to come for one planned for later, whose age is 0
     until then. Never before it was made in GoPhish: one given a launch date in the past went out when it was
     made (N3775). None when neither time can be read."""
-    said = (_time_of(gc.get("launch_date")), _time_of(gc.get("created_date")))
+    said = (time_of(gc.get("launch_date")), time_of(gc.get("created_date")))
     return max((at for at in said if at), default=None)
 
 
 def _first_event(gc: dict) -> datetime | None:
     """The time of the first event GoPhish lists of a campaign, if any can be read."""
-    return min((at for ev in gc.get("timeline") or [] if (at := _time_of(ev.get("time")))), default=None)
+    return min((at for ev in gc.get("timeline") or [] if (at := time_of(ev.get("time")))), default=None)
 
 
 def _date_by_launch(db, tenant_id: str, ext: str, launched: datetime | None) -> int:
@@ -451,7 +451,7 @@ def sync_tenant(db, tenant_id):
         for et, em, ev in timeline:
             if em in person:                 # else left out (N1816)
                 # one whose time cannot be read is dated as its campaign, the same at every sync
-                occurred = _time_of(ev.get("time")) or launched or camp.created_at
+                occurred = time_of(ev.get("time")) or launched or camp.created_at
                 told.append(((person[em].id, et, as_utc(occurred)), occurred, ev))     # stored in UTC (M8)
         stored = _stored_events(db, camp.id)
         if any(key not in stored for key, _, _ in told):

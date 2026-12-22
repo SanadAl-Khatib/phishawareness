@@ -39,6 +39,7 @@ from app.crypto import CryptoError
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
+from app.integrations.gophish_sync import time_of
 from app.integrations.lengths import too_long
 from app.integrations.recipients import hold_target, linked_campaign, upsert_recipient
 from app.logging_config import get_logger, one_line
@@ -245,12 +246,7 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
 
     # 4) details were read ONLY for the recipient id; any submitted payload is dropped
 
-    occurred = evt.get("time")
-    try:
-        occurred_at = datetime.fromisoformat(occurred.replace("Z", "+00:00")) \
-            if occurred else datetime.now(timezone.utc)
-    except (ValueError, AttributeError):
-        occurred_at = datetime.now(timezone.utc)
+    occurred_at = time_of(evt.get("time")) or datetime.now(timezone.utc)
 
     # 5, 6) store it. The campaign or the person can be deleted from step 3 on:
     #    whichever write meets that first - the recipient's insert or its rid's

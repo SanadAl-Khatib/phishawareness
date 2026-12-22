@@ -14,12 +14,26 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from datetime import date, datetime
-from typing import Literal, Optional, Union
+from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from app.accounts.service_tokens import SCOPES as SERVICE_TOKEN_SCOPES
 from app.db.maintenance import normalise_email
+from app.timeutil import as_utc
+
+
+def _kept_in_utc(at: datetime) -> datetime:
+    try:
+        return as_utc(at)
+    except OverflowError:
+        raise ValueError("this time falls before the year 1 or after the year 9999 in UTC") from None
+
+
+# A time that a request brings, in UTC as it is stored (N3780): one that cannot be converted, such as some
+# programs' empty date with a local offset (0001-01-01T00:00:00+03:00), is refused with its field. Its
+# conversion failed at the write otherwise, a plain 500.
+RequestTime = Annotated[datetime, AfterValidator(_kept_in_utc)]
 
 _FORBIDDEN_KEYS = {
     "password", "passwd", "pwd", "secret", "otp", "mfa_code", "token",
@@ -81,7 +95,7 @@ class EventIn(BaseModel):
     event_type: str
     value: Optional[float] = None          # dwell seconds, etc.
     breached: Optional[bool] = None        # only for `submitted`: known from a leak, its sender says
-    occurred_at: Optional[datetime] = None
+    occurred_at: Optional[RequestTime] = None
     event_metadata: Optional[dict] = None
 
     @field_validator("event_type")
@@ -180,7 +194,7 @@ class CampaignCreate(BaseModel):
     tier: int
     attack_vector: str
     status: str = "draft"
-    scheduled_at: Optional[datetime] = None
+    scheduled_at: Optional[RequestTime] = None
     external_ref: Optional[str] = Field(default=None, max_length=120)
 
     @field_validator("tier")
@@ -210,7 +224,7 @@ class CampaignUpdate(BaseModel):
     tier: Optional[int] = None
     attack_vector: Optional[str] = None
     status: Optional[str] = None
-    scheduled_at: Optional[datetime] = None
+    scheduled_at: Optional[RequestTime] = None
     external_ref: Optional[str] = Field(default=None, max_length=120)
 
     @field_validator("tier")

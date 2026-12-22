@@ -33,6 +33,7 @@ from app.scoring.persist import NEWER_STORED, persist_scores
 from app.scoring.service import score_tenant_from_db
 from app.synthetic import generate_dataset
 from app.tenancy import lock_roster
+from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/v1")
 
@@ -223,10 +224,11 @@ def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.Inges
                     tenant_id=tenant_id, campaign_id=cid, employee_id=eid, event_type=et,
                     value=float(val) if val not in (None, "") else None,
                     breached=(br in ("1", "true", "yes")) if br else None,
-                    occurred_at=datetime.fromisoformat(occ) if occ else datetime.now(timezone.utc),
+                    # converted here, inside the row's try: one that no UTC time stands for is this row's
+                    occurred_at=as_utc(datetime.fromisoformat(occ)) if occ else datetime.now(timezone.utc),
                 ))
                 ingested += 1
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, OverflowError):
                 rejected += 1
         _audit(db, tenant_id, user.email, "ingest_csv", {"ingested": ingested, "rejected": rejected})
         db.commit()

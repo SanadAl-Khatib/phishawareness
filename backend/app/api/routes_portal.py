@@ -52,6 +52,7 @@ from sqlalchemy.orm import Session, undefer
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.accounts import sessions, sign_in_watch, trusted_countries
+from app.api.schemas import RequestTime
 from app.countries import UNKNOWN, is_code
 from app.crypto import CryptoError
 from app.db import models as m
@@ -344,7 +345,7 @@ class SecurityAlertIn(BaseModel):
     email: str = Field(max_length=200)
     browser: str | None = Field(default=None, max_length=60)
     network: str | None = Field(default=None, max_length=50)
-    at: datetime | None = None
+    at: RequestTime | None = None
     country: str | None = Field(default=None, max_length=7, description=(
         "outside_country and blocked_country only - and required there (Phase 7b): where the registries' "
         "files place the network, a two-letter code (of the names table or not - N424) or \"unknown\"."))
