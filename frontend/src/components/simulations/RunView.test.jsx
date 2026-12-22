@@ -16,7 +16,7 @@ import { localDate, localDateTime } from "../../time.js";
 import { DRAFT, capsRefusals } from "../../test/aiProvider.js";
 import {
   APPROVAL, COMPLETED, CONTEXT, CONTEXT_READ, CREATE, FAILED, HALTED, KEPT, MANAGER, MESSAGES_READ, PREVIEW, REFUSED,
-  ROSTER, ROSTER_READ, RUN, RUN3, RUNS_READ, RUN_READ, SENT, SIMULATED_DRAFT, act, approved, draft, nobodyIn, ready, refusal,
+  ROSTER, ROSTER_READ, RUN, RUN3, RUNS_READ, RUN_READ, SENT, SIMULATED_DRAFT, TWINS, act, approved, draft, nobodyIn, ready, refusal,
   row, sentence, withDrafts,
 } from "../../test/simRuns.js";
 import { deferred, fakeServer, signIn } from "../../test/server.js";
@@ -627,6 +627,16 @@ describe("a Tier 3 run with someone who has no manager on file: two drafts (deci
       expect(await screen.findByText(sentence("NOT_APPROVED", words))).toBeInTheDocument();
       expect(server.sent(act("send", "r3"))).toHaveLength(1);
     });
+});
+
+test("two people of one name are told apart before the send too: whose draft, whose email, who still lacks one", () => {
+  const [, one, two] = TWINS;
+  const run = { ...RUN3, people: [{ ...one, effective_tier: 3 }, { ...two, effective_tier: 2 }] };
+  opened({ ...run, drafts: [main3({ preview: { ...PREVIEW, full_name: "Dana Khalil" } })] });
+  expect(screen.getByText("For Dana Khalil (1). As Dana Khalil (1) will receive it:")).toBeInTheDocument();
+  cleanup();
+  opened({ ...run, drafts: [main3({ ...APPROVAL, preview: { ...PREVIEW, full_name: "Dana Khalil" } })] });
+  expect(next()).toBe("Next: draft the email still missing - for Dana Khalil (2).");
 });
 
 describe("where a run stands (run.js)", () => {

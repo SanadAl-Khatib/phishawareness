@@ -17,6 +17,20 @@ export const SIMULATED_RUN = "A run is a small phishing exercise on made-up peop
   + "this PC - none is sent by email - and their link opens our own landing page on this PC.";
 
 export const names = (people) => people.map((p) => p.full_name).join(", ");
+
+// People of one name in a run are told apart by a number after it - "Dana Khalil (1)", "(2)" - the same wherever they are
+// shown: by their ids' order, as the server orders a run (name, then id). `all`: whom they are numbered among, so
+// that one keeps the number when the other is gone from a list. As the page reads: two names a space apart are one.
+const plain = (name) => name.trim().replace(/\s+/g, " ");
+export function numbered(list, all = list) {
+  return list.map((p) => {
+    const ids = [...new Set(all.filter((x) => plain(x.full_name) === plain(p.full_name)).map((x) => x.employee_id))];
+    return ids.length > 1 ? { ...p, full_name: `${p.full_name} (${ids.sort().indexOf(p.employee_id) + 1})` } : p;
+  });
+}
+// ... and in the picker, where nobody is in a run yet, by their address: whether another of `people` has their name
+export const hasNamesake = (person, people) => people.some((x) => x.id !== person.id
+  && plain(x.full_name) === plain(person.full_name));
 export const vectorWords = (vector) => vector.replace(/_/g, " ");
 
 const MAIN = "main";

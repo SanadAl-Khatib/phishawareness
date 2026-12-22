@@ -99,6 +99,9 @@ export const traced = (p, more = {}) => ({
 export const TRACE_READ = (id = "r1") => `GET ${S}/runs/${id}/trace`;
 export const trace = (run, people = run.people.map((p) => traced(p)), more = {}) => ({
   run_id: run.id, status: run.status, as_of: "2026-12-22T06:20:00Z", people, ...more });
+// two people of one name (the demo organisation has such pairs), and Ana - a run is ordered by name, then id
+export const TWINS = [PEOPLE[0], { ...PEOPLE[1], employee_id: "e7", full_name: "Dana Khalil" },
+  { ...PEOPLE[2], employee_id: "e8", full_name: "Dana Khalil" }];
 // a sent run's inbox, trace and calculation with nobody in them - for a test of the rest of its page; a draft's: once it
 // is sent
 export const nobodyIn = (run) => ({ ...calculated(run, []), [MESSAGES_READ(run.id)]: { body: [] },

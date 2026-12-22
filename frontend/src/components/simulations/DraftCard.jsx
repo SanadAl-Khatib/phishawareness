@@ -47,7 +47,8 @@ export default function DraftCard({ part, two, sent, busy, note, onApprove, onAg
         <p className="faint int-intro">
           {two && part.people.length > 0 && `For ${names(part.people)}. `}
           {sent ? "As it was written - each person's own message, with their name, is in the demo inbox."
-            : framed ? `As ${framed.full_name} will receive it:` : "Nobody in this run is sent this draft now."}
+            : framed ? `As ${part.people[0]?.full_name || framed.full_name} will receive it:`
+              : "Nobody in this run is sent this draft now."}
         </p>
         <DraftFrame senderName={mail.senderName} senderAddress={mail.senderAddress} subject={mail.subject}
                     greeting={mail.greeting} paragraphs={mail.paragraphs} buttonLabel={mail.button_label}

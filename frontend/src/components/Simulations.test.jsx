@@ -159,6 +159,19 @@ describe("a new run", () => {
       employee_ids: ["e1", "e4"] });
   });
 
+  test("two people of one name are told apart by their address, among those found and those picked", async () => {
+    const twins = [{ ...ROSTER[0], id: "e7", full_name: "Dana Khalil", email: "dana.khalil.3@contoso.example" },
+      { ...ROSTER[0], id: "e8", full_name: "Dana  Khalil", email: "dana.khalil.9@contoso.example" }];
+    const { user } = await formOpen({ [ROSTER_READ]: { body: [...ROSTER, ...twins] } });
+    await user.click(screen.getByRole("radio", { name: "People you pick" }));
+    const found = screen.getAllByRole("checkbox").map((c) => c.closest("label").textContent.trim());
+    expect(found).toContain("Ana Lima Finance");
+    expect(found).toContain("Dana Khalil Finance, dana.khalil.3@contoso.example");
+    expect(found).toContain("Dana  Khalil Finance, dana.khalil.9@contoso.example");
+    await user.click(screen.getByRole("checkbox", { name: /dana\.khalil\.9/ }));
+    expect(button("Remove Dana Khalil, dana.khalil.9@contoso.example")).toBeInTheDocument();
+  });
+
   test("never more than ten people: a larger department cannot be chosen, an eleventh person cannot be ticked",
     async () => {
       const many = Array.from({ length: 14 }, (_, i) => ({ ...ROSTER[0], id: `m${i}`, department: "Support",

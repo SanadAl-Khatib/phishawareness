@@ -7,6 +7,7 @@ import DemoInbox from "./DemoInbox.jsx";
 import LiveTrace from "./LiveTrace.jsx";
 import RunCalculation from "./RunCalculation.jsx";
 import { NOTHING } from "./Said.jsx";
+import { numbered } from "./run.js";
 import { useRunPoll } from "./useRunPoll.js";
 
 // A run once it is sent (Phase 9c, R10-b, R10-c): its demo inbox and its live trace, side by side on a wide screen -
@@ -17,6 +18,11 @@ import { useRunPoll } from "./useRunPoll.js";
 // - A refusal is the server's own sentence, and an answer that cannot be read is said as asked for (UNREAD_CHANGE):
 //   after either the inbox is read again - and the run (`onStale`), which may have ended meanwhile. The trace is asked
 //   at once after an Open or a Report, and an email opened or reported elsewhere is so here as the trace hears it.
+//   (never while one is on its way: a read would take its answer's place.)
+// - The person shown is the first by name until one is chosen. Once they are gone - removed from the roster - nobody
+//   is, until one is picked: what was pressed for them is never pressed for the next. The inbox is read again when the
+//   trace has other people than it (once for each such answer), and a refusal about an email that is gone is said at
+//   the inbox's top, with their name.
 // - While it runs it is what is watched: it comes to the top of the window when it appears - the run just sent, or a
 //   running one opened -, and never again by itself.
 const MORE = { explanation: getRunExplanation };
@@ -35,7 +41,7 @@ export default function RunLive({ tenantId, run, onStale }) {
   const box = useRef(null);
   const [messages, setMessages] = useState(null);
   const [error, setError] = useState("");
-  const [chosen, setChosen] = useState(null);              // the employee_id; null: the first by name
+  const [chosen, setChosen] = useState(null);              // {id, name}: the person; null until the inbox is read
   const [busy, setBusy] = useState("");                    // "open:<message id>" or "report:<message id>"
   const [note, setNote] = useState(NOTHING);
   const { answers, failed, live, ask } = useRunPoll({ tenantId, run, more: MORE, onEnded: onStale });
@@ -43,8 +49,11 @@ export default function RunLive({ tenantId, run, onStale }) {
   const read = useCallback(() => {
     const current = latest();
     setError("");
-    getMessages(tenantId, run.id).then((all) => current() && setMessages(all))
-      .catch((e) => current() && setError(e.message));
+    getMessages(tenantId, run.id).then((all) => {
+      if (!current()) return;
+      setMessages(all);
+      setChosen((c) => c || (all.length ? { id: all[0].employee_id, name: all[0].full_name } : null));
+    }).catch((e) => current() && setError(e.message));
   }, [tenantId, run.id, latest]);
   useEffect(() => { read(); }, [read]);
   useLayoutEffect(() => { if (run.status === "running") toTheTop(box.current); }, [run.status]);
@@ -63,31 +72,49 @@ export default function RunLive({ tenantId, run, onStale }) {
     } catch (e) {
       const unread = e.code === UNREAD_CHANGE;
       if (!current()) return;
-      setNote({ at: message.id, err: unread ? "" : e.message, ok: unread ? e.message : "" });
+      const why = e.status === 404 ? `Nothing was recorded for ${message.full_name}: ${e.message}.` : e.message;
+      setNote({ at: message.id, name: message.full_name, err: unread ? "" : why, ok: unread ? why : "" });
       read();
       onStale();
     } finally { setBusy(""); }
   }
 
-  const all = messages?.length ? messages : answers.trace?.people || [];
-  const one = all.find((x) => x.employee_id === chosen) || all[0];
-  const signs = answers.trace?.people.find((p) => p.employee_id === one?.employee_id);
+  // the people of the trace, while they are not the inbox's: the inbox is read again, once for each such answer
+  const ids = (list) => (list ? list.map((x) => x.employee_id).sort().join() : null);
+  const [inTrace, inInbox] = [ids(answers.trace?.people), ids(messages)];
+  const readFor = useRef(null);
+  useEffect(() => {
+    if (busy || inTrace === null || inInbox === null || inTrace === inInbox || readFor.current === inTrace) return;
+    readFor.current = inTrace;
+    read();
+  }, [busy, inTrace, inInbox, read]);
+
+  const everyone = [...run.people, ...(messages || []), ...(answers.trace?.people || [])];
+  const inbox = messages && numbered(messages, everyone);
+  const trace = answers.trace && { ...answers.trace, people: numbered(answers.trace.people, everyone) };
+  const all = inbox?.length ? inbox : trace?.people || [];
+  const person = chosen ? chosen.id : all[0]?.employee_id;
+  const one = all.find((x) => x.employee_id === person);
+  const signs = trace?.people.find((p) => p.employee_id === person);
+  const name = one?.full_name || signs?.full_name || chosen?.name;
+  const choose = (id) => setChosen({ id, name: all.find((x) => x.employee_id === id)?.full_name });
   // ended as soon as the trace says so: the run's own read, asked for then, says who ended it
   const running = run.status === "running" && (answers.trace?.status || "running") === "running";
   return (
     <>
       <div className="sim-live" ref={box}>
-        <DemoInbox messages={messages} error={error} onReload={read} person={one?.employee_id} onChoose={setChosen}
+        <DemoInbox messages={inbox} error={error} onReload={() => !busy && read()} person={person} name={name}
+                   onChoose={choose}
                    opened={one?.opened_at || signs?.opened_at} reported={one?.reported_at || signs?.reported_at}
                    running={running} busy={busy} note={note}
                    onOpen={(m) => standIn("open", openMessage, m)}
                    onReport={(m) => standIn("report", reportMessage, m)} />
-        <LiveTrace run={run} trace={answers.trace} running={running} live={live} failed={failed.trace} onAsk={ask}
-                   person={one?.employee_id} name={one?.full_name} onChoose={setChosen} />
+        <LiveTrace run={run} trace={trace} running={running} live={live} failed={failed.trace} onAsk={ask}
+                   person={person} name={name} onChoose={choose} />
       </div>
-      <RunCalculation tenantId={tenantId} run={run} trace={answers.trace} explanation={answers.explanation}
-                      failed={failed} running={running} live={live} onAsk={ask} person={one?.employee_id}
-                      onChoose={setChosen} />
+      <RunCalculation tenantId={tenantId} run={run} trace={trace} explanation={answers.explanation}
+                      failed={failed} running={running} live={live} onAsk={ask} person={person}
+                      onChoose={choose} />
     </>
   );
 }

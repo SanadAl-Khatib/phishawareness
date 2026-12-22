@@ -9,7 +9,7 @@ import RunLive from "./RunLive.jsx";
 import RunPeople from "./RunPeople.jsx";
 import { NOTHING } from "./Said.jsx";
 import SendStep from "./SendStep.jsx";
-import { EVENTS_MAX, progress, shownDrafts } from "./run.js";
+import { EVENTS_MAX, numbered, progress, shownDrafts } from "./run.js";
 
 // One run, step by step (Phase 9c, R10-a - R10 (a)): draft -> approve -> send -> running -> halted or completed. The
 // run as the server last answered it decides what is shown (run.js `progress`): what a state does not allow is not
@@ -104,7 +104,8 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
     );
   }
 
-  const { kinds, missing, step } = progress(run);
+  const shown = { ...run, people: numbered(run.people) };  // (RunLive numbers its own: whom the trace still has)
+  const { kinds, missing, step } = progress(shown);
   const unsent = run.status === "draft";
   const sendable = step === "send" || step === "missing";
   const written = kinds.filter((k) => k.written);
@@ -113,12 +114,12 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   return (
     <div className="stack fade-in">
       {goBack}
-      <RunHead run={run} step={step} missing={missing} heading={heading} busy={busy} note={line} stale={readErr}
+      <RunHead run={shown} step={step} missing={missing} heading={heading} busy={busy} note={line} stale={readErr}
                onHalt={halt} onComplete={complete} onRead={again} />
       {/* once it is sent: its demo inbox and what comes of it (RunLive.jsx) */}
       {!unsent && <RunLive tenantId={tenantId} run={run} onStale={again} />}
       {unsent && (
-        <DraftStep run={run} kinds={kinds} missing={missing} context={context} chosen={chosen} onChoose={setPicked}
+        <DraftStep run={shown} kinds={kinds} missing={missing} context={context} chosen={chosen} onChoose={setPicked}
                    busy={busy} note={line} refused={refused} onClaude={claude} onDraft={draft} onRead={again} />
       )}
       {written.map((k) => (
@@ -129,7 +130,7 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
       {sendable && (
         <SendStep key={shownDrafts(run).join()} run={run} missing={missing} busy={busy} note={line} onSend={send} />
       )}
-      <RunPeople run={run} />
+      <RunPeople run={shown} />
     </div>
   );
 }

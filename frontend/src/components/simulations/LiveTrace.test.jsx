@@ -292,6 +292,17 @@ describe("as it comes", () => {
       expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
     });
 
+  test("... and reported in another tab is reported here: its time, and no second Report", async () => {
+    vi.useFakeTimers();
+    drawn(SENT, [{ body: trace(SENT, [traced(ANA), traced(BEN), traced(CY)]) },
+      { body: trace(SENT, [traced(ANA, { reported_at: at("18:52") }), traced(BEN), traced(CY)]) }]);
+    await wait(0);
+    expect(screen.getByRole("button", { name: "Report phishing" })).toBeInTheDocument();
+    await wait(POLL_MS);
+    expect(screen.getByText(`reported ${localClock(at("18:52"))}`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Report phishing" })).toBeNull();
+  });
+
   test("ended in another tab, its own read still on its way: neither live nor out of date - as it ended, and nothing is "
     + "offered", async () => {
     vi.useFakeTimers();

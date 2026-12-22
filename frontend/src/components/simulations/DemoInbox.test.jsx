@@ -14,11 +14,11 @@ import { localClock, localDate, localDateTime } from "../../time.js";
 import { DRAFT } from "../../test/aiProvider.js";
 import {
   COMPLETED, CONTEXT, HALTED, MANAGER, MESSAGES, MESSAGES_READ, PEOPLE, PREVIEW, RUN, RUN_READ, SENT, approved, linkOf,
-  message, nobodyIn, refusal, sentence, standIn,
+  TRACE_READ, TWINS, message, nobodyIn, refusal, sentence, standIn, trace, traced,
 } from "../../test/simRuns.js";
 import { deferred, fakeServer, signIn } from "../../test/server.js";
 
-const [ANA, BEN] = PEOPLE;
+const [ANA, BEN, CY] = PEOPLE;
 const OPENED = "2026-12-22T06:16:10Z";
 const REPORTED = "2026-12-22T06:17:02Z";
 const opened = (p, more) => message(p, { opened_at: OPENED, ...more });
@@ -26,7 +26,7 @@ const opened = (p, more) => message(p, { opened_at: OPENED, ...more });
 function drawn(run = SENT, routes = {}) {
   signIn(MANAGER);
   const server = fakeServer({ [RUN_READ(run.id)]: { body: run }, ...nobodyIn(run), [MESSAGES_READ()]: { body: MESSAGES },
-    ...routes });
+    [TRACE_READ()]: { body: trace(run, PEOPLE.map((p) => traced(p))) }, ...routes });
   render(<RunView tenantId="t1" id={run.id} made={run} context={CONTEXT} onBack={() => {}} />);
   return { server, user: userEvent.setup() };
 }
@@ -236,6 +236,110 @@ describe("Open and Report: refused, unread, one at a time", () => {
     held.resolve({ body: MESSAGES });
     await new Promise((resolve) => { setTimeout(resolve, 20); });
     expect((await mail()).getByText("Hello Ana,")).toBeInTheDocument();
+  });
+});
+
+// someone is removed from the roster while the run runs, in another tab (the thirteenth check's model-2): the trace hears
+// it first; an Open pressed for them is refused, and must never be pressed for someone else
+describe("a person removed from the run meanwhile", () => {
+  const LEFT = MESSAGES.filter((m) => m.employee_id !== BEN.employee_id);
+  const all3 = trace(SENT, PEOPLE.map((p) => traced(p)));
+  const pills = () => within(inbox().getByRole("group", { name: "Whose inbox" })).getAllByRole("button");
+  const posts = (server) => server.requests.filter((r) => r.method === "POST").map((r) => r.path.split("/").slice(-2));
+
+  test("Open refused as they are gone: said at the inbox's top with their name, nobody chosen - and a person is picked "
+    + "before anything is pressed again", async () => {
+    const { server, user } = drawn(SENT, { [TRACE_READ()]: { body: all3 }, [standIn("open", BEN)]: refusal(404,
+      "MESSAGE_NOT_FOUND"), [MESSAGES_READ()]: [{ body: MESSAGES }, { body: LEFT }] });
+    await mail();
+    await pick(user, "Ben Okoro");
+    await user.click(button("Open"));
+    await waitFor(() => expect(alerts()).toEqual(["Nothing was recorded for Ben Okoro: message not found."]));
+    await waitFor(() => expect(pills().map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual(
+      [["Ana Lima", "false"], ["Cy Tran", "false"]]));
+    expect(inbox().getByText("Ben Okoro is no longer in this run. Choose whose email to read.")).toBeInTheDocument();
+    expect(inbox().queryByRole("article")).toBeNull();
+    noButton("Open");
+    noButton("Report phishing");
+    await pick(user, "Cy Tran");
+    expect((await mail()).getByText("to Cy Tran")).toBeInTheDocument();
+    expect(posts(server)).toEqual([["m-e2", "open"]]);
+    expect(alerts()).toEqual(["Nothing was recorded for Ben Okoro: message not found."]);
+  });
+
+  test("the first by name, whom nobody picked, is gone too: the next one does not take their place", async () => {
+    drawn(SENT, { [MESSAGES_READ()]: [{ body: MESSAGES }, { body: MESSAGES.slice(1) }],
+      [TRACE_READ()]: { body: trace(SENT, PEOPLE.slice(1).map((p) => traced(p))) } });
+    expect(await inbox().findByText("Ana Lima is no longer in this run. Choose whose email to read."))
+      .toBeInTheDocument();
+    expect(inbox().queryByRole("article")).toBeNull();
+  });
+
+  test("the trace no longer has them: the inbox is read again - once -, so nothing is offered for them", async () => {
+    const { server, user } = drawn(SENT, { [TRACE_READ()]: { body: trace(SENT, [traced(ANA), traced(CY)]) },
+      [MESSAGES_READ()]: [{ body: MESSAGES }, { body: LEFT }] });
+    await waitFor(() => expect(pills()).toHaveLength(2));
+    expect(server.sent(MESSAGES_READ())).toHaveLength(2);
+    expect((await mail()).getByText("to Ana Lima")).toBeInTheDocument();
+    expect(alerts()).toEqual([]);
+    await pick(user, "Cy Tran");
+    expect(server.sent(MESSAGES_READ())).toHaveLength(2);
+  });
+
+  test("... and an inbox that still has them is not asked for over and over", async () => {
+    const { server } = drawn(SENT, { [TRACE_READ()]: { body: trace(SENT, [traced(ANA), traced(CY)]) } });
+    await waitFor(() => expect(server.sent(MESSAGES_READ())).toHaveLength(2));
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    expect(server.sent(MESSAGES_READ())).toHaveLength(2);
+  });
+
+  test("... never while an Open is on its way: its refusal is said", async () => {
+    const [held, polled] = [deferred(), deferred()];
+    const { server, user } = drawn(SENT, { [TRACE_READ()]: () => polled.promise,
+      [MESSAGES_READ()]: [{ body: MESSAGES }, { body: LEFT }], [standIn("open", BEN)]: () => held.promise });
+    await mail();
+    await pick(user, "Ben Okoro");
+    await user.click(button("Open"));
+    polled.resolve({ body: trace(SENT, [traced(ANA), traced(CY)]) });
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Live trace" }).closest(".panel"))
+      .toHaveTextContent("Ben Okoro is no longer in this run."));
+    expect(server.sent(MESSAGES_READ())).toHaveLength(1);
+    held.resolve(refusal(404, "MESSAGE_NOT_FOUND"));
+    await waitFor(() => expect(alerts()).toEqual(["Nothing was recorded for Ben Okoro: message not found."]));
+  });
+});
+
+// two people of one name in a run (model-1): numbered everywhere on the page, the same number for the same person
+describe("two people of one name", () => {
+  test("each is told apart: the inbox, the email, the trace, the people - and the one pressed for is the one meant",
+    async () => {
+      const [, one, two] = TWINS;
+      const run = { ...SENT, people: TWINS };
+      const { server, user } = drawn(run, { [MESSAGES_READ()]: { body: TWINS.map((p) => message(p)) },
+        [TRACE_READ()]: { body: trace(run, TWINS.map((p) => traced(p))) }, [standIn("open", two)]: { body: opened(two) } });
+      await mail();
+      const names = ["Ana Lima", "Dana Khalil (1)", "Dana Khalil (2)"];
+      const texts = (box, q) => [...box.querySelectorAll(q)].map((el) => el.textContent);
+      expect(texts(panel(), ".who-pick button")).toEqual(names);
+      await waitFor(() => expect(texts(document, ".trace-name")).toEqual(names));
+      expect(within(screen.getByRole("heading", { name: "The people" }).closest(".panel")).getAllByRole("rowheader")
+        .map((th) => th.textContent)).toEqual(names);
+      await pick(user, "Dana Khalil (2)");
+      expect((await mail()).getByText("to Dana Khalil (2)")).toBeInTheDocument();
+      expect(panel()).toHaveTextContent("You stand in for Dana Khalil (2)");
+      expect(screen.getAllByRole("heading", { level: 3, name: "Dana Khalil (2)" })).not.toHaveLength(0);
+      await user.click(button("Open"));
+      await waitFor(() => expect(server.sent(standIn("open", two))).toHaveLength(1));
+      expect(server.sent(standIn("open", one))).toHaveLength(0);
+      expect(await (await mail()).findByText("Hello Dana,")).toBeInTheDocument();
+    });
+
+  test("numbered by who is meant, not by their place: one gone from the trace, the other keeps the number", async () => {
+    const run = { ...SENT, people: TWINS };
+    drawn(run, { [MESSAGES_READ()]: { body: TWINS.map((p) => message(p)) },
+      [TRACE_READ()]: { body: trace(run, [TWINS[0], TWINS[2]].map((p) => traced(p))) } });
+    await waitFor(() => expect([...document.querySelectorAll(".trace-name")].map((el) => el.textContent)).toEqual(
+      ["Ana Lima", "Dana Khalil (2)"]));
   });
 });
 
