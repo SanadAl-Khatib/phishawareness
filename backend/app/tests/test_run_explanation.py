@@ -2,7 +2,9 @@
 `GET /api/v1/tenants/{tid}/sim/runs/{id}/explanation` - for each person of the run, the HRS before the run (as
 of its send, the events until then, the run's own campaign left out), now, and now without the run's campaign,
 with the run's share (now less without); each as the service scores them - the portal's floor included - and
-none before the send. The managers only (decision 42; department viewers 403); the run found by its id and the
+none before the send. Beside them the run's own campaign score of the person as a Recompute then stores it
+(the manager's N3332): the tier it is weighed by NOW (service.scored_as - never the send's), its depth, r and
+the report rule. The managers only (decision 42; department viewers 403); the run found by its id and the
 organisation together (another organisation's run, or a campaign that is not a local run, 404 - SR-05);
 polled by the run's view (C6), so it authenticates quietly: a poll leaves auth_sessions.last_seen_at as it
 was (SR-02), while the person's explanation - not polled - counts as activity.
@@ -20,6 +22,7 @@ add to at most 0.75, under the evidence floor: the denominator is 1.
 * Cy - the portal's floor of 35; only the run: clicked (CD 15, r 19.5). Before: nothing, 0.0, held at 35.0.
   Now: 19.5 x 0.5 = 9.75 -> 9.8, held at 35.0. Without: 35.0. Moderate throughout; share 0.0.
 * Di clicked the run's link and left since: no one's score - not listed (the scoring's rule, N3113).
+The run's own score of each: Ann CD 22, r 28.6; Bo nothing scored - 0 and 0; Cy CD 15, r 15 x 1.3 = 19.5.
 """
 from __future__ import annotations
 
@@ -34,7 +37,9 @@ from app.accounts import sessions
 from app.api import routes_explain, sim_runs
 from app.db import models as m
 from app.main import app
-from app.tests.local_runs import draft, make_run, organisation, person, runs_path, send, signed_in
+from app.scoring.persist import persist_scores
+from app.scoring.service import score_tenant_from_db
+from app.tests.local_runs import draft, make_run, organisation, person, runs_path, send, sent_run, signed_in
 
 T1 = datetime(2026, 6, 22, 9, 0, tzinfo=timezone.utc)     # the run made and sent
 NOW = T1 + timedelta(days=180)
@@ -105,6 +110,78 @@ def test_each_person_before_the_run_now_and_without_it(client):
         (people["Ann"], 25.0, "Moderate", 26.8, "Moderate", 12.5, 14.3),
         (people["Bo"], 7.5, "Low", 5.0, "Low", 5.0, 0.0),
         (people["Cy"], 35.0, "Moderate", 35.0, "Moderate", 35.0, 0.0)]
+
+
+def _of_the_run(client, tid, auth, run_id):
+    """Each person's own score of the run as the explanation serves it: {id: (tier, cd, r, report_rule)}."""
+    got = client.get(_path(tid, run_id), headers=auth)
+    assert got.status_code == 200, got.text
+    return {p["employee_id"]: (p["tier"], p["cd"], p["r"], p["report_rule"]) for p in got.json()["people"]}
+
+
+def _recomputed(tid, run_id):
+    """What a Recompute at NOW stores of the run (its own two calls: the route takes no as_of): {id: (depth,
+    r)}."""
+    with base.SessionLocal() as s:
+        assert persist_scores(s, tid, *score_tenant_from_db(s, tid, as_of=NOW), read_at=m._now()) is None
+        return {row.employee_id: (row.compromise_depth, row.campaign_risk_severity)
+                for row in s.query(m.CampaignScoreRow).filter_by(tenant_id=tid, campaign_id=run_id)}
+
+
+def test_the_runs_own_score_of_each_person_is_what_a_recompute_stores(client):
+    tid, auth, people, run_id, _ = _the_run(client)
+    own = _of_the_run(client, tid, auth, run_id)
+    assert own == {people["Ann"]: (2, 22, 28.6, None), people["Bo"]: (2, 0, 0, None),
+                   people["Cy"]: (2, 15, 19.5, None)}
+    # Bo did nothing in it: no row - and so nothing scored
+    assert _recomputed(tid, run_id) == {people["Ann"]: (22, 28.6), people["Cy"]: (15, 19.5)}
+
+
+def test_the_tier_is_the_one_the_person_is_scored_on_now_not_the_sends(client):
+    """A Tier 3 run: Meg had a manager on file at the send and Nik none - sent Tier 3 and Tier 2. Since then
+    Meg's was taken off the roster and Nik's added: the scores weigh Meg's as Tier 2 (22 x 1.3 = 28.6) and
+    Nik's as Tier 3 (22 x 1.6 = 35.2), and so does the explanation - the run's own list keeps what each was
+    sent."""
+    tid = organisation()
+    meg = person(tid, "Meg", manager_email="boss@acme.example")
+    nik = person(tid, "Nik")
+    person(tid, "The boss", email="boss@acme.example")
+    auth, _ = signed_in(tid, "operator")
+    run = sent_run(client, tid, auth, [meg, nik], tier=3)
+    for who in (meg, nik):
+        _events(tid, run["id"], who, "opened", "clicked", "field_focus", at=T1 + HOUR)
+    assert _of_the_run(client, tid, auth, run["id"]) == {meg: (3, 22, 35.2, None), nik: (2, 22, 28.6, None)}
+    with base.SessionLocal() as s:
+        s.get(m.Employee, meg).manager_email = None
+        s.get(m.Employee, nik).manager_email = "boss@acme.example"
+        s.commit()
+    assert _of_the_run(client, tid, auth, run["id"]) == {meg: (2, 22, 28.6, None), nik: (3, 22, 35.2, None)}
+    assert _recomputed(tid, run["id"]) == {meg: (22, 28.6), nik: (22, 35.2)}
+    sent_as = client.get(runs_path(tid, f"/{run['id']}"), headers=auth).json()["people"]
+    assert {p["employee_id"]: p["effective_tier"] for p in sent_as} == {meg: 3, nik: 2}
+
+
+def test_the_report_rule_and_what_it_leaves(client):
+    """Reported without engaging: depth 0, r the protective credit, -10. Reported after a click: CD (2 + 15) x
+    0.4 = 6.8, x 1.3 = 8.84."""
+    tid = organisation()
+    pat, quin = person(tid, "Pat"), person(tid, "Quin")
+    auth, _ = signed_in(tid, "operator")
+    run = sent_run(client, tid, auth, [pat, quin])
+    _events(tid, run["id"], pat, "opened", "reported", at=T1 + HOUR)
+    _events(tid, run["id"], quin, "opened", "clicked", "reported", at=T1 + HOUR)
+    assert _of_the_run(client, tid, auth, run["id"]) == {pat: (2, 0, -10, "protective"),
+                                                         quin: (2, 6.8, 8.84, "partial_credit")}
+    assert _recomputed(tid, run["id"]) == {pat: (0, -10), quin: (6.8, 8.84)}
+
+
+def test_before_its_send_nothing_is_scored_and_the_tier_is_known(client):
+    tid = organisation()
+    ann = person(tid, "Ann", manager_email="boss@acme.example")
+    bo = person(tid, "Bo")
+    auth, _ = signed_in(tid, "operator")
+    run = make_run(client, tid, auth, [ann, bo], tier=3)
+    assert _of_the_run(client, tid, auth, run["id"]) == {ann: (3, 0, 0, None), bo: (2, 0, 0, None)}
 
 
 def test_before_its_send_a_run_has_no_before_and_no_share(client):

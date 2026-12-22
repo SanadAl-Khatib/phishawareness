@@ -10,10 +10,11 @@ An organisation's: `/api/v1/tenants/{tenant_id}/...`, each with enforce_tenant:
   organisation's, 404; one outside a department viewer's department 403. With "live now" (`live_at`), the
   stored scores' "as of" (`scores_as_of`: when their events were read).
 - `GET /sim/runs/{run_id}/explanation` - each person of a local run: the HRS before the run, now, and now
-  without it (N3254). The managers only, as every local run's route (decision 42); polled by the run's view
-  (C6), so it authenticates with security.require_roles_quiet and a poll never keeps a session alive (SR-02).
-  The run found by its id and the organisation together (sim_runs.find_run): another organisation's run, or
-  a campaign that is not a local run, 404 (SR-05).
+  without it (N3254), and the run's own score of them as a Recompute stores it (N3332). The managers
+  only, as every local run's route (decision 42); polled by the run's view (C6), so it authenticates with
+  security.require_roles_quiet and a poll never keeps a session alive (SR-02). The run found by its id and
+  the organisation together (sim_runs.find_run): another organisation's run, or a campaign that is not a
+  local run, 404 (SR-05).
 - `GET /scoring/model` - today's constants, read live from constants.py, each by its name there (N3350); the
   organisation's mode and alpha, read by their two columns alone - never its row, whose load decrypts its six
   secrets (SR-05); and Saad's learned values from the frozen scoring/learned.py (N3351). Any role of the
@@ -35,7 +36,7 @@ from app.db import models as m
 from app.db.base import get_db
 from app.scoring import constants as C
 from app.scoring import learned
-from app.scoring.service import load_tenant_inputs, resolve_scoring_settings
+from app.scoring.service import load_tenant_inputs, resolve_scoring_settings, scored_as
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["explain"])
 
@@ -109,7 +110,9 @@ def person_explanation(tenant_id: str, employee_id: str, db: Session = Depends(g
 def run_explanation(tenant_id: str, run_id: str, db: Session = Depends(get_db),
                     user: CurrentUser = Depends(_MANAGERS_QUIET)):
     """Each person of a local run (C2, for C6): the HRS before the run, now, and now without it - one load of
-    the run's people's inputs, scored three times (N3254)."""
+    the run's people's inputs, scored three times (N3254) - and the run's own campaign score of them, of those
+    same scores now. Someone it scores nothing for has no campaign score: their tier by the scores' own rule
+    (scored_as; a local run's vector is its own, so no target is needed), depth and r 0."""
     enforce_tenant(user, tenant_id)
     campaign, run = find_run(db, tenant_id, run_id)
     t = m.CampaignTarget
@@ -117,7 +120,8 @@ def run_explanation(tenant_id: str, run_id: str, db: Session = Depends(get_db),
                                                                            t.campaign_id == campaign.id))
     without = inputs.without(campaign.id)
     now = _now()
-    scores_now, _ = inputs.score(now)
+    scores_now, campaign_scores = inputs.score(now)
+    of_run = {eid: cs for eid, cs in campaign_scores if cs.campaign_id == campaign.id}
     scores_without, _ = without.score(now)
     started = run.sent_at
     # before the run: as of its send, the events until then - and never the run's own campaign
@@ -125,11 +129,16 @@ def run_explanation(tenant_id: str, run_id: str, db: Session = Depends(get_db),
     people = []
     for e in sorted(inputs.employees, key=lambda e: (e.full_name, e.id)):    # the active only (N3113)
         before, current, apart = scores_before.get(e.id), scores_now[e.id], scores_without[e.id]
+        own = of_run.get(e.id)
         people.append(xs.RunPersonScoreOut(
             employee_id=e.id, hrs_before=None if before is None else before.hrs,
             band_before=None if before is None else before.hrs_band, hrs_now=current.hrs,
             band_now=current.hrs_band, hrs_without_run=apart.hrs,
-            run_share=round(current.hrs - apart.hrs, 1)))
+            run_share=round(current.hrs - apart.hrs, 1),
+            tier=scored_as(campaign, None, e)[0] if own is None else own.tier,
+            cd=0.0 if own is None else own.compromise_depth,
+            r=0.0 if own is None else own.campaign_risk_severity,
+            report_rule=None if own is None else own.report_rule))
     return xs.RunExplanationOut(run_id=campaign.id, started_at=started, people=people)
 
 

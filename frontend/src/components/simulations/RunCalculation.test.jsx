@@ -3,7 +3,8 @@
 // signal added to the depth as it came, what added nothing and why, the depth x their tier's weight = the risk of this
 // campaign, and the HRS before the run and now, each in its band; everyone in the run a line each. The points are the
 // server's own constants (the scoring model, read once) and the rules the engine's, held here to engine.py and
-// constants.py as text; the depth and the scores are the server's figures. It is read on the page's one poll, beside the
+// constants.py as text; the depth, the tier, the risk and the scores are the server's figures (N3332: the tier the person
+// is scored on now, never the send's). It is read on the page's one poll, beside the
 // trace; a poll that brings nothing new changes nothing. Someone who has left is in the trace and has no score: said.
 // Only fetch is replaced.
 import React from "react";
@@ -58,8 +59,8 @@ const lines = () => within(calc().getByRole("table")).getAllByRole("row").slice(
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("what a person's events come to (calculation.js)", () => {
-  const work = (p, { vector = "credential_harvest", tier = 2 } = {}) => workedOut(vector, p, tier, C);
-  const gave = (p, more) => work(p, more).steps.filter((s) => s.reached).map((s) => [s.key, s.gave, s.note]);
+  const work = (p, vector = "credential_harvest") => workedOut(vector, p, C);
+  const gave = (p) => work(p).steps.filter((s) => s.reached).map((s) => [s.key, s.gave, s.note]);
   const did = { opened_at: at("16:10"), clicked_at: at("16:24"), field_focus_at: at("16:31") };
 
   test("each signal adds the points of its step in constants.py, and they are the depth", () => {
@@ -75,14 +76,13 @@ describe("what a person's events come to (calculation.js)", () => {
     expect(gave(ANA_SENT)).toEqual([["sent", "0", "being sent it adds nothing"], ["opened", "+2", ""],
       ["clicked", "+15", ""], ["stay", "+5", ""], ["focus", "+5", ""],
       ["typed", "0", "the form was sent instead"], ["submitted", "+30", ""]]);
-    expect(work(ANA_SENT)).toMatchObject({ sum: "2 + 15 + 5 + 5 + 30", depth: 57, weight: 1.3, rule: null });
-    expect(work(ANA_SENT).risk).toBeCloseTo(74.1, 10);
+    expect(work(ANA_SENT)).toMatchObject({ sum: "2 + 15 + 5 + 5 + 30", depth: 57, rule: null });
     expect(backend("scoring", "engine.py")).toContain('\n    if "typed_no_submit" in types and "submitted" not in '
       + 'types:\n        add("typed_no_submit", ');
   });
 
   test("a stay adds nothing up to the threshold the server scores by", () => {
-    const stay = (longest_stay_s, c = C) => workedOut("credential_harvest", traced(ANA, { longest_stay_s }), 2, c).steps[3];
+    const stay = (longest_stay_s, c = C) => workedOut("credential_harvest", traced(ANA, { longest_stay_s }), c).steps[3];
     expect(stay(10)).toMatchObject({ gave: "0", note: "scores above 10 s" });
     expect(stay(11)).toMatchObject({ gave: "+5", note: "" });
     expect(stay(0)).toMatchObject({ gave: "0", note: "scores above 10 s" });
@@ -90,45 +90,35 @@ describe("what a person's events come to (calculation.js)", () => {
     expect(backend("scoring", "engine.py")).toContain("(e.value or 0) > C.DWELL_THRESHOLD_SECONDS\n");
   });
 
-  test("a report after engaging multiplies the depth; without engaging it is the protective credit, whatever the tier",
+  test("a report after engaging multiplies the depth; without engaging it takes it to 0",
     () => {
       expect(gave(CY_REPORTED)).toEqual([["sent", "0", "being sent it adds nothing"], ["opened", "+2", ""],
         ["clicked", "+15", ""], ["reported", "x 0.4", "after engaging - partial credit"]]);
       expect(work(CY_REPORTED)).toMatchObject({ rule: "partial_credit", sum: "(2 + 15) x 0.4", depth: 6.8 });
-      expect(work(CY_REPORTED).risk).toBeCloseTo(8.84, 10);
       expect(gave(BEN_REPORTED).pop()).toEqual(["reported", "to 0", "without engaging - protective credit"]);
-      for (const tier of [1, 2, 3]) {
-        expect(work(BEN_REPORTED, { tier })).toMatchObject({ rule: "protective", sum: "", depth: 0, risk: -10 });
-      }
+      expect(work(BEN_REPORTED)).toMatchObject({ rule: "protective", sum: "", depth: 0 });
       const engine = backend("scoring", "engine.py");
       expect(engine).toContain("\n    elif reported:  # reported, but also engaged -> dampen\n"
         + "        cd *= C.REPORTED_AFTER_CLICK_MULTIPLIER\n");
-      expect(engine).toContain("\n    if reported_without_engagement:\n        r_sev = C.PROTECTIVE_CREDIT_R ");
-      expect(engine).toContain("\n        r_sev = cd * t_sev\n");
+      expect(engine).toContain("\n    if reported_without_engagement:\n        cd = 0.0\n");
+      expect(engine).toContain("\n        r_sev = cd * t_sev\n");              // the equation the view draws
     });
 
-  test("the weight is the tier's the person was sent", () => {
-    expect([1, 2, 3].map((tier) => work(ANA_SENT, { tier }).weight)).toEqual([1, 1.3, 1.6]);
-    expect(work(ANA_SENT, { tier: 3 }).risk).toBeCloseTo(91.2, 10);
-  });
-
   test("only sent: scored by nothing yet", () => {
-    expect(work(traced(ANA))).toMatchObject({ onlySent: true, sum: "", depth: 0, risk: 0 });
+    expect(work(traced(ANA))).toMatchObject({ onlySent: true, sum: "", depth: 0 });
     expect(work(traced(ANA, { opened_at: at("16:10"), compromise_depth: 2 }))).toMatchObject({ onlySent: false, sum: "2" });
     expect(work(BEN_REPORTED).onlySent).toBe(false);
-    expect(work(traced(ANA, { reported_at: at("16:10") }))).toMatchObject({ onlySent: false, sum: "", risk: -10 });
+    expect(work(traced(ANA, { reported_at: at("16:10") }))).toMatchObject({ onlySent: false, sum: "" });
     expect(work(traced(ANA, { longest_stay_s: 3 }))).toMatchObject({ onlySent: false, sum: "" });
   });
 
   test("a link-only run has no form: its steps are the ones its trace shows", () => {
-    expect(work(CY_REPORTED, { vector: "link_only" }).steps.map((s) => s.key)).toEqual(["sent", "opened", "clicked",
+    expect(work(CY_REPORTED, "link_only").steps.map((s) => s.key)).toEqual(["sent", "opened", "clicked",
       "reported"]);
   });
 
   test("steps that do not come to the server's depth are never drawn as its sum: the depth is the server's", () => {
-    const odd = work({ ...ANA_SENT, compromise_depth: 60 });
-    expect(odd).toMatchObject({ sum: "", depth: 60 });
-    expect(odd.risk).toBeCloseTo(78, 10);
+    expect(work({ ...ANA_SENT, compromise_depth: 60 })).toMatchObject({ sum: "", depth: 60 });
     expect(work({ ...CY_REPORTED, compromise_depth: 6.81 }).sum).toBe("");
   });
 
@@ -205,32 +195,48 @@ describe("under the inbox and the trace", () => {
   });
 
   test("only sent so far: nothing is scored yet, and it says so", async () => {
-    drawn(SENT, { [TRACE_READ()]: { body: trace(SENT, [traced(ANA), ...ALL.slice(1)]) } });
+    const none = { ...RUN_SCORES[0], hrs_now: 20.2, band_now: "Low", run_share: 0, cd: 0, r: 0 };
+    drawn(SENT, { [TRACE_READ()]: { body: trace(SENT, [traced(ANA), ...ALL.slice(1)]) },
+      ...calculated(SENT, [none, ...RUN_SCORES.slice(1)]) });
     await ready();
     expect(total()).toBe("nothing added yet= 0");
     expect(equation().map(([figure]) => figure)).toEqual(["0", "1.3", "0"]);
     expect(panel()).toHaveTextContent("Only sent so far: this run is no part of the HRS until the person does something.");
   });
 
-  test("a Tier 3 run: someone with no manager on file is weighed as Tier 2, as they were sent it", async () => {
-    const run = { ...SENT, tier: 3, people: [{ ...ANA, effective_tier: 3 }, { ...BEN, effective_tier: 3 },
-      { ...CY, effective_tier: 2 }] };
-    const { user } = drawn(run);
+  test("the weight and the risk are of the tier the person is scored on now, never the one they were sent - and the "
+    + "risk is the server's, not worked out here", async () => {
+    const run = { ...SENT, tier: 3, people: [{ ...ANA, effective_tier: 2 }, { ...BEN, effective_tier: 3 },
+      { ...CY, effective_tier: 3 }] };                                    // a manager added for Ana since, Cy's taken off
+    const now = [{ ...RUN_SCORES[0], tier: 3, r: 91.2 }, ...RUN_SCORES.slice(1)];
+    const { user } = drawn(run, calculated(run, now));
     await ready();
     expect(equation()).toEqual([["57", "the depth (CD)"], ["1.6", "Tier 3's weight"],
       ["91.2", "the risk of this campaign (r)"]]);
     await user.click(calc().getByRole("button", { name: "Cy Tran" }));
-    expect(equation()[1]).toEqual(["1.3", "Tier 2's weight"]);
+    expect(equation()).toEqual([["6.8", "the depth (CD)"], ["1.3", "Tier 2's weight"],
+      ["8.84", "the risk of this campaign (r)"]]);
+    expect(lines().map((line) => line.slice(1, 4))).toEqual([["57", "x 1.6", "91.2"], ["0", "protective credit", "-10"],
+      ["6.8", "x 1.3", "8.84"]]);
+  });
+
+  test("a round whose two answers fall on either side of an event: the equation is of one answer, never one's depth "
+    + "with the other's risk", async () => {
+    drawn(SENT, calculated(SENT, [{ ...RUN_SCORES[0], cd: 17, r: 22.1 }, ...RUN_SCORES.slice(1)]));
+    await ready();
+    expect(total()).toBe("2 + 15 + 5 + 5 + 30= 57");
+    expect(equation().map(([figure]) => figure)).toEqual(["17", "1.3", "22.1"]);
+    expect(lines()[0].slice(1, 4)).toEqual(["17", "x 1.3", "22.1"]);
   });
 
   test("someone who has left is in the trace and not scored: said, for them and in their line", async () => {
     drawn(SENT, calculated(SENT, RUN_SCORES.slice(1)));
     await ready();
-    expect(await calc().findByText("Ana Lima has left the organisation - not scored, so no HRS before or now."))
+    expect(await calc().findByText("Ana Lima has left the organisation - not scored, so no risk and no HRS."))
       .toBeInTheDocument();
     expect(scores()).toEqual([]);
-    expect(equation()[2][0]).toBe("74.1");
-    expect(lines()[0]).toEqual(["Ana Lima", "57", "x 1.3", "74.1", "left the organisation - not scored"]);
+    expect(equation()).toEqual([["57", "the depth (CD)"]]);
+    expect(lines()[0]).toEqual(["Ana Lima", "57", "left the organisation - not scored"]);
     expect(lines()[1]).toHaveLength(6);
   });
 
@@ -262,7 +268,7 @@ describe("under the inbox and the trace", () => {
 describe("as it comes", () => {
   test("read on the trace's own poll - one round, one timer - and the points once", async () => {
     vi.useFakeTimers();
-    const before = explainedRun(SENT, [{ ...RUN_SCORES[0], hrs_now: 20.2, band_now: "Low", run_share: 0 }]);
+    const before = explainedRun(SENT, [{ ...RUN_SCORES[0], hrs_now: 20.2, band_now: "Low", run_share: 0, cd: 0, r: 0 }]);
     const { server } = drawn(SENT, { [TRACE_READ()]: [{ body: trace(SENT, [traced(ANA)]) },
       { body: trace(SENT, [ANA_SENT]) }], [RUN_EXPLANATION_READ()]: [{ body: before }, { body: explainedRun(SENT) }] });
     await wait(0);
@@ -306,15 +312,17 @@ describe("as it comes", () => {
     expect(calc().getByText("live")).toBeInTheDocument();
   });
 
-  test("the scores never read: the depth is worked out all the same, and nobody is said to have left", async () => {
+  test("the scores never read: the depth is worked out all the same, no risk is, and nobody is said to have left",
+    async () => {
     vi.useFakeTimers();
     drawn(SENT, { [RUN_EXPLANATION_READ()]: DOWN });
     await wait(0);
-    expect(equation()[2][0]).toBe("74.1");
+    expect(total()).toBe("2 + 15 + 5 + 5 + 30= 57");
+    expect(equation()).toEqual([["57", "the depth (CD)"]]);
     expect(scores()).toEqual([]);
     expect(panel()).toHaveTextContent("The scores could not be read just now: The database is down.");
     expect(panel()).not.toHaveTextContent("left the organisation");
-    expect(lines()[0].slice(0, 4)).toEqual(["Ana Lima", "57", "x 1.3", "74.1"]);
+    expect(lines()[0]).toEqual(["Ana Lima", "57", "", "", "", ""]);
   });
 
   test("the trace cannot be read any more: the calculation is not called live", async () => {

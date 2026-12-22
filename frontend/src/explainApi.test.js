@@ -125,6 +125,11 @@ describe("a run's explanation", () => {
     ["the band before unknown", ana({ band_before: "Fine" })],
     ...["hrs_now", "hrs_without_run", "run_share"].map((k) => [`${k} no number`, ana({ [k]: null })]),
     ["the band now unknown", ana({ band_now: "Severe" })],
+    ["a tier there is no weight for", ana({ tier: 4 })],
+    ["a tier no number", ana({ tier: "2" })],
+    ["the depth no number", ana({ cd: null })],
+    ["the risk no number", ana({ r: "74.1" })],
+    ["a report rule unknown", ana({ report_rule: "reported" })],
   ])("%s: no proper answer", async (_, body) => {
     await expect(read(body).answer).rejects.toThrow(NOT_PROPER);
   });

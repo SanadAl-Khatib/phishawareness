@@ -93,7 +93,10 @@ class RunPersonScoreOut(BaseModel):
     """One person of a local run, as the service scores them (the portal's floor included): the HRS and band
     before the run - as of its send, its events until then, the run's own campaign left out (none before the
     send) -, now, and now without the run's campaign; the run's share is the HRS now less the HRS without
-    it."""
+    it. And the run's own score of them, the one a Recompute stores (the manager's N3332): the tier it is
+    weighed by now - never the send's -, the depth (`cd`), `r` = the depth x the tier's weight, or the
+    protective credit, and the report rule. `cd` and `r` 0 while nothing of it is scored (only sent, or not
+    yet)."""
     employee_id: str
     hrs_before: Optional[float]
     band_before: Optional[str]
@@ -101,6 +104,10 @@ class RunPersonScoreOut(BaseModel):
     band_now: str
     hrs_without_run: float
     run_share: float
+    tier: int
+    cd: float
+    r: float
+    report_rule: Optional[str]
 
 
 class RunExplanationOut(BaseModel):

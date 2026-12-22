@@ -7,6 +7,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { useRunPoll, POLL_MS } from "./useRunPoll.js";
+import { req } from "../../api.js";
 import { COMPLETED, HALTED, MANAGER, PEOPLE, SENT, TRACE_READ, trace, traced } from "../../test/simRuns.js";
 import { deferred, fakeServer, signIn } from "../../test/server.js";
 
@@ -135,6 +136,20 @@ describe("a running run", () => {
     await wait(POLL_MS);
     expect(asked()).toBe(3);
     expect(now().failed).toEqual({});
+  });
+
+  test("told to wait by what is read beside the trace: the longest wait of the round is kept to", async () => {
+    signIn(MANAGER);
+    const busy = (seconds) => ({ status: 429, body: { detail: "Too many requests." }, headers: { "Retry-After": seconds } });
+    const scores = "GET /api/v1/tenants/t1/scores";
+    const server = fakeServer({ [TRACE_READ()]: [busy("5"), { body: trace(SENT) }], [scores]: [busy("20"), { body: {} }] });
+    const more = { scores: () => req("/api/v1/tenants/t1/scores") };
+    renderHook(() => useRunPoll({ tenantId: "t1", run: SENT, onEnded: () => {}, more }));
+    await wait(19_999);
+    expect(server.sent(TRACE_READ())).toHaveLength(1);
+    await wait(1);
+    expect(server.sent(TRACE_READ())).toHaveLength(2);
+    expect(server.sent(scores)).toHaveLength(2);
   });
 
   test("told to wait (Retry-After): the next is asked no sooner", async () => {

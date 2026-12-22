@@ -112,10 +112,14 @@ export const MODEL = {
 // - e2 (Ben) had one, r 55, 30 days old: 55 x 0.8909 = 49.0, HRS 49.0. He opened it and reported it: r -10. Now the
 //   average (49.0 - 10) / 1.8909 = 20.62 and the peak 49.0: HRS 34.8.
 // - e3 (Cy) had none: HRS 0. He opened, clicked and reported: CD 17 x 0.4 = 6.8, x 1.3 = r 8.84: HRS 8.8.
-const scored = (employee_id, before, band_before, now, band_now, run_share) => ({ employee_id, hrs_before: before,
-  band_before, hrs_now: now, band_now, hrs_without_run: before, run_share });
-export const RUN_SCORES = [scored("e1", 20.2, "Low", 64.7, "High", 44.5),
-  scored("e2", 49, "Moderate", 34.8, "Moderate", -14.2), scored("e3", 0, "Low", 8.8, "Low", 8.8)];
+// Each with the run's own score of them, as a Recompute stores it: the tier it is weighed by now, the depth, r and the
+// report rule (N3332).
+const scored = (employee_id, before, band_before, now, band_now, run_share, own) => ({ employee_id, hrs_before: before,
+  band_before, hrs_now: now, band_now, hrs_without_run: before, run_share, ...own });
+export const RUN_SCORES = [
+  scored("e1", 20.2, "Low", 64.7, "High", 44.5, { tier: 2, cd: 57, r: 74.1, report_rule: null }),
+  scored("e2", 49, "Moderate", 34.8, "Moderate", -14.2, { tier: 2, cd: 0, r: -10, report_rule: "protective" }),
+  scored("e3", 0, "Low", 8.8, "Low", 8.8, { tier: 2, cd: 6.8, r: 8.84, report_rule: "partial_credit" })];
 export const explainedRun = (run, people = RUN_SCORES) => ({ run_id: run.id, started_at: run.sent_at, people });
 export const calculated = (run, people) => ({ [MODEL_READ("t1")]: { body: MODEL },
   [RUN_EXPLANATION_READ(run.id)]: { body: explainedRun(run, people) } });

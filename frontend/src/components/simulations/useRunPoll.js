@@ -58,7 +58,9 @@ export function useRunPoll({ tenantId, run, more = NO_MORE, onEnded }) {
         .filter(([, r]) => r.status === status).map(([name, r]) => [name, r[key]]));
       setState((was) => ({ answers: { ...was.answers, ...of("fulfilled", "value") }, failed: of("rejected", "reason"),
                            stopped }));
-      if (wanted) timer = setTimeout(round, again ? 0 : Math.max(POLL_MS, (failure?.retryAfter || 0) * 1000));
+      // the longest wait any of the round's reads was told
+      const told = Math.max(...came.map((r) => r.reason?.retryAfter || 0)) * 1000;
+      if (wanted) timer = setTimeout(round, again ? 0 : Math.max(POLL_MS, told));
       if (ended) given.current.onEnded();
     }
 

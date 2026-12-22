@@ -1,8 +1,8 @@
-// What one person's events of a run come to (Phase 9c, C6; decision 29 (1)) - no component, no request: their line of
-// the live trace (trace.js, in its own words) with the points each signal added, and the depth x the tier's weight = r,
-// the risk of this campaign. The points and the weights are the server's constants (explainApi.getScoringModel); the
-// rules are engine.score_campaign's, held to it by the test; the depth is the server's own figure and never this sum:
-// steps that do not come to it are not drawn as its sum. Neither of the engine's caps can be reached in a local run.
+// What one person's events of a run add up to (Phase 9c, C6; decision 29 (1)) - no component, no request: their line of
+// the live trace (trace.js, in its own words) with the points each signal added. The points are the server's constants
+// (explainApi.getScoringModel); the rules are engine.score_campaign's, held to it by the test; the depth is the server's
+// own figure and never this sum: steps that do not come to it are not drawn as its sum. Neither of the engine's caps can
+// be reached in a local run. The tier and the risk are not worked out here: the run's explanation has them (N3332).
 import { figure } from "../ScoreExplanation.jsx";
 import { engaged, signals } from "./trace.js";
 
@@ -28,9 +28,9 @@ function given(s, p, c, rule) {
   return { points, gave: `+${figure(points)}`, note: "" };
 }
 
-// {steps, sum, depth, weight, risk, rule, onlySent} - `steps`: the trace's signals, each that came with what it gave;
-// `sum`: how the depth adds up, "" when it is no sum; `c`: the scoring model's constants
-export function workedOut(vector, p, tier, c) {
+// {steps, sum, depth, rule, onlySent} - `steps`: the trace's signals, each that came with what it gave; `sum`: how the
+// depth adds up, "" when it is no sum; `c`: the scoring model's constants
+export function workedOut(vector, p, c) {
   const rule = !p.reported_at ? null : engaged(p) ? PARTIAL : PROTECTIVE;
   const steps = signals(vector, p).map((s) => ({ ...s, ...(s.reached ? given(s, p, c, rule) : { points: 0, gave: "" }) }));
   const points = steps.map((s) => s.points).filter(Boolean);
@@ -39,8 +39,6 @@ export function workedOut(vector, p, tier, c) {
   const depth = p.compromise_depth;
   const adds = points.length > 0 && Math.abs(added * times - depth) < 0.005;     // a protective report's depth is 0
   const all = points.map((n) => figure(n)).join(" + ");
-  const weight = c.TIER_SEVERITY[tier];
-  return { steps, depth, weight, rule, sum: !adds ? "" : rule ? `(${all}) x ${figure(times)}` : all,
-           risk: rule === PROTECTIVE ? c.PROTECTIVE_CREDIT_R : depth * weight,
+  return { steps, depth, rule, sum: !adds ? "" : rule ? `(${all}) x ${figure(times)}` : all,
            onlySent: !engaged(p) && !p.opened_at && !p.reported_at };
 }

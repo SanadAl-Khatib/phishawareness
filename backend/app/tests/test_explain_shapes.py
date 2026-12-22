@@ -21,7 +21,8 @@ STEP = {"stage", "points", "words"}
 CAP = {"what", "limit", "before"}
 RUN = {"run_id", "started_at", "people"}
 RUN_PERSON = {"employee_id", "hrs_before", "band_before", "hrs_now", "band_now", "hrs_without_run",
-              "run_share"}
+              "run_share",
+              "tier", "cd", "r", "report_rule"}                       # N3332: the run's own score of them
 MODEL = {"constants", "mode", "alpha", "learned"}
 LEARNED = {"source", "date", "units", "caveats", "values"}
 PATHS = {"/dashboard/employees/{employee_id}/explanation", "/sim/runs/{run_id}/explanation", "/scoring/model"}
@@ -66,7 +67,8 @@ LEARNED_SCHEMA = _named(_ref_in(MODEL_SCHEMA["properties"]["learned"]))
     (_named(_ref_in(CAMPAIGN_SCHEMA["properties"]["steps"])), STEP, set(), set()),
     (_named(_ref_in(CAMPAIGN_SCHEMA["properties"]["caps"])), CAP, set(), set()),
     (RUN_SCHEMA, RUN, {"started_at"}, {"started_at"}),
-    (_named(_ref_in(RUN_SCHEMA["properties"]["people"])), RUN_PERSON, set(), {"hrs_before", "band_before"}),
+    (_named(_ref_in(RUN_SCHEMA["properties"]["people"])), RUN_PERSON, set(),
+     {"hrs_before", "band_before", "report_rule"}),
     (MODEL_SCHEMA, MODEL, set(), set()),
     (LEARNED_SCHEMA, LEARNED, set(), set()),
 ], ids=["person", "campaign", "step", "cap", "run", "run's person", "model", "learned"])

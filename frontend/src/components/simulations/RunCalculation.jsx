@@ -14,14 +14,15 @@ import { whenOf } from "./trace.js";
 // writes it; and the HRS before the run and now, each in its band. Everyone in the run is under it, a line each.
 // - The trace and the scores are the poll's last answers (useRunPoll.js, RunLive's: no timer here); the points and the
 //   weights, which no event changes, are read once (the scoring model - a read that is no poll).
-// - The depth is the trace's and the HRS the run's explanation's, the server's own figures, which a Recompute stores; r
-//   is worked out from the depth by the engine's rule (calculation.js).
+// - The figures are the server's: the steps' depth the trace's; the equation and the scores the run's explanation's, as a
+//   Recompute stores them - depth, tier and r of one answer, the tier the one the person is scored on NOW (N3332).
 // - The trace lists everyone, the explanation those who have not left (tr-2): who is missing there is not scored.
 const MODE = {
   average: "is the average of all their campaigns, older ones counting less, so a mild one can lower it.",
   peak: "is the worst of all their campaigns, older ones counting less.",
   blend: "blends the worst and the average of all their campaigns, older ones counting less, so a mild one can lower it.",
 };
+const DEPTH = "the depth (CD)";
 const RISK = "the risk of this campaign (r)";
 const signed = (n) => (n > 0 ? `+${figure(n, 1)}` : figure(n, 1));
 
@@ -61,8 +62,27 @@ function Score({ words, hrs, band }) {
   );
 }
 
-function One({ person: p, run, tier, model, scores }) {
-  const w = workedOut(run.vector, p, tier, model.constants);
+// the depth x the tier's weight = the risk, as the explanation has them - the depth alone while nothing scores it
+function Equation({ mine, depth, weights }) {
+  if (!mine) return <div className="calc-equation"><Part value={figure(depth)} words={DEPTH} /></div>;
+  const weight = figure(weights[mine.tier]);
+  return (
+    <div className="calc-equation">
+      {mine.report_rule === PROTECTIVE ? (
+        <Part value={figure(mine.r)} words={`${RISK}: the protective credit, in place of ${figure(mine.cd)} x ${weight}`} />
+      ) : (
+        <>
+          <Part value={figure(mine.cd)} words={DEPTH} /><Sign>x</Sign>
+          <Part value={weight} words={`Tier ${mine.tier}'s weight`} /><Sign>=</Sign>
+          <Part value={figure(mine.r)} words={RISK} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function One({ person: p, run, model, scores }) {
+  const w = workedOut(run.vector, p, model.constants);
   const mine = scores?.find((x) => x.employee_id === p.employee_id);
   return (
     <div className="calc-one">
@@ -77,18 +97,7 @@ function One({ person: p, run, tier, model, scores }) {
         </p>
       </div>
       <div>
-        <div className="calc-equation">
-          {w.rule === PROTECTIVE ? (
-            <Part value={figure(w.risk)} words={`${RISK}: the protective credit, in place of ${figure(w.depth)} x `
-              + figure(w.weight)} />
-          ) : (
-            <>
-              <Part value={figure(w.depth)} words="the depth (CD)" /><Sign>x</Sign>
-              <Part value={figure(w.weight)} words={`Tier ${tier}'s weight`} /><Sign>=</Sign>
-              <Part value={figure(w.risk)} words={RISK} />
-            </>
-          )}
-        </div>
+        <Equation mine={mine} depth={w.depth} weights={model.constants.TIER_SEVERITY} />
         {mine && (
           <>
             <div className="calc-scores">
@@ -104,14 +113,14 @@ function One({ person: p, run, tier, model, scores }) {
           </>
         )}
         {scores && !mine && (
-          <p className="calc-share">{p.full_name} has left the organisation - not scored, so no HRS before or now.</p>
+          <p className="calc-share">{p.full_name} has left the organisation - not scored, so no risk and no HRS.</p>
         )}
       </div>
     </div>
   );
 }
 
-function Everyone({ people, run, tierOf, model, scores, chosen, onChoose }) {
+function Everyone({ people, weights, scores, chosen, onChoose }) {
   const id = useId();
   return (
     <>
@@ -127,7 +136,6 @@ function Everyone({ people, run, tierOf, model, scores, chosen, onChoose }) {
           </thead>
           <tbody>
             {people.map((p) => {
-              const w = workedOut(run.vector, p, tierOf(p), model.constants);
               const x = scores?.find((s) => s.employee_id === p.employee_id);
               return (
                 <tr key={p.employee_id} className={p === chosen ? "chosen" : undefined}>
@@ -135,14 +143,14 @@ function Everyone({ people, run, tierOf, model, scores, chosen, onChoose }) {
                     <button type="button" className="name-btn" aria-pressed={p === chosen}
                             onClick={() => onChoose(p.employee_id)}>{p.full_name}</button>
                   </th>
-                  <td className="num">{figure(w.depth)}</td>
-                  {w.rule === PROTECTIVE ? <td className="calc-credit faint">protective credit</td>
-                    : <td className="num">x {figure(w.weight)}</td>}
-                  <td className="num">{figure(w.risk)}</td>
+                  <td className="num">{figure(x ? x.cd : p.compromise_depth)}</td>
                   {scores && !x ? (
-                    <td colSpan={2} className="calc-hrs faint">left the organisation - not scored</td>
+                    <td colSpan={4} className="calc-credit faint">left the organisation - not scored</td>
                   ) : (
                     <>
+                      {x?.report_rule === PROTECTIVE ? <td className="calc-credit faint">protective credit</td>
+                        : <td className="num">{x && `x ${figure(weights[x.tier])}`}</td>}
+                      <td className="num">{x && figure(x.r)}</td>
                       <td className="calc-hrs">
                         {x?.band_before && <><span className="mono">{x.hrs_before.toFixed(1)}</span> <BandChip band={x.band_before} /></>}
                       </td>
@@ -178,7 +186,6 @@ export default function RunCalculation({ tenantId, run, trace, explanation, fail
   const people = trace?.people || [];
   if (trace && !people.length) return null;                // nobody is left in the run: the live trace says so
   const one = people.find((p) => p.employee_id === person);
-  const tierOf = (p) => run.people.find((x) => x.employee_id === p.employee_id)?.effective_tier || run.tier;
   const scores = explanation?.people;
   const why = failed.explanation;
   return (
@@ -198,9 +205,9 @@ export default function RunCalculation({ tenantId, run, trace, explanation, fail
         ) : (!trace || !model) && <p className="center-msg"><span className="spinner" />Reading the calculation...</p>}
         {trace && model && (
           <>
-            {one && <One key={person} person={one} run={run} tier={tierOf(one)} model={model} scores={scores} />}
+            {one && <One key={person} person={one} run={run} model={model} scores={scores} />}
             {(people.length > 1 || !one) && (
-              <Everyone people={people} run={run} tierOf={tierOf} model={model} scores={scores} chosen={one}
+              <Everyone people={people} weights={model.constants.TIER_SEVERITY} scores={scores} chosen={one}
                         onChoose={onChoose} />
             )}
             {/* one place for both, as the live trace's: a poll that fails moves nothing on the page */}
