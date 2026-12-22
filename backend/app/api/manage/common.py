@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.sql import Select
 
 from app.api.security import require_roles
@@ -69,6 +70,21 @@ def hold_for_delete(db: Session, tenant_id: str, row: Select, targets: Select, g
         if not there:
             raise HTTPException(404, gone)
     raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
+
+
+def written_or_gone(db: Session, row: Select, gone: str) -> None:
+    """An edit of a campaign or of a person written, and its row (`row`: by its id) held until the commit -
+    or the 404 `gone`, nothing kept, when a delete of it ended since the edit read it (Phase 9c, D-b, H-b;
+    N3529). The row is asked for whether or not the edit changed one of its values: one that changes none
+    writes no row that could be missed (N3607)."""
+    try:
+        db.flush()
+        there = db.execute(row.with_for_update(key_share=True)).first() is not None
+    except StaleDataError:
+        there = False
+    if not there:
+        db.rollback()
+        raise HTTPException(404, gone)
 
 
 def _vec(v):

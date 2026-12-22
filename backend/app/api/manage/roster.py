@@ -15,7 +15,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
-from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant, hold_for_delete
+from app.api.manage.common import (
+    _ANY,
+    _MANAGE,
+    _audit,
+    _require_tenant,
+    hold_for_delete,
+    written_or_gone,
+)
 from app.api.schemas import _FORBIDDEN_KEYS
 from app.api.security import CurrentUser, dept_filter_for, enforce_tenant
 from app.db import models as m
@@ -105,13 +112,16 @@ def update_employee(tenant_id: str, employee_id: str, body: s.EmployeeUpdate,
         e.active = body.active
         e.deactivated_at = None if body.active else datetime.now(timezone.utc)
     _audit(db, tenant_id, user.email, "update_employee", {"id": employee_id})
-    try:
-        db.commit()
+    try:                     # the person deleted meanwhile: their 404 (Phase 9c, H-b)
+        written_or_gone(db, select(m.Employee.id).where(m.Employee.id == employee_id), "employee not found")
     except IntegrityError:   # lost a race with a concurrent change to the same email
         db.rollback()
         raise HTTPException(409, f"email {body.email} already in use") from None
+    # the answer is read before the commit, while the person's row is held: a delete waits for it
     db.refresh(e)
-    return _emp_out(e)
+    out = _emp_out(e)
+    db.commit()
+    return out
 
 
 @router.delete("/employees/{employee_id}")

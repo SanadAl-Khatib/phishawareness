@@ -6,10 +6,17 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import case, distinct, func, select
 from sqlalchemy.orm import Session
-from sqlalchemy.orm.exc import StaleDataError
 
 from app.api import schemas as s
-from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant, _vec, hold_for_delete
+from app.api.manage.common import (
+    _ANY,
+    _MANAGE,
+    _audit,
+    _require_tenant,
+    _vec,
+    hold_for_delete,
+    written_or_gone,
+)
 from app.api.manage.gophish import check_gophish_link
 from app.api.security import (
     CurrentUser,
@@ -129,19 +136,9 @@ def create_campaign(tenant_id: str, body: s.CampaignCreate,
 
 
 def write_or_gone(db: Session, campaign_id: str) -> None:
-    """An edit of the campaign written, and its row held until the commit - or the campaign's 404, nothing
-    kept, when a delete of it ended since the edit read it (Phase 9c, D-b; N3529). The row is asked for
-    whether or not the edit changed one of its values: one that changes none writes no row that could be
-    missed (N3607). Manage's edit and the link route (routes.link_gophish_campaign) end with it."""
-    try:
-        db.flush()
-        there = db.execute(select(m.Campaign.id).where(m.Campaign.id == campaign_id)
-                           .with_for_update(key_share=True)).first() is not None
-    except StaleDataError:
-        there = False
-    if not there:
-        db.rollback()
-        raise HTTPException(404, "campaign not found")
+    """An edit of the campaign written, or its 404 (common.written_or_gone). Manage's edit and the link route
+    (routes.link_gophish_campaign) end with it."""
+    written_or_gone(db, select(m.Campaign.id).where(m.Campaign.id == campaign_id), "campaign not found")
 
 
 @router.patch("/campaigns/{campaign_id}", response_model=s.CampaignOut)

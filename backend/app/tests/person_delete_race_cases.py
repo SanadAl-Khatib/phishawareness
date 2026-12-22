@@ -15,6 +15,7 @@ at_once). Each case makes its own organisation (Postgres's database is shared an
 from __future__ import annotations
 
 import threading
+import uuid
 
 import pytest
 from sqlalchemy import event, select
@@ -273,6 +274,62 @@ def a_portals_write_beside_no_delete_answers_the_person():
         _expect((_portal(person, what)(), _written(person, what)), ((200, person.id), 1))
 
 
+# --- Manage's edit of them (H-b: the campaign's rule, N3529 and N3607) --------------------------------------
+def _person_edited(person: Person, change: dict):
+    """Manage's edit of the person, to be called: its answer, and the field it changed."""
+    path = f"/api/v1/tenants/{person.tid}/manage/employees/{person.id}"
+    return lambda: _said(_client().patch(path, headers=person.auth, json=change),
+                         next(iter(change), "full_name"))
+
+
+def _edits(person: Person) -> int:
+    with base.SessionLocal() as s:
+        return s.query(m.AuditLog).filter_by(tenant_id=person.tid, action="update_employee").count()
+
+
+def an_edit_as_its_person_is_deleted_finds_them_gone():
+    """The edit has read the person when the delete comes, and ends before the edit writes: 404 and no audit
+    row - for a name, a new address (which takes the organisation's lock first), for leaving, and for an edit
+    of nothing or of what is stored already, which writes no row of theirs."""
+    for change in ({"full_name": "Renamed"}, {"email": f"new.{uuid.uuid4().hex[:8]}@race.example"},
+                   {"active": False}, {}, {"active": True}):
+        _, person = _told()
+        _holds(person, at_once(_person_edited(person, change), person.delete, "SELECT employees.", _after),
+               (NOT_THERE, (200, person.id)))
+        _expect((change, _edits(person)), (change, 0))
+
+
+def a_delete_as_they_are_edited_waits_for_the_edit():
+    """Their row written, not committed yet - for an edit of nothing, held as if it were: the edit has its
+    answer, and the delete takes them after it."""
+    for change, answer, statement in (({"full_name": "Renamed"}, "Renamed", "UPDATE employees"),
+                                      ({}, "Ann Lee", "SELECT employees.id \nFROM employees")):
+        _, person = _told()
+        _holds(person, at_once(_person_edited(person, change), person.delete, statement, _after),
+               ((200, answer), (200, person.id)))
+        _expect(_edits(person), 1)
+
+
+def a_delete_right_after_their_edit_leaves_the_edit_its_answer():
+    """Deleted between the edit's commit and its answer: the edit was made - 200 with what it stored."""
+    _, person = _told()
+    gone: list = []
+
+    def committed(_session):
+        if wrote and not gone:
+            gone.append(None)                    # once: the delete below commits too
+            other = threading.Thread(target=lambda: gone.append(person.delete()))
+            other.start()
+            other.join(WAIT)
+    with _after("UPDATE employees", lambda: None) as wrote:
+        event.listen(base.SessionLocal, "after_commit", committed)
+        try:
+            answer = _person_edited(person, {"full_name": "Renamed"})()
+        finally:
+            event.remove(base.SessionLocal, "after_commit", committed)
+    _holds(person, (answer, gone[-1]), ((200, "Renamed"), (200, person.id)))
+
+
 def a_person_of_another_organisation_is_not_found_and_stays():
     """Asked for by the organisation in the path and the id together."""
     told, person = _told()
@@ -298,6 +355,9 @@ CASES = [a_delete_as_a_webhook_stores_their_event_takes_it_too,
          a_portals_write_as_its_person_is_deleted_finds_them_gone,
          a_portals_write_whose_person_is_deleted_right_after_it_finds_them_gone,
          a_portals_write_beside_no_delete_answers_the_person,
+         an_edit_as_its_person_is_deleted_finds_them_gone,
+         a_delete_as_they_are_edited_waits_for_the_edit,
+         a_delete_right_after_their_edit_leaves_the_edit_its_answer,
          a_person_of_another_organisation_is_not_found_and_stays]
 
 
