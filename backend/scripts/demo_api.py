@@ -12,7 +12,7 @@ A second start of the demo is refused by its seed while this one runs. Should tw
 the second ends here, before the app's start writes anything: its start would put a new setup code in the
 place of the one the first API's window shows.
 
-Exit status: 1 = the demo is starting or running already; else uvicorn's own.
+Exit status: 1 = another start has the demo; else uvicorn's own.
 """
 
 from __future__ import annotations

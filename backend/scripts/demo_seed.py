@@ -14,7 +14,7 @@ command takes no option that names a database. Development only, and under this 
 anything is opened. Then one start at a time has the demo (N3695, N3730): its migration and its seed run under
 one lock (demo_lock.py), which the demo's API takes after them for as long as it runs (demo_api.py). It is the
 operating system's own: a start or an API that was killed never leaves it. A second start meanwhile, whenever
-it comes, says that the demo is starting or running already, and ends.
+it comes, is told so and ends.
 
 It brings the demo database to the newest migration, as the API's start does, and adds what is missing. When
 there is none yet, it makes one beside it (NEW_DB_NAME), migrated and seeded, and moves it into the demo's
