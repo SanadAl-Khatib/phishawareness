@@ -75,12 +75,19 @@ server holds a run to these limits:
 
 Three safety properties are enforced in code, not just policy:
 
-- **Nothing a target types is kept.** An event says that something happened: its
-  kind, its time and, for a stay on the page, the seconds. A sent form is
-  recorded as sent, with at most one more yes or no, `breached`: whether the
-  password is known from a leak. A script that sends events can say so; no page
-  in this repository makes that check. Ingestion **rejects** any event or CSV
-  column that looks like a credential (`password`, `otp`, `token`, ...).
+- **What a target types is not sent by our pages, nor kept.** Our landing page
+  and the beacon script tell that something happened: its kind, its time and,
+  for a stay on the page, the seconds. No field of the page has a name, so the
+  form is sent empty. The beacon, GoPhish's webhook and sync, and a local run
+  keep that, and where it came from. A sent form is recorded as sent, with at
+  most one more yes or no, `breached`: whether the password is known from a
+  leak. A script that sends events can say so; no page in this repository makes
+  that check. A CSV column with a credential's name is refused.
+  **One part is yours, not the code's:** a script that sends events through the
+  API may attach data to one (`event_metadata`). Fields with a credential's name
+  (`password`, `otp`, `token`, ...) are refused, however deep they stand in it,
+  but fields under other names are kept as sent. Such a script must never send
+  anything a person typed.
 - **Tenant isolation + RBAC.** Every organisation's data carries its `tenant_id`;
   every endpoint that reads it is authenticated, role-scoped, and
   tenant-filtered. The two ingestion endpoints and a local run's landing page

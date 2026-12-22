@@ -68,9 +68,10 @@ request that brings one all the same (the console was opened on
 `127.0.0.1`) gets the "This was a phishing simulation" page, and nothing is
 recorded.
 
-The measurement core **never stores credentials** - by construction
-there is no password/secret column on the event path, and the ingestion
-endpoints actively reject credential-shaped fields.
+The measurement core **has no place for a credential**: there is no password or
+secret column on the event path, and the ingestion endpoints refuse a field with
+a credential's name (section 3, "Validation", says what a script's own data may
+still hold).
 
 ## 3. Controls already in place (verified)
 
@@ -687,7 +688,10 @@ endpoints actively reject credential-shaped fields.
   left in an unused part of a page - and what else stays are in section 5,
   "Deleted data in the SQLite files". Postgres is not changed.
 - **Validation:** Pydantic models enforce types, enums, and length caps
-  throughout; a forbidden-key guard blocks credential-like fields. A text
+  throughout. In the data a script may attach to an event (`event_metadata`),
+  a field with a credential's name (`password`, `otp`, `token`, ...) is
+  refused, however deep it stands; a text under any other name is kept as
+  sent, so a script must send nothing a person typed. A text
   with a NUL character (0x00) never reaches either app's database: each
   app's database layer refuses it before anything is sent - on SQLite and on
   Postgres alike (Phase 8, N1806). A request that brought the NUL - in its

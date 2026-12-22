@@ -11,6 +11,8 @@ const RUNS = "backend/app/api/sim_runs.py";
 const README = "README.md";
 // an .env.example, each line's leading "#" taken off and the lines joined
 const comments = (path) => flat(read(path).replace(/^#/gm, ""));
+// one bullet of a document, from its bold name to the next bullet at the margin
+const bulletOf = (path, name) => flat(one(path, new RegExp(`\\n(- \\*\\*${name}[\\s\\S]*?)\\n(?:- \\*\\*|## )`)));
 
 test("no statement says any more that nothing here writes a lure", () => {
   const OLD = [
@@ -42,11 +44,48 @@ test("the README says the two ways, and the limits of a local run are the code's
   expect(isThere("Start-Demo.bat")).toBe(true);
 });
 
-test("... and its safety properties are true of the schema: secrets there are, what a target types there is not", () => {
+// H-c, the final review's CC-1: "nothing a target types is kept ... enforced in code" was not so for a script of
+// somebody's own: the events endpoint stores its event_metadata as given. What our own pages and ways in send and keep
+// is code; what such a script attaches is its author's to answer for, but for the names that are refused
+test("what a target types: what our own ways in keep is code, and what a script of one's own attaches is said", () => {
+  const scope = part(README, "## Scope & the safety boundary");
+  expect(scope).not.toContain("Nothing a target types is kept");
+  expect(scope).toContain("**What a target types is not sent by our pages, nor kept.**");
+  // each way in of ours keeps where an event came from, and nothing else beside its kind, time and seconds
+  expect(read("backend/app/integrations/recipients.py")).toContain('event_metadata={"source": source}))');
+  const kept = one("backend/app/integrations/gophish_webhook.py", /event_metadata=(\{[^}]*\})/);
+  expect([...kept.matchAll(/"(\w+)":/g)].map((key) => key[1])).toEqual(["source", "gophish_rid", "gophish_event"]);
+  const synced = one("backend/app/integrations/gophish_sync.py", /event_metadata=(\{[^}]*\})/);
+  expect([...synced.matchAll(/"(\w+)":/g)].map((key) => key[1]))
+    .toEqual(["source", "ingest", "gophish_campaign", "gophish_event"]);
+  expect(scope).toContain("The beacon, GoPhish's webhook and sync, and a local run keep that, and where it came from.");
+  // our form has no named field, so it is sent empty
+  for (const page of ["backend/app/static/sim_landing.html", "instrumentation/example_landing.html"]) {
+    expect(read(page), page).not.toMatch(/<input[^>]*\bname=/);
+  }
+  expect(scope).toContain("the form is sent empty");
+  // a script of one's own: the endpoint keeps what it attaches, but for the names refused
+  expect(read("backend/app/api/routes.py")).toContain("event_metadata=ev.event_metadata");
+  const refused = words("backend/app/api/schemas.py", "_FORBIDDEN_KEYS");
+  for (const name of ["password", "otp", "token"]) {
+    expect(refused).toContain(name);
+    expect(scope, name).toContain(`\`${name}\``);
+  }
+  const guide = part("docs/GoPhish_Integration.md", "## 6. ");
+  expect(guide).not.toContain("no free-text content is accepted");
+  for (const [text, where] of [[scope, README], [guide, "the guide"], [bulletOf("SECURITY.md", "Validation:"), "SECURITY.md"]]) {
+    // at every depth: the endpoint's own test holds it (H-b, beside _no_credentials)
+    expect(text, where).toMatch(/[Ff]ields? (?:in it )?with a credential's name .{0,60}(?:is|are) refused, however deep (?:it stands|they stand)/);
+    expect(text, where).toMatch(/under (?:any )?other names? (?:is|are) kept as sent/);
+    expect(text, where).toMatch(/must (?:never send anything|send nothing) a person typed/);
+  }
+});
+
+test("... and its safety properties are true of the schema: secrets there are, a column for what a target types is not", () => {
   const scope = part(README, "## Scope & the safety boundary");
   expect(read("backend/app/db/models.py")).toMatch(/password_hash: Mapped/);
   expect(scope).not.toContain("no password/secret column anywhere in the schema");
-  // an event's columns: a number, a yes or no, a time, where it came from - none for a text someone typed
+  // an event's columns: a number, a yes or no, a time, and the metadata (the test above)
   const event = one("backend/app/db/models.py", /\nclass InteractionEvent\(Base\):([\s\S]*?)\nclass /);
   expect([...event.matchAll(/^ {4}(\w+): Mapped.*= mapped_column/gm)].map((column) => column[1])).toEqual(["id", "tenant_id",
     "campaign_id", "employee_id", "event_type", "value", "breached", "occurred_at", "event_metadata"]);
@@ -56,6 +95,11 @@ test("... and its safety properties are true of the schema: secrets there are, w
     expect(read(page), page).not.toMatch(/pwnedpasswords|crypto\.subtle/);
   }
   expect(scope).toContain("no page in this repository makes that check");
+  // SECURITY.md's own sentence promised more than the event path's columns and the refused names give
+  const boundaries = part("SECURITY.md", "## 2. Trust boundaries");
+  expect(boundaries).not.toMatch(/never stores credentials|credential-shaped/);
+  expect(boundaries).toContain("no password or secret column on the event path, and the ingestion endpoints refuse a field "
+    + 'with a credential\'s name (section 3, "Validation", says what a script\'s own data may still hold)');
   // ... nor do the two docstrings that say what `breached` is
   for (const file of ["backend/app/db/models.py", "backend/app/scoring/engine.py"]) {
     expect(flat(read(file)), file).not.toMatch(/in-browser HIBP/);
@@ -65,6 +109,25 @@ test("... and its safety properties are true of the schema: secrets there are, w
   for (const file of ["backend/app/api/schemas.py", "backend/app/integrations/gophish_webhook.py"]) {
     expect(read(file), file).toMatch(/\n +breached(?:: Optional\[bool\] = None|=None,) +# [^\n]*leak/);
     expect(read(file), file).not.toMatch(/HIBP/);
+  }
+});
+
+// H-c, the final review's CC-2: both said that a local run's draft is the only phishing email the platform writes. The AI
+// provider page's Sample draft writes one too
+test("the two places an email is written: a local run's draft, and the sample the super administrator can ask for", () => {
+  const routes = read("backend/app/api/routes_ai_provider.py");
+  expect(routes).toContain('@router.post("/sample", response_model=a.AISampleOut');
+  // kept nowhere: the route adds no draft and no message, and its audit row holds no text of it
+  const sample = one("backend/app/api/routes_ai_provider.py", /\ndef sample_draft\(([\s\S]*)/);
+  expect(sample).not.toMatch(/SimDraft|SimMessage|db\.add/);
+  expect(one("backend/app/api/routes_ai_provider.py", /"ai_sample_drafted", (\{[^}]*\})/)).not.toMatch(/content|subject|body/);
+  expect(read("backend/app/ai/smoke.py")).toContain('org_name="Example Training Organisation"');
+  expect(read("frontend/src/components/AIProvider.jsx")).toContain('"Sample draft"');
+  for (const path of ["docs/INTEGRATIONS_GUIDE.md", "docs/lure_tier_definitions.md"]) {
+    const text = flat(read(path));
+    expect(text, path).toMatch(/writes (?:a phishing email|lure text) in two places/);
+    expect(text, path).toMatch(/\*\*Sample draft\*\*[^.]*AI provider page[^.]*made-up organisation[^.]*shown once[^.]*never kept/);
+    expect(text, path).not.toMatch(/The one phishing email|in one place/);
   }
 });
 

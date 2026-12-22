@@ -4,9 +4,11 @@
 *Reference document for the measurement model. This classifies how hard a
 simulation lure is to detect and how that difficulty feeds the risk score.
 It contains no lure, only difficulty **characteristics** and defensive **red
-flags**. The platform writes lure text in one place: the email of a local run
-(Phase 9c), drafted by Claude or by a labelled simulated writer. The fixed
-prompt behind it (`backend/app/ai/prompt.py`) describes the same three tiers.*
+flags**. The platform writes lure text in two places (Phase 9c), each by Claude
+or by a labelled simulated writer: the email of a local run, and the **Sample
+draft** of the console's AI provider page, for a made-up organisation, shown once
+and never kept. The fixed prompt behind both (`backend/app/ai/prompt.py`)
+describes the same three tiers.*
 
 ---
 

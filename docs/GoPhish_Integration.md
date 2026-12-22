@@ -173,10 +173,11 @@ curl -X POST https://<host>/api/v1/tenants/<TID>/events \
 
 `campaign_id`/`employee_id` are this platform's own internal IDs (the same
 ones from `/manage/campaigns` and `/manage/employees`), not GoPhish's numeric
-IDs - same join convention as everywhere else in this guide. As with every
-other event type, no free-text content is accepted: send one event per
-occurrence and nothing else. If you attach `event_metadata`, it goes through
-the same credential-field filter as the rest of the schema (`app/api/schemas.py`).
+IDs - same join convention as everywhere else in this guide. Send one event per
+occurrence, and nothing else: your script must send nothing a person typed. You
+may attach `event_metadata`, to say where an event came from. A field in it with
+a credential's name (`app/api/schemas.py` lists them) is refused, however deep it
+stands, but a text under any other name is kept as sent.
 
 | `event_type`          | Meaning                                    | Points toward Compromise Depth |
 |------------------------|--------------------------------------------|:---:|

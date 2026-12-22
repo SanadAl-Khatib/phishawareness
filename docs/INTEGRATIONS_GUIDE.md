@@ -25,10 +25,12 @@ console only *selects and uses* them. It writes no template, clones no page, and
 never receives or stores what a target types. Launches are **authorization-gated
 and audit-logged**, and the UI warns if a chosen landing page captures passwords.
 
-The one phishing email the platform does write is the draft of a **local run**
-(Phase 9c), by Claude or by a labelled simulated writer. It goes to made-up
-people in a demo inbox of the console, never to GoPhish and never to a mailbox
-(`docs/Administration.md`, "Simulations").
+The platform itself writes a phishing email in two places, each by Claude or by a
+labelled simulated writer (Phase 9c). One is the draft of a **local run**: it goes
+to made-up people in a demo inbox of the console, never to GoPhish and never to a
+mailbox (`docs/Administration.md`, "Simulations"). The other is the **Sample
+draft** the super administrator can ask for on the AI provider page: one email for
+a made-up organisation, shown once, never kept and never sent to anybody.
 
 Both integrations live under **Manage -> Integration**, are tenant-scoped, and
 are RBAC-gated (config is admin-only; sync/launch is operator+admin; delete is
