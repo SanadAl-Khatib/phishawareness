@@ -22,7 +22,8 @@ test("the page's section names each of its parts, in the page's own order and wo
   // the order the page mounts them in
   const mounted = [...page.slice(page.lastIndexOf('className="fade-in stack"')).matchAll(/<([A-Z]\w+) /g)]
     .map((found) => found[1]);
-  expect(mounted).toEqual(["Formula", "HalfLife", "Example", "Bands", "Weights", "Notes"]);
+  // the first for a person from the drawer's link, the last when the page is opened for nobody (C7): below
+  expect(mounted).toEqual(["WhatIf", "Formula", "HalfLife", "Example", "Bands", "Weights", "Notes", "WhatIfHow"]);
   const parts = [...titles.slice(0, 4), table, ...titles.slice(4)];
   expect(parts).toHaveLength(6);
   const text = section();
@@ -48,6 +49,21 @@ test("... who may open it, that it changes nothing, and where one person's sum i
   // the study's values are shown beside today's, never used
   expect(text).toMatch(/the formula uses none of them/);
   expect(text).toContain("`docs/Evaluation.md`");
+});
+
+test("one person's score ahead (C7): from the drawer's link, the days the page offers, what it assumes, nothing stored", () => {
+  const text = section();
+  const days = one("frontend/src/explainApi.js", /WHAT_IF_DAYS = \[0, ([\d, ]+)\]/).split(", ");
+  expect(text).toContain(`their score today and in ${days.slice(0, -1).join(", ")} and ${days.at(-1)} days if nothing more happens`);
+  const page = drawn("frontend/src/components/WhatIf.jsx");
+  for (const words of ["no click, no report, no new campaign", "What makes it fall", "What time alone does not lower"]) {
+    expect(page, words).toContain(words);
+  }
+  expect(page).toContain("Nothing of it is stored.");
+  expect(text).toMatch(/no click, no report, no new campaign\. .*what makes the score fall by time alone and what does not\. Nothing of it is stored\./);
+  // the drawer lists the campaigns a person was only sent, as no part of the HRS
+  expect(drawn(DRAWER)).toContain("not in the HRS");
+  expect(text).toMatch(/each campaign they were only sent, which is no part of the HRS/);
 });
 
 test("an ignored email, since D1: no part of the HRS - never diluting it - and a zero in the index after the wait", () => {

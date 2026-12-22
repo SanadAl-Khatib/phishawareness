@@ -737,11 +737,18 @@ shows: nothing on it changes a score. It has six parts:
 
 **For one person,** open them in People. At the foot of their details, "How
 this score adds up" lists each campaign that scored: its steps with their
-points, the tier's weight, the decay, and what is left of it today; then the
-average, the peak, the blend, and the band they lead to. It is worked out at
-that moment ("Live now"). The scores above it are those of the last Recompute,
-so the two can differ, by events that came in since and by the days that
-passed. A link there opens the page.
+points, the tier's weight, the decay, and what is left of it today; then each
+campaign they were only sent, which is no part of the HRS; then the average,
+the peak, the blend, and the band they lead to. It is worked out at that
+moment ("Live now"). The scores above it are those of the last Recompute, so
+the two can differ, by events that came in since and by the days that passed.
+
+**The score ahead.** The link at the end of that list opens the page for that
+person, and the page then begins with their score today and in 30, 90, 180 and
+365 days if nothing more happens: no click, no report, no new campaign. Under
+it stands what makes the score fall by time alone and what does not. Nothing
+of it is stored. Opened from the menu, the page says at its end how to get
+there.
 
 ## Score calibration (HRS aggregation)
 
