@@ -434,8 +434,8 @@ def test_a_store_made_while_the_floor_is_being_written_is_older_than_the_floor_w
 # --- a floor write that leaves them answers 200 for an organisation whose other secrets cannot be read ------
 def test_a_floor_write_that_left_them_answers_where_the_secrets_cannot_be_read(fresh_db):
     """The left store ends its transaction with a commit - nothing written - never a rollback: a rollback
-    would expire the organisation's row that the portal's token check loaded with its other secrets
-    deferred, and the answer's read of its name would then load it whole - a CryptoError, a 500 (the second
+    would expire the organisation's row that the portal's token check loaded; until the model deferred its
+    secrets (N3750) the answer's read of its name then loaded it whole - a CryptoError, a 500 (the second
     review's R3). The organisation's five other secrets saved under another key
     (test_requests_secret_it_cannot_read); the nightly step reads after the floor write and stores first."""
     from app.tests.test_requests_secret_it_cannot_read import OTHER, _under_another_key

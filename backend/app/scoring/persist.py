@@ -61,8 +61,7 @@ def persist_scores(session, tenant_id: str, employee_scores, campaign_scores, *,
     than `read_at` (_newer): another writer - a Recompute, the portal's floor write, the nightly step - read
     after this one, and what it stored stays whichever of the two came to store last. Their stamp is answered;
     None when these scores were stored. Either way the transaction ends with a commit - never a rollback,
-    which would expire what the caller has loaded (the floor write's organisation row, its secrets deferred:
-    a read of it after a rollback loads it whole - the second review's R3).
+    which would expire what the caller has loaded.
 
     `record(newer)`: the caller's row of the store (the nightly step's row of the night), made under the
     lock from the outcome - None, or the newer scores' stamp - and added in the same transaction: there only

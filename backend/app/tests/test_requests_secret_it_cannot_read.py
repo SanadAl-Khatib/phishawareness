@@ -30,7 +30,7 @@ from datetime import timedelta
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import event, inspect, select, text
 
 import app.db.base as base
 from app.accounts import sessions
@@ -230,7 +230,7 @@ def test_the_portal_serves_it(portal_orgs, monkeypatch):
     its two scoring settings too (F1), the alert and the summary its name - under its lock, by its id now
     (N2985) - and the countries' setting its id. The alert and the summary sent again answer throttled, as
     for any organisation (the second review's R3): those two answers come after a rollback, which expires the
-    dependency's row - a read of it there would load it whole, every secret decrypted - and nothing reads it.
+    dependency's row (read again after one: the test below).
 
     By hand: nobody scored yet - 0.0, Low, 0 campaigns (no score row); Bo's floor of 35 re-folds the scores,
     at T (the scoring service's clock, as F1's Recompute test sets it): his own 0.0 (a report alone: -10,
@@ -261,6 +261,34 @@ def test_the_portal_serves_it(portal_orgs, monkeypatch):
         {"status": "sent", "admins": 1}, {"status": "sent", "admins": 1},
         {"mode": "off", "countries": [], "time_zone": None, "second_source": False},
         {"status": "throttled", "admins": 0, "why": "hour"}, {"status": "throttled", "admins": 0})
+
+
+def test_its_row_is_read_after_a_rollback_as_before_it(portal_orgs):
+    """The second review's R3, ended by the model (N3750, N3755): the token check hands its handlers the
+    organisation's row, and a throttled alert and summary roll back, which expires it. Its name, read after
+    either, came with the whole row - every secret decrypted, a CryptoError for the five this server cannot
+    read here. It is loaded again without one."""
+    _, unreadable = portal_orgs
+    _under_another_key(unreadable, OTHER)
+    seen = []
+
+    def listen(conn, cursor, statement, parameters, context, executemany):
+        seen.append(statement)
+    alert = routes_portal.SecurityAlertIn(kind="copied_device", email=ANN)
+    summary = routes_portal.PortalSummaryIn(entries=1, employees=1)
+    with base.SessionLocal() as s:
+        tenant = routes_portal.require_portal_token(unreadable, s, TOKEN)
+        for tell, body in ((routes_portal.portal_security_alert, alert),
+                           (routes_portal.portal_review_summary, summary)):
+            assert [tell(unreadable, body, s, tenant)["status"] for _ in range(2)] == ["sent", "throttled"]
+            assert "name" in inspect(tenant).expired_attributes          # its rollback expired the row
+            seen.clear()
+            event.listen(base.engine, "before_cursor_execute", listen)
+            try:
+                assert tenant.name == "Unreadable"
+            finally:
+                event.remove(base.engine, "before_cursor_execute", listen)
+            assert len(seen) == 1 and not any(column in seen[0] for column in SECRETS), seen
 
 
 def _said(caplog) -> list:

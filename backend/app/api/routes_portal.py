@@ -125,14 +125,9 @@ def require_portal_token(
     Of the organisation's secrets only the token is decrypted (N2984): the
     model defers all six, and the token's is asked for with the row (N3750).
     The token itself unreadable: refused as a wrong token is, and logged - at
-    most once an hour per organisation (_token_unreadable, N3040).
-
-    They stay deferred only while the returned row is not expired: a
-    rollback expires it, and a read of any of its attributes after one -
-    even its name - loads the row whole, every secret decrypted: a
-    CryptoError for one this server cannot read (the second review's R3).
-    No handler reads it after a rollback (the throttled alert and summary
-    answer at once) - keep it so."""
+    most once an hour per organisation (_token_unreadable, N3040). A handler
+    may read the row after a rollback too (the throttled alert's and
+    summary's): it is loaded again without a secret (N3755)."""
     try:
         tenant = (db.query(m.Tenant).options(undefer(m.Tenant.portal_service_token))
                   .filter_by(id=tenant_id).first())
@@ -442,8 +437,6 @@ def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = D
     where = {"country": body.country, "second": body.second} if body.kind in COUNTRY_KINDS else {}
     why = _throttled(db, tenant_id, email, body.kind, now, where)
     if why is not None:
-        # nothing of `tenant` after this rollback: it expired the row, and a read would load it whole -
-        # every secret decrypted, one this server cannot read a CryptoError, a 500 for a throttled alert (R3)
         db.rollback()
         log.warning("portal security alert (%s) for organisation %s throttled: %s", body.kind, tenant_id,
                     "one went within the hour" if why == HOUR else "the day's budget of its kinds is spent")
@@ -591,8 +584,6 @@ def portal_review_summary(tenant_id: str, body: PortalSummaryIn, db: Session = D
     now = sessions._now()
     lock_roster(db, tenant_id)         # one decision per organisation at a time
     if _said_today(db, tenant_id, now):
-        # nothing of `tenant` after this rollback: it expired the row, and a read would load it whole -
-        # every secret decrypted, one this server cannot read a CryptoError, a 500 for a throttled one (R3)
         db.rollback()
         return {"status": "throttled", "admins": 0}
     admins = _employee_admins(db, tenant_id)
