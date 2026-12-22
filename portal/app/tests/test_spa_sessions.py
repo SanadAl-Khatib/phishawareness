@@ -89,9 +89,10 @@ def test_the_signed_out_screen_says_why_and_offers_the_way_back():
 
 def test_another_account_in_this_browser_offers_that_accounts_screens():
     """Review C6: "Continue" reloaded the start page (behaviour:
-    spa-tests/ended.test.js)."""
+    spa-tests/ended.test.js). It says that the tab showed somebody else (the
+    final security review's po-auth-4: spa-tests/other-account-ended.test.js)."""
     other = _fn("otherAccount")
-    assert "another account" in other and """data-act="App.enter" data-args='["${kind}"]'""" in other
+    assert "another account" in other and """data-act="App.enter" data-args='["${kind}", true]'""" in other
     assert "location.reload" not in APP_JS
     assert "stopWatch();" in other and "focusHeading();" in other
 
@@ -101,7 +102,8 @@ def test_a_page_load_asks_the_server_who_is_signed_in():
     assert "api(sessionPath(mode),{quiet:true})" in enter
     assert ("const sessionPath=(mode)=>mode==='admin'?'/api/portal/admin/auth/session'"
             ":'/api/portal/auth/session';") in APP_JS
-    assert "e.status===401 && e.code && e.code!=='signed_out'" in enter
+    assert "over=e.status===401 && !!e.code && e.code!=='signed_out';" in enter
+    assert "if(over && !other){" in enter           # another account's end is not told here (po-auth-4)
     assert "bind(mode, s);" in enter
 
 
