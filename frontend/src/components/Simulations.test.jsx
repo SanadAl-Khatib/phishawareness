@@ -251,6 +251,51 @@ describe("a new run", () => {
     expect(server.sent(CREATE)).toHaveLength(1);
   });
 
+  // a create may wait for another writer of the organisation (SM-4): what is opened meanwhile stays open
+  describe("its answer comes when the form is gone", () => {
+    const other = { ...RUN, id: "r9", name: "Second run" };
+    async function asked(routes) {
+      const held = deferred();
+      const all = await formOpen({ [CREATE]: () => held.promise, [RUNS_READ]: [{ body: [row(other)] },
+        { body: [row(RUN), row(other)] }], [RUN_READ("r9")]: { body: other }, ...routes });
+      await all.user.type(screen.getByRole("textbox", { name: "Name" }), "Payroll check");
+      await all.user.selectOptions(screen.getByRole("combobox", { name: "Department" }), "Finance");
+      await all.user.click(button("Make the run"));
+      return { ...all, held };
+    }
+
+    test("another run opened meanwhile stays on the screen; the new one is in the list", async () => {
+      const { user, held } = await asked();
+      await user.click(screen.getByRole("button", { name: "Open" }));
+      expect(await screen.findByRole("heading", { level: 2, name: "Second run" })).toBeInTheDocument();
+      held.resolve({ status: 201, body: RUN });
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+      expect(screen.getByRole("heading", { level: 2, name: "Second run" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { level: 2, name: RUN.name })).toBeNull();
+      await user.click(button("Back to the runs"));
+      expect(await screen.findByRole("rowheader", { name: RUN.name })).toBeInTheDocument();
+      expect(screen.queryByText(/was made all the same/)).toBeNull();
+    });
+
+    test("cancelled meanwhile: it does not open - the list, read again, has it, and that is said", async () => {
+      const { user, held } = await asked();
+      await user.click(button("Cancel"));
+      held.resolve({ status: 201, body: RUN });
+      expect(await screen.findByText('"Payroll check" was made all the same: it is in the list below.'))
+        .toBeInTheDocument();
+      expect(await screen.findByRole("rowheader", { name: RUN.name })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: "Runs" })).toBeInTheDocument();
+    });
+
+    test("cancelled, and its answer cannot be read: the list is read again, and that is said", async () => {
+      const { server, user, held } = await asked();
+      await user.click(button("Cancel"));
+      held.resolve({ status: 201, body: {} });
+      expect(await screen.findByText(CREATE_UNREAD)).toBeInTheDocument();
+      expect(server.sent(RUNS_READ)).toHaveLength(2);
+    });
+  });
+
   test("a roster that cannot be read: why, and Try again", async () => {
     const { user } = drawn({ [ROSTER_READ]: [{ status: 500, body: { detail: "The database is down." } },
       { body: ROSTER }] });

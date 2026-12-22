@@ -10,8 +10,8 @@ import { EVENTS_MAX, TIER2, isDrafting, offeredKind } from "./run.js";
 // who has no manager on file: two emails); and, when Claude's draft is not ready - declined, stopped, refused by the
 // output gate, failed, or the request refused (a cap, no key, Claude turned off) - why, in the server's words, with the
 // simulated draft and the organisation's kept ones OFFERED (decision 15: never used silently).
-// `chosen`: the ids of the events ticked; `refused`: the last request to draft was refused - {kind}, the kind it asked
-// for.
+// `chosen`: the ids of the events ticked; `refused`: the last request to draft was refused, and no draft has come
+// since - {kind}, the kind it stands for (run.js `standing`).
 const DAY = 10;                                            // an ISO time's day: Claude is told the event's UTC day
 
 export default function DraftStep({ run, kinds, missing, context, chosen, onChoose, busy, note, refused, onClaude,

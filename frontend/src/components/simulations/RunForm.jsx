@@ -8,8 +8,9 @@ import { PEOPLE_MAX, TIERS, VECTORS, VECTOR_HINT } from "./run.js";
 
 // A new run (Phase 9c, R10-a; decisions 5, 7, 47): its name, tier and vector, and its audience - a whole department or
 // picked people, one of the two -, from the organisation's roster (Manage's list). Nothing is written or sent here: the
-// run opens as a draft (`onMade`). The server holds it to the rules said here - its refusal is shown as it writes it,
-// with the form as typed; a run made whose answer cannot be read is said by the list (`onUnread`).
+// run opens as a draft (`onMade`, told whether the form is still there: cancelled, or another run opened meanwhile, it
+// is not). The server holds it to the rules said here - its refusal is shown as it writes it, with the form as typed; a
+// run made whose answer cannot be read is said by the list (`onUnread`).
 const BLANK = { name: "", tier: "1", vector: "credential_harvest", audience: "department", department: "", ids: [] };
 
 // `cap`: the people a run may have now - the create holds it to that; not said by an older server: at most ten.
@@ -19,6 +20,7 @@ export default function RunForm({ tenantId, cap: saved, onMade, onUnread }) {
     : cap < PEOPLE_MAX ? ", the number the super administrator saved" : "";
   const id = useId();
   const latest = useLatest();
+  const formThere = useLatest();                          // the create's own: its answer may come when the form is gone
   const [roster, setRoster] = useState(null);             // the active people, by name
   const [rosterErr, setRosterErr] = useState("");
   const [form, setForm] = useState(BLANK);
@@ -44,12 +46,13 @@ export default function RunForm({ tenantId, cap: saved, onMade, onUnread }) {
     if (busy) return;
     setErr("");
     setBusy(true);
+    const there = formThere();
     try {
       const run = await createRun(tenantId, { name: form.name.trim(), tier: Number(form.tier), vector: form.vector,
         ...(whole ? { department: form.department } : { employee_ids: form.ids }) });
-      onMade(run);
+      onMade(run, there());
     } catch (e) {
-      if (e.code === UNREAD_CHANGE) onUnread(e.message);
+      if (e.code === UNREAD_CHANGE) onUnread(e.message, there());
       else setErr(e.message);
     } finally { setBusy(false); }
   }

@@ -464,8 +464,9 @@ def test_the_kind_follows_the_manager_on_file_at_the_send_not_at_the_create(clie
 
 def test_a_run_not_sent_yet_says_the_tier_each_person_would_be_sent_now(client, acme, operator):
     """`people[].effective_tier` of a run read before its send (the thirteenth adversarial check's SM-1): by
-    the manager on file now, as its previews and the kinds a draft may be written for - with the create's tier
-    the page asked for a Tier 2 draft the server refused every time. After the send: the tier each was sent."""
+    the manager on file now, as its previews and the kinds a draft may be written for - with the create's
+    tier the page asked for a Tier 2 draft the server refused every time. After the send: the tier each was
+    sent."""
     auth, _ = operator
     ann = person(acme, "Ann Lee", manager_email="boss@acme.example")
     bob = person(acme, "Bob Ray")

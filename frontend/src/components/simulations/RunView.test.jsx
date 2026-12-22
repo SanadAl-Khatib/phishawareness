@@ -16,8 +16,9 @@ import { localDate, localDateTime } from "../../time.js";
 import { DRAFT, capsRefusals } from "../../test/aiProvider.js";
 import {
   APPROVAL, COMPLETED, CONTEXT, CONTEXT_READ, CREATE, FAILED, HALTED, KEPT, MANAGER, MESSAGES_READ, PREVIEW, REFUSED,
-  ROSTER, ROSTER_READ, RUN, RUN3, RUNS_READ, RUN_READ, SENT, SIMULATED_DRAFT, TWINS, act, approved, draft, nobodyIn, ready, refusal,
-  row, sentence, withDrafts,
+  ROSTER, ROSTER_READ, RUN, RUN3, RUNS_READ, RUN_READ, SENT, SIMULATED_DRAFT, TRACE_READ, TWINS, act, approved,
+  draft, message, nobodyIn, ready, refusal,
+  row, sentence, standIn, trace, withDrafts,
 } from "../../test/simRuns.js";
 import { deferred, fakeServer, signIn } from "../../test/server.js";
 
@@ -25,6 +26,7 @@ const button = (name) => screen.getByRole("button", { name });
 const noButton = (name) => expect(screen.queryByRole("button", { name })).toBeNull();
 const buttons = () => screen.getAllByRole("button").map((b) => b.textContent).filter((t) => t !== "Back to the runs");
 const frame = () => screen.getByRole("article");
+const DOWN = { status: 500, body: { detail: "The database is down." } };
 const TICK = "I confirm this phishing simulation is authorised for these people.";
 const tick = () => screen.getByRole("checkbox", { name: TICK });
 const alerts = () => screen.getAllByRole("alert").map((a) => a.textContent).filter(Boolean);
@@ -326,6 +328,40 @@ describe("the draft", () => {
     noButton("Use this kept draft");
   });
 
+  // decision 15: they are offered only while Claude's draft is not ready (the thirteenth check's SM-2)
+  test.each([["being written by an earlier request", { status: 409, body: { detail: "A draft is being written." } },
+    { body: { ...RUN, kept: KEPT, drafting_since: new Date().toISOString() } }, "Read it again"],
+  ["lost on its way", DOWN, DOWN, "Try again"]])(
+    "Claude's draft, %s, there when the run is read again: nothing is offered in its place any more, and the refusal is "
+      + "gone", async (_, answer, reread, press) => {
+      const { user } = opened(RUN, { [act("draft")]: answer,
+        [RUN_READ()]: [reread, { body: { ...ready(), kept: KEPT } }] });
+      await user.click(button("Draft with Claude"));
+      expect(await screen.findByRole("button", { name: "Use the simulated draft" })).toBeInTheDocument();
+      expect(alerts()).toEqual([answer.body.detail]);
+      await user.click(await screen.findByRole("button", { name: press }));
+      expect(await screen.findByRole("article")).toBeInTheDocument();
+      noButton("Use the simulated draft");
+      noButton("Use this kept draft");
+      expect(alerts()).toEqual([]);
+    });
+
+  // Claude's request refused (a cap, no key), then the simulated one fails once (SM-3): it is there to be tried again
+  test.each([["the simulated draft", "Use the simulated draft"], ["the kept one", "Use this kept draft"]])(
+    "using %s fails: said, and both stay offered", async (_, name) => {
+      const { status, sentence: words } = capsRefusals().drafts_cap;
+      const { user } = opened({ ...RUN, kept: KEPT }, { [act("draft")]: [{ status, body: { detail: words } }, DOWN,
+        { body: withDrafts(SIMULATED_DRAFT) }], [RUN_READ()]: { body: { ...RUN, kept: KEPT } } });
+      await user.click(button("Draft with Claude"));
+      await user.click(await screen.findByRole("button", { name }));
+      await waitFor(() => expect(alerts()).toEqual([DOWN.body.detail]));
+      expect(button("Use the simulated draft")).toBeInTheDocument();
+      expect(button("Use this kept draft")).toBeInTheDocument();
+      await user.click(button("Use the simulated draft"));
+      expect(await screen.findByRole("article")).toHaveTextContent("Simulated - not written by Claude");
+      noButton("Use the simulated draft");
+    });
+
   test("a kept draft: chosen by its approval, copied by its id, said to be a copy", async () => {
     const kept = [{ id: "k9", kind: "main", approved_at: "2026-12-21T15:00:00Z" }, KEPT[0]];
     const copy = draft({ id: "d-copy", kept_from_at: "2026-12-20T14:00:00Z", elapsed_ms: null, cost_micro_usd: 0 });
@@ -546,6 +582,26 @@ describe("Halt and Complete", () => {
       expect(server.sent(act(path))).toHaveLength(1);
     });
 
+  // an Open that fails while Halt is on its way asked the run again, and took the Halt's answer's place (SM-5)
+  test.each([["refused", DOWN, () => expect(alerts()).toContain(DOWN.body.detail)],
+    ["done", { body: HALTED }, () => expect(screen.getByText(/^Halted by/)).toBeInTheDocument()]])(
+    "%s with an Open failing meanwhile: its answer is what counts, and the run is not read over it",
+    async (_, answer, shown) => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      const [open, end] = [deferred(), deferred()];
+      const run = { ...SENT, people: RUN.people.slice(0, 1) };
+      const { server, user } = opened(run, { [MESSAGES_READ()]: { body: [message(RUN.people[0])] },
+        [TRACE_READ()]: { body: trace(run) }, [standIn("open", RUN.people[0])]: () => open.promise,
+        [act("halt")]: () => end.promise, [RUN_READ()]: { body: run } });
+      await user.click(await screen.findByRole("button", { name: "Open" }));
+      await user.click(button("Halt"));
+      open.resolve({ status: 500, body: { detail: "The database is locked." } });
+      expect(await screen.findByText("The database is locked.")).toBeInTheDocument();
+      expect(server.sent(RUN_READ())).toHaveLength(0);
+      end.resolve(answer);
+      await waitFor(shown);
+    });
+
   test("refused: the server's sentence, and the run as it is now", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const { user } = opened(SENT, { [act("halt")]: refusal(409, "ENDED_ALREADY"), [RUN_READ()]: { body: COMPLETED } });
@@ -597,6 +653,17 @@ describe("a Tier 3 run with someone who has no manager on file: two drafts (deci
     await waitFor(() => expect(server.sent(act("draft", "r3"))).toHaveLength(1));
     expect(server.sent(act("draft", "r3"))[0].json()).toEqual({ use: "claude", events: ["ev1"],
       kind: "tier2_fallback" });
+  });
+
+  test("one written again from its own card and refused: said on that card, where it was pressed (SM-6)", async () => {
+    const { status, sentence: words } = capsRefusals().drafts_cap;
+    const both = run3(main3(), second());
+    const { user } = opened(both, { [act("draft", "r3")]: { status, body: { detail: words } },
+      [RUN_READ("r3")]: { body: both } });
+    await user.click(screen.getAllByRole("button", { name: "Write this one again with Claude" })[1]);
+    const said = await screen.findByText(words);
+    expect(within(said.closest(".panel")).getByRole("heading", { level: 2 })).toHaveTextContent("The Tier 2 draft");
+    expect(button("Use the simulated draft")).toBeInTheDocument();         // offered in the draft's panel, for that kind
   });
 
   test("the second refused after the first was written: the missing one is asked for, and offered, alone", async () => {

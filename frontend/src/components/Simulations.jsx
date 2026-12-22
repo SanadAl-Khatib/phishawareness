@@ -38,11 +38,16 @@ export default function Simulations({ tenantId }) {
   }, [tenantId, latestContext]);
   const loadRuns = useCallback(() => {
     const current = latestRuns();
+    if (!current()) return;                                // the view is gone
     setRunsErr("");
     listRuns(tenantId).then((r) => current() && setRuns(r)).catch((e) => current() && setRunsErr(e.message));
   }, [tenantId, latestRuns]);
   useEffect(() => { loadContext(); loadRuns(); }, [loadContext, loadRuns]);
 
+  // a run made after its form was left - cancelled, or another run opened, which stays: the list has it
+  const openNow = useRef(null);
+  openNow.current = open;
+  const late = (words) => { loadRuns(); if (!openNow.current) setSaid(words); };
   const show = (run) => { setMaking(false); setSaid(""); setOpen(run); };
   if (open) {
     return <RunView key={open.id} tenantId={tenantId} id={open.id} made={open.made} context={context}
@@ -80,8 +85,13 @@ export default function Simulations({ tenantId }) {
           )}
         </div>
         {making && !why && (
-          <RunForm tenantId={tenantId} cap={context.per_run_cap} onMade={(run) => show({ id: run.id, made: run })}
-                   onUnread={(words) => { setMaking(false); setSaid(words); loadRuns(); toggle.current?.focus(); }} />
+          <RunForm tenantId={tenantId} cap={context.per_run_cap}
+                   onMade={(run, there) => (there ? show({ id: run.id, made: run })
+                     : late(`"${run.name}" was made all the same: it is in the list below.`))}
+                   onUnread={(words, there) => {
+                     late(words);
+                     if (there) { setMaking(false); toggle.current?.focus(); }
+                   }} />
         )}
         <div role="status" className={said ? "banner banner-ok" : undefined}>{said}</div>
         <div role="alert" className={runsErr ? "banner banner-error" : undefined}>

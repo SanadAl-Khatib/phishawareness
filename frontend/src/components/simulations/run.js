@@ -64,6 +64,19 @@ export function progress(run) {
 export const shownDrafts = (run) => progress(run).kinds.map((k) => k.written)
   .filter((d) => d && d.preview && d.status === "approved").map((d) => d.id);
 
+// What the last refused request to draft still stands for: {kind} (undefined: every kind the run needs), or null once
+// each kind it asked for has a newer draft than when it was refused - another request's, read since: nothing is offered
+// in the place of a draft that is there. `refused`: {kind, over} - `over`: each kind's draft as it was asked
+// (`newest`).
+export const newest = (kinds) => Object.fromEntries(kinds.map((k) => [k.kind, k.written?.id]));
+export function standing(refused, kinds) {
+  if (!refused) return null;
+  const asked = kinds.filter((k) => (refused.kind ? k.kind === refused.kind : k.people.length > 0));
+  const left = asked.filter((k) => k.written?.id === refused.over[k.kind]);
+  if (!left.length) return null;
+  return { kind: refused.kind || (left.length < asked.length ? left[0].kind : undefined) };
+}
+
 // The kind of draft a simulated or a kept one is offered for, once Claude's is not ready: the one asked for; else, with
 // one kind written, the one that has none, or whose newest attempt failed; else (undefined) every kind the run needs -
 // a Tier 3 run whose own draft failed has no second call made (N3464), so its two are offered at once.

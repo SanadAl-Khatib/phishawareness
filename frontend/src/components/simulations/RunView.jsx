@@ -9,7 +9,7 @@ import RunLive from "./RunLive.jsx";
 import RunPeople from "./RunPeople.jsx";
 import { NOTHING } from "./Said.jsx";
 import SendStep from "./SendStep.jsx";
-import { EVENTS_MAX, numbered, progress, shownDrafts } from "./run.js";
+import { EVENTS_MAX, newest, numbered, progress, shownDrafts, standing } from "./run.js";
 
 // One run, step by step (Phase 9c, R10-a - R10 (a)): draft -> approve -> send -> running -> halted or completed. The
 // run as the server last answered it decides what is shown (run.js `progress`): what a state does not allow is not
@@ -19,6 +19,10 @@ import { EVENTS_MAX, numbered, progress, shownDrafts } from "./run.js";
 // - A refusal is the server's own sentence, beside the button that asked - and the run is read again, as it may have
 //   changed (sent in another tab, a cap reached); a change whose answer cannot be read is said as made (UNREAD_CHANGE)
 //   and read again too. A line whose place is gone is said in the run's head.
+// - What else asks for the run to be read - the poll, the inbox - asks it only while no change is on its way (`again`):
+//   the read would take its answer's place, and a refused Halt would never be said.
+// - A refused request to draft offers the simulated and the kept drafts (decision 15) until a draft comes: any read may
+//   bring it - an earlier request's -, and with it goes the refusal's line (run.js `standing`).
 // - Halt and Complete ask first: an ended run never runs again (decision 42).
 const HALT_ASK = "Halt this run? Its links record nothing any more, and it can never run again.";
 const COMPLETE_ASK = "Complete this run? Its links record nothing any more, and it can never run again.";
@@ -29,7 +33,8 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   const [readErr, setReadErr] = useState("");
   const [busy, setBusy] = useState("");          // "claude[:<kind>]", "simulated", "kept", "approve:<id>", "send" ...
   const [note, setNote] = useState(NOTHING);
-  const [refused, setRefused] = useState(null);            // {kind}: the last request to draft was refused
+  const busyNow = useRef("");                              // ... as it is now, for a call made in an earlier render
+  const [refused, setRefused] = useState(null);            // {kind, over, note}: the last request to draft was refused
   const [picked, setPicked] = useState(null);              // the events ticked; null: as they come (below)
   const heading = useRef(null);
   const back = useRef(null);
@@ -43,40 +48,50 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   useEffect(() => { (heading.current || back.current)?.focus(); }, []);     // the button that opened it is gone
 
   // `what`: the button's word while it is on its way; `at`: where its line is said; `ok`: what it did. `stay`: the
-  // page keeps its place when the button is gone. Answers whether it was refused.
+  // page keeps its place when the button is gone. Answers the refusal's note - or null: it was not refused.
   async function act(what, at, ok, call, { stay = false } = {}) {
-    if (busy) return false;
+    if (busyNow.current) return null;
     const from = document.activeElement;
     setNote(NOTHING);
+    busyNow.current = what;
     setBusy(what);
     const current = latest();
     try {
       const r = await call();
-      if (!current()) return false;
+      if (!current()) return null;
       setRun(r);
       setReadErr("");
       setNote({ at, err: "", ok });
       if (focusIsStill(from) && !what.startsWith("claude")) heading.current?.focus({ preventScroll: stay });
-      return false;
+      return null;
     } catch (e) {
       const unread = e.code === UNREAD_CHANGE;
-      if (!current()) return false;
-      setNote({ at, err: unread ? "" : e.message, ok: unread ? e.message : "" });
+      if (!current()) return null;
+      const said = { at, err: unread ? "" : e.message, ok: unread ? e.message : "" };
+      setNote(said);
       read();
-      return !unread;
-    } finally { setBusy(""); }
+      return unread ? null : said;
+    } finally {
+      busyNow.current = "";
+      setBusy("");
+    }
   }
 
-  async function draft(body) {
+  // `at`: the draft's panel, or the card it was asked from. A simulated or a kept draft that fails leaves what is
+  // offered as it was: it is there to be tried again.
+  async function draft(body, at = "draft") {
     if (busy) return;
+    const over = newest(progress(run).kinds);
     const what = body.use === "claude" && body.kind ? `claude:${body.kind}` : body.use;
-    const no = await act(what, "draft", "", () => draftRun(tenantId, id, body), { stay: true });
-    setRefused(no && body.use !== "simulated" ? { kind: body.kind } : null);
+    const no = await act(what, at, "", () => draftRun(tenantId, id, body), { stay: true });
+    setRefused((was) => (!no ? null : body.use === "claude" ? { kind: body.kind, over, note: no }
+      : was && { ...was, note: no }));
   }
   // The events a draft may use: the newest ten until some are picked - read from the context as it is now, which may be
   // answered after the run is opened. None read: none are named, and the server takes the newest itself.
   const chosen = picked || (context?.events || []).slice(0, EVENTS_MAX).map((e) => e.id);
-  const claude = (kind) => draft({ use: "claude", ...(context ? { events: chosen } : {}), ...(kind ? { kind } : {}) });
+  const claude = (kind, at) => draft({ use: "claude", ...(context ? { events: chosen } : {}),
+                                       ...(kind ? { kind } : {}) }, at);
   const approve = (part) => act(`approve:${part.written.id}`, part.kind, "Approved.",
     () => approveDraft(tenantId, id, part.written.id), { stay: true });
   const send = (authorised) => act("send", "send", "", () => sendRun(tenantId, id, authorised, shownDrafts(run)));
@@ -84,7 +99,7 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   const complete = () => !busy && window.confirm(COMPLETE_ASK)
     && act("complete", "run", "", () => completeRun(tenantId, id));
 
-  const again = () => !busy && read();                     // never over a change on its way
+  const again = () => !busyNow.current && read();          // never over a change on its way
   const goBack = <div><button type="button" className="btn" ref={back} onClick={onBack}>Back to the runs</button></div>;
   if (!run) {
     return (
@@ -111,7 +126,9 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   const written = kinds.filter((k) => k.written);
   const draftable = unsent && step !== "empty";
   const places = draftable ? ["draft", ...written.map((k) => k.kind), ...(sendable ? ["send"] : [])] : [];
-  const line = places.includes(note.at) ? note : { ...note, at: "run" };
+  const offer = standing(refused, kinds);
+  const told = refused && !offer && note === refused.note ? NOTHING : note;
+  const line = places.includes(told.at) ? told : { ...told, at: "run" };
   return (
     <div className="stack fade-in">
       {goBack}
@@ -121,11 +138,11 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
       {!unsent && <RunLive tenantId={tenantId} run={run} onStale={again} />}
       {draftable && (
         <DraftStep run={shown} kinds={kinds} missing={missing} context={context} chosen={chosen} onChoose={setPicked}
-                   busy={busy} note={line} refused={refused} onClaude={claude} onDraft={draft} onRead={again} />
+                   busy={busy} note={line} refused={offer} onClaude={claude} onDraft={draft} onRead={again} />
       )}
       {written.map((k) => (
         <DraftCard key={k.kind} part={k} two={run.tier === 3 && kinds.length > 1} sent={Boolean(run.sent_at)}
-                   busy={busy} note={line} onApprove={approve} onAgain={claude} />
+                   busy={busy} note={line} onApprove={approve} onAgain={(kind) => claude(kind, kind)} />
       ))}
       {/* another draft to send, another tick (N3475) - one approved by someone else since, too */}
       {sendable && (
