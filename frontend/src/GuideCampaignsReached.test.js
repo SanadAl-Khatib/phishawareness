@@ -51,7 +51,7 @@ test("as the code records them: the beacon only for a target, the events API and
   // the beacon: a rid with no target waits for GoPhish (the pending queue); one with a target is recorded for it
   const beacon = body(read("backend", "app", "integrations", "beacon.py"), "ingest_beacon");
   const branch = beacon.slice(beacon.indexOf("if target is None:"));
-  expect(branch).toMatch(/^if target is None:\s+_queue_pending\(db, tenant_id, batch\.rid, events, now\)\s+else:\s+stored = /);
+  expect(branch).toMatch(/^if target is None:\s+_queue_pending\(db, tenant_id, batch\.rid, events, now\)\s+else:\s+events = landing_events\(db, target\.campaign_id, events\)\s+stored = /);
   expect(branch).toContain("record_landing_events(db, target, events, now)");
   // the events API and its CSV: the campaign and the person checked, no target looked for
   const routes = read("backend", "app", "api", "routes.py");

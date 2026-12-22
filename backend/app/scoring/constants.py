@@ -13,9 +13,9 @@ The scoring package only *measures*: it turns interaction-event metadata
 risk figures. It writes no email and sends nothing. Elsewhere the platform
 drafts an email for its local runs (Phase 9c: app/ai, api/sim_runs.py), for
 made-up people in a demo inbox; simulations to real mailboxes are GoPhish's.
-No page is cloned. What a target types on a landing page is never accepted
-or stored anywhere in this system (see the credential-handling policy: only
-the booleans `submitted` and `breached` are ever recorded).
+No page is cloned. What a target types on a landing page is never sent by our
+pages, nor stored (see the credential-handling policy: only the booleans
+`submitted` and `breached` are ever recorded).
 """
 
 from __future__ import annotations

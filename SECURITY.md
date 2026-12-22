@@ -629,7 +629,8 @@ still hold).
   submitted form payload, and reject credential-shaped fields. Both are behind
   the per-IP rate limiter. A local run's landing page (Phase 9c, above) records
   a click and a sent form itself, on the server; the public beacon still
-  refuses "submitted", and records nothing for a local run that is not running.
+  refuses "submitted", and records nothing for a local run that is not running;
+  for a Link only run, whose page has no form, it records the click alone.
 - **Secrets:** integration secrets (webhook/beacon/GoPhish/Entra/LDAP/portal
   service token) are stored write-only - status is exposed as a boolean,
   values are shown once at most (on rotate), and never logged (audit records
