@@ -1,10 +1,11 @@
 """The demo's start, by itself, twice at once, cut short (Phase 9c, H-c - the final review's s5-scores-1 and
-s5-scores-2; design calls N3695, N3696): what backend/scripts/demo_seed.py, which Start-Demo.bat runs at
-every start, does around its migration and its seed.
+s5-scores-2; design calls N3695, N3696 - and I-c, the last check's sec-2 and sec-4: N3730-N3734): what
+backend/scripts/demo_seed.py, which Start-Demo.bat runs at every start, does around its migration and its
+seed, and backend/scripts/demo_api.py, which opens the demo's API.
 
-- One start at a time prepares the demo database: one lock around the migration and the seed. A second start
-  says that another is preparing it, and ends. The lock is the operating system's own, so a start that was
-  killed never leaves it.
+- One start at a time has the demo: one lock, its seed's and then its API's for as long as that runs. A second
+  start, whenever it comes, says that the demo is starting or running, and ends. The lock is the operating
+  system's own, so a start or an API that was killed never leaves it.
 - A new demo database is made beside the demo's name and takes it only when it is whole. A start cut short is
   simply started again: what it had made is set aside with its date, never deleted. A database at the demo's
   own name is never set aside by a start, whatever is in it.
@@ -12,11 +13,16 @@ every start, does around its migration and its seed.
 Every database here is a scratch file under the run's own temp folder, standing for the demo folder - never
 the demo's own (the user's: 4.11)."""
 import importlib.util
+import json
 import os
+import re
+import socket
 import sqlite3
 import subprocess
 import sys
 import time
+import urllib.request
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import pytest
@@ -33,6 +39,8 @@ from app.tests.side_files import names
 
 BACKEND = Path(__file__).resolve().parents[2]
 SCRIPT = BACKEND / "scripts" / "demo_seed.py"
+LAUNCHER = BACKEND.parent / "Start-Demo.bat"
+ALREADY = "the demo is starting or running already"
 DEMO, NEW, LOCK = "phishawareness-demo.db", "phishawareness-demo.new.db", "demo-start.lock"
 SENDS = 348                        # one for each target of the made-up history (test_demo_seed_sends.py)
 BEFORE_THE_AUDIT_LOG_IS_REBUILT = "e1f2a3b4c5d6"      # the migration after it rebuilds audit_log
@@ -52,15 +60,18 @@ ds = _load()
 @pytest.fixture
 def demo_dir(tmp_path, monkeypatch):
     """A scratch demo folder whose file DATABASE_URL names, in development, under keys of its own - for this
-    process and for the ones it starts."""
+    process and for the ones it starts. A start in this process gives way to an API at once, without the
+    seconds it leaves one to show itself; the ones it starts leave them."""
     folder = tmp_path / "demo folder"
     key = Fernet.generate_key().decode()
     for name, value in {"DEMO_DIR": str(folder), "DATABASE_URL": f"sqlite:///{(folder / DEMO).as_posix()}",
                         "ENV": "development", "ENCRYPTION_KEY": key, "ENCRYPTION_OLD_KEYS": "",
-                        "SECRET_KEY": settings.SECRET_KEY, "USE_DOTENV": "0", "UPKEEP": "0"}.items():
+                        "SECRET_KEY": settings.SECRET_KEY, "USE_DOTENV": "0", "UPKEEP": "0",
+                        "MAIL_OUTBOX_DIR": str(tmp_path / "outbox")}.items():
         monkeypatch.setenv(name, value)
         if hasattr(settings, name):
             monkeypatch.setattr(settings, name, value)
+    monkeypatch.setattr(ds, "GIVE_WAY_S", 0, raising=False)
     return folder
 
 
@@ -68,6 +79,21 @@ def _start() -> subprocess.CompletedProcess:
     """Another start: the script in a process of its own, as Start-Demo.bat runs it."""
     return subprocess.run([sys.executable, "scripts/demo_seed.py"], cwd=BACKEND, capture_output=True,
                           text=True, timeout=300)
+
+
+def _refused(told: subprocess.CompletedProcess) -> None:
+    """A second start's end: one plain sentence, what to do, nothing written and no traceback."""
+    assert told.returncode == 1 and told.stdout == "", told.stdout + told.stderr
+    assert told.stderr.count("\n") == 1 and ALREADY in told.stderr
+    assert "close this window" in told.stderr and "Nothing was written" in told.stderr
+
+
+def _starts_again() -> None:
+    """The next start works: Windows may take a moment to give a dead process's lock back."""
+    until = time.monotonic() + 10
+    while (told := _start()).returncode and time.monotonic() < until:
+        time.sleep(0.2)
+    assert told.returncode == 0, told.stderr
 
 
 # a start that ends without a word at the given moment - its window closed, its process killed, the power gone
@@ -149,10 +175,11 @@ def _others(folder: Path) -> list[str]:
 # --- two starts at once -------------------------------------------------------------------------------------
 @pytest.mark.parametrize("step", ["migrate_to_head", "seed"])
 @pytest.mark.parametrize("older", [False, True], ids=["a new demo database", "a migration pending"])
-def test_a_second_start_says_that_another_prepares_the_demo_and_ends(demo_dir, monkeypatch, step, older):
+def test_a_second_start_says_that_the_demo_is_starting_and_ends(demo_dir, monkeypatch, step, older):
     """Start-Demo.bat double-clicked twice (s5-scores-1): the second start ran into the first one's migration
     - a traceback, and advice naming a copy that was already renamed. From the migration's start to the
-    seed's end the second is told plainly, and writes nothing; the first goes on as if it were alone."""
+    seed's end the second is told plainly, and writes nothing; the first goes on as if it were alone (and
+    after the seed's end: the next part)."""
     if older:
         _older(demo_dir)
     second, real = [], getattr(ds, step)
@@ -163,10 +190,7 @@ def test_a_second_start_says_that_another_prepares_the_demo_and_ends(demo_dir, m
     monkeypatch.setattr(ds, step, meanwhile)
     assert ds.main([]) == 0
     [told] = second
-    assert told.returncode == 1 and told.stdout == ""
-    assert "another start of the demo is preparing its database" in told.stderr
-    assert "close this window" in told.stderr and "Nothing was written" in told.stderr
-    assert "Traceback" not in told.stderr and ".bak" not in told.stderr
+    _refused(told)
     _is_whole(demo_dir)
     copies = _others(demo_dir)
     assert len(copies) == (1 if older else 0) and all(name.startswith(f"{DEMO}.pre-") for name in copies)
@@ -181,7 +205,7 @@ def test_a_start_that_was_killed_leaves_no_lock(demo_dir, capsys):
     try:
         assert holder.stdout.readline().strip() == "held"
         assert ds.main([]) == 1
-        assert "another start of the demo is preparing its database" in capsys.readouterr().err
+        assert ALREADY in capsys.readouterr().err
     finally:
         holder.kill()
         holder.communicate(timeout=60)
@@ -190,6 +214,134 @@ def test_a_start_that_was_killed_leaves_no_lock(demo_dir, capsys):
         time.sleep(0.2)
     assert code == 0 and (demo_dir / LOCK).stat().st_size == 0
     _is_whole(demo_dir)
+
+
+# --- a second start once the first one's seed has ended -----------------------------------------------------
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _the_launchers_api(port: int) -> list[str]:
+    """The API's command as Start-Demo.bat has it, on a port of this test's."""
+    [args] = re.findall(r'^start "PhishAwareness demo - API" .*\\python\.exe (.*) --port 8000"\r?$',
+                        LAUNCHER.read_text(encoding="ascii"), re.M)
+    return [sys.executable, *args.replace("\\", "/").split(), "--port", str(port)]
+
+
+@contextmanager
+def _window(command: list[str], output: Path):
+    """`command` running, as in a window of its own: what it prints is in `output`. Killed at the end."""
+    with open(output, "wb") as out:
+        window = subprocess.Popen(command, cwd=BACKEND, stdin=subprocess.PIPE, stdout=out,
+                                  stderr=subprocess.STDOUT, env={**os.environ, "PYTHONUNBUFFERED": "1"})
+    try:
+        yield window
+    finally:
+        window.kill()
+        window.communicate(timeout=60)
+
+
+def _until(output: Path, words: str, seconds: float = 120) -> str:
+    """What `output` holds once `words` are in it."""
+    end = time.monotonic() + seconds
+    while words not in (said := output.read_text(encoding="utf-8", errors="replace")):
+        assert time.monotonic() < end, f"never said {words!r}: {said}"
+        time.sleep(0.05)
+    return said
+
+
+def _setup_with(port: int, code: str) -> int:
+    body = json.dumps({"code": code, "email": "admin@northwind.example"}).encode()
+    asked = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/setup", data=body,
+                                   headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(asked, timeout=60) as answer:
+        return answer.status
+
+
+def test_the_first_starts_api_has_the_demo_for_as_long_as_it_runs(demo_dir, tmp_path):
+    """The last check's sec-2: the lock ended with the seed, and the API needs some seconds more until it
+    answers on its port. A second double-click in between opened a second API, which wrote a new setup code
+    over the first one's before it found the port taken: the code in the window of the API that runs was
+    refused. The launcher's own command, the real API."""
+    assert ds.main([]) == 0
+    port, output = _free_port(), tmp_path / "the first API's window.txt"
+    with _window(_the_launchers_api(port), output) as api:
+        _refused(_start())                                           # while it starts
+        code = re.search(r"Setup code:\s+(\S+)", _until(output, "Uvicorn running on"))[1]
+        _refused(_start())                                           # while it runs
+        second = subprocess.run(_the_launchers_api(port), cwd=BACKEND, capture_output=True, text=True,
+                                timeout=120)
+        assert second.returncode == 1 and second.stdout == "", second.stdout + second.stderr
+        assert second.stderr.count("\n") == 1 and ALREADY in second.stderr     # no start-up, no setup code
+        assert "Close this window" in second.stderr
+        assert _setup_with(port, code) == 202 and api.poll() is None
+    _starts_again()                                                  # killed: the lock went with it
+
+
+# the API's script with a stand-in for uvicorn that says what it was given, and what was loaded before it
+_API = f"""
+import sys, types
+sys.path.insert(0, r"{BACKEND / 'scripts'}")
+import demo_api
+heavy = [name for name in ("app", "sqlalchemy", "fastapi") if name in sys.modules]
+def main(args, **_kwargs):
+    print("uvicorn has", args, "after", heavy, flush=True)
+    sys.stdin.read()
+sys.modules["uvicorn"] = types.SimpleNamespace(main=main)
+demo_api.START_WAIT_S = float(sys.argv[1])
+sys.exit(demo_api.main(["--host", "127.0.0.1", "--port", "8000"]))
+"""
+
+
+def test_the_api_is_uvicorn_as_it_was_and_asks_for_the_lock_before_anything_slow(demo_dir, tmp_path):
+    """The host and the port are the launcher's, handed on as they are; the program is loaded after the lock
+    is asked for, so that the moment between the seed's end and the API's lock stays short."""
+    demo_dir.mkdir()
+    output = tmp_path / "the API's window.txt"
+    with _window([sys.executable, "-c", _API, "60"], output):
+        said = _until(output, "uvicorn has")
+    assert said.strip() == "uvicorn has ['app.main:app', '--host', '127.0.0.1', '--port', '8000'] after []"
+
+
+@pytest.mark.parametrize(("comes", "give_way"), [("while it seeds", 0), ("once it has seeded", 60)])
+def test_a_second_start_that_got_in_before_the_api_gives_way_to_it(demo_dir, tmp_path, monkeypatch, capsys,
+                                                                  comes, give_way):
+    """Between the first start's seed and its API a moment is left - a window opens, Python starts: a second
+    start's seed can take the lock there. The first start's API is never the one refused: it waits until that
+    seed has ended, and the seed, which leaves it GIVE_WAY_S to show itself, ends its own start."""
+    assert ds.main([]) == 0
+    capsys.readouterr()
+    output, real = tmp_path / "the first API's window.txt", ds.seed
+    with ExitStack() as windows:
+        def meanwhile(db):
+            done = real(db) if comes == "once it has seeded" else None
+            windows.enter_context(_window([sys.executable, "-c", _API, "60"], output))
+            if done is None:
+                _until(output, "waits")
+                assert "uvicorn has" not in output.read_text()       # never beside a seed at work
+                done = real(db)
+            return done
+        monkeypatch.setattr(ds, "seed", meanwhile)
+        monkeypatch.setattr(ds, "GIVE_WAY_S", give_way)
+        assert ds.main([]) == 1
+        out, err = capsys.readouterr()
+        assert out == "" and err.count("\n") == 1 and ALREADY in err and "close this window" in err
+        _until(output, "uvicorn has")
+    _is_whole(demo_dir)
+
+
+def test_an_api_that_cannot_have_the_demo_says_so_and_opens_nothing(demo_dir, tmp_path):
+    """Another start holds the database and does not end."""
+    demo_dir.mkdir()
+    holding = tmp_path / "the other start.txt"
+    with _window([sys.executable, "-c", _CUT_SHORT, "never"], holding):
+        _until(holding, "held")
+        told = subprocess.run([sys.executable, "-c", _API, "0.2"], cwd=BACKEND, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=60)
+    assert told.returncode == 1 and "uvicorn has" not in told.stdout
+    assert told.stderr.count("\n") == 1 and ALREADY in told.stderr and "Close this window" in told.stderr
 
 
 # --- a start cut short --------------------------------------------------------------------------------------

@@ -88,8 +88,9 @@ def main(argv: list[str] | None = None) -> int:
               "backend\\scripts\\make_local_secrets.py writes them.", file=sys.stderr)
     busy = taken(PORTS)
     for port in busy:
-        print(f"[ERROR] Something already answers on port {port} - the real install or the preview servers? "
-              "Close it first: the demo needs the port for itself.", file=sys.stderr)
+        print(f"[ERROR] Something already answers on port {port}. The demo itself, started already? Close "
+              "this window only. The real install or the preview servers? Close that first: the demo needs "
+              "the port for itself.", file=sys.stderr)
     return 1 if problems or busy else 0
 
 

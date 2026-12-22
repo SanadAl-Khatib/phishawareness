@@ -99,7 +99,7 @@ const QUOTED = {
   "Start-Demo.bat": ["PhishAwareness demo - API", "PhishAwareness demo - console", "The demo is running",
     "The demo did not start"],
   [READY]: ["Something already answers on port"],
-  "backend/scripts/demo_seed.py": ["another start of the demo is preparing its database"],
+  "backend/scripts/demo_seed.py": ["the demo is starting or running already"],
   [KEPT]: ["Something answers on port", "There is no kept copy to put back", "[OK] The kept copy was taken",
     "[OK] The kept copy (taken"],
   [`${UI}/Simulations.jsx`]: ["No new run yet: the super administrator has not allowed this organisation"],
@@ -186,9 +186,13 @@ test("the files, the addresses and the ports are the launcher's", () => {
   expect(one(READY, /^PORTS = \(([^)]*)\)/m)).toBe("8000, 5173");
   expect(text).toContain("the same two ports, 8000 and 5173");
   expect(text).toContain(`waits up to ${number(READY, "WAIT_S")} seconds for them`);
-  // two starts at once: the second is refused, the first goes on (test_demo_start.py)
-  expect(step(1)).toContain('"another start of the demo is preparing its database" means that the file was double-clicked '
-    + "twice: close this window only, the other one starts the demo.");
+  // two starts, whenever the second one comes: it is refused, the first goes on (test_demo_start.py) - by the lock until
+  // the demo answers, then by its ports, whose line says so too; the API's own window says the lock's words (demo_api.py)
+  expect(step(1)).toContain('"the demo is starting or running already" means that the file was double-clicked twice: '
+    + "close this window only, the other one starts the demo.");
+  expect(says("backend/scripts/demo_api.py")).toContain("the demo is starting or running already");
+  expect(step(1)).toContain('"Something already answers on port" means the same if the demo\'s two windows are open.');
+  expect(says(READY)).toContain("The demo itself, started already? Close this window only.");
   // it installs nothing and leaves the trusted countries off, so neither is a step here
   expect(start).toContain('set "SIGN_IN_COUNTRIES=off"');
   expect(start).toContain('set "NIGHTLY_RECOMPUTE=0"');
@@ -359,7 +363,11 @@ test("two organisations of one name: the page adds the day each was created, and
   expect(says("backend/app/synthetic/generator.py")).toContain('tenant_name: str = "Northwind Trading Co."');
   expect(says("backend/scripts/demo_seed.py")).toContain('DEMO_NAME = "Northwind Trading Co."');
   const start = read("Start-Demo.bat");
-  expect(start.indexOf("scripts\\demo_seed.py")).toBeLessThan(start.indexOf("uvicorn app.main:app"));
+  const api = start.indexOf('start "PhishAwareness demo - API"');
+  expect(start.slice(api)).toMatch(/^start [^\r\n]* scripts\\demo_api\.py /);
+  expect(read("backend/scripts/demo_api.py")).toContain('uvicorn.main(["app.main:app", *argv]');
+  expect(start.indexOf('"%PYEXE%" scripts\\demo_seed.py')).toBeGreaterThan(-1);
+  expect(start.indexOf('"%PYEXE%" scripts\\demo_seed.py')).toBeLessThan(api);
   expect(part(GUIDE, "## 6. What never to do on the day")).toContain("Do not press **Load sample data**");
 });
 

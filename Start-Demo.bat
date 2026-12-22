@@ -41,8 +41,9 @@ if not exist "%DEMO_DIR%\" mkdir "%DEMO_DIR%"
 "%PYEXE%" scripts\demo_seed.py
 if errorlevel 1 goto SEEDFAIL
 
-REM --- 3. the demo's API on 127.0.0.1:8000; its console, Vite's dev server on localhost:5173 ---
-start "PhishAwareness demo - API" /d "%~dp0backend" cmd /k ".venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000"
+REM --- 3. the demo's API on 127.0.0.1:8000; its console, Vite's dev server on localhost:5173.
+REM     demo_api.py is uvicorn with the start's lock held while it runs: a second start is refused ---
+start "PhishAwareness demo - API" /d "%~dp0backend" cmd /k ".venv\Scripts\python.exe scripts\demo_api.py --host 127.0.0.1 --port 8000"
 start "PhishAwareness demo - console" /d "%~dp0frontend" cmd /k "npm run dev -- --strictPort"
 
 REM --- 4. the console opened once both answer: on localhost, never 127.0.0.1 (decision 18);

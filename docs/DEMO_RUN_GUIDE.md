@@ -133,12 +133,13 @@ not see Claude write.
 type `http://localhost:5173` into it yourself.
 
 *If that window shows* `[ERROR]`, read that line and the one above it.
-"Something already answers on port" means that another program is still
-running: close it and start again. "another start of the demo is preparing its
-database" means that the file was double-clicked twice: close this window
-only, the other one starts the demo. "The demo did not start" means that one
-of the two other windows does not answer: read its last lines, close both and
-start again.
+"the demo is starting or running already" means that the file was
+double-clicked twice: close this window only, the other one starts the demo. If
+you closed the demo just before, wait ten seconds and start it again.
+"Something already answers on port" means the same if the demo's two windows are
+open. If they are not, another program is still running: close it and start
+again. "The demo did not start" means that one of the two other windows does not
+answer: read its last lines, close both and start again.
 
 ### Step 2. Show the company (about 1 minute)
 

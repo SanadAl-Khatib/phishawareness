@@ -11,10 +11,10 @@ is fixed, so neither the real install's backend/phishawareness.db nor a preview 
 whatever DATABASE_URL says, and a link in its place (another name for another file) is refused; the
 command takes no option that names a database. Development only, and under this install's own keys
 (settings.key_problems() empty, as every start outside development requires). Every check comes before
-anything is opened. Then one start at a time prepares the demo database - its migration and its seed under
-one lock (N3695): the operating system's own, on a small file of the demo folder (LOCK_NAME), which it lets go
-when the process that took it ends, however it ends - a start that was killed leaves the file, never the lock.
-A second start meanwhile says that another is preparing the demo, and ends.
+anything is opened. Then one start at a time has the demo (N3695, N3730): its migration and its seed run under
+one lock (demo_lock.py), which the demo's API takes after them for as long as it runs (demo_api.py). It is the
+operating system's own: a start or an API that was killed never leaves it. A second start meanwhile, whenever
+it comes, says that the demo is starting or running already, and ends.
 
 It brings the demo database to the newest migration, as the API's start does, and adds what is missing. When
 there is none yet, it makes one beside it (NEW_DB_NAME), migrated and seeded, and moves it into the demo's
@@ -54,6 +54,7 @@ import argparse
 import os
 import secrets
 import sys
+import time
 import traceback
 import uuid
 from collections import Counter
@@ -63,9 +64,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.append(str(Path(__file__).resolve().parent))      # the kept copy's step, beside this file
+sys.path.append(str(Path(__file__).resolve().parent))      # demo_kept.py and demo_lock.py, beside this file
 
 import demo_kept  # noqa: E402  - how it sets a database aside
+import demo_lock  # noqa: E402  - which start has the demo
 from sqlalchemy import String, and_, create_engine, exists, func, select, type_coerce, update  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.exc import ArgumentError  # noqa: E402
@@ -84,7 +86,7 @@ from app.synthetic.generator import S_DIRECTOR, S_EXEC, S_MANAGER, S_STAFF  # no
 REPO = Path(__file__).resolve().parents[2]
 DEMO_DB_NAME = "phishawareness-demo.db"          # fixed: the only database the seed ever writes (SR-07)
 NEW_DB_NAME = "phishawareness-demo.new.db"       # ... made under this name when there is none, then moved
-LOCK_NAME = "demo-start.lock"                    # held by the start that prepares it; always empty
+GIVE_WAY_S = 2                                   # a start's API shows itself this long after its seed at most
 # the demo organisation's id, the same in every demo database: a later start finds it by it (N3180)
 DEMO_TENANT_ID = str(uuid.uuid5(uuid.NAMESPACE_DNS, "demo.northwind.example"))
 DEMO_NAME = "Northwind Trading Co."               # the generator's made-up organisation (northwind.example)
@@ -414,32 +416,26 @@ def _engine(path: Path):
     return create_engine(url, **{**engine_options(url), "hide_parameters": True})
 
 
-def _take(fd: int) -> bool:
-    """The operating system's lock on the open file `fd`, asked once: is it this process's now?"""
-    try:
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)      # its first byte, which an empty file may have locked
-        else:
-            import fcntl
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return False
-    return True
+_ALREADY = "the demo is starting or running already, and that start goes on; close this window"
 
 
 @contextmanager
 def _this_start_alone(folder: Path):
-    """One start at a time prepares the demo database, its migration and its seed (N3695; the module's text).
-    A second one is refused, not made to wait: it would then go on to open a second API and a second console,
-    on ports the first start's have taken. Closing the file lets the lock go; so does the end of the
-    process."""
-    fd = os.open(folder / LOCK_NAME, os.O_RDWR | os.O_CREAT)
+    """One start at a time has the demo, from its migration to its API's end (N3695, N3730; demo_lock.py). A
+    second one is refused, not made to wait: it would then go on to open a second API and a second console, on
+    ports the first start's have taken.
+
+    The API takes the lock over in a process of its own, a moment after this one let it go. A second start's
+    seed that got in there gives way: before it ends it looks whether an API was opened, for GIVE_WAY_S from
+    the time it took the lock - long enough for a window to open and Python to start in it (N3731)."""
+    fd = demo_lock.opened(folder)
     try:
-        if not _take(fd):
-            raise Refused("another start of the demo is preparing its database right now, and goes on; close "
-                          "this window")
+        if not demo_lock.take(fd, demo_lock.START):
+            raise Refused(_ALREADY)
+        taken = time.monotonic()
         yield
+        if demo_lock.seen(fd, demo_lock.API, taken + GIVE_WAY_S - time.monotonic()):
+            raise Refused(_ALREADY)
     finally:
         os.close(fd)
 

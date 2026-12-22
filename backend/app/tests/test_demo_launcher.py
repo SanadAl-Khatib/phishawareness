@@ -114,6 +114,8 @@ def test_not_ready_when_a_port_is_taken(own_keys, monkeypatch, capsys, listening
     assert ready.main([]) == 1
     err = capsys.readouterr().err
     assert f"port {listening}" in err and f"port {closed}" not in err
+    # the demo itself, started a moment ago: a second double-click must not have the first one closed (N3733)
+    assert "The demo itself, started already? Close this window only." in err and "Close that first" in err
 
 
 def test_wait_returns_once_both_answer(monkeypatch, listening):
@@ -276,15 +278,16 @@ def test_the_launcher_checks_the_keys_and_ports_then_seeds_at_every_start():
 
 
 def test_the_launcher_starts_the_api_and_the_console_and_nothing_else():
-    """The API on 127.0.0.1:8000; the console with `npm run dev` itself - Vite, never --host, never
+    """The API on 127.0.0.1:8000, through the script that takes the start's lock for as long as it runs
+    (I-c, N3730); the console with `npm run dev` itself - Vite, never --host, never
     run_web.bat (its npm ci); no GoPhish, no portal; the console opened on http://localhost:5173, never
     127.0.0.1 (decision 18)."""
     lines = _lines()
     starts = [line.strip() for line in lines if re.search(r"(^| )start ", line.strip().lower())
               and line in _commands(lines)]
     assert starts == [
-        'start "PhishAwareness demo - API" /d "%~dp0backend" cmd /k ".venv\\Scripts\\python.exe -m uvicorn '
-        'app.main:app --host 127.0.0.1 --port 8000"',
+        'start "PhishAwareness demo - API" /d "%~dp0backend" cmd /k ".venv\\Scripts\\python.exe '
+        'scripts\\demo_api.py --host 127.0.0.1 --port 8000"',
         'start "PhishAwareness demo - console" /d "%~dp0frontend" cmd /k "npm run dev -- --strictPort"',
         'start "" http://localhost:5173',
     ]
