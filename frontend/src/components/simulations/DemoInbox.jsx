@@ -50,7 +50,9 @@ export default function DemoInbox({ messages, error, onReload, person, onChoose,
                     {busy === `open:${message.id}` ? "Opening..." : "Open"}
                   </button>
                 )}
-                {reported ? <span className="tag reported">reported {whenOf(reported, message.sent_at)}</span> : running && (
+                {reported ? (
+                  <span className="tag reported">reported {whenOf(reported, message.sent_at)}</span>
+                ) : running && (
                   <button type="button" className="btn" onClick={() => onReport(message)} aria-disabled={wait}>
                     {busy === `report:${message.id}` ? "Reporting..." : "Report phishing"}
                   </button>

@@ -1283,6 +1283,15 @@ fieldset.countries-modes legend { padding: 0; margin-bottom: 5px; font-size: 12.
 /* a run's facts on as few lines as they fit: once it runs, what is under them is what is watched */
 .run-facts { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-bottom: 0; }
 .run-facts p { margin: 0; }
+.run-next { margin: 12px 0; }
+/* ... while it runs, the head is one line: what it is doing, and its steps and facts folded away beside it */
+.run-short { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 18px;
+  padding: 10px 18px; font-size: 14px; }
+.run-short .run-next { margin: 0; }
+.run-short > .banner { flex: 1 1 100%; }
+.run-about summary { cursor: pointer; font-size: 13px; color: var(--text-dim); }
+.run-about[open] { flex: 1 1 100%; }
+.run-about .ladder { margin: 10px 0; }
 /* a signal's colour, as the Overview's funnel: a click, a submission and a report have their band's; the first two none */
 .tone-plain { --tone: var(--text-dim); }
 .tone-mid { --tone: var(--moderate); }
@@ -1295,9 +1304,9 @@ fieldset.countries-modes legend { padding: 0; margin-bottom: 5px; font-size: 12.
 .trace-bar { position: relative; height: 10px; margin-top: 10px; border-radius: 5px; overflow: hidden;
   background: var(--ink-700); }
 .trace-bar > div { height: 100%; border-radius: 5px; background: var(--tone); }
-.trace-share { margin: 6px 0 14px; font-size: 12.5px; }
+.trace-share { margin: 6px 0 10px; font-size: 12.5px; }
 .trace-steps, .trace-people { list-style: none; margin: 0; padding: 0; }
-.trace-step { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 7px 0 7px 30px;
+.trace-step { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 6px 0 6px 30px;
   font-size: 17px; line-height: 1.35; color: var(--text-faint); }
 .trace-step.on { color: var(--text); font-weight: 600; }
 /* the line that joins the steps' dots, and each dot: hollow until its signal has come */
@@ -1309,9 +1318,9 @@ fieldset.countries-modes legend { padding: 0; margin-bottom: 5px; font-size: 12.
 .trace-step.on .trace-dot { border-color: var(--tone); background: var(--tone); }
 .trace-note { font-size: 13px; font-weight: 400; }
 .trace-step time { margin-left: auto; font-size: 15.5px; font-weight: 500; color: var(--text-dim); }
-.trace-people { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+.trace-people { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
 .trace-line { display: grid; grid-template-columns: minmax(80px, 1fr) auto minmax(0, 1.5fr) auto; align-items: center;
-  gap: 4px 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); background: transparent;
+  gap: 4px 12px; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--radius-sm); background: transparent;
   color: var(--text-dim); font-size: 13.5px; text-align: left; overflow-wrap: anywhere; }
 .trace-line:hover { background: var(--ink-750); color: var(--text); }
 .trace-line[aria-pressed="true"] { background: var(--ink-700); color: var(--text); box-shadow: inset 3px 0 0 var(--brand); }

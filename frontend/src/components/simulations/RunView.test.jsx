@@ -4,9 +4,9 @@
 // the simulated and kept drafts OFFERED, never used alone; every field of a draft is text; ONE draft is approved, by
 // its id; the send needs the person's own tick; Halt and Complete ask first. Only fetch (and confirm) is replaced.
 import React from "react";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Simulations from "../Simulations.jsx";
 import RunView from "./RunView.jsx";
 import { offeredKind, progress, shownDrafts } from "./run.js";
@@ -15,8 +15,8 @@ import { FAILURES } from "../../draftWords.js";
 import { localDate, localDateTime } from "../../time.js";
 import { DRAFT, capsRefusals } from "../../test/aiProvider.js";
 import {
-  APPROVAL, COMPLETED, CONTEXT, CONTEXT_READ, CREATE, FAILED, HALTED, KEPT, MANAGER, PREVIEW, REFUSED, ROSTER,
-  ROSTER_READ, RUN, RUN3, RUNS_READ, RUN_READ, SENT, SIMULATED_DRAFT, act, approved, draft, nobodyIn, ready, refusal,
+  APPROVAL, COMPLETED, CONTEXT, CONTEXT_READ, CREATE, FAILED, HALTED, KEPT, MANAGER, MESSAGES_READ, PREVIEW, REFUSED,
+  ROSTER, ROSTER_READ, RUN, RUN3, RUNS_READ, RUN_READ, SENT, SIMULATED_DRAFT, act, approved, draft, nobodyIn, ready, refusal,
   row, sentence, withDrafts,
 } from "../../test/simRuns.js";
 import { deferred, fakeServer, signIn } from "../../test/server.js";
@@ -81,6 +81,64 @@ describe("what each state allows", () => {
     expect(screen.getByText(/Its emails go to the demo inbox on this PC - none is sent by email/)).toBeInTheDocument();
     expect(within(screen.getByRole("table")).getAllByRole("rowheader").map((c) => c.textContent)).toEqual(
       RUN.people.map((p) => p.full_name));
+  });
+
+  // a run is watched while it runs (truth-4): its head is short, and what is watched comes to the top of the window - once
+  test("running: its head is short - its steps and facts folded under \"About this run\"; not so before or after", () => {
+    opened(SENT);
+    const about = screen.getByText("About this run").closest("details");
+    expect(about.open).toBe(false);
+    for (const text of [/^Made by/, /^Sent by/, /^Tier 2 - role-based/, /^A run is a small phishing exercise/]) {
+      expect(about).toContainElement(screen.getByText(text));
+    }
+    expect(about.querySelector("ol.ladder")).not.toBeNull();
+    expect(about).not.toContainElement(screen.getByText(/^It is running/));
+    expect(about).not.toContainElement(button("Halt"));
+    for (const run of [RUN, approved(), HALTED, COMPLETED]) {
+      cleanup();
+      opened(run);
+      expect(screen.queryByText("About this run")).toBeNull();
+      expect(screen.getByText(/^Made by/)).toBeInTheDocument();
+    }
+  });
+
+  describe("the inbox and the trace come to the top of the window", () => {
+    const asked = [];
+    beforeEach(() => {
+      asked.length = 0;
+      Element.prototype.scrollIntoView = function scroll() { asked.push([this.className, this.style.scrollMarginTop]); };
+    });
+    afterEach(() => { delete Element.prototype.scrollIntoView; });
+
+    test("when a running run is opened, under the console's bar - and never again by itself", async () => {
+      const bar = document.createElement("div");
+      bar.className = "topbar";
+      bar.style.position = "sticky";
+      Object.defineProperty(bar, "offsetHeight", { value: 103 });
+      document.body.append(bar);
+      const { server, user } = opened(SENT, { [act("halt")]: refusal(409, "ENDED_ALREADY") });
+      expect(asked).toEqual([["sim-live", "111px"]]);
+      await waitFor(() => expect(server.sent(MESSAGES_READ())).toHaveLength(1));
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      await user.click(button("Halt"));                               // refused: the run is read again
+      expect(await screen.findByText(sentence("ENDED_ALREADY"))).toBeInTheDocument();
+      expect(asked).toHaveLength(1);
+      bar.remove();
+    });
+
+    test("after the send; a bar that scrolls away leaves no room for itself", async () => {
+      const { user } = opened(approved(), { [act("send")]: { body: SENT } });
+      expect(asked).toEqual([]);
+      await user.click(tick());
+      await user.click(button("Send to 3 people"));
+      expect(await screen.findByRole("button", { name: "Halt" })).toBeInTheDocument();
+      expect(asked).toEqual([["sim-live", "8px"]]);
+    });
+
+    test.each([["halted", HALTED], ["completed", COMPLETED]])("not for a %s run: it is read from its head", (_, run) => {
+      opened(run);
+      expect(asked).toEqual([]);
+    });
   });
 
   test("a run nobody is left in says so", () => {

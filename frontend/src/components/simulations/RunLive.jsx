@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { UNREAD_CHANGE } from "../../api.js";
 import { getRunExplanation } from "../../explainApi.js";
 import { useLatest } from "../../hooks.js";
@@ -17,10 +17,22 @@ import { useRunPoll } from "./useRunPoll.js";
 // - A refusal is the server's own sentence, and an answer that cannot be read is said as asked for (UNREAD_CHANGE):
 //   after either the inbox is read again - and the run (`onStale`), which may have ended meanwhile. The trace is asked
 //   at once after an Open or a Report, and an email opened or reported elsewhere is so here as the trace hears it.
+// - While it runs it is what is watched: it comes to the top of the window when it appears - the run just sent, or a
+//   running one opened -, and never again by itself.
 const MORE = { explanation: getRunExplanation };
+
+// under the console's bar, where that stays in sight (App's .topbar: one row or two, and it scrolls away on a phone)
+const GAP = 8;
+function toTheTop(box) {
+  const bar = document.querySelector(".topbar");
+  const covered = bar && getComputedStyle(bar).position === "sticky" ? bar.offsetHeight : 0;
+  box.style.scrollMarginTop = `${covered + GAP}px`;
+  box.scrollIntoView?.({ block: "start" });
+}
 
 export default function RunLive({ tenantId, run, onStale }) {
   const latest = useLatest();
+  const box = useRef(null);
   const [messages, setMessages] = useState(null);
   const [error, setError] = useState("");
   const [chosen, setChosen] = useState(null);              // the employee_id; null: the first by name
@@ -35,6 +47,7 @@ export default function RunLive({ tenantId, run, onStale }) {
       .catch((e) => current() && setError(e.message));
   }, [tenantId, run.id, latest]);
   useEffect(() => { read(); }, [read]);
+  useLayoutEffect(() => { if (run.status === "running") toTheTop(box.current); }, [run.status]);
 
   async function standIn(what, call, message) {
     if (busy) return;
@@ -63,7 +76,7 @@ export default function RunLive({ tenantId, run, onStale }) {
   const running = run.status === "running" && (answers.trace?.status || "running") === "running";
   return (
     <>
-      <div className="sim-live">
+      <div className="sim-live" ref={box}>
         <DemoInbox messages={messages} error={error} onReload={read} person={one?.employee_id} onChoose={setChosen}
                    opened={one?.opened_at || signs?.opened_at} reported={one?.reported_at || signs?.reported_at}
                    running={running} busy={busy} note={note}

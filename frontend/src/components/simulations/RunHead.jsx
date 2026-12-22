@@ -7,7 +7,7 @@ import Status from "./Status.jsx";
 
 // A run's head (Phase 9c, R10-a): its name and status, its five steps with those done filled, the one thing to do
 // next, who did what and when, and - while it runs - Halt and Complete (decision 42 (1): the managers, who alone see
-// this page).
+// this page). While it runs what is under it is watched, so it is short: its steps and its facts are folded away.
 
 const NEXT = {
   draft: "Next: draft its email.",
@@ -40,12 +40,26 @@ const byOn = (what, who, when) => `${what}${who ? ` by ${who}` : ""}, ${localDat
 export default function RunHead({ run, step, missing, heading, busy, note, stale, onHalt, onComplete, onRead }) {
   const wait = busy ? true : undefined;
   const next = step === "missing" ? `Next: draft the email still missing - for ${names(missing)}.` : NEXT[step];
+  const running = run.status === "running";
+  const facts = (
+    <div className="countries-facts run-facts">
+      <p>
+        {TIERS[run.tier] || `Tier ${run.tier}`}, {vectorWords(run.vector)}, for {people(run.people.length)}
+        {run.department ? ` of ${run.department}` : ", picked one by one"}.
+      </p>
+      <p>{byOn("Made", run.created_by, run.created_at)}</p>
+      {run.sent_at && <p>{byOn("Sent", run.sent_by, run.sent_at)}</p>}
+      {run.halted_at && <p>{byOn("Halted", run.halted_by, run.halted_at)}</p>}
+      {run.completed_at && <p>{byOn("Completed", run.completed_by, run.completed_at)}</p>}
+      <p className="faint">{SIMULATED_RUN}</p>
+    </div>
+  );
   return (
     <div className="panel">
       <div className="panel-head">
         <h2 ref={heading} tabIndex={-1}>{run.name}</h2>
         <div className="section-actions">
-          {run.status === "running" && (
+          {running && (
             <>
               <button type="button" className="btn btn-xs" onClick={onComplete} aria-disabled={wait}>
                 {busy === "complete" ? "Completing..." : "Complete"}
@@ -58,9 +72,9 @@ export default function RunHead({ run, step, missing, heading, busy, note, stale
           <Status status={run.status} />
         </div>
       </div>
-      <div className="panel-body">
-        <Steps run={run} step={step} />
-        <p style={{ margin: "12px 0" }}><strong>{next}</strong></p>
+      <div className={`panel-body${running ? " run-short" : ""}`}>
+        {!running && <Steps run={run} step={step} />}
+        <p className="run-next"><strong>{next}</strong></p>
         <Said note={note} at="run" />
         {stale && (
           <p className="banner banner-error flush">
@@ -68,17 +82,13 @@ export default function RunHead({ run, step, missing, heading, busy, note, stale
             <button type="button" className="btn btn-xs" onClick={onRead}>Try again</button>
           </p>
         )}
-        <div className="countries-facts run-facts">
-          <p>
-            {TIERS[run.tier] || `Tier ${run.tier}`}, {vectorWords(run.vector)}, for {people(run.people.length)}
-            {run.department ? ` of ${run.department}` : ", picked one by one"}.
-          </p>
-          <p>{byOn("Made", run.created_by, run.created_at)}</p>
-          {run.sent_at && <p>{byOn("Sent", run.sent_by, run.sent_at)}</p>}
-          {run.halted_at && <p>{byOn("Halted", run.halted_by, run.halted_at)}</p>}
-          {run.completed_at && <p>{byOn("Completed", run.completed_by, run.completed_at)}</p>}
-          <p className="faint">{SIMULATED_RUN}</p>
-        </div>
+        {!running ? facts : (
+          <details className="run-about">
+            <summary>About this run</summary>
+            <Steps run={run} step={step} />
+            {facts}
+          </details>
+        )}
       </div>
     </div>
   );

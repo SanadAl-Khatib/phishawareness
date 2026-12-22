@@ -51,7 +51,8 @@ const MOST = { form: 57, link: 17 };
 export function pointsOf(vector, p) {
   const most = vector === "link_only" ? MOST.link : MOST.form;
   return { most, share: Math.round((100 * p.compromise_depth) / most),
-           words: `${p.compromise_depth} of at most ${most} points${p.reported_at ? ", after the report's credit" : ""}` };
+           words: `${p.compromise_depth} of at most ${most} points`
+             + (p.reported_at ? ", after the report's credit" : "") };
 }
 
 // when a signal came: the clock to the second - and its day, when that is not the send's
