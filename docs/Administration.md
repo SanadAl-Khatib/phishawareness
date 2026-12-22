@@ -592,9 +592,10 @@ keeps, the demo's kept copy. Keep them as safe as `backend/.env`. Removing the
 key does not reach those copies. To make it useless, revoke it in the Claude
 Console.
 
-**The model.** Claude Sonnet 5.5 on a new install, or Claude Opus 5.5. When
-the chosen model declines a draft, Anthropic may have another Claude model
-write it; the draft says which one did.
+**The model** is Claude Sonnet 5.5 on a new install. Claude Sonnet 5.6, Claude
+Opus 5.5 and Claude Opus 5.6 can be chosen instead. When the chosen model
+declines a draft, Anthropic may have another Claude model write it; the draft
+says which one did.
 
 **The caps** bound the use and the spend. Each Test and each sample draft
 counts as a draft. The day is the UTC day: the counts start again at midnight
