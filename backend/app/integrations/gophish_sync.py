@@ -15,13 +15,15 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import NamedTuple
 
+from sqlalchemy import update
+
 from app.config import settings
 from app.crypto import CryptoError
 from app.db import models as m
 from app.db.base import NUL, _holds_nul
 from app.db.maintenance import normalise_email
 from app.integrations import outbound
-from app.integrations.recipients import record_recipients
+from app.integrations.recipients import linked_campaign, record_recipients
 from app.logging_config import get_logger, one_line
 from app.mail.mailer import mask
 from app.tenancy import is_only_tenant, lock_roster, unreadable_secret
@@ -190,11 +192,40 @@ def test_connection(tenant):
     return out
 
 
-def _parse_time(s):
+def _time_of(said) -> datetime | None:
+    """A time as GoPhish says it, in UTC - None when it says none: nothing, a text that is no time, or the
+    year 1, as Go writes a time that was never set."""
     try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")) if s else datetime.now(timezone.utc)
-    except (ValueError, AttributeError):
-        return datetime.now(timezone.utc)
+        at = as_utc(datetime.fromisoformat(said.replace("Z", "+00:00")))
+    except (AttributeError, TypeError, ValueError, OverflowError):      # past year 1 or 9999 in UTC: the last
+        return None
+    return at if at.year > 1 else None
+
+
+def launched_at(gc: dict) -> datetime | None:
+    """When GoPhish launched this campaign (one it lists, its summary, its answer to a launch): what our
+    campaign's age is counted from (N3774) - a time still to come for one planned for later, whose age is 0
+    until then. Never before it was made in GoPhish: one given a launch date in the past went out when it was
+    made (N3775). None when neither time can be read."""
+    said = (_time_of(gc.get("launch_date")), _time_of(gc.get("created_date")))
+    return max((at for at in said if at), default=None)
+
+
+def _first_event(gc: dict) -> datetime | None:
+    """The time of the first event GoPhish lists of a campaign, if any can be read."""
+    return min((at for ev in gc.get("timeline") or [] if (at := _time_of(ev.get("time")))), default=None)
+
+
+def _date_by_launch(db, tenant_id: str, ext: str, launched: datetime | None) -> int:
+    """Our campaigns linked to GoPhish campaign `ext` dated by its launch: how many had another date - one
+    linked before this rule, or linked while nobody could ask GoPhish. The same launch again changes none.
+    Every campaign of the number (two may have it: Phase 10), in one statement."""
+    if launched is None:
+        return 0
+    c = m.Campaign
+    others = update(c).where(c.tenant_id == tenant_id, c.external_ref == ext, c.created_at != launched)
+    return db.execute(others.values(created_at=launched)
+                      .execution_options(synchronize_session=False)).rowcount
 
 
 def _stats(gc):
@@ -300,7 +331,7 @@ def sync_tenant(db, tenant_id):
 
     out = {"campaigns_synced": 0, "employees_created": 0,
            "events_ingested": 0, "skipped_existing": 0, "details": [],
-           "recipients_not_synced": 0, "campaigns_not_synced": 0}
+           "recipients_not_synced": 0, "campaigns_not_synced": 0, "campaigns_redated": 0}
 
     # Bulk, and committed per campaign: row-by-row work held SQLite's single
     # write lock for the whole sync, so webhooks arriving meanwhile failed
@@ -343,17 +374,21 @@ def sync_tenant(db, tenant_id):
         # roster lock again - someone may have been added, renamed or deleted
         # since the last campaign committed
         lock_roster(db, tenant_id)
-        camp = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=ext).first()
+        camp = linked_campaign(db, tenant_id, ext)
+        launched = launched_at(gc)
         if camp is None and _holds_nul(gc.get("name")):     # a new link stores its name
             _campaign_not_synced(out, tenant_id, ext, "name")
             continue
         if camp is None:
-            # New link: default tier/vector; the operator can refine in Manage.
+            # New link: default tier/vector; the operator can refine in Manage. Dated by its launch, or
+            # else by its first event: dated today, a failure of long ago would count as today's.
             camp = m.Campaign(tenant_id=tenant_id, name=gc.get("name") or f"GoPhish {ext}",
                               tier=2, attack_vector=m.AttackVector.credential_harvest,
-                              status=m.CampaignStatus.running, external_ref=ext)
+                              status=m.CampaignStatus.running, external_ref=ext,
+                              created_at=launched or _first_event(gc) or datetime.now(timezone.utc))
             db.add(camp)
             db.flush()
+        out["campaigns_redated"] += _date_by_launch(db, tenant_id, ext, launched)
 
         # 0) a recipient whose rid is already bound is that person, even if
         #    their address has since changed in the directory (M6)
@@ -395,7 +430,8 @@ def sync_tenant(db, tenant_id):
         told = []
         for et, em, ev in timeline:
             if em in person:                 # else left out (N1816)
-                occurred = _parse_time(ev.get("time"))
+                # one whose time cannot be read is dated as its campaign, the same at every sync
+                occurred = _time_of(ev.get("time")) or launched or camp.created_at
                 told.append(((person[em].id, et, as_utc(occurred)), occurred, ev))     # stored in UTC (M8)
         stored = _stored_events(db, camp.id)
         if any(key not in stored for key, _, _ in told):
@@ -429,6 +465,9 @@ def sync_tenant(db, tenant_id):
 
     db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action="sync_gophish",
                       detail={"campaigns": out["campaigns_synced"],
-                              "events": out["events_ingested"]}))
+                              "events": out["events_ingested"],
+                              # scores move by it: the trail says so
+                              **({"campaigns_redated": out["campaigns_redated"]}
+                                 if out["campaigns_redated"] else {})}))
     db.commit()
     return out

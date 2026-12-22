@@ -122,12 +122,13 @@ def create_campaign(tenant_id: str, body: s.CampaignCreate,
     _require_tenant(db, tenant_id)
     if body.external_ref and is_mixed(body.attack_vector):
         raise HTTPException(422, MIXED_GOPHISH_ERROR)
-    check_gophish_link(db, tenant_id, body.external_ref)
+    launched = check_gophish_link(db, tenant_id, body.external_ref)
     c = m.Campaign(
         tenant_id=tenant_id, name=body.name, tier=body.tier,
         attack_vector=m.AttackVector(body.attack_vector),
         status=m.CampaignStatus(body.status),
         scheduled_at=body.scheduled_at, external_ref=body.external_ref,
+        **({"created_at": launched} if launched else {}),       # its age counts from GoPhish's launch (N3774)
     )
     db.add(c)
     _audit(db, tenant_id, user.email, "create_campaign", {"name": body.name})
@@ -156,8 +157,9 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
     vector = body.attack_vector if body.attack_vector is not None else c.attack_vector
     if linked and is_mixed(vector):
         raise HTTPException(422, MIXED_GOPHISH_ERROR)
+    launched = None
     if body.external_ref is not None and body.external_ref != c.external_ref:
-        check_gophish_link(db, tenant_id, body.external_ref)
+        launched = check_gophish_link(db, tenant_id, body.external_ref)
     if body.name is not None:
         c.name = body.name
     if body.tier is not None:
@@ -171,6 +173,8 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
     if body.external_ref is not None and body.external_ref != c.external_ref:
         c.external_ref = body.external_ref
         forget_rids(db, c.id)     # they belonged to the previously linked campaign
+        if launched:
+            c.created_at = launched       # its age counts from GoPhish's launch (N3774)
     _audit(db, tenant_id, user.email, "update_campaign", {"id": campaign_id})
     write_or_gone(db, campaign_id)
     # the answer is read before the commit, while the campaign's row is held: a delete waits for it

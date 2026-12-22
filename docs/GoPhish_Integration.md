@@ -87,6 +87,19 @@ acknowledged but not stored (the response says so), so GoPhish won't
 retry-storm while you fix the link. Then press **Sync now** (Manage >
 Integration): it brings what was missed.
 
+### The date of a linked campaign
+
+The scores weigh a campaign by its age (half after 180 days). The age of a
+linked campaign counts from the day GoPhish launched it, whether a sync, Manage
+or the link call above set its number. A campaign planned for later has the day
+it goes out.
+
+Every **Sync now** also corrects campaigns that were linked earlier and carry
+another date, such as the day of their first sync. The scores of people who
+failed an old campaign then go down at the next Recompute, or the nightly one.
+The audit log's `sync_gophish` entry says how many campaigns were corrected
+(`campaigns_redated`).
+
 ## 5. Event mapping
 
 | GoPhish event   | Stored event type | Notes |
@@ -123,10 +136,11 @@ with its own time; a second sync stores nothing twice. At the next
 Recompute, or the nightly one, the Susceptibility Index of people who ignored
 a past campaign can therefore go down, once. It stays as it is for somebody
 whose index is 0, or whose campaigns are few and old. That is a change in what
-is counted, not in the people. The HRS and the bands do not change, and the
-portal does not read the index, so nobody gets training because of it. An
-organisation that uses only the webhook gets no back-fill: there, campaigns
-count from the first one sent after the upgrade.
+is counted, not in the people. The HRS and the bands do not change by it, and
+the portal does not read the index, so nobody gets training because of it. The
+same sync can lower the HRS where it corrects the date of an old campaign
+(section 4). An organisation that uses only the webhook gets no back-fill:
+there, campaigns count from the first one sent after the upgrade.
 
 ### The landing-page beacon
 

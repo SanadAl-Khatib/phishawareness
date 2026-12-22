@@ -1,0 +1,159 @@
+"""A campaign's age counts from GoPhish's launch (the final security review, be-data-4 and py-2; design calls
+N3774 to N3776) - shared by test_gophish_campaign_dates.py and test_postgres.py.
+
+The scores weigh a campaign by its age: half after 180 days. A sync dated each campaign it found with the
+moment of the sync, and one made in Manage and linked to an old GoPhish number kept the day it was made, so a
+failure of two years ago counted as today's. The owner's word on those linked before: "Yes sync them"."""
+from __future__ import annotations
+
+import io
+import json
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+import app.db.base as base
+from app.config import settings
+from app.db import models as m
+from app.integrations import outbound
+from app.main import app
+from app.tests.accounts import headers_for
+
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
+OLD = NOW - timedelta(days=365, hours=3)
+GO_UNSET = "0001-01-01T00:00:00Z"               # how Go writes a time that was never set
+
+
+def stamp(at):
+    """A time as GoPhish writes it, to the nanosecond; whatever is no time as it is."""
+    return at.strftime("%Y-%m-%dT%H:%M:%S.123456789Z") if isinstance(at, datetime) else at
+
+
+def as_kept(at: datetime) -> datetime:
+    return at.replace(microsecond=123456)
+
+
+def listed(number: int, launch=OLD, created=OLD, events=(), rid="r1", email="ann@acme.test") -> dict:
+    """A campaign as GoPhish lists it; `launch`, `created` and an event's: times, or the text itself."""
+    return {"id": number, "name": f"GoPhish {number}", "status": "Completed", "launch_date": stamp(launch),
+            "created_date": stamp(created), "completed_date": GO_UNSET,
+            "results": [{"id": f"{rid}-{number}", "email": email, "first_name": "Ann"}],
+            "timeline": [{"email": email, "message": message, "time": stamp(at), "details": ""}
+                         for message, at in events]}
+
+
+class Org:
+    """An organisation with its own GoPhish, which lists `campaigns`; Ann; an operator's sign-in."""
+
+    def __init__(self, *campaigns: dict):
+        self.campaigns = list(campaigns)
+        with base.SessionLocal() as s:
+            t = m.Tenant(name=f"Dates {uuid.uuid4().hex[:6]}", gophish_base_url="https://gp.dates.test",
+                         gophish_api_key="k")
+            s.add(t)
+            s.flush()
+            s.add(m.Employee(tenant_id=t.id, full_name="Ann", email="ann@acme.test", department="F",
+                             job_title="C"))
+            s.commit()
+            self.tid = t.id
+        self.client = TestClient(app)
+        self.auth = headers_for(self.client, self.tid, "operator")
+
+    def campaign(self, ref: str | None, at: datetime = NOW, name: str = "Ours") -> str:
+        with base.SessionLocal() as s:
+            c = m.Campaign(tenant_id=self.tid, name=name, tier=2, external_ref=ref, created_at=at,
+                           attack_vector=m.AttackVector.credential_harvest, status=m.CampaignStatus.running)
+            s.add(c)
+            s.commit()
+            return c.id
+
+    @contextmanager
+    def gophish(self):
+        def ask(req, timeout, verify):
+            path, method = req.full_url.removeprefix("https://gp.dates.test/api"), req.get_method()
+            if method == "POST":                        # a launch
+                return io.BytesIO(json.dumps(self.launched).encode())
+            if path == "/campaigns/":
+                return io.BytesIO(json.dumps(self.campaigns).encode())
+            if path.endswith("/summary"):
+                [one] = [c for c in self.campaigns if path == f"/campaigns/{c['id']}/summary"]
+                return io.BytesIO(json.dumps({k: one[k] for k in (
+                    "id", "name", "status", "launch_date", "created_date", "completed_date")}).encode())
+            return io.BytesIO(b"[]")
+        with (mock.patch.object(outbound, "open_url", ask),
+              mock.patch.object(settings, "INTEGRATION_HOST_ALLOWLIST", "gp.dates.test")):
+            yield
+
+    def ask(self, method: str, path: str, body=None, status: int = 200) -> dict:
+        with self.gophish():
+            r = self.client.request(method, f"/api/v1/tenants/{self.tid}{path}", headers=self.auth, json=body)
+        assert r.status_code == status, r.text
+        return r.json()
+
+    def sync(self) -> dict:
+        return self.ask("POST", "/manage/integration/gophish/sync")
+
+    def dates(self) -> dict:
+        """{the campaign's number: its date}"""
+        with base.SessionLocal() as s:
+            return {c.external_ref: c.created_at for c in s.query(m.Campaign).filter_by(tenant_id=self.tid)}
+
+    def kept(self) -> dict:
+        """Everything a sync may write of the organisation: its campaigns, people, recipients and events."""
+        out = {}
+        with base.SessionLocal() as s:
+            for of in (m.Campaign, m.Employee, m.CampaignTarget, m.InteractionEvent):
+                table = of.__table__
+                rows = s.execute(table.select().where(table.c.tenant_id == self.tid)).all()
+                out[table.name] = sorted(map(str, rows))
+        return out
+
+
+FAILED = (("Email Sent", OLD), ("Email Opened", OLD), ("Clicked Link", OLD), ("Submitted Data", OLD))
+
+
+def a_second_sync_changes_nothing():
+    """Every kind of campaign at once - a new one, one linked before, one planned for later, and one whose
+    times cannot be read -: the second sync of the same answer leaves each row as it is."""
+    org = Org(listed(1, events=FAILED), listed(2, events=FAILED), listed(3, NOW + timedelta(days=9), NOW),
+              listed(4, GO_UNSET, GO_UNSET, events=(("Clicked Link", GO_UNSET), ("Email Opened", "soon"))),
+              listed(5, None, None, events=(("Clicked Link", None),)))
+    org.campaign("2")
+    first = org.sync()
+    kept = org.kept()
+    second = org.sync()
+    assert org.kept() == kept
+    assert (first["campaigns_redated"], second["campaigns_redated"]) == (1, 0)
+    assert (first["events_ingested"], second["events_ingested"], second["skipped_existing"]) == (11, 0, 11)
+
+
+def two_campaigns_of_one_number_are_both_dated_and_the_events_stay_with_one():
+    """Two of ours with one GoPhish number (left to Phase 10): both are dated by its launch, and the number's
+    events stay with the one that has its recipients - whichever was made first, and whichever was written
+    last. Taken as the database happened to give them, the older one got every event a second time as soon as
+    it had the number too."""
+    for holder_is_older in (False, True):
+        org = Org(listed(7, events=FAILED))
+        made = [org.campaign(None, NOW - timedelta(days=5 - i), f"Made {i}") for i in range(2)]
+        holder, other = made if holder_is_older else reversed(made)
+
+        def link(cid, org=org):
+            with base.SessionLocal() as s:
+                s.get(m.Campaign, cid).external_ref = "7"
+                s.commit()
+        link(holder)
+        assert org.sync()["events_ingested"] == 4
+        link(other)
+        again = org.sync()
+        assert (again["events_ingested"], again["campaigns_redated"]) == (0, 1), holder_is_older
+        with base.SessionLocal() as s:
+            of_whom = s.query(m.InteractionEvent.campaign_id).filter_by(tenant_id=org.tid).distinct()
+            assert of_whom.all() == [(holder,)]
+            assert {c.created_at for c in s.query(m.Campaign).filter_by(tenant_id=org.tid)} == {as_kept(OLD)}
+
+
+CASES = [a_second_sync_changes_nothing,
+         two_campaigns_of_one_number_are_both_dated_and_the_events_stay_with_one]

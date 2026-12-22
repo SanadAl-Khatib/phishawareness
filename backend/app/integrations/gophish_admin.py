@@ -14,10 +14,12 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
+from datetime import datetime
+from typing import NamedTuple
 
 from app.config import settings
 from app.integrations import outbound
-from app.integrations.gophish_sync import GoPhishError, connection, resolve_conn
+from app.integrations.gophish_sync import GoPhishError, connection, launched_at, resolve_conn
 from app.tenancy import is_only_tenant
 
 
@@ -160,9 +162,15 @@ def delete_campaign(tenant, campaign_id):
     return _request(base, key, "DELETE", f"/api/campaigns/{campaign_id}", None, v)
 
 
-def link_problem(tenant, gophish_id: str) -> tuple[int, str] | None:
-    """Why this tenant may not link a local campaign to GoPhish campaign
-    `gophish_id`, as (HTTP status, reason) - or None when it may.
+class LinkCheck(NamedTuple):
+    problem: tuple[int, str] | None = None      # why it may not be linked: (HTTP status, reason)
+    launched: datetime | None = None            # when GoPhish launched it, when GoPhish was asked
+
+
+def link_check(tenant, gophish_id: str) -> LinkCheck:
+    """Whether this tenant may link a local campaign to GoPhish campaign
+    `gophish_id`, and when that one was launched - what the local one is
+    dated by (N3774).
 
     GoPhish's webhooks are global: on a GoPhish server shared by several
     organisations each receives every campaign's events, and a link is what
@@ -174,15 +182,15 @@ def link_problem(tenant, gophish_id: str) -> tuple[int, str] | None:
     conn = connection(tenant)
     if conn.problem:
         if not settings.is_development() and not is_only_tenant(tenant):
-            return 409, conn.problem
-        return None
+            return LinkCheck((409, conn.problem))
+        return LinkCheck()
     if not (gophish_id.isascii() and gophish_id.isdigit()):
-        return 422, "A GoPhish campaign id is a number."
+        return LinkCheck((422, "A GoPhish campaign id is a number."))
     try:
-        _request(conn.base_url, conn.api_key, "GET", f"/api/campaigns/{gophish_id}/summary",
-                 None, conn.verify_tls)
+        summary = _request(conn.base_url, conn.api_key, "GET", f"/api/campaigns/{gophish_id}/summary",
+                           None, conn.verify_tls)
     except GoPhishError as e:
         if e.status == 404:
-            return 422, f"GoPhish campaign #{gophish_id} is not in this organisation's GoPhish."
+            return LinkCheck((422, f"GoPhish campaign #{gophish_id} is not in this organisation's GoPhish."))
         raise
-    return None
+    return LinkCheck(launched=launched_at(summary) if isinstance(summary, dict) else None)

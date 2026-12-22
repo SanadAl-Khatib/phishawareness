@@ -62,7 +62,7 @@ def operator(acme):
 def calls(monkeypatch):
     """Every call of forget_rids (from Manage's edit and from the link route) and of GoPhish's link check -
     each still does its work."""
-    seen = {"forget_rids": [], "link_problem": []}
+    seen = {"forget_rids": [], "link_check": []}
 
     def spy(name, real):
         def called(*args, **kw):
@@ -71,7 +71,8 @@ def calls(monkeypatch):
         return called
     monkeypatch.setattr(manage_campaigns, "forget_rids", spy("forget_rids", manage_campaigns.forget_rids))
     monkeypatch.setattr(routes, "forget_rids", spy("forget_rids", routes.forget_rids))
-    monkeypatch.setattr(gophish_admin, "link_problem", spy("link_problem", lambda tenant, ref: None))
+    monkeypatch.setattr(gophish_admin, "link_check",
+                        spy("link_check", lambda tenant, ref: gophish_admin.LinkCheck()))
     return seen
 
 
@@ -135,7 +136,7 @@ def test_manage_refuses_a_change_of_a_local_runs_status(client, acme, operator, 
     before = _state(run_id)
     _refused(_patch(client, acme, run_id, operator, {"status": to}), sim_guards.LOCAL_RUN_STATUS)
     assert _state(run_id) == before
-    assert calls == {"forget_rids": [], "link_problem": []}
+    assert calls == {"forget_rids": [], "link_check": []}
 
 
 def test_a_halted_run_set_running_in_manage_still_records_nothing_and_is_never_sent(client, acme, operator):
@@ -156,7 +157,7 @@ def test_manage_refuses_a_change_of_a_local_runs_tier(client, acme, operator, ca
     before = _state(run_id)
     _refused(_patch(client, acme, run_id, operator, {"tier": tier}), sim_guards.LOCAL_RUN_DRAFTED_FOR)
     assert _state(run_id) == before
-    assert calls == {"forget_rids": [], "link_problem": []}
+    assert calls == {"forget_rids": [], "link_check": []}
 
 
 @pytest.mark.parametrize("state", ["draft", "running", "halted"])
@@ -167,7 +168,7 @@ def test_manage_refuses_a_change_of_a_local_runs_vector(client, acme, operator, 
     _refused(_patch(client, acme, run_id, operator, {"attack_vector": vector}),
              sim_guards.LOCAL_RUN_DRAFTED_FOR)
     assert _state(run_id) == before
-    assert calls == {"forget_rids": [], "link_problem": []}
+    assert calls == {"forget_rids": [], "link_check": []}
 
 
 # --- Manage's edit: the GoPhish link - any value, the empty one too -----------------------------------------
@@ -180,7 +181,7 @@ def test_manage_refuses_any_gophish_link_of_a_local_run(client, acme, operator, 
     _refused(_patch(client, acme, run_id, operator, {"external_ref": ref}), sim_guards.LOCAL_RUN_NOT_LINKED)
     assert _state(run_id) == before
     assert all(rid for _, rid in before[7])               # the rids are still there
-    assert calls == {"forget_rids": [], "link_problem": []}
+    assert calls == {"forget_rids": [], "link_check": []}
 
 
 def test_a_link_with_a_change_manage_allows_is_refused_whole(client, acme, operator, calls):
@@ -192,7 +193,7 @@ def test_a_link_with_a_change_manage_allows_is_refused_whole(client, acme, opera
     _refused(_patch(client, acme, run_id, operator, {"name": "Renamed", "status": "completed"}),
              sim_guards.LOCAL_RUN_STATUS)
     assert _state(run_id) == before
-    assert calls == {"forget_rids": [], "link_problem": []}
+    assert calls == {"forget_rids": [], "link_check": []}
 
 
 def test_after_a_refused_link_every_message_keeps_its_link(client, acme, operator):
@@ -223,7 +224,7 @@ def test_manage_takes_a_local_runs_name_its_time_and_the_values_it_has(client, a
     assert (after[0], after[5]) == ("Renamed", WHEN)
     assert after[1:5] == before[1:5] and after[6:9] == before[6:9]    # tier, vector, status, rids, messages
     assert after[9] == before[9] + 1                                  # Manage's own audit row
-    assert calls == {"forget_rids": [], "link_problem": []}
+    assert calls == {"forget_rids": [], "link_check": []}
 
 
 def test_a_drafts_run_edited_in_manage_is_still_sent(client, acme, operator):
@@ -246,7 +247,7 @@ def test_the_link_route_refuses_a_local_run_whatever_the_ref(client, acme, opera
     before = _state(run_id)
     _refused(_link(client, acme, run_id, auth, ref), sim_guards.LOCAL_RUN_NOT_LINKED)
     assert _state(run_id) == before
-    assert calls == {"forget_rids": [], "link_problem": []}
+    assert calls == {"forget_rids": [], "link_check": []}
 
 
 def test_another_organisations_run_is_not_found_on_either_path(client, acme, operator, calls):
@@ -258,7 +259,7 @@ def test_another_organisations_run_is_not_found_on_either_path(client, acme, ope
     r = _link(client, acme, theirs, _token(acme, ["campaigns:link"]), "")
     assert (r.status_code, r.json()) == (404, {"detail": "campaign not found"})
     assert _state(theirs) == before
-    assert calls == {"forget_rids": [], "link_problem": []}
+    assert calls == {"forget_rids": [], "link_check": []}
 
 
 # --- a campaign that is not a local run: as before ----------------------------------------------------------
@@ -283,7 +284,7 @@ def test_a_campaign_that_is_not_a_local_run_is_edited_as_before(client, acme, op
     assert (r.json()["status"], r.json()["tier"], r.json()["attack_vector"]) == ("running", 3, "link_only")
     r = _patch(client, acme, cid, operator, {"external_ref": "42"})
     assert (r.status_code, r.json()["external_ref"]) == (200, "42")
-    assert calls["link_problem"] and calls["forget_rids"] == [(cid,)]
+    assert calls["link_check"] and calls["forget_rids"] == [(cid,)]
     assert [rid for _, rid in _state(cid)[7]] == [None, None]          # re-linked: the old rids forgotten
 
 
@@ -315,7 +316,7 @@ def test_a_value_manage_does_not_know_is_a_422_and_changes_nothing(client, acme,
     [problem] = r.json()["detail"]
     assert problem["loc"] == ["body", next(iter(body))]
     assert _state(cid) == before
-    assert calls == {"forget_rids": [], "link_problem": []}
+    assert calls == {"forget_rids": [], "link_check": []}
 
 
 def test_the_values_manage_knows_are_the_models_own():

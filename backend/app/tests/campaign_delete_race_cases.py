@@ -383,10 +383,11 @@ def a_link_made_as_its_campaign_is_deleted_finds_it_gone():
                          "external_ref")
 
         def delete(*_args, told=told, auth=auth, said=said):
-            said.append(deleted(told.tid, told.cid, auth))       # None: GoPhish has no problem with the link
+            said.append(deleted(told.tid, told.cid, auth))
+            return gophish_admin.LinkCheck()                     # GoPhish has no problem with the link
         if ref == "another":
             with pytest.MonkeyPatch.context() as mp:
-                mp.setattr(gophish_admin, "link_problem", delete)
+                mp.setattr(gophish_admin, "link_check", delete)
                 answer = link()
         else:
             with _after("SELECT campaigns.", delete):

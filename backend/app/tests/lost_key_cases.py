@@ -332,7 +332,7 @@ NEEDS = [
     ("GET", f"{INTEGRATION}/ldap/preview", {}, 502, {"detail": f"LDAP: {LDAP}"}),
     ("POST", f"{INTEGRATION}/ldap/sync", {}, 502, {"detail": f"LDAP: {LDAP}"}),
     # a link to a GoPhish campaign is checked with the key: not to be checked, it is taken as from an
-    # organisation with no connection it may use (gophish_admin.link_problem: development here)
+    # organisation with no connection it may use (gophish_admin.link_check: development here)
     ("POST", f"{API}/campaigns/{{campaign_id}}/link", {"json": {"external_ref": "72"}}, 200, {}),
     # each saves what it is given - the way back (the_way_back) - and answers whether the connection works
     ("POST", f"{GP}/config", {"json": {"verify_tls": True}}, 200, {"api_key_set": True, "error": GOPHISH}),

@@ -2094,6 +2094,15 @@ def test_an_open_recorded_already_waits_for_no_row_on_postgres():
 
 
 # --- Phase 9c, D-b: one GoPhish event told twice at once is stored once (rd-4; audit M4) --------------------
+from app.tests import gophish_date_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", gophish_date_cases.CASES, ids=lambda case: case.__name__)
+def test_a_sync_dates_campaigns_by_their_launch_on_postgres(case):
+    """The final security review, be-data-4 (N3774, N3776) - test_gophish_campaign_dates.py on SQLite."""
+    case()
+
+
 from app.tests import gophish_race_cases  # noqa: E402
 
 

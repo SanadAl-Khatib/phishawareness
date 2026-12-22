@@ -714,6 +714,8 @@ class GoPhishSyncResult(BaseModel):
     # what GoPhish sent that holds a NUL character, which no database is given (N1816)
     recipients_not_synced: int = 0
     campaigns_not_synced: int = 0
+    # campaigns whose date was corrected to GoPhish's launch: their people's scores move (N3774)
+    campaigns_redated: int = 0
 
 
 # --- first-run setup and recovery (Phase 5b-1) -----------------------------

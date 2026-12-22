@@ -1037,3 +1037,8 @@ whose campaigns are few and old. Say so to whoever reads the figures. An
 organisation that uses only the webhook sees no such move: its campaigns count
 from the first one sent after the upgrade (`docs/GoPhish_Integration.md`,
 section 5).
+
+The same sync can lower the HRS as well. It gives each linked campaign the day
+GoPhish launched it, where the record had the day it was first synced or linked,
+and an old failure weighs less from the next Recompute on
+(`docs/GoPhish_Integration.md`, section 4).

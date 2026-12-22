@@ -4,6 +4,7 @@ lifecycle (groups, launch, complete, delete) run from this console."""
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -39,21 +40,24 @@ def _caller(db, t: m.Tenant) -> outbound.Caller:
     return outbound.before_call(db, t, "gophish_api_key")
 
 
-def check_gophish_link(db, tenant_id: str, ref: str | None) -> None:
+def check_gophish_link(db, tenant_id: str, ref: str | None) -> datetime | None:
     """Refuse a manual link to a GoPhish campaign this tenant's own GoPhish
-    cannot see (see gophish_admin.link_problem)."""
+    cannot see (see gophish_admin.link_check). Else when GoPhish launched it,
+    for the campaign's date (N3774) - None when it could not be asked, or says
+    no time: the next sync dates it."""
     if not ref:
-        return
+        return None
     from app.integrations import gophish_admin
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
         raise HTTPException(404, "tenant not found")
     try:
-        problem = gophish_admin.link_problem(_caller(db, t), ref)
+        found = gophish_admin.link_check(_caller(db, t), ref)
     except _gp.GoPhishError as e:
         raise _gp_error(e) from e
-    if problem:
-        raise HTTPException(*problem)
+    if found.problem:
+        raise HTTPException(*found.problem)
+    return found.launched
 
 
 def _gp_error(e: _gp.GoPhishError) -> HTTPException:
@@ -280,10 +284,11 @@ def _unless_as_launched(words: str, recorded: tuple, launched: tuple) -> str | N
 
 
 def _record_launch(db: Session, tenant_id: str, gid: str, new: m.Campaign, actor: str,
-                   detail: dict) -> tuple[str, tuple]:
+                   detail: dict, launched: datetime | None) -> tuple[str, tuple]:
     """The campaign GoPhish has just launched on record - the one linked to it already (a sync was the
     quicker), or `new` - with the launch's audit row, committed before anything that depends on its people:
-    its id, and the tier and the vector it is on record with. Under the lock the sync takes for each campaign
+    its id, and the tier and the vector it is on record with. Dated by its launch, as a sync dates it: the day
+    it goes out, for one planned for later (N3774). Under the lock the sync takes for each campaign
     (tenancy.lock_roster), so the two never make two."""
     lock_roster(db, tenant_id)
     local = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=gid).first()
@@ -291,6 +296,8 @@ def _record_launch(db: Session, tenant_id: str, gid: str, new: m.Campaign, actor
         local = new
         db.add(local)
         db.flush()
+    if launched is not None:
+        local.created_at = launched
     local_id, recorded = local.id, (local.tier, local.attack_vector)
     _audit(db, tenant_id, actor, "gophish_launch_campaign", detail)
     db.commit()
@@ -389,7 +396,7 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
                      status=m.CampaignStatus.running, external_ref=gid)
     launched = (body.tier, vec)
     try:
-        local_id, recorded = _record_launch(db, tenant_id, gid, new, user.email, detail)
+        local_id, recorded = _record_launch(db, tenant_id, gid, new, user.email, detail, _gp.launched_at(res))
     except (SQLAlchemyError, NulInText) as e:
         db.rollback()
         # no audit row was written: who launched it, and as what, is in this line alone

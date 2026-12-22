@@ -72,6 +72,17 @@ def effective_tier(tier: int, employee: m.Employee) -> int:
     return 2 if tier == 3 and not employee.manager_email else tier
 
 
+def linked_campaign(db, tenant_id: str, ref: str) -> m.Campaign | None:
+    """The organisation's campaign linked to GoPhish campaign `ref`. Nothing stops two of them from having one
+    number (Phase 10 is to): then the one that has its recipients' rids, always the same one - an unordered
+    first row changes on Postgres whenever one of the two is written, and the number's events would be stored
+    once more, on the other (N3776)."""
+    c, t = m.Campaign, m.CampaignTarget
+    has_rids = select(t.id).where(t.campaign_id == c.id, t.gophish_rid.is_not(None)).exists()
+    return (db.query(c).filter_by(tenant_id=tenant_id, external_ref=ref)
+            .order_by(has_rids.desc(), c.id).first())
+
+
 def _chunks(items: list, size: int = _CHUNK):
     for i in range(0, len(items), size):
         yield items[i:i + size]

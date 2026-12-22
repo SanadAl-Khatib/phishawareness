@@ -39,7 +39,7 @@ from app.crypto import CryptoError
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
-from app.integrations.recipients import hold_target, upsert_recipient
+from app.integrations.recipients import hold_target, linked_campaign, upsert_recipient
 from app.logging_config import get_logger, one_line
 from app.tenancy import shared_credential_allowed
 
@@ -195,8 +195,7 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     # stores it normalised (audit H9) - an exact-case lookup dropped events.
     email = normalise_email(evt.get("email") or "")
 
-    campaign = db.query(m.Campaign).filter_by(
-        tenant_id=tenant_id, external_ref=gp_campaign).first()
+    campaign = linked_campaign(db, tenant_id, gp_campaign)
     # The recipient's rid names the person even after their address changed
     # in the directory (M6); the email is the fallback for a first event.
     rid = _safe_rid(evt.get("details"))
