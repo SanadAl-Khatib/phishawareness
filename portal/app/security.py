@@ -426,7 +426,10 @@ def from_this_page(request: Request) -> bool:
 def check_tab(request: Request, row: m.PortalSession) -> None:
     """409 when the tab names another account (X-Portal-As) than the one the
     browser's session is now - before anything happens, a sign-out included
-    (review CR-L2). A request without the header is not refused."""
+    (review CR-L2). A request without the header is not refused. An ENDED
+    session is compared too (_session - the console's N1127): that account's
+    end, and where it signed in again, are told only to a tab that names it
+    or names none."""
     shown = request.headers.get(AS_HEADER)
     if shown is not None and shown != row.subject:
         raise OtherAccount()
@@ -443,6 +446,8 @@ def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
     try:
         row = sessions.find(db, token, kind)
     except sessions.Ended as ended:
+        if ended.session is not None:         # another account's ENDED session: refused as a live one
+            check_tab(request, ended.session)
         raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session),
                            admin=kind == sessions.ADMIN) from None
     require_same_browser(request, db, row)
