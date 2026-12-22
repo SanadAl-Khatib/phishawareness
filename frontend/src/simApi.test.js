@@ -1,0 +1,191 @@
+// Phase 9c, R10-a (R10 - PLAN_PHASE9C_BUILD.md section 7; BD-03): the local runs' calls, in simApi.js - R10's own
+// module (2.3: api.js is S4's). Each answer is held to the shape the backend gives (backend/app/api/sim_schemas.py -
+// ContextOut, RunRowOut, RunOut with DraftRowOut's `rescued` and `preview`, N3462 and N3463): every answer the backend
+// gives passes; another shape is a failed read - or, for a change, the change's own "made, its answer unread"
+// (UNREAD_CHANGE: the server made it before it answered). Only fetch is replaced.
+import { describe, expect, test } from "vitest";
+import { UNREAD_CHANGE } from "./api.js";
+import {
+  APPROVE_UNREAD, COMPLETE_UNREAD, CREATE_UNREAD, DRAFT_UNREAD, HALT_UNREAD, SEND_UNREAD, approveDraft, completeRun,
+  createRun, draftRun, getRun, getRunContext, haltRun, listRuns, sendRun,
+} from "./simApi.js";
+import { DRAFT, backend } from "./test/aiProvider.js";
+import {
+  COMPLETED, CONTEXT, CONTEXT_READ, CREATE, FAILED, HALTED, KEPT, MANAGER, PREVIEW, REFUSED, RUN, RUN3, RUNS_READ,
+  RUN_READ, SENT, SIMULATED_DRAFT, act, approved, draft, ready, refusal, row, sentence, withDrafts,
+} from "./test/simRuns.js";
+import { fakeServer, signIn } from "./test/server.js";
+
+const NOT_PROPER = "The server did not answer properly (200) - try again in a moment.";
+function signedIn(routes) {
+  signIn(MANAGER);
+  document.cookie = "pa_csrf=csrf-1; path=/";
+  return fakeServer(routes);
+}
+
+describe("the form's context (GET .../sim/context, ContextOut)", () => {
+  test("every answer the backend gives is read - allowed with a profile and events, and none of them", async () => {
+    const none = { ticked: false, profile: null, events: [] };
+    signedIn({ [CONTEXT_READ]: [{ body: CONTEXT }, { body: none }] });
+    await expect(getRunContext("t1")).resolves.toEqual(CONTEXT);
+    await expect(getRunContext("t1")).resolves.toEqual(none);
+  });
+
+  test.each([
+    ["not a record", [CONTEXT]], ["ticked not a boolean", { ...CONTEXT, ticked: "yes" }],
+    ...["org_name", "industry", "locale", "sending_domain"].map((k) => [`the profile's ${k} missing`,
+      { ...CONTEXT, profile: { ...CONTEXT.profile, [k]: undefined } }]),
+    ["the profile not a record", { ...CONTEXT, profile: "Contoso" }], ["no events", { ...CONTEXT, events: null }],
+    ["an event without an id", { ...CONTEXT, events: [{ title: "x", event_date: null }] }],
+    ["an event without a title", { ...CONTEXT, events: [{ id: "ev1", event_date: null }] }],
+    ["an event's date not a time", { ...CONTEXT, events: [{ id: "ev1", title: "x", event_date: "soon" }] }],
+  ])("%s: a failed read", async (_, body) => {
+    signedIn({ [CONTEXT_READ]: { body } });
+    await expect(getRunContext("t1")).rejects.toThrow(NOT_PROPER);
+  });
+});
+
+describe("the list (GET .../sim/runs, RunRowOut)", () => {
+  test("every row the backend gives is read, and none", async () => {
+    const rows = [RUN, SENT, HALTED, COMPLETED].map((r) => row(r));
+    signedIn({ [RUNS_READ]: [{ body: rows }, { body: [] }] });
+    await expect(listRuns("t1")).resolves.toEqual(rows);
+    await expect(listRuns("t1")).resolves.toEqual([]);
+  });
+
+  test.each([
+    ["no id", { id: null }], ["no name", { name: 7 }], ["the tier not whole", { tier: 1.5 }],
+    ["no vector", { vector: null }], ["a status the platform has not", { status: "paused" }],
+    ["the people a list", { people: [] }], ["no created_at", { created_at: null }],
+    ["sent_at not a time", { sent_at: "later" }],
+  ])("%s: a failed read", async (_, change) => {
+    signedIn({ [RUNS_READ]: { body: [row(RUN), { ...row(RUN), ...change }] } });
+    await expect(listRuns("t1")).rejects.toThrow(NOT_PROPER);
+  });
+
+  test("the statuses are the platform's (models.CampaignStatus)", async () => {
+    const [, enumBody] = /class CampaignStatus\(str, enum\.Enum\):\n((?: {4}\w+ = "\w+"\n)+)/
+      .exec(backend("db", "models.py"));
+    const statuses = [...enumBody.matchAll(/"(\w+)"/g)].map(([, s]) => s);
+    expect(statuses).toHaveLength(5);
+    signedIn({ [RUNS_READ]: { body: statuses.map((status) => ({ ...row(RUN), status })) } });
+    await expect(listRuns("t1")).resolves.toHaveLength(5);
+  });
+});
+
+describe("one run (GET .../sim/runs/{id}, RunOut)", () => {
+  test.each([
+    ["a new run", RUN], ["drafted", ready()], ["approved", approved()], ["sent", SENT], ["halted", HALTED],
+    ["completed", COMPLETED],
+    ["a refused, a failed and a simulated draft", withDrafts(REFUSED, FAILED, SIMULATED_DRAFT)],
+    ["being drafted, with kept drafts on offer", { ...RUN, drafting_since: "2026-12-22T06:04:00Z", kept: KEPT }],
+    ["a kept copy, rescued", withDrafts(draft({ kept_from_at: "2026-12-19T15:00:00Z", rescued: true,
+                                                elapsed_ms: null }))],
+    ["a draft of a kind nobody is sent now", withDrafts(draft({ preview: null }))],
+    ["everyone in it removed", { ...RUN, people: [] }],
+  ])("%s: read", async (_, run) => {
+    signedIn({ [RUN_READ()]: { body: run } });
+    await expect(getRun("t1", "r1")).resolves.toEqual(run);
+  });
+
+  test("another run's answer: a failed read", async () => {
+    signedIn({ [RUN_READ()]: { body: RUN3 } });
+    await expect(getRun("t1", "r1")).rejects.toThrow(NOT_PROPER);
+  });
+
+  const inDraft = (change) => withDrafts(draft(change));
+  const inPreview = (change) => inDraft({ preview: { ...PREVIEW, ...change } });
+  test.each([
+    ["no name", { ...RUN, name: null }], ["the tier a text", { ...RUN, tier: "2" }],
+    ["no vector", { ...RUN, vector: null }], ["a status the platform has not", { ...RUN, status: "paused" }],
+    ["the department a number", { ...RUN, department: 4 }],
+    ["no people", { ...RUN, people: null }],
+    ...["employee_id", "full_name", "department"].map((k) => [`a person's ${k} missing`,
+      { ...RUN, people: [{ ...RUN.people[0], [k]: undefined }] }]),
+    ["a person's tier not whole", { ...RUN, people: [{ ...RUN.people[0], effective_tier: null }] }],
+    ["no created_at", { ...RUN, created_at: null }], ["no created_by", { ...RUN, created_by: null }],
+    ...["sent_at", "halted_at", "completed_at", "drafting_since"].map((k) => [`${k} not a time`,
+      { ...RUN, [k]: "soon" }]),
+    ...["sent_by", "halted_by", "completed_by"].map((k) => [`${k} not a text`, { ...RUN, [k]: 7 }]),
+    ["no drafts", { ...RUN, drafts: null }], ["nothing kept, not a list", { ...RUN, kept: null }],
+    ["a kept draft without an id", { ...RUN, kept: [{ ...KEPT[0], id: null }] }],
+    ["a kept draft of another kind", { ...RUN, kept: [{ ...KEPT[0], kind: "other" }] }],
+    ["a kept draft without its approval's time", { ...RUN, kept: [{ ...KEPT[0], approved_at: null }] }],
+    ["a draft without an id", inDraft({ id: null })], ["a draft of another kind", inDraft({ kind: "other" })],
+    ["a draft's tier not whole", inDraft({ tier: null })], ["another provider", inDraft({ provider: "openai" })],
+    ["a draft's status unknown", inDraft({ status: "sent" })], ["model_asked not a text", inDraft({ model_asked: 1 })],
+    ["model_served not a text", inDraft({ model_served: 1 })], ["the cost not whole", inDraft({ cost_micro_usd: 0.5 })],
+    ["the time not whole", inDraft({ elapsed_ms: 1.5 })], ["stop_reason not a text", inDraft({ stop_reason: 1 })],
+    ["the category not a text", inDraft({ refusal_category: 1 })],
+    ["error_kind not a text", inDraft({ error_kind: 1 })],
+    ["a ready draft with no content", inDraft({ content: null })],
+    ["an approved draft with no content", inDraft({ status: "approved", content: null })],
+    ...["subject", "sender_role", "greeting", "button_label", "sign_off"].map((k) => [`the content's ${k} missing`,
+      inDraft({ content: { ...DRAFT, [k]: null } })]),
+    ["the paragraphs not a list", inDraft({ content: { ...DRAFT, paragraphs: "one" } })],
+    ["a red flag not a text", inDraft({ content: { ...DRAFT, red_flags: [1] } })],
+    ["kept_from_at not a time", inDraft({ kept_from_at: "once" })],
+    ["a draft's created_at missing", inDraft({ created_at: null })],
+    ["a draft's created_by missing", inDraft({ created_by: null })],
+    ["approved_at not a time", inDraft({ approved_at: "now" })],
+    ["approved_by not a text", inDraft({ approved_by: 1 })], ["rescued missing", inDraft({ rescued: undefined })],
+    ...["full_name", "sender_name", "sender_address", "subject"].map((k) => [`the preview's ${k} missing`,
+      inPreview({ [k]: null })]),
+    ["the preview without a body", inPreview({ body: null })],
+    ...["greeting", "button_label", "sign_off"].map((k) => [`the preview's ${k} missing`,
+      inPreview({ body: { ...PREVIEW.body, [k]: null } })]),
+    ["the preview's paragraphs not a list", inPreview({ body: { ...PREVIEW.body, paragraphs: null } })],
+  ])("%s: a failed read", async (_, body) => {
+    signedIn({ [RUN_READ()]: { body } });
+    await expect(getRun("t1", "r1")).rejects.toThrow(NOT_PROPER);
+  });
+});
+
+describe("the changes: what each sends, and the run each answers", () => {
+  const NEW = { name: "Payroll check", tier: 2, vector: "credential_harvest", department: "Finance" };
+  // [what, its route, the call, the body it sends (undefined: none), its words when its answer cannot be read]
+  const CHANGES = [
+    ["create", CREATE, () => createRun("t1", NEW), NEW, CREATE_UNREAD],
+    ["draft with Claude", act("draft"), () => draftRun("t1", "r1", { use: "claude", events: ["ev1"] }),
+      { use: "claude", events: ["ev1"] }, DRAFT_UNREAD],
+    ["draft one kind, simulated", act("draft"), () => draftRun("t1", "r1", { use: "simulated", kind: "main" }),
+      { use: "simulated", kind: "main" }, DRAFT_UNREAD],
+    ["use a kept draft", act("draft"), () => draftRun("t1", "r1", { use: "kept", draft: "k1" }),
+      { use: "kept", draft: "k1" }, DRAFT_UNREAD],
+    ["approve", act("approve"), () => approveDraft("t1", "r1", "d1"), { draft: "d1" }, APPROVE_UNREAD],
+    ["send", act("send"), () => sendRun("t1", "r1", true), { authorized: true }, SEND_UNREAD],
+    ["send without the tick", act("send"), () => sendRun("t1", "r1", false), { authorized: false }, SEND_UNREAD],
+    ["halt", act("halt"), () => haltRun("t1", "r1"), undefined, HALT_UNREAD],
+    ["complete", act("complete"), () => completeRun("t1", "r1"), undefined, COMPLETE_UNREAD],
+  ];
+
+  test.each(CHANGES)("%s: sent once, with the session's proof - the run it answers is read",
+    async (_, key, call, body) => {
+      const server = signedIn({ [key]: { status: key === CREATE ? 201 : 200, body: SENT } });
+      await expect(call()).resolves.toEqual(SENT);
+      const [sent, ...more] = server.sent(key);
+      expect(more).toEqual([]);
+      expect(sent.headers["X-CSRF-Token"]).toBe("csrf-1");
+      if (body === undefined) expect(sent.body).toBeUndefined();
+      else expect(sent.json()).toEqual(body);
+    });
+
+  test.each(CHANGES)("%s: an answer of another shape - made, its answer unread",
+    async (_, key, call, _body, unread) => {
+      signedIn({ [key]: { body: { ...RUN, people: null } } });
+      await expect(call()).rejects.toMatchObject({ code: UNREAD_CHANGE, message: unread });
+    });
+
+  test("a change of a run answered with another run: made, its answer unread", async () => {
+    signedIn({ [act("approve")]: { body: RUN3 } });
+    await expect(approveDraft("t1", "r1", "d1")).rejects.toMatchObject({ code: UNREAD_CHANGE });
+  });
+
+  test("a refusal is the server's own sentence", async () => {
+    signedIn({ [act("send")]: refusal(422, "NOT_AUTHORISED") });
+    await expect(sendRun("t1", "r1", false)).rejects.toMatchObject({ status: 422,
+      message: sentence("NOT_AUTHORISED") });
+    expect(sentence("NOT_AUTHORISED")).toBe("Sending needs the authorised tick - that this run is an authorised "
+      + "exercise, as a GoPhish launch asks. Nothing was sent.");
+  });
+});
