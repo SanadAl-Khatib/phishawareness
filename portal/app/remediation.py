@@ -65,16 +65,43 @@ def ensure_setting(db) -> m.Setting:
     return s
 
 
+# the policy's two numbers: what Settings takes (routes_admin.SettingsIn) and what is used
+FLOOR_RANGE = (0, 100)            # an HRS: PhishAwareness refuses any other floor
+DAYS_RANGE = (0, 3650)            # 0: at the first sync that sees them elevated
+_out_of_range_said: set[tuple] = set()
+
+
+def _in_range(what: str, limits: tuple[int, int], *candidates):
+    """The first of `candidates` (the stored number, the environment's, the
+    portal's own) that is set and within `limits`. One that is not in range -
+    stored before Settings checked it, or set in the environment - is not
+    used, and the log says so once (the final review's po-app-11)."""
+    low, high = limits
+    refused = []
+    for value in candidates:
+        if value is None:
+            continue
+        if low <= value <= high:                     # never true of a NaN
+            for bad in refused:
+                if (what, str(bad)) not in _out_of_range_said:
+                    _out_of_range_said.add((what, str(bad)))
+                    log.warning("%s: %s is outside %d to %d and is not used - the portal goes by %s; put it "
+                                "right in Settings, or in the environment", what, bad, low, high, value)
+            return value
+        refused.append(value)
+    raise ValueError(f"{what}: the portal's own value is out of range")
+
+
 def onboarding_floor(db) -> float:
     s = ensure_setting(db)
-    return float(s.onboarding_floor if s.onboarding_floor is not None
-                 else settings.ONBOARDING_FLOOR)
+    return float(_in_range("onboarding floor", FLOOR_RANGE, s.onboarding_floor,
+                           settings.ONBOARDING_FLOOR, 35.0))
 
 
 def inperson_days(db) -> int:
     s = ensure_setting(db)
-    return int(s.inperson_after_days if s.inperson_after_days is not None
-               else settings.INPERSON_AFTER_DAYS)
+    return int(_in_range("days before the in-person step", DAYS_RANGE, s.inperson_after_days,
+                         settings.INPERSON_AFTER_DAYS, 30))
 
 
 # --- assignment helpers --------------------------------------------------

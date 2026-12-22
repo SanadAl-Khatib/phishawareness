@@ -1249,8 +1249,10 @@ class SettingsIn(BaseModel):
     pa_base_url: str | None = None
     pa_tenant_id: str | None = None
     pa_service_token: str | None = None
-    onboarding_floor: float | None = None
-    inperson_after_days: int | None = None
+    # in range, as the portal uses them (rem.onboarding_floor / inperson_days - the final review's po-app-11)
+    onboarding_floor: float | None = Field(default=None, ge=rem.FLOOR_RANGE[0], le=rem.FLOOR_RANGE[1],
+                                           allow_inf_nan=False)
+    inperson_after_days: int | None = Field(default=None, ge=rem.DAYS_RANGE[0], le=rem.DAYS_RANGE[1])
     # the administrator's own code - asked only when the connection changes (P10)
     code: str | None = Field(default=None, max_length=64)
 
