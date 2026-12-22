@@ -4,10 +4,11 @@ of its send, the events until then, the run's own campaign left out), now, and n
 with the run's share (now less without); each as the service scores them - the portal's floor included - and
 none before the send. Beside them the run's own campaign score of the person as a Recompute then stores it
 (the manager's N3332): the tier it is weighed by NOW (service.scored_as - never the send's), its depth, r and
-the report rule. The managers only (decision 42; department viewers 403); the run found by its id and the
-organisation together (another organisation's run, or a campaign that is not a local run, 404 - SR-05);
-polled by the run's view (C6), so it authenticates quietly: a poll leaves auth_sessions.last_seen_at as it
-was (SR-02), while the person's explanation - not polled - counts as activity.
+the report rule; and the floor when it holds the HRS now (`risk_floor`; N3643). The managers only (decision
+42; department viewers 403); the run found by its id and the organisation together (another organisation's
+run, or a campaign that is not a local run, 404 - SR-05); polled by the run's view (C6), so it authenticates
+quietly: a poll leaves auth_sessions.last_seen_at as it was (SR-02), while the person's explanation - not
+polled - counts as activity.
 
 By hand (scoring/constants.py; the organisation's own mode, the average). The run - Tier 2, a credential
 harvest - is made and sent at T1; "now" is NOW, 180 days later. "Autumn", a Tier 1 credential harvest, was
@@ -173,6 +174,35 @@ def test_the_report_rule_and_what_it_leaves(client):
     assert _of_the_run(client, tid, auth, run["id"]) == {pat: (2, 0, -10, "protective"),
                                                          quin: (2, 6.8, 8.84, "partial_credit")}
     assert _recomputed(tid, run["id"]) == {pat: (0, -10), quin: (6.8, 8.84)}
+
+
+def test_the_floor_is_named_only_when_it_holds_the_score_now_as_the_persons_own_explanation_names_it(client):
+    """`risk_floor` (the fourteenth check's fig-2; N3643): the portal's baseline floor when it lifted the HRS
+    now, as it is on file - else none, whatever it did to the HRS before the run or without it. Each clicked
+    and focused the run's page: CD 20, r 20 x 1.3 = 26.0, at NOW x 0.5 = 13.0.
+    * Hal - 25.04: 13.0 lifted to 25.0, and the floor said as on file, 25.04.
+    * Ida - 10: 13.0 stands on its own - none, though without the run (and before it) she is held at 10.0.
+    * Jon - 13.0: the floor equals his score, so it lifts nothing.
+    * Kim - no floor. Lou - 40, nothing done: 0.0 held at 40.0."""
+    tid = organisation()
+    floors = {"Hal": 25.04, "Ida": 10.0, "Jon": 13.0, "Kim": None, "Lou": 40.0}
+    people = {name: person(tid, name) for name in floors}
+    with base.SessionLocal() as s:
+        for name, floor in floors.items():
+            s.get(m.Employee, people[name]).risk_floor = floor
+        s.commit()
+    auth, _ = signed_in(tid, "operator")
+    run_id = sent_run(client, tid, auth, list(people.values()))["id"]
+    for name in ("Hal", "Ida", "Jon", "Kim"):
+        _events(tid, run_id, people[name], "clicked", "field_focus", at=T1 + HOUR)
+    got = {p["employee_id"]: p for p in client.get(_path(tid, run_id), headers=auth).json()["people"]}
+    assert {name: (got[eid]["hrs_before"], got[eid]["hrs_now"], got[eid]["hrs_without_run"],
+                   got[eid]["risk_floor"]) for name, eid in people.items()} == {
+        "Hal": (25.0, 25.0, 25.0, 25.04), "Ida": (10.0, 13.0, 10.0, None), "Jon": (13.0, 13.0, 13.0, None),
+        "Kim": (0.0, 13.0, 0.0, None), "Lou": (40.0, 40.0, 40.0, 40.0)}
+    for eid in people.values():
+        own = client.get(f"/api/v1/tenants/{tid}/dashboard/employees/{eid}/explanation", headers=auth).json()
+        assert (own["risk_floor"], own["hrs"]) == (got[eid]["risk_floor"], got[eid]["hrs_now"])
 
 
 def test_before_its_send_nothing_is_scored_and_the_tier_is_known(client):

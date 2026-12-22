@@ -121,7 +121,8 @@ class RunPersonScoreOut(BaseModel):
     it. And the run's own score of them, the one a Recompute stores (the manager's N3332): the tier it is
     weighed by now - never the send's -, the depth (`cd`), `r` = the depth x the tier's weight, or the
     protective credit, and the report rule. `cd` and `r` 0 while nothing of it is scored (only sent, or not
-    yet)."""
+    yet). `risk_floor`: the portal's baseline floor when it lifted the HRS now, else none - as
+    PersonExplanationOut's (N3643): that HRS is the floor, not the blend of the campaigns."""
     employee_id: str
     hrs_before: Optional[float]
     band_before: Optional[str]
@@ -133,6 +134,7 @@ class RunPersonScoreOut(BaseModel):
     cd: float
     r: float
     report_rule: Optional[str]
+    risk_floor: Optional[float]
 
 
 class RunExplanationOut(BaseModel):

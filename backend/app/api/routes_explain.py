@@ -12,11 +12,11 @@ An organisation's: `/api/v1/tenants/{tenant_id}/...`, each with enforce_tenant:
   the campaigns they were only sent (D1; N3562). With `as_of_days`, one of WHAT_IF_DAYS (anything else 422):
   the same person that many days ahead with no new event - the what-if (C7; decision 32 (3); N3563).
 - `GET /sim/runs/{run_id}/explanation` - each person of a local run: the HRS before the run, now, and now
-  without it (N3254), and the run's own score of them as a Recompute stores it (N3332). The managers
-  only, as every local run's route (decision 42); polled by the run's view (C6), so it authenticates with
-  security.require_roles_quiet and a poll never keeps a session alive (SR-02). The run found by its id and
-  the organisation together (sim_runs.find_run): another organisation's run, or a campaign that is not a
-  local run, 404 (SR-05).
+  without it (N3254), the run's own score of them as a Recompute stores it (N3332), and the portal's floor
+  when it holds the HRS now (N3643). The managers only, as every local run's route (decision 42); polled by
+  the run's view (C6), so it authenticates with security.require_roles_quiet and a poll never keeps a session
+  alive (SR-02). The run found by its id and the organisation together (sim_runs.find_run): another
+  organisation's run, or a campaign that is not a local run, 404 (SR-05).
 - `GET /scoring/model` - today's constants, read live from constants.py, each by its name there (N3350); the
   organisation's mode and alpha, read by their two columns alone - never its row, whose load decrypts its six
   secrets (SR-05); and Saad's learned values from the frozen scoring/learned.py (N3351). Any role of the
@@ -137,7 +137,8 @@ def run_explanation(tenant_id: str, run_id: str, db: Session = Depends(get_db),
     """Each person of a local run (C2, for C6): the HRS before the run, now, and now without it - one load of
     the run's people's inputs, scored three times (N3254) - and the run's own campaign score of them, of those
     same scores now. Someone it scores nothing for has no campaign score: their tier by the scores' own rule
-    (scored_as; a local run's vector is its own, so no target is needed), depth and r 0."""
+    (scored_as; a local run's vector is its own, so no target is needed), depth and r 0. The floor is the one
+    their own explanation names at this moment - the same call on the same load (N3643)."""
     enforce_tenant(user, tenant_id)
     campaign, run = find_run(db, tenant_id, run_id)
     t = m.CampaignTarget
@@ -163,7 +164,8 @@ def run_explanation(tenant_id: str, run_id: str, db: Session = Depends(get_db),
             tier=scored_as(campaign, None, e)[0] if own is None else own.tier,
             cd=0.0 if own is None else own.compromise_depth,
             r=0.0 if own is None else own.campaign_risk_severity,
-            report_rule=None if own is None else own.report_rule))
+            report_rule=None if own is None else own.report_rule,
+            risk_floor=inputs.explain(e.id, as_of=now).risk_floor))
     return xs.RunExplanationOut(run_id=campaign.id, started_at=started, people=people)
 
 
