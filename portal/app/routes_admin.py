@@ -251,8 +251,10 @@ def admin_logout(request: Request, response: Response, ended: bool = False,
     token, by_cookie = presented_token(request, sessions.ADMIN)
     try:
         session = sessions.find(db, token, sessions.ADMIN)
-    except sessions.Ended:
+    except sessions.Ended as over:
         session = None
+        if over.session is not None:           # that account's own tab is still told why it ended (po-auth-4)
+            check_tab(request, over.session)
     if session is not None:
         require_same_browser(request, db, session)      # a copied cookie's sign-out is told too (N6 i)
     if (session is None and not from_this_page(request)) or (session is not None and ended):

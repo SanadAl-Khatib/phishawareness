@@ -58,6 +58,20 @@ def test_its_own_tab_and_a_request_without_the_header_are_told_as_before(client,
             assert "Chrome" in r.json()["where"]["browser"]
 
 
+def test_a_tab_never_signs_out_another_accounts_ended_session(client, kind):
+    """Ann's Sign out with the cookie of Bob's ended session: refused, its cookies stay - so Bob's own tab is
+    still told why his ended. His own Sign out, and one without the header, remove them as before."""
+    ann, bob, paths, keepalive = kind
+    logout = keepalive.replace("/session/keepalive", "/logout")
+    for query in ("", "?ended=1"):
+        r = client.post(logout + query, headers={security.AS_HEADER: ann, "X-CSRF-Token": "any"})
+        assert (r.status_code, r.json(), r.headers.get_list("set-cookie")) == (409, OTHER, [])
+    r = client.get(paths[0], headers={security.AS_HEADER: bob})
+    assert (r.status_code, r.json()["code"]) == (401, "signed_in_elsewhere")
+    r = client.post(logout, headers={security.AS_HEADER: bob, "X-CSRF-Token": "any"})
+    assert r.status_code == 200 and len(r.headers.get_list("set-cookie")) == 2
+
+
 def test_a_cookie_that_is_no_session_names_no_account(client, fake_pa):
     make_employee(fake_pa, "ann@acme.test")
     ann = sign_in(TestClient(app), "ann@acme.test")["user"]["id"]
