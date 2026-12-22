@@ -170,7 +170,7 @@ describe("the what-if", () => {
 });
 
 test("the page's worked example: each of its equations, whatever the mode and alpha", async () => {
-  for (const [mode, alpha] of [["blend", 0.5], ["blend", 0.35], ["average", 0.7], ["peak", 0]]) {
+  for (const [mode, alpha] of [["blend", 0.5], ["blend", 0.35], ["blend", 0.375], ["average", 0.7], ["peak", 0]]) {
     signIn({ role: "org_admin", tenant_id: "t1", email: "admin@example.test" });
     fakeServer({ [MODEL_READ("t1")]: { body: { ...MODEL, mode, alpha } } });
     render(<ScoreCalculation tenantId="t1" refreshKey={0} settings={{}} onSettings={() => {}} />);
@@ -184,6 +184,24 @@ test("the page's worked example: each of its equations, whatever the mode and al
     expect(byHand(({ num }) => num(hrs), 1)).toBe(shown);
     cleanup();
   }
+});
+
+test("the page writes one alpha, with all its decimals: the what-if, the formula, the worked example, the table", async () => {
+  signIn({ role: "org_admin", tenant_id: "t1", email: "admin@example.test" });
+  const at = person(random(4), "blend", 0.375, anyAge);
+  fakeServer({ [MODEL_READ("t1")]: { body: { ...MODEL, mode: "blend", alpha: 0.375 } },
+    "GET /api/v1/tenants/t1/dashboard/employees/e1": { body: {
+      employee_id: "e1", full_name: "Ana Lima", department: "Finance", job_title: "Clerk", hrs: 1, hrs_band: "Low",
+      susceptibility_index: 1, org_risk: 1, summary: "", campaigns: [] } },
+    [EXPLANATION_READ("t1", "e1")]: (q) => ({ body: at(Number(q.query.get("as_of_days") || 0)) }) });
+  const { container } = render(<ScoreCalculation tenantId="t1" refreshKey={0} settings={{ person: "e1" }}
+    onSettings={() => {}} />);
+  await screen.findByText("HRS", { selector: "th" });
+  await screen.findByRole("heading", { name: "A worked example" });
+  expect([...container.textContent.matchAll(/alpha (\d(?:\.\d+)?)/g)].map((found) => found[1]))
+    .toEqual(["0.375", "0.375", "0.375"]);
+  const share = screen.getByText(/^The peak's share \(the blend's alpha/, { selector: "th" }).parentElement;
+  expect(share.querySelector("td").textContent).toBe("0.375");
 });
 
 test("a run's calculation: the depth x the tier's weight is the risk to its last decimal, whatever they did", () => {

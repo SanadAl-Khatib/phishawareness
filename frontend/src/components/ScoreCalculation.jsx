@@ -13,7 +13,8 @@ import { WhatIf, WhatIfHow } from "./WhatIf.jsx";
 // three things the steps alone do not say: typing and sending are alternatives, a local run cannot reach the download
 // and chatbot steps, and a change of the scoring model moves bands and gives "failure" modules. Its numbers are pinned
 // to constants.py (ScoreCalculation.test.jsx). App gives it `settings` as it gives Trends: the person from a drawer's
-// link (`settings.person`), whose score ahead is then the page's first part (C7, the what-if: WhatIf.jsx). Built from the
+// link (`settings.person`), whose score ahead is then the page's first part (C7, the what-if: WhatIf.jsx). An alpha has
+// all its decimals, five at most, wherever the page writes it, as there (the last check's py-3). Built from the
 // console's own parts (A1: its accessibility is Phase 10's).
 
 // each step of the depth (constants.py CD_POINTS' keys) in words; one the server may add later, by its own name
@@ -90,7 +91,7 @@ function Formula({ model }) {
         send.{" "}
         <code>average = sum(r x w) / max(sum(w), {figure(c.EVIDENCE_FLOOR)})</code> - the evidence floor makes a lone,
         old campaign fade; <code>peak = max(r x w)</code>; <code>blend = alpha x peak + (1 - alpha) x average</code>.
-        This organisation's HRS is {MODE[model.mode]}{model.mode === "blend" ? `, alpha ${figure(model.alpha)}` : ""},
+        This organisation's HRS is {MODE[model.mode]}{model.mode === "blend" ? `, alpha ${figure(model.alpha, 5)}` : ""},
         from 0 to 100.</P>
       <P><strong>The Susceptibility Index</strong> is the same average over the Susceptibility Index's r:{" "}
         <code>sum(r_si x w) / max(sum(w) + w_ignored, {figure(c.EVIDENCE_FLOOR)})</code>, w_ignored the weight of each
@@ -127,7 +128,7 @@ function Example({ model }) {
         {" "}{figure(x.w, 3)}</code>, and its residual <code>r x w = {figure(Math.min(x.r, c.CAMPAIGN_RISK_CAP))} x{" "}
         {figure(x.w, 3)} = {figure(x.rw)}</code>.</P>
       <P>Alone, it gives an average of <code>{figure(x.rw)} / max({figure(x.w, 3)}, {figure(c.EVIDENCE_FLOOR)}) ={" "}
-        {figure(x.average)}</code> and a peak of {figure(x.rw)}, so the blend (alpha {figure(model.alpha)}) gives{" "}
+        {figure(x.average)}</code> and a peak of {figure(x.rw)}, so the blend (alpha {figure(model.alpha, 5)}) gives{" "}
         {figure(x.blend)}. This organisation's HRS, {MODE[model.mode]}: {figure(x.hrs)}, shown as{" "}
         <strong>{x.hrs.toFixed(1)}</strong> ({bandOf(c, x.hrs)}).</P>
       <P>With an open too (+{figure(c.CD_POINTS.opened)}), CD {figure(x.opened)}. On Tier 3, for a person with a manager
@@ -156,9 +157,10 @@ function Bands({ c }) {
   );
 }
 
-// a cell of the table: a number as served ("x" before a multiplier, a note after), or "-" where a column has none
-const cell = (v, { times = false, note = "" } = {}) => (typeof v === "number"
-  ? `${times ? "x" : ""}${figure(v)}${note}` : "-");
+// a cell of the table: a number as served ("x" before a multiplier, a note after; to two decimals unless told), or "-"
+// where a column has none
+const cell = (v, { times = false, note = "", places = 2 } = {}) => (typeof v === "number"
+  ? `${times ? "x" : ""}${figure(v, places)}${note}` : "-");
 function weightRows(model) {
   const c = model.constants;
   const { engages, gives_secret: secret, searched } = model.learned.values;
@@ -178,7 +180,7 @@ function weightRows(model) {
       cell(secret.reported_after_engaging_points), "-"],
     ...["1", "2", "3"].map((k) => [`Tier ${k}'s weight (HRS)`, cell(c.TIER_SEVERITY[k]), cell(tierOf(engages, k)),
       cell(tierOf(secret, k)), cell(tierOf(searched, k))]),
-    [`The peak's share (the blend's alpha; this organisation: ${MODE[model.mode]})`, cell(share),
+    [`The peak's share (the blend's alpha; this organisation: ${MODE[model.mode]})`, cell(share, { places: 5 }),
       cell(engages.peak_share), cell(secret.peak_share), cell(searched.peak_share)],
     ["The half-life (days)", cell(c.DECAY_HALF_LIFE_DAYS), cell(engages.feature_half_life_days, { note: " (fixed)" }),
       cell(secret.feature_half_life_days, { note: " (fixed)" }), cell(searched.half_life_days)],
