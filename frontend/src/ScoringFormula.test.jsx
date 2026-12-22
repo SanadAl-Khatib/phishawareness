@@ -144,6 +144,34 @@ describe("the administrators' guide's score calibration", () => {
   });
 });
 
+// H-c (the manager's, 22 December 2026): both said that a full compromise is Critical on any tier. What everything done on a
+// sign-in page comes to is worked out here from constants.py: typing and sending are alternatives, so the form sent is the
+// deepest
+test("everything done on a sign-in page: High on Tiers 1 and 2, Critical on Tier 3 - the specification and constants.py", () => {
+  const constants = read("backend", "app", "scoring", "constants.py");
+  const found = (pattern) => pattern.exec(constants)[1];
+  const points = Object.fromEntries([...found(/\nCD_POINTS = \{([\s\S]*?)\n\}/).matchAll(/"(\w+)": (\d+)/g)]
+    .map(([, name, n]) => [name, Number(n)]));
+  expect(points.submitted).toBeGreaterThan(points.typed_no_submit);
+  const depth = ["opened", "clicked", "dwell_over_threshold", "field_focus", "submitted"]
+    .reduce((sum, name) => sum + points[name], 0);
+  const cap = Number(found(/\nCAMPAIGN_RISK_CAP = ([\d.]+)\n/));
+  const tiers = [...found(/\nTIER_SEVERITY = \{([^}]*)\}/).matchAll(/(\d): ([\d.]+)/g)].map(([, , weight]) => Number(weight));
+  const bands = [...found(/\nBANDS = \[([\s\S]*?)\n\]/).matchAll(/\((\d+), \d+, "(\w+)"\)/g)];
+  // a band runs from its first figure up to the next band's (engine.band_for)
+  const bandOf = (r) => bands.filter(([, from]) => r >= Number(from)).at(-1)[2];
+  const [one, two, three] = tiers.map((weight) => Math.min(depth * weight, cap));
+  expect([one, two, three].map(bandOf)).toEqual(["High", "High", "Critical"]);
+  const said = `Everything done on a sign-in page is depth ${depth}, so r is ${one.toFixed(1)} on Tier 1 and ${two.toFixed(1)} on `
+    + `Tier 2, both High, and ${three.toFixed(1)} on Tier 3, Critical.`;
+  const joined = { "the specification": read("docs", "Capstone2_Spec.md").replaceAll("`", ""),
+    "constants.py": constants.replace(/\n# ?/g, " ") };
+  for (const [where, text] of Object.entries(joined)) {
+    expect(text.replace(/\s+/g, " "), where).toContain(said);
+    expect(text, where).not.toMatch(/full\s+compromise is Critical/i);
+  }
+});
+
 test("the root .env.example calls the server's default - the blend - the default, its formula as the guide's", () => {
   // Phase 9b, chat 65: it called the average the default, as the guide did before ad81bfa
   const { mode, alpha } = defaults();

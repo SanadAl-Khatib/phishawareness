@@ -91,11 +91,12 @@ IGNORED_AFTER_DAYS = 7
 
 # Normalisation: campaign risk r = CD * tier lands directly on the 0-100
 # band scale, capped at the scale itself. The tier coefficient accelerates
-# mid-range failures toward the cap (click on T3 27.2 vs T1 17); a full
-# compromise is Critical on ANY tier. (The previous model divided by the
-# theoretical ceiling CD_CAPx1.6=160, which compressed a Tier-3 credential
-# submit to 57 and a Tier-1 submit to 36 - bands stopped meaning what they
-# said. See docs/Administration.md "Calibration".)
+# mid-range failures toward the cap (click on T3 27.2 vs T1 17). Everything
+# done on a sign-in page is depth 57, so r is 57.0 on Tier 1 and 74.1 on
+# Tier 2, both High, and 91.2 on Tier 3, Critical. (The previous model
+# divided by the theoretical ceiling CD_CAPx1.6=160, which compressed a
+# Tier-3 credential submit to 57 and a Tier-1 submit to 36 - bands stopped
+# meaning what they said. See docs/Administration.md "Calibration".)
 CAMPAIGN_RISK_CAP = 100.0
 
 # Aggregation evidence floor: when the decayed weight mass sumw is below this,

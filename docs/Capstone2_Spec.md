@@ -203,7 +203,7 @@ Two orthogonal outputs from the **same** event data: **HRS** (how dangerous a pe
 **Campaign risk:** `r = CD x T`.
 
 ### Layer 3 - decaying aggregate -> 0-100 -> band
-Campaign risk `r = CD x T` is **capped at 100** - it lands directly on the band scale (a full compromise is Critical on *any* tier; the coefficient accelerates mid-range failures toward the cap). Each campaign's decayed residual is `r x w`, `w = 0.5^(age_days / 180)` (180-day half-life; 90 days until Phase 9b tuned it on the team's study of the weights, which `docs/Evaluation.md` records). A campaign's age counts from its date; a local run's from its send. Recency-weighted so improvement lowers the score:
+Campaign risk `r = CD x T` is **capped at 100** - it lands directly on the band scale, and the coefficient accelerates mid-range failures toward the cap. Everything done on a sign-in page is depth 57, so `r` is 57.0 on Tier 1 and 74.1 on Tier 2, both High, and 91.2 on Tier 3, Critical. Each campaign's decayed residual is `r x w`, `w = 0.5^(age_days / 180)` (180-day half-life; 90 days until Phase 9b tuned it on the team's study of the weights, which `docs/Evaluation.md` records). A campaign's age counts from its date; a local run's from its send. Recency-weighted so improvement lowers the score:
 `HRS_average = sum(r x w) / max(sumw, 1)` (the evidence floor makes a lone stale failure fade in absolute terms) and `HRS_peak = max(r x w)` (worst residual today). Default headline: `HRS = 0.5 x peak + 0.5 x average` (**blend**; `HRS_AGGREGATION` = `average` | `peak` | `blend`, `HRS_BLEND_ALPHA` tunable) - one credential submit neither hides behind a person's other campaigns nor permanently defines the person. An email a person ignored is not part of the HRS.
 
 | Band | Range |
