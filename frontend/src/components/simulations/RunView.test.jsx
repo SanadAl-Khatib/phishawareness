@@ -16,8 +16,8 @@ import { localDate, localDateTime } from "../../time.js";
 import { DRAFT, capsRefusals } from "../../test/aiProvider.js";
 import {
   APPROVAL, COMPLETED, CONTEXT, CONTEXT_READ, CREATE, FAILED, HALTED, KEPT, MANAGER, PREVIEW, REFUSED, ROSTER,
-  ROSTER_READ, RUN, RUN3, RUNS_READ, RUN_READ, SENT, SIMULATED_DRAFT, act, approved, draft, ready, refusal, row,
-  sentence, withDrafts,
+  ROSTER_READ, RUN, RUN3, RUNS_READ, RUN_READ, SENT, SIMULATED_DRAFT, act, approved, draft, nobodyIn, ready, refusal,
+  row, sentence, withDrafts,
 } from "../../test/simRuns.js";
 import { deferred, fakeServer, signIn } from "../../test/server.js";
 
@@ -33,7 +33,7 @@ afterEach(() => vi.restoreAllMocks());
 
 function opened(run, routes = {}, props = {}) {
   signIn(MANAGER);
-  const server = fakeServer({ [RUN_READ(run.id)]: { body: run }, ...routes });
+  const server = fakeServer({ [RUN_READ(run.id)]: { body: run }, ...nobodyIn(run), ...routes });
   const view = render(<RunView tenantId="t1" id={run.id} made={run} context={CONTEXT} onBack={() => {}} {...props} />);
   return { server, user: userEvent.setup(), ...view };
 }
@@ -94,7 +94,8 @@ test("from the form to the end: made, drafted, approved, sent, halted - each ste
   vi.spyOn(window, "confirm").mockReturnValue(true);
   const server = fakeServer({ [CONTEXT_READ]: { body: CONTEXT }, [RUNS_READ]: [{ body: [] }, { body: [row(HALTED)] }],
     [ROSTER_READ]: { body: ROSTER }, [CREATE]: { status: 201, body: RUN }, [act("draft")]: { body: ready() },
-    [act("approve")]: { body: approved() }, [act("send")]: { body: SENT }, [act("halt")]: { body: HALTED } });
+    [act("approve")]: { body: approved() }, [act("send")]: { body: SENT }, [act("halt")]: { body: HALTED },
+    ...nobodyIn(SENT) });
   render(<Simulations tenantId="t1" />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "+ New run" }));

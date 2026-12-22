@@ -13,6 +13,7 @@ import { localDate } from "../time.js";
 //   apart with no referrer; any other value draws the button's words alone (R10 checks the link's shape too, SR-14);
 // - simulated: the simulated provider wrote it - labelled "Simulated - not written by Claude" (simulated.py LABEL);
 // - keptFrom (a time, or none): a kept draft - "Kept from <date>" (N3118).
+// Its two parts - the labels, and the words with the button - are the demo inbox's email's too (simulations/Mail.jsx).
 // Built from the console's own parts (A1: its accessibility is Phase 10's).
 export const SIMULATED = "Simulated - not written by Claude";
 const WEB = /^https?:\/\//i;
@@ -24,25 +25,20 @@ const HEAD = { display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px"
 const LABEL = { color: "var(--text-faint)", margin: 0 };
 const VALUE = { margin: 0 };
 
-export default function DraftFrame({ senderName, senderAddress, subject, greeting, paragraphs, buttonLabel, signOff,
-                                     link = null, simulated, keptFrom = null }) {
+export function FrameLabels({ simulated, keptFrom }) {
+  if (!simulated && !keptFrom) return null;
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+      {simulated && <span className="chip band-Moderate">{SIMULATED}</span>}
+      {keptFrom && <span className="faint">Kept from {localDate(keptFrom)}</span>}
+    </div>
+  );
+}
+
+export function FrameBody({ greeting, paragraphs, buttonLabel, signOff, link }) {
   const href = typeof link === "string" && WEB.test(link) ? link : null;
   return (
-    <article className="draft-frame" style={FRAME}>
-      {(simulated || keptFrom) && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
-          {simulated && <span className="chip band-Moderate">{SIMULATED}</span>}
-          {keptFrom && <span className="faint">Kept from {localDate(keptFrom)}</span>}
-        </div>
-      )}
-      <dl style={HEAD}>
-        <dt style={LABEL}>From</dt>
-        <dd style={VALUE}>
-          {senderName}{senderAddress ? <> <span className="mono">&lt;{senderAddress}&gt;</span></> : null}
-        </dd>
-        <dt style={LABEL}>Subject</dt>
-        <dd style={{ ...VALUE, fontWeight: 600 }}>{subject}</dd>
-      </dl>
+    <>
       <p>{greeting}</p>
       {paragraphs.map((text, i) => <p key={i}>{text}</p>)}
       <p>
@@ -51,6 +47,24 @@ export default function DraftFrame({ senderName, senderAddress, subject, greetin
         ) : <span className="btn btn-primary">{buttonLabel}</span>}
       </p>
       <p>{signOff}</p>
+    </>
+  );
+}
+
+export default function DraftFrame({ senderName, senderAddress, subject, greeting, paragraphs, buttonLabel, signOff,
+                                     link = null, simulated, keptFrom = null }) {
+  return (
+    <article className="draft-frame" style={FRAME}>
+      <FrameLabels simulated={simulated} keptFrom={keptFrom} />
+      <dl style={HEAD}>
+        <dt style={LABEL}>From</dt>
+        <dd style={VALUE}>
+          {senderName}{senderAddress ? <> <span className="mono">&lt;{senderAddress}&gt;</span></> : null}
+        </dd>
+        <dt style={LABEL}>Subject</dt>
+        <dd style={{ ...VALUE, fontWeight: 600 }}>{subject}</dd>
+      </dl>
+      <FrameBody greeting={greeting} paragraphs={paragraphs} buttonLabel={buttonLabel} signOff={signOff} link={link} />
     </article>
   );
 }

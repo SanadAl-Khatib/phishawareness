@@ -5,6 +5,7 @@ import { approveDraft, completeRun, draftRun, getRun, haltRun, sendRun } from ".
 import DraftCard from "./DraftCard.jsx";
 import DraftStep from "./DraftStep.jsx";
 import RunHead from "./RunHead.jsx";
+import RunLive from "./RunLive.jsx";
 import RunPeople from "./RunPeople.jsx";
 import { NOTHING } from "./Said.jsx";
 import SendStep from "./SendStep.jsx";
@@ -114,11 +115,8 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
       {goBack}
       <RunHead run={run} step={step} missing={missing} heading={heading} busy={busy} note={line} stale={readErr}
                onHalt={halt} onComplete={complete} onRead={again} />
-      {/* WHERE THE REST OF A RUN MOUNTS, once it is sent (run.sent_at), in this order - each a panel of its own that
-          reads its own data for (tenantId, run.id), in a file of its own beside this one:
-          - R10-b, the demo inbox: each person's message with its link (GET .../sim/runs/{id}/messages);
-          - R10-c, the live trace: who opened, clicked, submitted, reported (polled while run.status is "running");
-          - CC-b, the run's calculation: what the run did to the scores. */}
+      {/* once it is sent: its demo inbox and what comes of it (RunLive.jsx) */}
+      {!unsent && <RunLive tenantId={tenantId} run={run} onStale={again} />}
       {unsent && (
         <DraftStep run={run} kinds={kinds} missing={missing} context={context} chosen={chosen} onChoose={setPicked}
                    busy={busy} note={line} refused={refused} onClaude={claude} onDraft={draft} onRead={again} />

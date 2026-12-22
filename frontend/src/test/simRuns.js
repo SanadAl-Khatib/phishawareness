@@ -96,6 +96,8 @@ export const traced = (p, more = {}) => ({
 export const TRACE_READ = (id = "r1") => `GET ${S}/runs/${id}/trace`;
 export const trace = (run, people = run.people.map((p) => traced(p)), more = {}) => ({
   run_id: run.id, status: run.status, as_of: "2026-12-22T06:20:00Z", people, ...more });
+// a sent run's inbox and trace with nobody in them - for a test of the rest of its page
+export const nobodyIn = (run) => ({ [MESSAGES_READ(run.id)]: { body: [] }, [TRACE_READ(run.id)]: { body: trace(run, []) } });
 
 const person = (id, full_name, department, more = {}) => ({ id, full_name, department, job_title: "Clerk",
   email: `${id}@contoso.example`, manager_email: null, seniority_level: "Staff", active: true, ...more });
