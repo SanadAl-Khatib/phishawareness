@@ -69,6 +69,12 @@ test("it lists where the prototype differs from sections 1, 3, 5, 7, 8 and 9", (
   expect(page.match(/<input /g)).toHaveLength(2);
   expect(page).not.toMatch(/<input [^>]*\bname=/);
   expect(text).toContain("its fields have no name");
+  // the inbox's open and report, each a route of its own that records it once, and the trace that reads them (row 9)
+  expect(text).toContain("the inbox's open and report");
+  for (const kind of ["open", "report"]) {
+    expect(read(RUNS)).toContain(`@router.post("/runs/{run_id}/messages/{message_id}/${kind}"`);
+  }
+  expect(read(RUNS)).toContain('@router.get("/runs/{run_id}/trace"');
   // the profile and the events: the seed alone writes them (row 3)
   expect(text).toContain("`backend/scripts/demo_seed.py`");
   expect(isThere("backend/scripts/demo_seed.py")).toBe(true);

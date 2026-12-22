@@ -649,25 +649,28 @@ demo's seed writes a profile and the company's events; no page edits them.
    address on a reserved domain: `.example`, `.test`, `.invalid` or
    `.localhost`.
 2. **Draft the email:** choose the company's events it may use, at most ten,
-   and press Draft. Claude can take up to about two minutes. In a Tier 3 run
-   each email comes from the person's own manager; people with no manager on
-   file get a second, Tier 2 draft. When Claude's draft is not ready, the page
-   says why and offers the simulated draft, or one approved for an earlier
-   run. The simulated draft is a fixed text, labelled "Simulated - not written
-   by Claude" wherever it is shown, and is never used unless you choose it.
+   and press **Draft with Claude**. It can take up to about two minutes. In a
+   Tier 3 run each email comes from the person's own manager; people with no
+   manager on file get a second, Tier 2 draft. When Claude's draft is not
+   ready, the page says why and offers the simulated draft, or one approved
+   for an earlier run. The simulated draft is a fixed text, labelled
+   "Simulated - not written by Claude" wherever it is shown, and is never used
+   unless you choose it.
 3. **Approve it:** the page shows the draft as one of the run's people will
-   receive it. Read all of it. A draft written again needs an approval of its
-   own.
+   receive it. Read all of it, then press **Approve this draft**. A draft
+   written again needs an approval of its own.
 4. **Send it:** tick that the run is authorised, and send. Each person's email
    goes to the demo inbox. A run is sent once.
-5. **Play it:** open a person's email in the demo inbox and press its button;
-   the landing page opens in a new tab. Open and Report phishing in the inbox
-   stand in for the person, and the audit log names you. The live trace shows
-   each person's signals as they come.
+5. **Play it:** choose a person in the demo inbox and press Open: you stand in
+   for them, and their email opens. Press the email's button, and the landing
+   page opens in a new tab. Report phishing reports the email in their place.
+   Both are recorded as theirs, and the audit log names you. The live trace
+   beside the inbox shows each person's signals as they come.
 6. **Bring the scores along:** press **Recompute** in the top bar, and People
    and the Overview count the run.
-7. **End it:** Complete when it is done, Halt to stop it at once. Either way
-   its links record nothing from then on, and the run never starts again.
+7. **End it:** press **Complete** when it is done, or **Halt** to stop it at
+   once. Either way its links record nothing from then on, and the run never
+   starts again.
 
 **What is recorded:** that the email was sent, opened and reported, that the
 link was clicked, how long the page was shown (a stay scores above 10

@@ -70,6 +70,21 @@ test("the local runs' section: who, how many, whom, the two vectors, and what th
   expect(roles).toMatch(/\| Local runs \(Simulations\)[^|]*\| Yes \| Yes \| Yes \| - \|/);
 });
 
+test("... and its steps name the page's own buttons and vectors, and who is on the audit log for an open or a report", () => {
+  const text = sims();
+  const parts = (name) => flat(read(`frontend/src/components/simulations/${name}`).replace(/^\s*\/\/.*$/gm, ""));
+  for (const [file, label] of [["DraftStep.jsx", "Draft with Claude"], ["DraftCard.jsx", "Approve this draft"],
+    ["RunHead.jsx", "Halt"], ["RunHead.jsx", "Complete"]]) {
+    expect(parts(file), `${file}: ${label}`).toContain(`"${label}"`);
+    expect(text, label).toContain(`**${label}**`);
+  }
+  const vectors = one("frontend/src/components/simulations/run.js", /\nexport const VECTORS = \{([^}]*)\}/);
+  expect([...vectors.matchAll(/(\w+): "([^"]+)"/g)].map((found) => found[2])).toEqual(["Credential harvest", "Link only"]);
+  // each open and report writes the signed-in person's own row (sim_runs._stand_in)
+  expect(read(RUNS)).toContain('_audit(db, tenant_id, user.email, action,');
+  expect(text).toMatch(/the audit log names you/);
+});
+
 test("... what counts as a credential field is beacon.js's own rule, not a password field alone", () => {
   const rule = one("instrumentation/beacon.js", /return \/([a-z|]+)\/\.test\(hint\);/).split("|");
   expect(sims()).toContain(`(${rule.slice(0, -1).join(", ")} or ${rule.at(-1)})`);
