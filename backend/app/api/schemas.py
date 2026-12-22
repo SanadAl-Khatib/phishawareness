@@ -8,7 +8,9 @@ or raw credential - this endpoint must never become a capture sink.
 
 from __future__ import annotations
 
+import re
 import unicodedata
+from collections.abc import Iterator
 from datetime import date, datetime
 from typing import Literal, Optional, Union
 
@@ -21,6 +23,43 @@ _FORBIDDEN_KEYS = {
     "password", "passwd", "pwd", "secret", "otp", "mfa_code", "token",
     "credential", "credentials", "pass", "pin", "cvv", "card",
 }
+# An event's metadata: a name in it is refused when one of its words is one of _FORBIDDEN_KEYS - its words as
+# "user_password", "login-pwd", "userPassword", "smsOTP" and "pwd2" show them, so "typing", "passed",
+# "postcard" and "prompt_tokens" are none - and when it holds one of the long ones anywhere ("userpassword").
+_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+_ANYWHERE = re.compile("password|passwd|pwd|credential|secret(?!ar)")       # not a secretary's
+# It is read this deep and this far, and refused past that: what is not read cannot be passed.
+METADATA_LEVELS = 6         # objects and lists in one another, the metadata itself the first
+METADATA_ITEMS = 200        # names and list entries, all together
+METADATA_TOO_MUCH = (f"event_metadata says where an event came from: at most {METADATA_LEVELS} levels deep, "
+                     f"with at most {METADATA_ITEMS} names and list entries in all")
+
+
+def _credential_word(name: str) -> str | None:
+    """The word of a credential that `name` is or holds, if any: its words with a capital starting one, and
+    without ("oTp" is one word)."""
+    name = unicodedata.normalize("NFKC", name)
+    words = "_".join(["", *_WORDS.findall(name), "", *_WORDS.findall(name.lower()), ""]).lower()
+    held = [w for w in sorted(_FORBIDDEN_KEYS) if f"_{w}_" in words] or _ANYWHERE.findall(name.lower())
+    return held[0] if held else None
+
+
+def _names_in(metadata: dict) -> Iterator[str]:
+    """Every name in an event's metadata, at every depth - read a level at a time, so its depth costs no
+    stack. A ValueError past METADATA_LEVELS or METADATA_ITEMS."""
+    level, items = [metadata], 0
+    for _ in range(METADATA_LEVELS):
+        items += sum(map(len, level))
+        if items > METADATA_ITEMS:
+            raise ValueError(METADATA_TOO_MUCH)
+        for x in level:
+            if isinstance(x, dict):
+                yield from map(str, x)
+        level = [y for x in level for y in (x.values() if isinstance(x, dict) else x)
+                 if isinstance(y, (dict, list))]
+    if level:
+        raise ValueError(METADATA_TOO_MUCH)
+
 
 EVENT_TYPES = {
     "opened", "clicked", "dwell", "field_focus", "typed_no_submit",
@@ -47,12 +86,13 @@ class EventIn(BaseModel):
     @field_validator("event_metadata")
     @classmethod
     def _no_credentials(cls, v: Optional[dict]) -> Optional[dict]:
-        if not v:
-            return v
-        for key in v:
-            if str(key).strip().lower() in _FORBIDDEN_KEYS:
+        """No name in it is or holds a credential's word, at any depth (the final review's CC-1: only the
+        top level's whole names were looked at). The refusal says the word - never the name or the value
+        sent. What a value says under an innocent name cannot be known."""
+        for name in _names_in(v or {}):
+            if word := _credential_word(name):
                 raise ValueError(
-                    f"credential-like field '{key}' is not accepted; this "
+                    f"credential-like field '{word}' is not accepted; this "
                     "platform never receives or stores secrets (only the "
                     "booleans `submitted` and `breached`)."
                 )
