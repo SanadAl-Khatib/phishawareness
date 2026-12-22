@@ -185,7 +185,7 @@ def _status(db: Session) -> a.AIProviderOut:
         today=a.TodayOut(day=day, drafts=counts.drafts if counts else 0,
                          cost_micro_usd=counts.cost_micro_usd if counts else 0,
                          reserved_micro_usd=counts.reserved_micro_usd if counts else 0),
-        drafts_off=not provider.drafts_on(), breaker_open=breaker.is_open(now),
+        drafts_off=not provider.drafts_on(), breaker_open=breaker.is_open(),
         updated_at=None if row is None else row.updated_at,
         updated_by=None if row is None else row.updated_by)
 

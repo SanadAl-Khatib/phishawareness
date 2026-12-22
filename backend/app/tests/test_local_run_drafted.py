@@ -677,6 +677,20 @@ def test_a_slot_older_than_five_minutes_is_free(client, acme, operator, claude):
     assert r.json()["drafting_since"] is None             # the stale slot taken by the call, and freed after
 
 
+def test_a_slot_ahead_of_the_clock_is_free(client, acme, operator, claude):
+    """The final review's SEC-2, the simulated draft's own ask (_drafting) by the caps' rule: a call cut off
+    while the PC's clock was ahead does not hold the run once the clock is right."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)
+    for ahead, status in ((timedelta(seconds=40), 409), (timedelta(days=1), 200)):
+        with base.SessionLocal() as s:
+            s.execute(update(m.SimRun).where(m.SimRun.campaign_id == run["id"])
+                      .values(drafting_since=datetime.now(timezone.utc) + ahead))
+            s.commit()
+        r = post_draft(client, acme, run["id"], auth, use="simulated")
+        assert r.status_code == status, r.text
+
+
 def test_the_answer_says_the_runs_slot_as_it_is_after_the_draft(client, acme, operator, claude):
     auth, _ = operator
     run = a_run(client, acme, auth)

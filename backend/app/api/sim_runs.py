@@ -714,9 +714,9 @@ def _kinds_needed(db: Session, campaign: m.Campaign) -> list[m.DraftKind]:
 
 
 def _drafting(run: m.SimRun) -> bool:
-    """Whether a draft is being written for the run now: its slot (K6's drafting_since) taken and not stale -
-    caps.STALE's rule."""
-    return run.drafting_since is not None and run.drafting_since >= _now() - caps.STALE
+    """Whether a draft is being written for the run now: its slot (K6's drafting_since) held, by
+    caps.slot_held's rule - taken, not stale, and not ahead of the clock."""
+    return caps.slot_held(run.drafting_since, _now())
 
 
 def _hold_unsent(db: Session, run_id: str, refusal: str) -> None:

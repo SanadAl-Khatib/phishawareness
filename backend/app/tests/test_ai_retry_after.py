@@ -44,7 +44,6 @@ from app.tests.test_ai_caps import (
     BOUND,
     MEASURED,
     Mock,
-    T,
     _test_call_worst,
     a_test_call,
     all_free,
@@ -366,4 +365,4 @@ def test_long_waits_count_in_the_breaker_as_the_failures_they_are(run, slept):
         write(run, Mock(limited(in_seconds(3600))))
     with pytest.raises(caps.Refused) as refused:
         write(run, Mock())
-    assert refused.value.kind == caps.BREAKER and breaker.seconds_left(T) == 300
+    assert refused.value.kind == caps.BREAKER and breaker.seconds_left() == 300

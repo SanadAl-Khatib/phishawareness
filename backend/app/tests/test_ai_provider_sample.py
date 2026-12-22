@@ -310,9 +310,11 @@ def test_the_switch_off_refuses_claudes_draft(keyed, claude, monkeypatch):
     _nothing_happened(claude, None)
 
 
-def test_an_open_breaker_refuses_claudes_draft(keyed, claude):
+def test_an_open_breaker_refuses_claudes_draft(keyed, claude, clock):
+    clock[0] = NOW - timedelta(minutes=2)
     for _ in range(breaker.AFTER):
-        breaker.failed(NOW - timedelta(minutes=2))
+        breaker.failed(clock[0])
+    clock[0] = NOW
     r = Console(keyed["root"]).sample()
     assert (r.status_code, r.headers["retry-after"]) == (503, "180")
     _nothing_happened(claude, None)

@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 import app.db.base as base
+from app.ai import breaker
 from app.api import routes_ai_provider as route
 from app.config import settings
 from app.db import models as m
@@ -69,9 +70,11 @@ def own_key(monkeypatch):
 
 @pytest.fixture
 def clock(monkeypatch):
-    """The AI provider's clock (routes_ai_provider._now) at [the moment the test sets], NOW at first."""
+    """The AI provider's clock (routes_ai_provider._now) at [the moment the test sets], NOW at first - and the
+    breaker's stopwatch with it, as time passes on both."""
     now = [NOW]
     monkeypatch.setattr(route, "_now", lambda: now[0])
+    monkeypatch.setattr(breaker, "_monotonic", lambda: (now[0] - NOW).total_seconds())
     return now
 
 

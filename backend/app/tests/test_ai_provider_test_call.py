@@ -228,9 +228,11 @@ def test_the_switch_off_refuses_it(keyed, claude, monkeypatch):
     _nothing_happened(claude, None, before)
 
 
-def test_an_open_breaker_refuses_it_with_its_seconds_left(keyed, claude):
+def test_an_open_breaker_refuses_it_with_its_seconds_left(keyed, claude, clock):
+    clock[0] = NOW - timedelta(minutes=1)
     for _ in range(breaker.AFTER):
-        breaker.failed(NOW - timedelta(minutes=1))
+        breaker.failed(clock[0])
+    clock[0] = NOW
     before = last_test()
     r = Console(keyed["root"]).key_test()
     assert (r.status_code, r.headers["retry-after"], r.json()["detail"]) == (

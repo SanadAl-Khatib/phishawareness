@@ -57,20 +57,24 @@ after midnight settles on its own day): the reserved worst case leaves `reserved
   keeps nothing. Its draft stays counted.
 A settle whose own transaction fails leaves the worst case reserved for its day (the safe side; an exception).
 
-IN FLIGHT (SR-08, N3128): at most two calls for the install - `ai_provider.call_slot_a_at`, `call_slot_b_at` -
-and one draft a run - `sim_runs.drafting_since`; each a slot holding its start time, taken in the
+IN FLIGHT (SR-08, N3128): at most two calls for the install - `ai_provider.call_slot_a_at`, `call_slot_b_at`
+- and one draft a run - `sim_runs.drafting_since`; each a slot holding its start time, taken in the
 reservation's transaction, free when NULL or older than STALE (5 minutes: two attempts of 60 s, their
-connects and the deadline's margin), so a crash never blocks drafting. BOTH slots are freed together, when
-the settle has run AND the call's worker has ended, in whichever order the two come (N3344, and N3370 for the
-run's - K-f-3: N3128's "its slot is held until the worker ends") - at the settle when the worker had ended
-first, by the worker's end in a short session of its own otherwise - so a call past its overall deadline
-holds its install slot AND its run's until its worker ends (claude.py's pool has twice the workers): a second
-draft of the run meanwhile is refused 409, never sent beside the first. The settle waits END_WAIT_S at most
-for the worker's end first: a worker ends a moment after its answer (a done-callback runs after the waiter
-wakes), so a call that answered frees both slots in the settle's own transaction - a second draft right after
-the first is never refused for a slot still held. Each slot is freed only while it still holds this call's
-own start time: a slot another call took after this one's went stale is never freed by this one. The Test
-call and the sample draft hold an install slot like a draft (Caps(run_id=None)).
+connects and the deadline's margin), so a crash never blocks drafting - and free when its start is more than
+AHEAD (a minute) ahead of the clock: the clock was put back since, and a slot a crash had left then would be
+held for as long as the clock had been ahead (N3689, H-a - the final review's SEC-2; a call still running
+when its clock is put back by more than that may be joined by one more, reserved and capped as any).
+`slot_held` is the same rule for a slot already read (sim_runs._drafting). BOTH slots are freed together,
+when the settle has run AND the call's worker has ended, in whichever order the two come (N3344, and N3370
+for the run's - K-f-3: N3128's "its slot is held until the worker ends") - at the settle when the worker had
+ended first, by the worker's end in a short session of its own otherwise - so a call past its overall
+deadline holds its install slot AND its run's until its worker ends (claude.py's pool has twice the workers):
+a second draft of the run meanwhile is refused 409, never sent beside the first. The settle waits END_WAIT_S
+at most for the worker's end first: a worker ends a moment after its answer (a done-callback runs after the
+waiter wakes), so a call that answered frees both slots in the settle's own transaction - a second draft
+right after the first is never refused for a slot still held. Each slot is freed only while it still holds
+this call's own start time: a slot another call took after this one's went stale is never freed by this one.
+The Test call and the sample draft hold an install slot like a draft (Caps(run_id=None)).
 
 REFUSED (Refused - before anything is sent; nothing held, the transaction rolled back): OFF 503; BREAKER 503
 with Retry-After; CALLS_BUSY 429 with Retry-After (BUSY_RETRY_S); RUN_BUSY 409 "A draft is being written for
@@ -115,6 +119,7 @@ log = get_logger(__name__)
 
 ATTEMPTS = 1 + client.MAX_RETRIES          # the first attempt and the SDK's one retry (decision 13 (1))
 STALE = timedelta(minutes=5)               # a slot older than this is free: a crash never blocks drafting
+AHEAD = timedelta(minutes=1)               # ... and one that starts later than this from now (N3689)
 CALL_SLOTS = ("call_slot_a_at", "call_slot_b_at")      # the install's two calls in flight
 MICRO_PER_CENT = 10_000                    # millionths of a dollar in a US cent
 BUSY_RETRY_S = 30                          # the Retry-After of a third call: a call takes about this long
@@ -213,6 +218,16 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def slot_held(since: datetime | None, now: datetime) -> bool:
+    """Whether a slot taken at `since` is held at `now` (as `_free`): not stale, not ahead of the clock."""
+    return since is not None and now - STALE <= since <= now + AHEAD
+
+
+def _free(slot, now: datetime):
+    """The SQL of a slot's column that is free at `now`: empty, stale, or ahead of the clock."""
+    return or_(slot.is_(None), slot < now - STALE, slot > now + AHEAD)
+
+
 def _until_midnight(now: datetime) -> int:
     """Whole seconds, rounded up, to the next midnight UTC - when the day's counts start again (at least 1:
     the next midnight is always ahead)."""
@@ -281,8 +296,7 @@ class Caps:
         p = m.AIProvider
         for name in CALL_SLOTS:
             column = getattr(p, name)
-            took = db.execute(update(p).where(p.id == m.AI_PROVIDER_ROW,
-                                              or_(column.is_(None), column < now - STALE))
+            took = db.execute(update(p).where(p.id == m.AI_PROVIDER_ROW, _free(column, now))
                               .values({name: now}).execution_options(synchronize_session=False))
             if took.rowcount == 1:
                 return name
@@ -292,8 +306,7 @@ class Caps:
 
     def _take_run_slot(self, db: Session, now: datetime) -> None:
         r = m.SimRun
-        took = db.execute(update(r).where(r.campaign_id == self.run_id,
-                                          or_(r.drafting_since.is_(None), r.drafting_since < now - STALE))
+        took = db.execute(update(r).where(r.campaign_id == self.run_id, _free(r.drafting_since, now))
                           .values(drafting_since=now).execution_options(synchronize_session=False))
         if took.rowcount == 1:
             return
@@ -457,9 +470,9 @@ def guarded(db: Session, built, *, work: Callable[[str, Callable[[], None]], T],
     if not provider.drafts_on():
         raise Refused(OFF)
     key = client.key_for_call(db)
-    now = _now()
-    if breaker.is_open(now):
-        raise Refused(BREAKER, retry_after=breaker.seconds_left(now))
+    wait = breaker.seconds_left()
+    if wait:
+        raise Refused(BREAKER, retry_after=wait)
     spending = spend if spend is not None else Caps(run_id=run_id, max_tokens=max_tokens, fallback=fallback)
     spending.reserve(db, built)
     give_back(db)

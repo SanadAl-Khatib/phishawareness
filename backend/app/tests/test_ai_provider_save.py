@@ -475,7 +475,7 @@ def _breaker_opened() -> None:
     """Claude's breaker opened as three failed calls open it (a wrong key's three 401s)."""
     for _ in range(breaker.AFTER):
         breaker.failed(NOW)
-    assert breaker.is_open(NOW)
+    assert breaker.is_open()
 
 
 def test_a_new_key_saved_closes_claudes_breaker(install):
@@ -486,7 +486,7 @@ def test_a_new_key_saved_closes_claudes_breaker(install):
     assert root.get().json()["breaker_open"] is True
     r = root.put(key=made_up_key(), code=root.code())
     assert r.status_code == 200 and r.json()["breaker_open"] is False, r.text
-    assert breaker.is_open(NOW) is False
+    assert breaker.is_open() is False
 
 
 def test_a_model_changed_closes_claudes_breaker(install):
@@ -498,7 +498,7 @@ def test_a_model_changed_closes_claudes_breaker(install):
     _breaker_opened()
     r = root.put(model=OPUS)
     assert r.status_code == 200 and r.json()["breaker_open"] is False, r.text
-    assert breaker.is_open(NOW) is False
+    assert breaker.is_open() is False
 
 
 @pytest.mark.parametrize("save", ["the same model", "caps", "ticks", "a blank key", "a wrong code",
@@ -518,7 +518,7 @@ def test_a_save_without_a_new_key_or_model_leaves_the_breaker_as_it_is(install, 
     assert r.status_code == (200 if save in ("the same model", "caps", "ticks", "a blank key",
                                              "the key removed")
                              else 403 if save in ("a wrong code", "a model refused") else 422), r.text
-    assert breaker.is_open(NOW) is True
+    assert breaker.is_open() is True
 
 
 # --- a published ENCRYPTION_KEY ---------------------------------------------------------------------------

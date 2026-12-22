@@ -19,7 +19,8 @@ entry point, caps.guarded - a run's draft (drafting.write), the AI provider's Te
   Retry-After), the Test call and the sample draft counted among the two; both slots freed together when the
   settle has run and the call's worker has ended, in whichever order the two come (the run's too - K-f-3,
   N3370: a second draft of the run while a timed-out first still runs is refused), the settle waiting a moment
-  for the worker's end; a slot older than five minutes is free.
+  for the worker's end; a slot older than five minutes is free - and one whose start is more than a minute
+  ahead of the clock: the clock was put back since (the final review's SEC-2).
 * drafting.write(spend=None) - K-e's default - goes through the real caps (the gap K-e left, closed).
 
 Every client is built on the tests' mock HTTP client (K2's guard); every key is a made-up value of the right
@@ -118,9 +119,11 @@ class Blocked:
 
 @pytest.fixture
 def clock(monkeypatch):
-    """The caps' clock (caps._now) at [the moment the test sets], T at first."""
+    """The caps' clock (caps._now) at [the moment the test sets], T at first - and the breaker's stopwatch
+    with it, as time passes on both."""
     now = [T]
     monkeypatch.setattr(caps, "_now", lambda: now[0])
+    monkeypatch.setattr(breaker, "_monotonic", lambda: (now[0] - T).total_seconds())
     return now
 
 
@@ -668,7 +671,7 @@ def test_a_failure_of_the_code_keeps_the_whole_reservation_and_frees_its_slots(r
     with base.SessionLocal() as db, pytest.raises(RuntimeError):
         caps.guarded(db, b, run_id=run["run"], work=broken)
     assert day_row() == (1, by_hand(b.size)[1], 0) and all_free(run)
-    assert breaker.is_open(T) is False
+    assert breaker.is_open() is False
 
 
 def test_a_failed_settle_leaves_the_reservation_kept(run, monkeypatch):
@@ -874,6 +877,53 @@ def test_a_slot_left_by_a_crash_is_free_after_five_minutes(run, which, kind):
     assert write(run, Mock()).outcome.status == "ready"               # older than five minutes: free
 
 
+@pytest.mark.parametrize(("which", "kind"), [("call slots", caps.CALLS_BUSY), ("run slot", caps.RUN_BUSY)])
+def test_a_slot_whose_start_is_ahead_of_the_clock_is_free(run, which, kind):
+    """The final review's SEC-2: a call cut off while the PC's clock was ahead left its slots taken for as
+    long as the clock had been ahead. A minute is let: a small correction never frees a call still running."""
+    assert caps.AHEAD == timedelta(minutes=1)
+    _left_since(run, which, T + timedelta(minutes=1))
+    with pytest.raises(caps.Refused) as refused:                      # a minute exactly: still held
+        write(run, Mock())
+    assert refused.value.kind == kind
+    _left_since(run, which, T + timedelta(minutes=1, microseconds=1))
+    assert write(run, Mock()).outcome.status == "ready"
+    assert None in call_slots() and run_slot(run) is None             # taken by the call, and freed after it
+
+
+def test_calls_cut_off_while_the_clock_was_a_day_ahead_block_nothing_once_it_is_right(run, clock):
+    clock[0] = T + timedelta(days=1)
+    _reserved(run)                                                    # the server stops while it is written
+    left = caps.Caps(max_tokens=16, fallback=False)                   # ... and while a Test call runs
+    with base.SessionLocal() as db:
+        left.reserve(db, caps.Size(100))
+    assert None not in call_slots() and run_slot(run) == clock[0]
+    clock[0] = T                                                      # the clock put right
+    assert write(run, Mock()).outcome.status == "ready"               # the same run, at once
+
+
+def test_a_clock_corrected_by_half_a_minute_during_a_call_frees_nothing_of_it(run, clock):
+    first = Blocked()
+    writing = _meanwhile(write, run, first.mock)
+    try:
+        assert first.inside.wait(BOUND)
+        clock[0] = T - timedelta(seconds=30)
+        with pytest.raises(caps.Refused) as refused:
+            write(run, Mock())
+        assert refused.value.kind == caps.RUN_BUSY
+    finally:
+        first.release.set()
+    assert writing.result(BOUND).outcome.status == "ready" and all_free(run)
+
+
+@pytest.mark.parametrize(("since", "held"), [
+    (None, False), (T, True), (T - timedelta(minutes=5), True), (T + timedelta(minutes=1), True),
+    (T - timedelta(minutes=5, microseconds=1), False), (T + timedelta(minutes=1, microseconds=1), False),
+    (T + timedelta(days=200), False)])
+def test_whether_a_slot_is_held_as_the_two_updates_ask_it(since, held):
+    assert caps.slot_held(since, T) is held
+
+
 def test_a_run_gone_before_its_reservation_is_no_local_run(run):
     c = caps.Caps(run_id="no-such-run")
     with base.SessionLocal() as db, pytest.raises(prompt.NotALocalRun):
@@ -948,7 +998,7 @@ def test_three_failed_calls_open_the_breaker_and_the_next_is_refused_until_its_f
     for _ in range(3):
         stored = write(run, Mock(failure(401, "authentication_error")))
         assert stored.outcome.error_kind == errors.AUTHENTICATION
-    assert breaker.is_open(T)
+    assert breaker.is_open()
     clock[0] = T + timedelta(minutes=2)
     mock = Mock()
     for call in (lambda: write(run, mock), lambda: a_test_call(mock)):
@@ -959,7 +1009,25 @@ def test_three_failed_calls_open_the_breaker_and_the_next_is_refused_until_its_f
     assert mock.requests == [] and day_row() == (3, 0, 0)
     clock[0] = T + timedelta(minutes=5)
     assert write(run, Mock()).outcome.status == "ready"               # tried again - and its answer closes it
-    assert breaker.is_open(clock[0]) is False
+    assert breaker.is_open() is False
+
+
+@pytest.mark.parametrize("ahead", [timedelta(hours=2), timedelta(days=200)], ids=["two hours", "200 days"])
+def test_the_clock_put_back_never_lengthens_the_breakers_five_minutes(run, clock, monkeypatch, ahead):
+    """The final review's SEC-2: opened while the PC's clock was ahead (its certificates look expired, so
+    every call fails), the breaker refused every call for as long as the clock had been ahead."""
+    stopwatch = [1_000.0]
+    monkeypatch.setattr(breaker, "_monotonic", lambda: stopwatch[0])
+    clock[0] = T + ahead
+    for _ in range(3):
+        write(run, Mock(unreachable))
+    clock[0] = T                                                      # the clock put right, 10 s later
+    stopwatch[0] += 10
+    with pytest.raises(caps.Refused) as refused:
+        write(run, Mock())
+    assert (refused.value.kind, refused.value.headers) == (caps.BREAKER, {"Retry-After": "290"})
+    stopwatch[0] += 290
+    assert write(run, Mock()).outcome.status == "ready"
 
 
 def test_answers_that_are_no_draft_are_not_failures(run):
@@ -967,7 +1035,7 @@ def test_answers_that_are_no_draft_are_not_failures(run):
     for answer in (failure(401, "authentication_error"), failure(401, "authentication_error"), refusal,
                    failure(401, "authentication_error"), failure(401, "authentication_error")):
         write(run, Mock(answer))
-    assert breaker.is_open(T) is False                # the refusal answered: the count started again
+    assert breaker.is_open() is False                # the refusal answered: the count started again
 
 
 def test_a_kind_that_never_left_this_pc_is_neither_a_failure_nor_an_answer(run):
@@ -980,9 +1048,9 @@ def test_a_kind_that_never_left_this_pc_is_neither_a_failure_nor_an_answer(run):
     for _ in range(3):
         with base.SessionLocal() as db, pytest.raises(errors.AIError):
             caps.guarded(db, b, work=never_sent)
-    assert breaker.is_open(T) is False                # not counted ...
+    assert breaker.is_open() is False                # not counted ...
     write(run, Mock(failure(401, "authentication_error")))
-    assert breaker.is_open(T) is True                 # ... and the count not started again either
+    assert breaker.is_open() is True                 # ... and the count not started again either
 
 
 # --- the entry point K7 calls (Test and Sample draft) -------------------------------------------------------
@@ -1120,7 +1188,7 @@ def test_a_failure_of_the_code_tells_the_breaker_nothing(run):
     with base.SessionLocal() as db, pytest.raises(RuntimeError):
         caps.guarded(db, built(run), work=broken)
     write(run, Mock(failure(401, "authentication_error")))
-    assert breaker.is_open(T) is True                 # the bug neither counted nor started the count again
+    assert breaker.is_open() is True                 # the bug neither counted nor started the count again
 
 
 def _test_call_worst(max_tokens: int = 16) -> tuple[int, int]:

@@ -176,7 +176,7 @@ def test_drafts_off_says_the_switch(install, monkeypatch, on):
 def test_breaker_open_says_the_breaker(install, monkeypatch):
     console = Console(install["root"])
     assert console.get().json()["breaker_open"] is False
-    monkeypatch.setattr(breaker, "is_open", lambda now=None: True)
+    monkeypatch.setattr(breaker, "is_open", lambda: True)
     assert console.get().json()["breaker_open"] is True
 
 
