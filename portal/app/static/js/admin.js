@@ -469,7 +469,53 @@ const Adm = (() => {
     // Phase 7b's own records (the re-review's O1, FX78): where from, to the end of which day - in happened()
     sign_in_allowed:'Allowed sign-ins from outside the trusted countries',
     sign_in_allowance_removed:'Withdrew an allowance to sign in from outside the trusted countries',
+    // what the sync did to an account (leavers.py, remediation.py - chat 75, N3833): the rest in synced()
+    account_closed_inactive:'Account closed: marked as departed in PhishAwareness',
+    account_closed_removed:'Account closed: not on the staff list any more',
+    roster_address_changed:'Has another address in PhishAwareness',
+    account_reset_returned:'Closed account opened again: the old password and authenticator app no longer work',
+    account_reset_new_record:'Account given to a new person',
+    roster_record_changed:'Linked to a new staff record of the same name',
+    // the portal's own settings, by an administrator (routes_admin.py _on_record): the rest in changedOf()
+    ticketing_changed:'Ticketing changed',
+    settings_changed:'Settings changed',
   };
+  // The records of the sync, or of a link used meanwhile, with what helps in them (N3833): the address the person has
+  // now, whose account it was, what a new person's account lost, how many sign-ins ended
+  const some=(n, one)=>n+' '+one+(n===1 ? '' : 's');
+  function synced(r, d, text){
+    const said=(v)=>typeof v==='string' && v.trim() ? v : '';
+    if(r.action==='roster_address_changed'){
+      return text+(said(d.address) ? ', '+d.address : '')+': the account stays open under the old one';
+    }
+    if(r.action==='account_reset_new_record'){
+      const gone=Array.isArray(d.acknowledgements_withdrawn) ? d.acknowledgements_withdrawn.length : 0;
+      return text+(said(d.name_before) ? ', it was '+d.name_before+"'s" : '')
+        +': the old password and authenticator app no longer work, and the onboarding starts again'
+        +(gone ? ' - '+some(gone, 'policy acknowledgement')+' withdrawn' : '');
+    }
+    if(String(r.action).startsWith('account_closed_') && Number.isInteger(d.sessions_ended) && d.sessions_ended>0){
+      return text+' - '+some(d.sessions_ended, 'sign-in')+' ended';
+    }
+    return text;
+  }
+  // The fields a change of Ticketing or Settings touched, in the page's words, each with what it was and is where the
+  // record says so (N3833). A secret - the service token, the auth header's value - is in no record: its name alone
+  const FIELDS={ enabled:'switched on or off', webhook_url:'the webhook address', auth_header_name:'the auth header name',
+    system_label:'the system label', auth_header:'the auth header value', pa_base_url:'the PhishAwareness URL',
+    pa_tenant_id:'the tenant ID', pa_service_token:'the service token', onboarding_floor:'the onboarding baseline',
+    inperson_after_days:'the days before in-person awareness' };
+  const HEADER_NOW={ set:'typed anew', removed:'removed', dropped:'deleted, as the address is another server' };
+  function changedOf(d){
+    const shown=(v)=>v===null || v===undefined || v==='' ? 'none' : String(v);
+    const fields=(Array.isArray(d.changed) ? d.changed : []).map((field)=>{
+      const key=field==='webhook_url' ? 'address' : field;        // of the webhook's address its server alone is kept
+      const more=field==='auth_header' ? HEADER_NOW[d.auth_header]
+        : key+'_before' in d ? 'from '+shown(d[key+'_before'])+' to '+shown(d[key]) : '';
+      return (FIELDS[field] || String(field))+(more ? ' ('+more+')' : '');
+    });
+    return fields.length ? ': '+countryNames(fields) : '';
+  }
   function happened(r){
     const d=(r.detail && typeof r.detail==='object') ? r.detail : {};
     if(r.action==='recovery_code_used'){
@@ -494,9 +540,10 @@ const Adm = (() => {
       const sameDay=App.day(d.until)===App.day(r.at);
       text+=' - until '+(sameDay ? App.clock(d.until) : App.when(d.until));
     }
-    return text;
+    if(r.action==='ticketing_changed' || r.action==='settings_changed') return text+changedOf(d);
+    return synced(r, d, text);
   }
-  // who did it: the employee themself, or (a reset) the administrator
+  // who did it: the employee themself, the administrator (a reset, a change of the settings), or the portal's sync
   const by=(r)=>r.actor_email && String(r.actor_email).toLowerCase()!==String(r.subject_email||'').toLowerCase()
     ? r.actor_email : 'the employee';
   // --- where a network was (Phase 7b): App's helpers - the employee's Security page says it too (N410) ------
@@ -1093,9 +1140,9 @@ const Adm = (() => {
         <h1>Activity</h1>
         ${reviewHtml(entries)}
         <h2 id="act-h">What happened</h2>
-        <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones. The newest ${rows.length>=200?'200':'entries'} first.</p>
+        <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones, accounts the sync closed, opened again or linked anew - and changes of Ticketing and Settings. The newest ${rows.length>=200?'200':'entries'} first.</p>
         ${rows.length ? `${App.scrollBox({by:'act-h'})}<table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
-          ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
+          ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email||'-')}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">Nothing has happened to employees' accounts yet.</p>`}
       </div>`;
   }

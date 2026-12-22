@@ -720,26 +720,17 @@ gone to a new staff record (section 3).
 Organisation administrators have an Activity page. Under "What happened" it
 lists the newest 200 things that happened to employees' accounts: two-step
 sign-in set up, changed or reset (and by whom), recovery codes used, sign-ins
-that ran out of tries, code checks paused. Above that is the "To review" list of
-section 9b.
+that ran out of tries, code checks paused. What the sync did is there as well:
+an account closed, opened again, given to a new person or linked to a new staff
+record, and somebody who has another address in PhishAwareness, with that
+address. So is each change of Ticketing and Settings, with the fields that
+changed and, for Settings and the webhook's server, what they were before. Above
+all this is the "To review" list of section 9b.
 
-What the sync did to an account, and each change of Ticketing and Settings, is
-listed there under a code name:
-
-| Entry | What happened |
-|---|---|
-| `account_closed_inactive` | The person is departed in PhishAwareness; the account was closed |
-| `account_closed_removed` | The person is not on the staff list any more; the account was closed |
-| `roster_address_changed` | The person has another address in PhishAwareness; the account stays open under the old one |
-| `account_reset_returned` | A closed account opened again; the old password and authenticator no longer work |
-| `account_reset_new_record` | The address has a new staff record under another name; the account starts again as a new person's |
-| `roster_record_changed` | The address has a new staff record under the same name; the account was linked to it |
-| `ticketing_changed`, `settings_changed` | An administrator saved a change |
-
-The page shows when it was, whose account it is and who did it. The details are
-in the answer of `GET /api/portal/admin/activity`: the new address, which fields
-changed, the numbers and the servers before and after. A secret is named there
-and never shown.
+Each line says when it was, whose account it is and who did it: a person, or
+"the portal's sync". A secret is named there and never shown. The few details
+the page leaves out, such as how many devices were forgotten, are in the answer
+of `GET /api/portal/admin/activity`.
 
 ### Upgrading from a version before two-step sign-in
 

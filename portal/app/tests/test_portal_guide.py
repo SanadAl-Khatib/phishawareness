@@ -59,19 +59,19 @@ def test_section_10_has_every_table():
     assert {name for cell in first for name in re.findall(r"`(\w+)`", cell)} == set(Base.metadata.tables)
 
 
-def test_the_activity_page_s_code_names_are_the_records():
-    """Section 9a explains the entries the page shows by their code name. Each is one the portal writes, and
-    the page has no words of its own for it - once it has, the guide's table goes."""
-    rows = re.findall(r"^\| (`[^|]*) \| (?:The|A|An) ", _section("9a"), re.M)
-    names = re.findall(r"`([a-z_]+)`", " ".join(rows))
+def test_the_activity_page_has_words_for_what_the_guide_no_longer_translates():
+    """Section 9a had a table for eight entries the page showed by their code name. The page says each in
+    words now (spa-tests/activity-sync-words.test.js has them), so the guide names none."""
     app = REPO / "portal" / "app"
-    code = "".join((app / name).read_text(encoding="utf-8")
-                   for name in ("remediation.py", "leavers.py", "routes_admin.py"))
+    code = "".join((app / name).read_text(encoding="utf-8") for name in ("remediation.py", "leavers.py"))
+    settings = (app / "routes_admin.py").read_text(encoding="utf-8")
+    names = {*re.findall(r'"((?:account|roster)_[a-z_]+)"', code),
+             *re.findall(r'_on_record\(db, request, admin, "([a-z_]+)"', settings)}
     page = (app / "static" / "js" / "admin.js").read_text(encoding="utf-8")
     assert len(names) == 8
     for name in names:
-        assert f'"{name}"' in code, name
-        assert name not in page, name
+        assert f"    {name}:'" in page, name
+        assert name not in GUIDE, name
 
 
 def test_the_numbers_are_the_code_s():
