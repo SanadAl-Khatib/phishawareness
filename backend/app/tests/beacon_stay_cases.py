@@ -8,6 +8,10 @@ first one, and the first one above the engine's 10 s; a longer stay on the same 
 longest row there is. A post is reduced to one event a kind first, asks what is stored in one query that loads
 no event, and writes a kind once at most.
 
+The rows raised are the beacon's own (chat 73's last check, sec-3): a stay that a script of the organisation
+sent through the events API, or a CSV file brought, keeps its seconds, its date and what it says of where it
+came from, whatever anybody posts to the public beacon - whose longer stay is then a row of its own.
+
 Nothing that reads the stays answers otherwise: a twin person has the rows the old rule stored - a row for
 each stay longer than all before it - and both are read at every date (_as_the_old_rule_stored_them). Each
 case makes its own organisation (Postgres's database is shared and outlives a run)."""
@@ -67,13 +71,26 @@ def _audits(tid: str) -> list[int]:
                 s.query(m.AuditLog).filter_by(tenant_id=tid, action="ingest_beacon_events")]
 
 
-def _put(cid: str, *stays) -> None:
-    """Stays put in the table as the old rule stored them, a row each: (seconds, when)."""
+def _whole(cid: str) -> list[tuple]:
+    """The campaign's stays with what each says of where it came from, the oldest first."""
+    e = m.InteractionEvent
+    with base.SessionLocal() as s:
+        return [(x.value, x.occurred_at, x.event_metadata) for x in
+                s.query(e).filter_by(campaign_id=cid, event_type=m.EventType.dwell)
+                .order_by(e.occurred_at, e.value)]
+
+
+OURS = {"source": "beacon"}
+
+
+def _put(cid: str, *stays, metadata=OURS) -> None:
+    """Stays put in the table as the old rule stored them, a row each: (seconds, when) - or, with a `metadata`
+    of its own, as the events API stores a script's."""
     with base.SessionLocal() as s:
         t = s.query(m.CampaignTarget).filter_by(campaign_id=cid).one()
         s.add_all(m.InteractionEvent(tenant_id=t.tenant_id, campaign_id=cid, employee_id=t.employee_id,
                                      event_type=m.EventType.dwell, value=seconds, occurred_at=at,
-                                     event_metadata={"source": "beacon"}) for seconds, at in stays)
+                                     event_metadata=metadata) for seconds, at in stays)
         s.commit()
 
 
@@ -144,6 +161,27 @@ def _read(tid: str, cid: str, local_run: bool) -> dict:
     return read
 
 
+def a_scripts_stay_between_the_beacons_leaves_the_readers_as_before() -> None:
+    """31.5 s told by a script on day 2.5, between the VISITS: the first above 10 s is the script's, and of
+    the beacon's own later ones only those longer than it were ever stored."""
+    script, sides = SCRIPTS[0], {}
+    for who in ("now", "old rule"):
+        tid, cid, rid = _person(local_run=False)
+        _post(tid, rid, T, {"type": "clicked"})
+        if who == "now":
+            for day, seconds in VISITS:
+                if day == 3:
+                    _put(cid, (31.5, _day(2.5)), metadata=script)
+                _post(tid, rid, _day(day), _stay(seconds))
+            _expect(_whole(cid), [(10.0, T, OURS), (31.5, _day(2.5), script), (300.0, _day(5), OURS)])
+        else:
+            _put(cid, (3, T), (8, _day(1)), (10, _day(2)), (60, _day(5)), (300, _day(7)))
+            _put(cid, (31.5, _day(2.5)), metadata=script)
+        sides[who] = _read(tid, cid, local_run=False)
+    _expect({n: at and at[0] for n, at in sides["now"]["at"].items()}, {**DEPTHS, 2.9: 20})
+    _expect(sides["now"], sides["old rule"])
+
+
 def _as_the_old_rule_stored_them(local_run: bool) -> None:
     tid, cid, rid = _person(local_run=local_run)
     tid2, old, rid2 = _person(local_run=local_run)
@@ -181,7 +219,8 @@ def rows_stored_before_stay_and_the_longest_is_raised() -> None:
 
 
 def a_row_without_its_seconds_is_a_stay_of_none() -> None:
-    """The events API stores one so: it counts as 0 s, as the engine reads it - and grows as a first stay."""
+    """The beacon stores one so when a post tells no seconds: it counts as 0 s, as the engine reads it - and
+    grows as a first stay."""
     tid, cid, rid = _person(local_run=False)
     _put(cid, (None, T))
     _post(tid, rid, _day(1), _stay(0))
@@ -194,6 +233,44 @@ def a_row_without_its_seconds_is_a_stay_of_none() -> None:
     _put(cid, (None, T), (5, _day(1)))          # and never the longest, whatever an engine sorts a NULL as
     _post(tid, rid, _day(2), _stay(8))
     _expect(_rows(cid), [(None, T), (8.0, _day(1))])
+
+
+# what a script of the organisation says of where its events came from - and what one says that does not: the
+# events API takes an event without any metadata, and a CSV file has no column for it
+SCRIPTS = ({"source": "our-lms", "page": 7}, {"page": 7}, {"source": None}, {"source": "Beacon"}, {}, None)
+
+
+def a_stay_of_another_writer_is_never_changed() -> None:
+    """A script's 31.5 s, then 45 s, 60 s and 50 s told by the public beacon: the script's row stays as it was
+    sent, and the beacon has one of its own, on the audit log, dated when it passed the script's and raised by
+    the next - whatever the script said of itself."""
+    for metadata in SCRIPTS:
+        tid, cid, rid = _person(local_run=False)
+        _put(cid, (31.5, T), metadata=metadata)
+        _post(tid, rid, _day(1), _stay(20))                     # not the longest: nothing
+        _expect((_whole(cid), _audits(tid)), ([(31.5, T, metadata)], []))
+        for day, seconds in ((2, 45), (3, 60), (4, 50)):
+            _post(tid, rid, _day(day), _stay(seconds))
+        _expect((_whole(cid), _audits(tid)), ([(31.5, T, metadata), (60.0, _day(2), OURS)], [1]))
+
+
+def each_writers_stay_is_raised_on_its_own_side_of_ten_seconds() -> None:
+    """The beacon's 3 s, a script's 31.5 s a day later, then 45 s told by the beacon: its 3 s raised would be
+    a stay above 10 s dated before there was one. A row more, dated its day - and never a third. A script's
+    8 s beside it, below the 10: the beacon's own 3 s is what 9 s raises."""
+    script = SCRIPTS[0]
+    tid, cid, rid = _person(local_run=False)
+    _post(tid, rid, T, _stay(3))
+    _put(cid, (31.5, _day(1)), metadata=script)
+    for day, seconds in ((2, 45), (3, 60), (4, 9), (5, 300)):
+        _post(tid, rid, _day(day), _stay(seconds))
+    _expect((_whole(cid), _audits(tid)),
+            ([(3.0, T, OURS), (31.5, _day(1), script), (300.0, _day(2), OURS)], [1, 1]))
+    tid, cid, rid = _person(local_run=False)
+    _post(tid, rid, T, _stay(3))
+    _put(cid, (8, _day(1)), metadata=script)
+    _post(tid, rid, _day(2), _stay(9))
+    _expect((_whole(cid), _audits(tid)), ([(9.0, T, OURS), (8.0, _day(1), script)], [1]))
 
 
 def nobody_elses_stay_and_no_other_campaigns_is_touched() -> None:
@@ -324,7 +401,10 @@ CASES = [fifty_growing_stays_in_one_post_are_one_row, growing_stays_over_many_po
          a_longer_stay_beside_a_new_flag_is_raised_and_the_flag_stored,
          a_local_runs_readers_answer_as_when_each_longer_stay_was_a_row,
          a_gophish_campaigns_readers_answer_as_when_each_longer_stay_was_a_row,
+         a_scripts_stay_between_the_beacons_leaves_the_readers_as_before,
          rows_stored_before_stay_and_the_longest_is_raised, a_row_without_its_seconds_is_a_stay_of_none,
+         a_stay_of_another_writer_is_never_changed,
+         each_writers_stay_is_raised_on_its_own_side_of_ten_seconds,
          nobody_elses_stay_and_no_other_campaigns_is_touched, a_stay_that_waited_is_dated_when_it_came,
          a_post_costs_the_same_after_one_stay_and_after_five_hundred,
          every_kind_at_once_costs_one_read_and_one_write_a_kind_at_most,

@@ -284,17 +284,27 @@ def _new(ev: dict, on_record: dict[str, float], once: Collection[str]) -> bool:
     return kind not in _FLAG_EVENTS and kind not in once
 
 
-def _raise_longest(db, target: m.CampaignTarget, seconds: float, at: datetime) -> None:
-    """The recipient's longest stay on record is `seconds` now - no row is added (N3690). Its date stays the
-    earliest it was told: `at` is earlier only for a stay that waited for its rid (_apply_pending_for)."""
+def _raise_longest(db, target: m.CampaignTarget, source: str, seconds: float, at: datetime) -> bool:
+    """The recipient's longest stay stored by `source` itself, on the same side of the engine's
+    DWELL_THRESHOLD_SECONDS, is `seconds` now - no row is added (N3690). False: there is none such, and
+    nothing was changed. A row of another source - a script's, sent through the events API - or of none
+    named - a script's that said none, a CSV file's: ours always name theirs - is never touched (the last
+    check's sec-3; design call N3720). Its date stays the earliest it was told: `at` is earlier only for a
+    stay that waited for its rid (_apply_pending_for)."""
     e = m.InteractionEvent
+    stay = func.coalesce(e.value, 0)
+    same_side = (stay > DWELL_THRESHOLD_SECONDS if seconds > DWELL_THRESHOLD_SECONDS
+                 else stay <= DWELL_THRESHOLD_SECONDS)
     longest = (select(e.id).where(e.campaign_id == target.campaign_id, e.employee_id == target.employee_id,
-                                  e.event_type == m.EventType.dwell)
-               .order_by(func.coalesce(e.value, 0).desc(), e.occurred_at).limit(1).scalar_subquery())
+                                  e.event_type == m.EventType.dwell, same_side,
+                                  e.event_metadata["source"].as_string() == source)
+               .order_by(stay.desc(), e.occurred_at).limit(1).scalar_subquery())
     told = literal(at, e.occurred_at.type)
-    db.execute(update(e).where(e.id == longest)
-               .values(value=seconds, occurred_at=case((e.occurred_at > told, told), else_=e.occurred_at))
-               .execution_options(synchronize_session=False))
+    raised = db.execute(update(e).where(e.id == longest)
+                        .values(value=seconds,
+                                occurred_at=case((e.occurred_at > told, told), else_=e.occurred_at))
+                        .execution_options(synchronize_session=False))
+    return raised.rowcount == 1
 
 
 def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
@@ -307,9 +317,11 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
     s5-sec-1; design call N3690) - whoever holds one link can post ever longer
     ones without end: they are two rows at most, the first stay and the first
     one above the engine's DWELL_THRESHOLD_SECONDS, each dated when it came; a
-    longer stay on the same side of it raises the longest row there is. So
-    the engine's step, at every date, and the longest stay are what they were
-    when each longer stay was a row; rows stored before are left as they are.
+    longer stay on the same side of it raises the longest one there of the
+    same `source` (_raise_longest), and is a row of its own when `source` has
+    none there: another writer's row keeps what it says. So the engine's step,
+    at every date, and the longest stay are what they were when each longer
+    stay was a row.
     The events are reduced to one a kind first (compact_events), and what is
     stored is asked in one query a time.
 
@@ -350,9 +362,7 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
         if not _new(ev, stored, once):
             continue
         kind, seconds = ev["type"], ev.get("seconds")
-        if (kind == "dwell" and kind in stored
-                and ((seconds or 0) > DWELL_THRESHOLD_SECONDS) == (stored[kind] > DWELL_THRESHOLD_SECONDS)):
-            _raise_longest(db, target, seconds, occurred_at)
+        if kind == "dwell" and kind in stored and _raise_longest(db, target, source, seconds, occurred_at):
             continue
         db.add(m.InteractionEvent(
             tenant_id=target.tenant_id, campaign_id=target.campaign_id,
