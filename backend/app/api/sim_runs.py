@@ -200,6 +200,8 @@ NOT_READY = ("Only a ready draft is approved, and this one is {status} - write a
              "draft or a kept one. Nothing was approved.")
 NOT_THE_NEWEST = ("A newer draft of this kind was written since, and a send takes the newest - approve that "
                   "one. Nothing was approved.")
+NOT_FOR_THIS_RUN = ("This draft was written for another tier or attack vector than this run's, so it cannot "
+                    "be sent - write a new one. Nothing was approved.")
 # a call refused before anything left this PC with one of errors.py's own kinds - as K7 answers them (N3377)
 _NOT_SENT_STATUS = {errors.NO_KEY: 409, errors.KEY_UNREADABLE: 409, errors.ENVIRONMENT: 503, errors.BUSY: 503}
 # halt and complete (R3)
@@ -271,7 +273,8 @@ _APPROVE_REFUSALS = {
     409: {"model": s.ErrorOut,
           "description": "The draft is not approved: its run is not a draft any more (sent, halted or "
                          "completed - meanwhile too), it is approved already, it is not ready (refused or "
-                         "failed), or a newer draft of its kind was written since. Nothing was approved."},
+                         "failed), a newer draft of its kind was written since, or it was written for "
+                         "another tier or attack vector than the run's. Nothing was approved."},
     422: {"description": "A body of the wrong shape (FastAPI's list: `draft`, an id, and nothing else) - or "
                          "a sentence (`detail`): the run has no such draft (another run's or "
                          "organisation's - naming nothing of it). Nothing was approved."},
@@ -620,12 +623,18 @@ def _kind(run_tier: int, tier: int) -> m.DraftKind:
     return m.DraftKind.tier2_fallback if run_tier == 3 and tier == 2 else m.DraftKind.main
 
 
-def _sendable(draft: m.AIDraft | None, kind: m.DraftKind, campaign: m.Campaign) -> bool:
-    """Whether a kind's newest draft may be sent (SR-04): approved, with its content, written for the run's
-    vector and the kind's tier - the run's own, 2 for the Tier 2 draft."""
-    tier = 2 if kind is m.DraftKind.tier2_fallback else campaign.tier
+def _written_for(draft: m.AIDraft, campaign: m.Campaign) -> bool:
+    """Whether a draft is written for the run's vector and its kind's tier - the run's own, 2 for the Tier 2
+    draft."""
+    tier = 2 if draft.kind == m.DraftKind.tier2_fallback else campaign.tier
+    return draft.tier == tier and draft.vector == campaign.attack_vector
+
+
+def _sendable(draft: m.AIDraft | None, campaign: m.Campaign) -> bool:
+    """Whether a kind's newest draft may be sent (SR-04): approved, with its content, and written for the
+    run."""
     return (draft is not None and draft.status == m.DraftStatus.approved and draft.content is not None
-            and draft.tier == tier and draft.vector == campaign.attack_vector)
+            and _written_for(draft, campaign))
 
 
 def _people(db: Session, campaign: m.Campaign) -> list[tuple[m.CampaignTarget, m.Employee]]:
@@ -914,12 +923,13 @@ def approve_draft(tenant_id: str, run_id: str, body: ss.ApproveIn, db: Session =
     """Approve ONE draft of the run - the one named, a ready one, the newest of its kind (SR-04): a send takes
     each kind's newest draft, so a newer one made after an approval makes that kind unapproved again, and an
     older one approved would never be sent - an attempt that came to no draft (refused, failed) is none
-    (N3325). Once, and only before the run is sent: the run's row is held first (N3465) - two approvals at
-    once, or an approval and a send or a draft's store, take their turns, and the draft is read after it. An
-    approved draft's content never changes (nothing writes it after its store). The managers approve - the
-    creator among them (decision 42 (1)); `approved_by` the approver's email; one audit row (who approved
-    which draft - CP-08). The answer is the run, each draft with its preview: in our frame, as one person of
-    the run will receive it (N3463)."""
+    (N3325). Written for the run's vector and its kind's tier, as the send asks it: never an approval the send
+    then refuses (N3578). Once, and only before the run is sent: the run's row is held first (N3465) - two
+    approvals at once, or an approval and a send or a draft's store, take their turns, and the draft is read
+    after it. An approved draft's content never changes (nothing writes it after its store). The managers
+    approve - the creator among them (decision 42 (1)); `approved_by` the approver's email; one audit row (who
+    approved which draft - CP-08). The answer is the run, each draft with its preview: in our frame, as one
+    person of the run will receive it (N3463)."""
     enforce_tenant(user, tenant_id)
     campaign, _ = find_run(db, tenant_id, run_id)
     if campaign.status != m.CampaignStatus.draft:
@@ -936,6 +946,8 @@ def approve_draft(tenant_id: str, run_id: str, body: ss.ApproveIn, db: Session =
         raise HTTPException(409, NOT_READY.format(status=_value(draft.status)))
     if _newest_of_kind(db, campaign, draft.kind).id != draft.id:
         raise HTTPException(409, NOT_THE_NEWEST)
+    if not _written_for(draft, campaign):          # only a hand edit parts them (R7); a send would refuse it
+        raise HTTPException(409, NOT_FOR_THIS_RUN)
     draft.status, draft.approved_at, draft.approved_by = m.DraftStatus.approved, _now(), user.email
     _audit(db, tenant_id, user.email, "approve_sim_run_draft",
            {"run": campaign.id, "draft": draft.id, "kind": _value(draft.kind),
@@ -991,7 +1003,7 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
     newest = {d.kind: d for d in _drafts(db, campaign) if d.status in WRITTEN}
     lacking: dict[m.DraftKind, list[m.Employee]] = {}
     for target, e in people:
-        if not _sendable(newest.get(kinds[target.id]), kinds[target.id], campaign):
+        if not _sendable(newest.get(kinds[target.id]), campaign):
             lacking.setdefault(kinds[target.id], []).append(e)
     if lacking:
         raise HTTPException(409, NOT_APPROVED.format(who="; ".join(

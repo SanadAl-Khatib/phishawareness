@@ -11,6 +11,8 @@ POST /api/v1/tenants/{tid}/sim/runs/{id}/approve - body {draft: id} - answers `R
   that came to no draft (refused or failed, no content) is none: the ready or approved draft before it stays
   its kind's newest (N3325, re-3); an approved draft's content never changes. A kept copy starts ready and
   needs this run's approval.
+* Never an approval the send then refuses (F-b): a draft written for another tier or vector than the run's -
+  only a hand edit parts them (R7) - is refused with its own sentence (design call N3578).
 * `approved_by` is the approver's email; one audit row: who approved which draft (CP-08). The answer shows
   each draft in our frame as one person of the run will receive it (its preview).
 * The managers approve - the creator among them (decision 42 (1)); department viewers 403.
@@ -233,6 +235,40 @@ def test_a_new_draft_of_the_kind_after_the_approval_makes_it_unapproved_and_chan
     assert row(approved).status == m.DraftStatus.approved and row(approved).content == CONTENT
     r = send(client, acme, run["id"], auth)
     assert r.status_code == 409 and r.json()["detail"].startswith(sim_runs.NOT_APPROVED.split("{who}")[0])
+
+
+# --- written for this run's tier and vector (F-b, N3578) ----------------------------------------------------
+@pytest.mark.parametrize("change", [{"tier": 1}, {"tier": 3}, {"vector": "link_only"}],
+                         ids=["a lower tier", "a higher tier", "another vector"])
+def test_a_draft_written_for_another_tier_or_vector_is_not_approved(client, acme, operator, change):
+    """The send refuses such a draft; the approval does before it, saying why - and a new one is approved."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)                                           # Tier 2, credential_harvest
+    other = draft(run["id"], status="ready", **change)
+    r = approve(client, acme, run["id"], auth, other)
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.NOT_FOR_THIS_RUN})
+    assert row(other).status == m.DraftStatus.ready and row(other).approved_by is None and audits() == []
+    assert approve(client, acme, run["id"], auth, draft(run["id"], status="ready")).status_code == 200
+
+
+def test_the_tier_2_draft_of_a_tier_3_run_is_written_for_tier_2(client, acme, operator):
+    auth, _ = operator
+    run = a_run(client, acme, auth, tier=3)                                   # nobody has a manager on file
+    at_tier_3 = draft(run["id"], "tier2_fallback", status="ready", tier=3)
+    r = approve(client, acme, run["id"], auth, at_tier_3)
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.NOT_FOR_THIS_RUN})
+    at_tier_2 = draft(run["id"], "tier2_fallback", status="ready", tier=2)
+    assert approve(client, acme, run["id"], auth, at_tier_2).status_code == 200
+
+
+def test_an_older_draft_of_another_tier_hears_of_the_newer_one(client, acme, operator):
+    """What helps most is said: there is a newer draft to approve."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)
+    older = draft(run["id"], status="ready", tier=1, at=T0)
+    draft(run["id"], status="ready", at=T0 + timedelta(minutes=5))
+    r = approve(client, acme, run["id"], auth, older)
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.NOT_THE_NEWEST})
 
 
 # --- the draft named is the run's own (SR-05) ---------------------------------------------------------------
