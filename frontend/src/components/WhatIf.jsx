@@ -79,7 +79,8 @@ function Ahead({ columns, c }) {
         more: they all age alike, so their average stays. It falls once the weights add up to less than {floor}. This
         organisation's HRS is {MODE[today.mode](today)}.</P>
       <P>The Susceptibility Index is such an average too. A campaign the person was only sent counts in it as a 0 from{" "}
-        {today.ignored_after_days} days after its send, which can lower the index; it never touches the HRS.</P>
+        {today.ignored_after_days} days after its send, which can lower the index; a local run ended before then is not
+        counted. This never touches the HRS.</P>
       {held && (
         <P>The remediation portal's baseline floor holds this person's HRS at {figure(held.risk_floor, 1)} or more, however
           long nothing happens.</P>

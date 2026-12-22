@@ -185,7 +185,9 @@ formula uses none of them; the console shows the same values on its page
 | The half-life (days) | 180 | 730 (fixed) | 730 (fixed) | 2000 |
 
 **Added in Phase 9c:** a campaign the person was sent and ignored counts as
-zero risk, in the Susceptibility Index only, from 7 days after the send.
+zero risk, in the Susceptibility Index only, from 7 days after the send. A
+local run that was completed or halted before those 7 days had passed is not
+counted: its people did not have the full time to react.
 The platform records who was sent an email since then; before, a target
 meant "listed", not "sent". In the HRS it would dilute a recent dangerous
 failure, so there it counts nothing. On the study's sample, on top of the

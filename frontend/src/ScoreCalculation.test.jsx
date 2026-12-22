@@ -141,7 +141,8 @@ describe("the page, from the scoring model read", () => {
         + "peak + (1 - alpha) x average. This organisation's HRS is the blend, alpha 0.5, from 0 to 100.",
       "The Susceptibility Index is the same average over the Susceptibility Index's r: sum(r_si x w) / max(sum(w) + "
         + "w_ignored, 1), w_ignored the weight of each campaign the person was only sent, from 7 days after its "
-        + "send - it counts as 0 there, and never in the HRS. The organisation risk is HRS x role sensitivity - Exec x2, Director x1.6, Manager x1.3, Staff x1, "
+        + "send - it counts as 0 there, and never in the HRS. A local run completed or halted before those 7 days had passed "
+        + "is not counted: its people did not have the full time to react. The organisation risk is HRS x role sensitivity - Exec x2, Director x1.6, Manager x1.3, Staff x1, "
         + "anyone else x1.",
     ]);
     for (const sign of MINUS_FOR_TIMES) expect(panel("The formula").textContent).not.toMatch(sign);

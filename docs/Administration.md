@@ -677,7 +677,9 @@ demo's seed writes a profile and the company's events; no page edits them.
    and the Overview count the run.
 7. **End it:** press **Complete** when it is done, or **Halt** to stop it at
    once. Either way its links record nothing from then on, and the run never
-   starts again.
+   starts again. A run ended before 7 days have passed since its send counts for
+   nobody who did nothing with their email: it does not lower their
+   Susceptibility Index. To have it count, leave the run running for the 7 days.
 
 **What is recorded:** that the email was sent, opened and reported, that the
 link was clicked, how long the page was shown (a stay scores above 10
@@ -784,7 +786,8 @@ The headline HRS can combine a person's campaigns three ways, set via env
   (alpha default 0.5); a tunable middle ground.
 
 The Susceptibility Index always uses the weighted mean. A campaign the person
-was sent and ignored counts as a zero in it from 7 days after the send
+was sent and ignored counts as a zero in it from 7 days after the send. A local
+run that was completed or halted before those 7 days had passed is not counted
 ("Sent emails in the Susceptibility Index", at the end of this guide).
 
 Change the mode in `.env` (or the environment) and run **Recompute**. Nothing
@@ -1004,7 +1007,10 @@ Two changes fixed the "everything shows Low" problem:
 Since Phase 9c the platform records who was sent a campaign: from GoPhish's
 "Email Sent" and from a local run's own send. A campaign that a person was
 sent and did nothing with counts as a zero in their Susceptibility Index, from
-7 days after the send. The HRS, its band and its counts do not change by it.
+7 days after the send. A local run that was completed or halted before those 7
+days had passed is not counted. An ignored email makes a person look safer in
+the index, so it counts only when they had the full 7 days to react. The HRS,
+its band and its counts do not change by a send.
 
 **At the upgrade the index can go down, once.** The first **Sync now** records the
 sends of every past campaign GoPhish still lists. At the next Recompute, or

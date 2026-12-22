@@ -104,7 +104,11 @@ nothing. When a person's only events in a campaign are sends, the campaign
 is ignored: it is never part of the HRS, its band or its counts. In the
 Susceptibility Index it counts as a zero from 7 days after the last send, so
 a person who leaves simulated emails alone is shown as harder to fool. Until
-then they may still open it. An email GoPhish could not send ("Error Sending
+then they may still open it. A local run that was completed or halted before
+those 7 days had passed is not counted at all, not later either. An ignored
+email makes a person look safer in the index, so it counts only when they had
+the full 7 days to react. A GoPhish campaign counts whenever it was completed.
+An email GoPhish could not send ("Error Sending
 Email") is no send. Only the webhook, the sync and a local run's own send
 record one: the events endpoints do not take a `sent` event.
 

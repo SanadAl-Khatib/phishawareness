@@ -70,7 +70,8 @@ describe("a person's score ahead", () => {
         + "alike, so their average stays. It falls once the weights add up to less than 1. This organisation's HRS is the "
         + "blend, alpha 0.5.",
       "The Susceptibility Index is such an average too. A campaign the person was only sent counts in it as a 0 from 7 "
-        + "days after its send, which can lower the index; it never touches the HRS.",
+        + "days after its send, which can lower the index; a local run ended before then is not counted. This never "
+        + "touches the HRS.",
     ]);
   });
 

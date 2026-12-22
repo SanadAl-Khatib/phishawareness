@@ -95,7 +95,8 @@ function Formula({ model }) {
       <P><strong>The Susceptibility Index</strong> is the same average over the Susceptibility Index's r:{" "}
         <code>sum(r_si x w) / max(sum(w) + w_ignored, {figure(c.EVIDENCE_FLOOR)})</code>, w_ignored the weight of each
         campaign the person was only sent, from {c.IGNORED_AFTER_DAYS} days after its send - it counts as 0 there, and
-        never in the HRS. <strong>The organisation risk</strong>{" "}
+        never in the HRS. A local run completed or halted before those {c.IGNORED_AFTER_DAYS} days had passed is not
+        counted: its people did not have the full time to react. <strong>The organisation risk</strong>{" "}
         is <code>HRS x role sensitivity</code> - {roles}, anyone else x{figure(c.DEFAULT_ROLE_SENSITIVITY)}.</P>
     </Panel>
   );

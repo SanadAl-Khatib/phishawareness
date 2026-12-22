@@ -60,6 +60,35 @@ test("the upgrade's note is in both guides: the first sync back-fills, the index
   for (const file of portal) expect(read(`portal/app/${file}`), file).not.toMatch(/susceptib/i);
 });
 
+// The user's decision of 22 December 2026 ("Stop counting them"): a local run completed or halted before the wait was over
+// is no ignored email for who only got it. The documents are held to each other and to the wait's own number; the rule
+// itself is scoring/service.py's (H-b, the same day), held by the backend's tests
+test("a local run ended before the wait is over is not counted, wherever the rule is told - and why", () => {
+  const early = `A local run that was completed or halted before those ${WAIT()} days had passed is not counted`;
+  const places = {
+    [GUIDE]: part(GUIDE, "## 5. Event mapping"),
+    [`${ADMIN}, the calculation`]: flat(read(ADMIN)).match(/The Susceptibility Index always uses the weighted mean\.[\s\S]*?\. Change the mode/)?.[0],
+    [`${ADMIN}, the sends`]: part(ADMIN, "### Sent emails in the Susceptibility Index (Phase 9c)"),
+    "docs/Capstone2_Spec.md": part("docs/Capstone2_Spec.md", "### Secondary metric B - Susceptibility Index"),
+    "docs/Evaluation.md": flat(one("docs/Evaluation.md", /\n(\*\*Added in Phase 9c:\*\*[\s\S]*?)\n\n/)),
+  };
+  for (const [where, text] of Object.entries(places)) expect(text, where).toContain(early);
+  // why: in the guides, in the same words
+  const why = `An ignored email makes a person look safer in the index, so it counts only when they had the full ${WAIT()} days `
+    + "to react.";
+  for (const where of [GUIDE, `${ADMIN}, the sends`]) expect(places[where], where).toContain(why);
+  // a GoPhish campaign ended early counts as before
+  expect(places[GUIDE]).toContain("A GoPhish campaign counts whenever it was completed");
+  // and where a manager is told to press Complete
+  const steps = part(ADMIN, "## Simulations: local runs (Phase 9c)");
+  const end = steps.slice(steps.indexOf("7. **End it:**"), steps.indexOf("**What is recorded:**"));
+  expect(end).toContain(`A run ended before ${WAIT()} days have passed since its send counts for nobody who did nothing with their email: `
+    + "it does not lower their Susceptibility Index.");
+  // no place tells the wait without it: each that names it in days is one of these
+  const told = (path) => (flat(read(path)).match(new RegExp(`(?:from|once) ${WAIT()} days (?:after|have passed)`, "g")) ?? []).length;
+  expect([GUIDE, ADMIN, "docs/Capstone2_Spec.md", "docs/Evaluation.md"].map(told)).toEqual([1, 2, 1, 2]);
+});
+
 test("the opening: GoPhish runs the campaigns to real mailboxes, and a local run needs none", () => {
   const text = flat(read(GUIDE));
   const opening = text.slice(0, text.indexOf("## 1. "));
