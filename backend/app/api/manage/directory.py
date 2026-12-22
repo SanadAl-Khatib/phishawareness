@@ -128,6 +128,10 @@ class LdapConfigIn(BaseModel):
     user_filter: str | None = Field(default=None, max_length=400)
 
 
+PASSWORD_DROPPED = ("Enter the bind password again: the saved one was for the address before this one, and "
+                    "is gone.")
+
+
 def _ldap_status_dict(db, t) -> dict:
     """The tenant's own settings - or the server's, only while it may use
     them (N3): never another organisation's directory details. Its own password:
@@ -153,17 +157,23 @@ def set_ldap_config(tenant_id: str, body: LdapConfigIn,
                     db: Session = Depends(get_db),
                     user: CurrentUser = Depends(_ADMIN)):
     """Set the tenant's on-prem AD (LDAP) connection. Admins only. bind
-    password is write-only."""
+    password is write-only. An address that leads elsewhere and comes without
+    a password drops the saved one, as the GoPhish key's does (N3782): a bind
+    would send it there, by ldap:// in clear."""
     enforce_tenant(user, tenant_id)
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
         raise HTTPException(404, "tenant not found")
+    dropped = False
     if body.uri is not None:
         u = body.uri.strip()
         if u and not u.lower().startswith(("ldap://", "ldaps://")):
             raise HTTPException(400, "LDAP uri must start with ldap:// or ldaps://")
         if u:
             _allowed_host(u, t)
+        if body.bind_password is None and outbound.origin(u) != outbound.origin(t.ldap_uri):
+            [dropped] = _secrets_set(db, tenant_id, m.Tenant.ldap_bind_password)
+            t.ldap_bind_password = None
         t.ldap_uri = u or None
     if body.bind_dn is not None:
         t.ldap_bind_dn = body.bind_dn.strip() or None
@@ -177,10 +187,11 @@ def set_ldap_config(tenant_id: str, body: LdapConfigIn,
     [password_set] = _secrets_set(db, tenant_id, m.Tenant.ldap_bind_password)
     _audit(db, tenant_id, user.email, "set_ldap_config",
            {"uri": t.ldap_uri, "base_dn": t.ldap_base_dn,
-            "bind_dn": t.ldap_bind_dn, "password_set": password_set})
+            "bind_dn": t.ldap_bind_dn, "password_set": password_set,
+            **({"password_dropped": True} if dropped else {})})
     db.commit()
     db.refresh(t)
-    return _ldap_status_dict(db, t)
+    return {**_ldap_status_dict(db, t), **({"error": PASSWORD_DROPPED} if dropped else {})}
 
 
 @router.get("/integration/ldap/status")

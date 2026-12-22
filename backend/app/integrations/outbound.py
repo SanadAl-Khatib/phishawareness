@@ -84,6 +84,15 @@ def _host_port(url: str) -> tuple[str, int | None]:
         return "", None
 
 
+def origin(url: str | None) -> tuple[str, str, int | None]:
+    """Where a URL leads: its scheme, host and port - what a saved secret was saved for (N3782)."""
+    try:
+        scheme = urlsplit(url or "").scheme.lower()
+    except ValueError:
+        scheme = ""
+    return scheme, *_host_port(url or "")
+
+
 def _configured() -> set[tuple[str, int | None]]:
     """The server's own GoPhish and LDAP endpoints - exact host AND port."""
     return {_host_port(u) for u in (settings.GOPHISH_API_URL, settings.LDAP_URI) if u}

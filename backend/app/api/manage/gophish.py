@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.api import schemas as s
 from app.api.manage.common import _ADMIN, _MANAGE, _allowed_host, _audit, _secrets_set
 from app.api.security import CurrentUser, enforce_tenant
+from app.config import settings
 from app.db import models as m
 from app.db.base import NulInText, get_db, give_back
 from app.db.maintenance import normalise_email
@@ -68,6 +69,9 @@ def _gp_error(e: _gp.GoPhishError) -> HTTPException:
     return HTTPException(502, f"GoPhish: {e}")
 
 
+KEY_DROPPED = "Enter the API key again: the saved one was for the address before this one, and is gone."
+
+
 def _gophish_status(db, t) -> s.GoPhishStatusOut:
     [key_set] = _secrets_set(db, t.id, m.Tenant.gophish_api_key)
     return s.GoPhishStatusOut(api_key_set=key_set, verify_tls_override=t.gophish_verify_tls,
@@ -79,11 +83,14 @@ def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
                        db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     """Set the tenant's GoPhish base URL, API key (write-only), and/or its
     own TLS-verification override. Admins only. Returns a fresh connection
-    test."""
+    test. An address that leads elsewhere and comes without a key drops the
+    saved key: who moves the address never knew it, and it would go there in
+    this very test (be-data-10; N3782)."""
     enforce_tenant(user, tenant_id)
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
         raise HTTPException(404, "tenant not found")
+    dropped = False
     if body.base_url is not None:
         bu = body.base_url.strip()
         if any(c.isspace() or not c.isprintable() for c in bu):
@@ -92,6 +99,11 @@ def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
             raise HTTPException(400, "base_url must be an http(s) URL")
         if bu:
             _allowed_host(bu, t)
+        # without an address of its own it asks the server-wide one (gophish_sync.connection)
+        before, after = (outbound.origin(url or settings.GOPHISH_API_URL) for url in (t.gophish_base_url, bu))
+        if body.api_key is None and before != after:
+            [dropped] = _secrets_set(db, tenant_id, m.Tenant.gophish_api_key)
+            t.gophish_api_key = None
         t.gophish_base_url = bu or None
     if body.api_key is not None:
         key = body.api_key.strip()
@@ -108,10 +120,14 @@ def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
     db.flush()          # written: whether a key is set is read from its column, never decrypted (N3752)
     [key_set] = _secrets_set(db, tenant_id, m.Tenant.gophish_api_key)
     _audit(db, tenant_id, user.email, "set_gophish_config",
-           {"base_url": t.gophish_base_url, "api_key_set": key_set, "verify_tls": t.gophish_verify_tls})
+           {"base_url": t.gophish_base_url, "api_key_set": key_set, "verify_tls": t.gophish_verify_tls,
+            **({"api_key_dropped": True} if dropped else {})})
     db.commit()
     db.refresh(t)
-    return _gophish_status(db, t)
+    out = _gophish_status(db, t)
+    if dropped:
+        out.error = KEY_DROPPED
+    return out
 
 
 @router.get("/integration/gophish/status", response_model=s.GoPhishStatusOut)

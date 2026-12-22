@@ -105,7 +105,8 @@ In **Manage -> Integration -> Directory sync -> On-prem AD (LDAP)**:
    production).
 2. **Bind DN** - a **read-only** service account (`svc-directory@corp.local` or
    its full DN).
-3. **Bind password** - stored write-only.
+3. **Bind password** - stored write-only. Enter it again whenever you change the
+   server URI: the saved one is dropped with the old address.
 4. **Search base DN** - e.g. `DC=corp,DC=local`.
 5. **User filter** *(optional)* - defaults to
    `(&(objectClass=user)(objectCategory=person))`.
@@ -138,7 +139,9 @@ Orchestrates GoPhish's REST API so the org runs everything from one console:
 ### Setup
 Set the GoPhish admin URL + API key under **Manage -> Integration -> GoPhish sync**
 (GoPhish -> Settings -> API key). The same connection powers both the read-only
-sync and this control surface.
+sync and this control surface. When you change the URL to another server, enter
+the API key again: the saved one is dropped, so that it never goes to an address
+it was not saved for.
 
 ### Guardrails (built in)
 * **Authorization gate** - a launch requires ticking *"I confirm this phishing
