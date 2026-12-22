@@ -21,7 +21,8 @@ import {
   MODEL, MODEL_READ, RUN_EXPLANATION_READ, RUN_SCORES, calculated, explained, explainedRun,
 } from "../../test/explanation.js";
 import {
-  CONTEXT, HALTED, MANAGER, MESSAGES, MESSAGES_READ, PEOPLE, RUN_READ, SENT, TRACE_READ, trace, traced,
+  COMPLETED, CONTEXT, HALTED, MANAGER, MESSAGES, MESSAGES_READ, PEOPLE, RUN_READ, SENT, TRACE_READ, act as change, trace,
+  traced,
 } from "../../test/simRuns.js";
 import { fakeServer, signIn } from "../../test/server.js";
 
@@ -38,6 +39,8 @@ const BEN_REPORTED = traced(BEN, { opened_at: at("18:31"), reported_at: at("18:5
 const CY_REPORTED = traced(CY, { opened_at: at("19:02"), clicked_at: at("19:06"), reported_at: at("19:40"),
   compromise_depth: 6.8, penetration_ratio: 0.119 });
 const ALL = [ANA_SENT, BEN_REPORTED, CY_REPORTED];
+// Ana's scores while she is only sent the run: as before it
+const UNTOUCHED = { ...RUN_SCORES[0], hrs_now: 20.2, band_now: "Low", run_share: 0, cd: 0, r: 0 };
 
 function drawn(run = SENT, routes = {}) {
   signIn(MANAGER);
@@ -200,13 +203,56 @@ describe("under the inbox and the trace", () => {
   });
 
   test("only sent so far: nothing is scored yet, and it says so", async () => {
-    const none = { ...RUN_SCORES[0], hrs_now: 20.2, band_now: "Low", run_share: 0, cd: 0, r: 0 };
     drawn(SENT, { [TRACE_READ()]: { body: trace(SENT, [traced(ANA), ...ALL.slice(1)]) },
-      ...calculated(SENT, [none, ...RUN_SCORES.slice(1)]) });
+      ...calculated(SENT, [UNTOUCHED, ...RUN_SCORES.slice(1)]) });
     await ready();
     expect(total()).toBe("nothing added yet= 0");
     expect(equation().map(([figure]) => figure)).toEqual(["0", "1.3", "0"]);
     expect(panel()).toHaveTextContent("Only sent so far: this run is no part of the HRS until the person does something.");
+  });
+
+  // an ended run's links and inbox record nothing any more (recipients.landing_events, the server's refusals): nobody can
+  // still do anything, so no sentence of it waits for them (N3710)
+  describe("only sent, and the run is over", () => {
+    const onlySent = (run) => ({ body: trace(run, [traced(ANA), ...ALL.slice(1)]) });
+    const share = () => panel().querySelector(".calc-share").textContent;
+
+    test.each([["halted", HALTED], ["completed", COMPLETED]])("a %s run: it ended before they did anything, and nothing is "
+      + "waited for", async (_, run) => {
+      drawn(run, { [TRACE_READ()]: onlySent(run), ...calculated(run, [UNTOUCHED, ...RUN_SCORES.slice(1)]) });
+      await ready();
+      await waitFor(() => expect(share()).toBe("Only sent: the run ended before they did anything with it, so it is no part "
+        + "of the HRS."));
+      expect(total()).toBe("nothing added= 0");
+      expect(panel()).not.toHaveTextContent(/so far|until|yet/);
+    });
+
+    test("someone who did something before the end: their share, as while it ran", async () => {
+      const { user } = drawn(HALTED, { [TRACE_READ()]: onlySent(HALTED),
+        ...calculated(HALTED, [UNTOUCHED, ...RUN_SCORES.slice(1)]) });
+      await ready();
+      await user.click(calc().getByRole("button", { name: "Cy Tran" }));
+      expect(share()).toBe("Without this run it would be 0.0 now: the run's share is +8.8.");
+    });
+
+    // what they did just before Halt is not read yet (N3655): not "until", for the run is over, and not "before they did
+    // anything", for that is not known
+    test("Halt pressed here: nothing is said of the end until the read after it has answered", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      drawn(SENT, { [TRACE_READ()]: [onlySent(SENT), DOWN, onlySent(HALTED)], [change("halt")]: { body: HALTED },
+        ...calculated(SENT, [UNTOUCHED, ...RUN_SCORES.slice(1)]) });
+      await wait(0);
+      expect(share()).toMatch(/until the person does something\.$/);
+      act(() => screen.getByRole("button", { name: "Halt" }).click());
+      await wait(0);
+      expect(calc().getByText("not up to date")).toBeInTheDocument();
+      expect(share()).toBe("Only sent so far: this run is no part of the HRS.");
+      act(() => screen.getAllByRole("button", { name: "Try again" })[0].click());
+      await wait(0);
+      expect(calc().getByText("as it ended")).toBeInTheDocument();
+      expect(share()).toMatch(/^Only sent: the run ended before they did anything/);
+    });
   });
 
   test("the weight and the risk are of the tier the person is scored on now, never the one they were sent - and the "
@@ -293,7 +339,7 @@ test("the portal's floor holds the HRS: said, in the drawer's words, in place of
 describe("as it comes", () => {
   test("read on the trace's own poll - one round, one timer - and the points once", async () => {
     vi.useFakeTimers();
-    const before = explainedRun(SENT, [{ ...RUN_SCORES[0], hrs_now: 20.2, band_now: "Low", run_share: 0, cd: 0, r: 0 }]);
+    const before = explainedRun(SENT, [UNTOUCHED]);
     const { server } = drawn(SENT, { [TRACE_READ()]: [{ body: trace(SENT, [traced(ANA)]) },
       { body: trace(SENT, [ANA_SENT]) }], [RUN_EXPLANATION_READ()]: [{ body: before }, { body: explainedRun(SENT) }] });
     await wait(0);

@@ -26,6 +26,13 @@ const MODE = {
 };
 const DEPTH = "the depth (CD)";
 const RISK = "the risk of this campaign (r)";
+// someone only sent the run: while it runs; once what is shown was read after its end - its links and its inbox record
+// nothing any more -; and between the two, when what they did just before the end may not be read yet (N3655, N3710)
+const ONLY_SENT = {
+  running: "Only sent so far: this run is no part of the HRS until the person does something.",
+  ended: "Only sent: the run ended before they did anything with it, so it is no part of the HRS.",
+  ending: "Only sent so far: this run is no part of the HRS.",
+};
 const isFloored = (mine) => mine.risk_floor !== null && mine.risk_floor !== undefined;
 const signed = (n) => (n > 0 ? `+${figure(n, 1)}` : figure(n, 1));
 
@@ -84,7 +91,8 @@ function Equation({ mine, depth, weights }) {
   );
 }
 
-function One({ person: p, run, model, scores }) {
+// `stage`: one of ONLY_SENT's
+function One({ person: p, run, stage, model, scores }) {
   const w = workedOut(run.vector, p, model.constants);
   const mine = scores?.find((x) => x.employee_id === p.employee_id);
   return (
@@ -95,7 +103,7 @@ function One({ person: p, run, model, scores }) {
         <p className="calc-total">
           {w.sum ? <span className="mono">{w.sum}</span>
             : <span>{w.rule === PROTECTIVE ? "reported without engaging: the depth is 0"
-              : w.depth ? "as the server adds it up" : "nothing added yet"}</span>}
+              : w.depth ? "as the server adds it up" : `nothing added${stage === "running" ? " yet" : ""}`}</span>}
           <span className="mono">= {figure(w.depth)}</span>
         </p>
       </div>
@@ -108,7 +116,7 @@ function One({ person: p, run, model, scores }) {
               <Score words="HRS now" hrs={mine.hrs_now} band={mine.band_now} />
             </div>
             <p className="calc-share">
-              {w.onlySent ? "Only sent so far: this run is no part of the HRS until the person does something."
+              {w.onlySent ? ONLY_SENT[stage]
                 : `Without this run it would be ${mine.hrs_without_run.toFixed(1)} now: the run's share is `
                   + `${signed(mine.run_share)}.`}
             </p>
@@ -193,6 +201,7 @@ export default function RunCalculation({ tenantId, run, trace, explanation, fail
   const one = people.find((p) => p.employee_id === person);
   const scores = explanation?.people;
   const why = failed.explanation;
+  const stage = running ? "running" : atEnd && !failed.trace ? "ended" : "ending";
   return (
     <div className="panel">
       <div className="panel-head">
@@ -210,7 +219,7 @@ export default function RunCalculation({ tenantId, run, trace, explanation, fail
         ) : (!trace || !model) && <p className="center-msg"><span className="spinner" />Reading the calculation...</p>}
         {trace && model && (
           <>
-            {one && <One key={person} person={one} run={run} model={model} scores={scores} />}
+            {one && <One key={person} person={one} run={run} stage={stage} model={model} scores={scores} />}
             {(people.length > 1 || !one) && (
               <Everyone people={people} weights={model.constants.TIER_SEVERITY} scores={scores} chosen={one}
                         onChoose={onChoose} />
