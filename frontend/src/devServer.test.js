@@ -4,6 +4,7 @@
 // it sent no word against being framed: one click on such a page pressed a button of the console. A GoPhish landing
 // page stands at http://localhost. Asked of the real configuration, served (src/test/viteServers.js).
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import process from "node:process";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
@@ -37,4 +38,11 @@ describe.each(["dev", "preview"])("the console served by %s", (name) => {
     expect(JSON.parse(api.body)).toEqual({ asked: "/api/v1/organisations", origin: "http://localhost" });
     expect(api.headers["x-frame-options"]).toBe("the API's own");
   });
+});
+
+// The API listens on 127.0.0.1 alone. "localhost" is two addresses on Windows, and Node may give up on both when the
+// computer is busy: the console then answered 500 for an API that was well (seen by the test above under load).
+test("the proxy asks the API at the address it listens on", () => {
+  const targets = [...readFileSync("vite.config.js", "utf8").matchAll(/"(\/\w+)": "(http[^"]+)"/g)].map((m) => [m[1], m[2]]);
+  expect(targets).toEqual([["/api", "http://127.0.0.1:8000"], ["/health", "http://127.0.0.1:8000"]]);
 });

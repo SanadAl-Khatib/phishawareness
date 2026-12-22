@@ -16,8 +16,8 @@ export default defineConfig({
     headers: { "X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'" },
     port: 5173,
     proxy: {
-      "/api": "http://localhost:8000",
-      "/health": "http://localhost:8000",
+      "/api": "http://127.0.0.1:8000",
+      "/health": "http://127.0.0.1:8000",
     },
   },
   // Console component tests (`npm test`, also run in CI): jsdom + React
