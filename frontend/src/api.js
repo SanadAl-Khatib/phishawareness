@@ -1249,10 +1249,14 @@ export const updateSettings = async (tid, body) => change(`${mg(tid)}/settings`,
 // type - else it is not the setting (a proxy's page, an older or broken server) and is never drawn as
 // one: a page that would go blank, or a setting that is not.
 const textOrNone = (v) => v === null || typeof v === "string";
-const aTime = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
-// a day as the server writes one (YYYY-MM-DD) - a real one
-const aDay = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && aTime(`${v}T00:00:00Z`)
+const parses = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+// a day as the server writes one (YYYY-MM-DD) - a real one: Date rolls an impossible day on ("2026-02-31" is 3 March),
+// so it must come back as itself
+const aDay = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && parses(`${v}T00:00:00Z`)
   && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
+// a time as the server writes one (ISO 8601, the day first) - of a day that exists: another would be drawn as the day
+// it rolls on to (Phase 9c, F-a, N3538)
+const aTime = (v) => parses(v) && aDay(v.slice(0, 10));
 const anObject = (v) => v !== null && typeof v === "object";
 function settingShaped(b) {
   if (!anObject(b) || !anObject(b.your_address) || !anObject(b.data) || !anObject(b.lookup)) return false;
