@@ -69,12 +69,11 @@ in-app **Settings** screen. See `.env.example`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PORTAL_PORT` | 8100 | Portal HTTP port |
 | `PORTAL_DATABASE_URL` | `sqlite:///./portal.db` | Portal's own DB |
 | `PA_BASE_URL` | `http://127.0.0.1:8000` | PhishAwareness API base |
 | `PORTAL_ONBOARDING_FLOOR` | 35 | Baseline HRS pushed after onboarding |
 | `PORTAL_INPERSON_AFTER_DAYS` | 30 | Days elevated before in-person + ticket |
-| `PORTAL_AUTO_SYNC_SECONDS` | 0 | Background escalation loop (launcher sets 300) |
+| `PORTAL_AUTO_SYNC_SECONDS` | 300 | Seconds between two background syncs; 0 turns them off |
 
 ## Tests
 

@@ -5,6 +5,7 @@ four .bat files it opens in windows of their own, and what they run from backend
   and holds a lock while it runs: a second API ends before the app's start, which would put a new setup code
   in the place of the one the first API's window shows.
 - Its windows start whatever the project's folder is called (scripts-9), and so does setup.bat.
+- What portal/.env says counts for the portal it opens (scripts-4).
 
 The launcher itself is never run here: it installs software and opens windows. Its text is read, as
 test_install_scripts.py reads it, and single lines of it are run in cmd in scratch folders, on stand-ins."""
@@ -239,3 +240,41 @@ def test_gophish_is_found_whatever_the_folder_is_called(folder):
     _bat(folder / "project" / "run_gophish.bat", lines[1:-2])
     run = _run_bat(folder / "project", "run_gophish.bat")
     assert run.stderr == "" and f'started in "{folder / "gophish-v1"}"' in run.stdout.splitlines()
+
+
+# --- portal/.env --------------------------------------------------------------------------------------------
+_PORTAL_SETTINGS = """
+import os
+from app.config import settings
+print("portal:", settings.PA_BASE_URL, settings.AUTO_SYNC_SECONDS)
+print("given:", [name for name in ("PA_BASE_URL", "PORTAL_AUTO_SYNC_SECONDS") if name in os.environ])
+"""
+
+
+@windows
+@pytest.mark.parametrize(("env_file", "said"), [
+    ("PA_BASE_URL=https://phish.corp.example\nPORTAL_AUTO_SYNC_SECONDS=0\n",
+     "portal: https://phish.corp.example 0"),
+    ("PORTAL_AUTO_SYNC_SECONDS=900\n", "portal: http://127.0.0.1:8000 900")])
+def test_the_portal_it_opens_has_what_its_env_file_says(tmp_path, monkeypatch, env_file, said):
+    """run_portal.bat set both itself when the shell had not, and a variable wins over the file: the portal
+    asked 127.0.0.1:8000 whatever the file named - an administrator's typed password went there - and synced
+    every 300 s after the file had switched it off. The .bat's own lines and the portal's own config.py, on a
+    scratch portal; only pip and uvicorn are left out."""
+    portal = tmp_path / "portal"
+    (portal / "app").mkdir(parents=True)
+    (portal / "app" / "config.py").write_bytes((ROOT / "portal/app/config.py").read_bytes())
+    (portal / ".env").write_text(env_file, encoding="utf-8")
+    (portal / "show.py").write_text(_PORTAL_SETTINGS, encoding="utf-8")
+    lines = _lines("run_portal.bat")
+    [python] = [i for i, line in enumerate(lines) if line.startswith('set "PYEXE=')]
+    lines[python] = f'set "PYEXE={sys.executable}"'
+    [uvicorn] = [i for i, line in enumerate(lines) if " -m uvicorn app.main:app --port 8100" in line]
+    lines[uvicorn] = '"%PYEXE%" show.py'
+    _bat(tmp_path / "run_portal.bat", [line for line in lines[1:-2] if " -m pip " not in line])
+    for name in ("PA_BASE_URL", "PORTAL_AUTO_SYNC_SECONDS", "PORTAL_USE_DOTENV"):
+        monkeypatch.delenv(name, raising=False)
+    run = _run_bat(tmp_path, "run_portal.bat")
+    assert run.stderr == "" and said in run.stdout.splitlines(), run.stdout
+    monkeypatch.setenv("PORTAL_USE_DOTENV", "0")                 # nothing of the launcher's own then
+    assert "given: []" in _run_bat(tmp_path, "run_portal.bat").stdout.splitlines()
