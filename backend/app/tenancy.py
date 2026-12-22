@@ -89,23 +89,30 @@ def own_or_server(tenant, fields, what: str) -> Connection:
     return Connection(server, "server", None)
 
 
-def lock_roster(db, tenant_id: str) -> None:
-    """Take the tenant's lock before writing its roster and hold it until the
-    transaction ends: every roster writer - manual add, rename or delete,
-    CSV import, directory sync, GoPhish sync, the portal - takes it first,
-    so one that read the roster isn't raced by another inserting the same
-    address (database review), and the lock order is always tenant, then
-    people (recompute locks the same row). Postgres: the tenant row FOR NO
-    KEY UPDATE, which FK checks from child inserts don't wait for. SQLite
-    has no row locks and a plain read takes none: a no-op write takes its
-    database write lock now, so the next writer waits here.
-    By the tenant's id alone, never its row (Phase 9c, F-a, N3539; N2985's
-    and N3460's pattern): loading the row decrypts its six secret columns,
-    and one this server cannot read (another ENCRYPTION_KEY) failed every
-    writer - a person could not even be added by hand (500). No such
-    tenant: nothing is locked, no error."""
+def lock_roster(db, tenant_id: str) -> bool:
+    """The organisation's lock, held until the transaction ends - the one
+    place it is written (N3753). Is the organisation there? When it is not,
+    no row is locked and nothing fails: a caller that needs one asks.
+
+    Every roster writer - manual add, rename or delete, CSV import, directory
+    sync, GoPhish sync - takes it before it writes, so one that read the
+    roster isn't raced by another inserting the same address (database
+    review), and the lock order is always tenant, then people. So does what
+    is decided once per organisation at a time: the store of its scores, the
+    nightly step, the daily summary's lines, the portal's alerts and summary,
+    the trusted countries' save, a local run's create and send, the demo's
+    seed.
+
+    Postgres: the tenant row FOR NO KEY UPDATE, not FOR UPDATE - an insert
+    that checks a foreign key to it (an audit row, an event, a person) does
+    not wait (review DB2). SQLite has no row locks and a plain read takes
+    none: a no-op write takes the database's write lock now, so the next
+    writer waits here - of `name`, never of the primary key, which would run
+    the foreign key scans of every table that refers to tenants. By the id
+    alone, never the row (N3539)."""
     t = m.Tenant
     if db.get_bind().dialect.name == "sqlite":
         db.execute(update(t).where(t.id == tenant_id).values(name=t.name)
                    .execution_options(synchronize_session=False))
-    db.execute(select(t.id).where(t.id == tenant_id).with_for_update(key_share=True))
+    return db.execute(select(t.id).where(t.id == tenant_id)
+                      .with_for_update(key_share=True)).first() is not None

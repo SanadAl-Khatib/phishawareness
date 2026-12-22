@@ -355,7 +355,7 @@ def test_a_recompute_read_before_the_night_and_stored_during_its_scoring_is_olde
     before it. The step stores its own, over them: one's click stays in the stored scores."""
     org = _org()
     tid, one, two = org["tid"], *org["people"]
-    real = upkeep._lock_organisation
+    real = upkeep.lock_roster
     with _Writes(calls=1) as writes, ThreadPoolExecutor(max_workers=1) as pool:
         recompute = pool.submit(_recompute, org)
         assert writes.arrived[0].wait(WAIT_S)
@@ -366,11 +366,11 @@ def test_a_recompute_read_before_the_night_and_stored_during_its_scoring_is_olde
             if not writes.done[0].is_set():
                 writes.let(0)
             return real(db, tenant_id)
-        upkeep._lock_organisation = lock
+        upkeep.lock_roster = lock
         try:
             assert upkeep.recompute_organisation(tid, NIGHT, NIGHT) is True
         finally:
-            upkeep._lock_organisation = real
+            upkeep.lock_roster = real
         answer = recompute.result(WAIT_S)
     # by hand: the Recompute read one's and two's Winter clicks - 4 active people, 2 campaign scores - and
     # stored them; the step read one's Spring click too: (2, 2), two (1, 1), 3 campaign scores - which stay

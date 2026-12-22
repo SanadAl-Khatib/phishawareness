@@ -46,7 +46,7 @@ from typing import Literal, get_args
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, undefer
 from sqlalchemy.orm.exc import StaleDataError
@@ -61,6 +61,7 @@ from app.logging_config import get_logger
 from app.mail import mailer, templates
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
+from app.tenancy import lock_roster
 from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
@@ -377,25 +378,6 @@ class SecurityAlertOut(BaseModel):
     why: Literal["hour", "day"] | None = None
 
 
-def _lock_organisation(db, tenant_id: str) -> None:
-    """One alert decision per organisation at a time - the organisation's lock
-    as every roster writer takes it (tenancy.lock_roster, review DB2):
-    Postgres - its row FOR NO KEY UPDATE, which the inserts of the
-    organisation's rows that check their foreign key do not wait for (FOR
-    UPDATE made them all wait); SQLite - a no-op UPDATE of `name` takes the
-    write lock as the first write (never of the primary key: SQLite would
-    run the foreign key scans of every table that references tenants).
-    lock_roster's two statements - as there (N3539), the row's id selected,
-    never the row (N2985, as FX60's upkeep._lock_organisation): loading the
-    row decrypts the organisation's secret columns, and one this server
-    cannot read (another ENCRYPTION_KEY) failed the portal's alert and
-    summary (500)."""
-    if db.get_bind().dialect.name == "sqlite":
-        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name)
-                   .execution_options(synchronize_session=False))
-    db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True))
-
-
 def _throttled(db, tenant_id: str, email: str, kind: str, now: datetime, where: dict) -> str | None:
     """Why the alert is not sent - HOUR: one about this employee and kind
     went within ALERT_EVERY (a country kind's: from the same place, `where`
@@ -455,7 +437,7 @@ def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = D
     employee = _employee_by_email(db, tenant_id, email)
     if employee is None or not employee.active:
         return JSONResponse(status_code=422, content={"detail": NOT_ON_ROSTER, "code": ROSTER_CODE})
-    _lock_organisation(db, tenant_id)
+    lock_roster(db, tenant_id)         # one decision per organisation at a time
     # Phase 7b (N341): where it was - a country kind's throttle goes by it too (FX2, N423)
     where = {"country": body.country, "second": body.second} if body.kind in COUNTRY_KINDS else {}
     why = _throttled(db, tenant_id, email, body.kind, now, where)
@@ -607,7 +589,7 @@ def portal_review_summary(tenant_id: str, body: PortalSummaryIn, db: Session = D
     first, the emails go before the answer; none could be emailed - off the
     record again, 503, and the portal tries again (N127)."""
     now = sessions._now()
-    _lock_organisation(db, tenant_id)
+    lock_roster(db, tenant_id)         # one decision per organisation at a time
     if _said_today(db, tenant_id, now):
         # nothing of `tenant` after this rollback: it expired the row, and a read would load it whole -
         # every secret decrypted, one this server cannot read a CryptoError, a 500 for a throttled one (R3)

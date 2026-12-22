@@ -198,7 +198,7 @@ WRITERS = {
                   lambda org: (200, {"tenant_id": org.tid, "employees_scored": 2, "campaign_scores": 3})),
     "the portal's floor write": (routes_portal, "persist_scores", _the_portals_floor,
                                  lambda org: (200, org.ann.eid)),
-    "the nightly recompute": (upkeep, "_lock_organisation", _the_nights, lambda org: True),
+    "the nightly recompute": (upkeep, "lock_roster", _the_nights, lambda org: True),
 }
 
 

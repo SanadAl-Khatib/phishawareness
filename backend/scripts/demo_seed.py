@@ -82,6 +82,7 @@ from app.scoring.persist import persist_scores  # noqa: E402
 from app.scoring.service import score_tenant_from_db  # noqa: E402
 from app.synthetic import generate_dataset  # noqa: E402
 from app.synthetic.generator import S_DIRECTOR, S_EXEC, S_MANAGER, S_STAFF  # noqa: E402
+from app.tenancy import lock_roster  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 DEMO_DB_NAME = "phishawareness-demo.db"          # fixed: the only database the seed ever writes (SR-07)
@@ -199,12 +200,10 @@ def manager_for_every_staff_member(people) -> None:
 
 def _one_start_at_a_time(db: Session) -> None:
     """SQLite's write lock, taken before the first look at what is missing and held until the seed's
-    commit (as persist._lock takes it: a no-op UPDATE, by the id alone - it takes the lock with no such
-    organisation too). Two seeds at once would otherwise both find the sends missing and both add them: no
-    rule of the database keeps two equal sends apart (N3532). Two starts never get here together
-    (_this_start_alone)."""
-    db.execute(update(m.Tenant).where(m.Tenant.id == DEMO_TENANT_ID).values(name=m.Tenant.name)
-               .execution_options(synchronize_session=False))
+    commit (tenancy.lock_roster: taken with no such organisation too). Two seeds at once would otherwise
+    both find the sends missing and both add them: no rule of the database keeps two equal sends apart
+    (N3532). Two starts never get here together (_this_start_alone)."""
+    lock_roster(db, DEMO_TENANT_ID)
 
 
 def _organisation_there(db: Session) -> bool:

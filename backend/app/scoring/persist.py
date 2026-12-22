@@ -6,11 +6,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
+from sqlalchemy.exc import NoResultFound
 
 from app.db import models as m
-from app.db.models import Campaign, CampaignScoreRow, Employee, EmployeeScoreRow, Tenant
+from app.db.models import Campaign, CampaignScoreRow, Employee, EmployeeScoreRow
 from app.logging_config import get_logger
+from app.tenancy import lock_roster
 from app.timeutil import as_utc
 
 log = get_logger(__name__)
@@ -18,22 +20,6 @@ log = get_logger(__name__)
 # what a writer that left the stored scores says of them: the nightly step's row of the night,
 # Recompute's answer
 NEWER_STORED = "newer scores were stored after its read"
-
-
-def _lock(session, tenant_id: str) -> None:
-    """The organisation's lock until the transaction ends, as tenancy.lock_roster takes it. Postgres: its row
-    FOR NO KEY UPDATE, not FOR UPDATE - every insert that checks a foreign key to the tenant (webhooks,
-    beacons, syncs) takes a KEY SHARE lock on that row and must not wait. SQLite has no row locks and a SELECT
-    takes none - a FOR UPDATE is not even written there: a no-op UPDATE of its name takes the database's write
-    lock now, before the look at the stored scores (N3080), as the nightly step's lock does
-    (upkeep._lock_organisation). By its id alone, never loaded (F1, as FX60's): loading the row decrypts its
-    secret columns, and one this server cannot read (another ENCRYPTION_KEY) kept the organisation's scores
-    from being stored at all. No such tenant: NoResultFound."""
-    if session.get_bind().dialect.name == "sqlite":
-        session.execute(update(Tenant).where(Tenant.id == tenant_id).values(name=Tenant.name)
-                        .execution_options(synchronize_session=False))
-    session.execute(select(Tenant.id).where(Tenant.id == tenant_id)
-                    .with_for_update(key_share=True)).scalar_one()
 
 
 def _newer(session, tenant_id: str, read_at: datetime) -> datetime | None:
@@ -71,9 +57,9 @@ def persist_scores(session, tenant_id: str, employee_scores, campaign_scores, *,
     `read_at`: when the writer began to read the events these scores were worked out from - models._now()
     just before its read (the read-moment rule, N3080 - the second review's S1, T3): every stored row's
     computed_at is stamped with it, so the Overview's "Scores as of" says when the events were read. Under
-    the organisation's lock (_lock), the stored scores are LEFT as they are when they were read later than
-    `read_at` (_newer): another writer - a Recompute, the portal's floor write, the nightly step - read after
-    this one, and what it stored stays whichever of the two came to store last. Their stamp is answered;
+    the organisation's lock (lock_roster), the stored scores are LEFT as they are when they were read later
+    than `read_at` (_newer): another writer - a Recompute, the portal's floor write, the nightly step - read
+    after this one, and what it stored stays whichever of the two came to store last. Their stamp is answered;
     None when these scores were stored. Either way the transaction ends with a commit - never a rollback,
     which would expire what the caller has loaded (the floor write's organisation row, its secrets deferred:
     a read of it after a rollback loads it whole - the second review's R3).
@@ -87,12 +73,15 @@ def persist_scores(session, tenant_id: str, employee_scores, campaign_scores, *,
     what a store that ended just before the delete would have left - the others' HRS as read (N3587). Asked
     under the lock, which both deletes take first, so none can go before this commit.
 
+    No such organisation: NoResultFound, nothing stored.
+
     Overlapping recomputes are serialised on the tenant row: otherwise each deletes only the rows it can see
     and both insert (audit H14). Any failure rolls the whole replacement back, so the previous scores stay in
     place (L7)."""
     read_at = as_utc(read_at)
     try:
-        _lock(session, tenant_id)
+        if not lock_roster(session, tenant_id):
+            raise NoResultFound(f"no organisation {tenant_id} to store scores for")
         newer = _newer(session, tenant_id, read_at)
         if record is not None:
             session.add(record(newer))

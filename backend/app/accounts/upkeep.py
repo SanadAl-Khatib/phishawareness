@@ -103,6 +103,7 @@ from app.logging_config import get_logger
 from app.mail import mailer, templates
 from app.scoring.persist import NEWER_STORED, persist_scores
 from app.scoring.service import load_tenant_inputs
+from app.tenancy import lock_roster
 from app.timeutil import as_utc
 
 log = get_logger(__name__)
@@ -367,25 +368,11 @@ def _country_lines(db, now: datetime) -> dict[str, list[str]]:
     return lines
 
 
-def _lock_organisation(db, tenant_id: str) -> None:
-    """The organisation's lock, as tenancy.lock_roster takes it - Postgres:
-    its row FOR NO KEY UPDATE (the inserts that check a foreign key to it go
-    on); SQLite: a no-op UPDATE of its name (the database's write lock) - and,
-    as there since N3539, without loading the row (FX60): its secret columns
-    are not decrypted, so one this server cannot read (another
-    ENCRYPTION_KEY) stops no organisation's summary."""
-    if db.get_bind().dialect.name == "sqlite":
-        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name)
-                   .execution_options(synchronize_session=False))
-    else:
-        db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True))
-
-
 def _claim_lines(db, tenant_id: str, lines: list[str], now: datetime) -> str | None:
     """The organisation's lines, claimed for the day: under its lock, its
     record of them - unless one was written within COUNTRY_EVERY (another
     process said them). The record's id; None: not this process's to say."""
-    _lock_organisation(db, tenant_id)
+    lock_roster(db, tenant_id)
     a = m.AuditLog
     if db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == COUNTRY_CLAIM,
                                      a.created_at > now - COUNTRY_EVERY).limit(1)).first() is not None:
@@ -771,7 +758,7 @@ def recompute_organisation(tenant_id: str, night: datetime, now: datetime) -> bo
     audit row of the night (N2923). One whose row of the night is there is
     not scored at all. Else the scores are worked out first - a read, no
     lock, no connection held while they are computed; then, under the
-    organisation's lock (_lock_organisation), the claim: should another
+    organisation's lock (lock_roster), the claim: should another
     process have written the row meanwhile, nothing is written; else
     persist_scores adds the row (night_row), deletes the old scores, inserts
     the new and commits the whole transaction - the row is there only if the
@@ -806,7 +793,7 @@ def recompute_organisation(tenant_id: str, night: datetime, now: datetime) -> bo
                           detail={**did, "scoring_seconds": round(scoring, 1)})
 
     with base.SessionLocal() as db:
-        _lock_organisation(db, tenant_id)
+        lock_roster(db, tenant_id)
         if _recomputed(db, tenant_id, night):        # stored meanwhile: the session's close rolls back
             return False
         newer = persist_scores(db, tenant_id, employee_scores, campaign_scores, read_at=read,

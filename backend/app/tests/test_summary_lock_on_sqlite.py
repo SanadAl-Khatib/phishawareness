@@ -1,5 +1,5 @@
 """FX105 (the server re-review's RS2-2): the daily summary's organisation lock ON SQLITE, held by a test at
-last. upkeep._lock_organisation's SQLite branch (FX60) - a no-op UPDATE of the organisation's name, which
+last. upkeep.lock_roster's SQLite branch (FX60) - a no-op UPDATE of the organisation's name, which
 takes the database's write lock before _claim_lines looks for the day's record - makes a second summary of
 the same moment wait, then find the first's record: the organisation's lines are recorded once and each
 administrator hears them once. FX14's own race test runs on Postgres only (test_postgres.py).

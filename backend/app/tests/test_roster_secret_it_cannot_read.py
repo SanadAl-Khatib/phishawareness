@@ -133,16 +133,16 @@ def test_the_portals_wider_allowance_is_told_naming_the_organisation(portal, acm
 
 def test_the_lock_reads_the_organisations_id_and_nothing_else(orgs):  # noqa: F811
     """Its statements on SQLite: the no-op UPDATE that takes the write lock, then the id - no secret column
-    is even asked for; for an organisation there is none, the same two and no error."""
+    is even asked for; for an organisation that is not there, the same two and no error: it says so."""
     seen = []
 
     def listen(conn, cursor, statement, parameters, context, executemany):
         seen.append(" ".join(statement.split()))
     event.listen(base.engine, "before_cursor_execute", listen)
     try:
-        for tid in (orgs[1], "no-such-organisation"):
+        for tid, there in ((orgs[1], True), ("no-such-organisation", False)):
             with base.SessionLocal() as s:
-                assert lock_roster(s, tid) is None
+                assert lock_roster(s, tid) is there
                 assert list(s.identity_map) == []                 # nothing loaded
     finally:
         event.remove(base.engine, "before_cursor_execute", listen)

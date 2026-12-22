@@ -12,7 +12,7 @@ night by itself - today they are recomputed only by hand, and the scores shown f
   boundary to this machine's own clock, whatever its zone (across summer time, on the US Eastern clock:
   test_night_boundary_summer_time.py).
 * The claim and the audit row (N2923): each organisation on its own - scored first (a read, no lock),
-  then under its lock (upkeep._lock_organisation) its audit row of the night ("nightly_recompute") and its
+  then under its lock (upkeep.lock_roster) its audit row of the night ("nightly_recompute") and its
   new scores in ONE transaction, unless another process wrote that row meanwhile: of several processes
   exactly one stores an organisation's scores each night, and the row is there only if the scores are.
 * One organisation's failure stops no other: it is said as a step's failure is (a busy database a WARNING
@@ -607,7 +607,7 @@ def test_a_person_deleted_while_their_organisation_is_scored_is_left_out_and_the
     gone, kept = a["people"]
     _job().run_once(NIGHT_BEFORE)
     before = _score_ids(a["tid"])
-    real, deleted = upkeep._lock_organisation, []
+    real, deleted = upkeep.lock_roster, []
 
     def deleted_meanwhile(db, tenant_id):
         if not deleted:
@@ -617,7 +617,7 @@ def test_a_person_deleted_while_their_organisation_is_scored_is_left_out_and_the
                     other.execute(delete(model).where(model.employee_id == gone))
                 other.execute(delete(m.Employee).where(m.Employee.id == gone))
         return real(db, tenant_id)
-    monkeypatch.setattr(upkeep, "_lock_organisation", deleted_meanwhile)
+    monkeypatch.setattr(upkeep, "lock_roster", deleted_meanwhile)
     _job().run_once(NIGHT)
     assert _said(nightly) == [] and deleted == [gone]
     [_, (at, detail)] = _rows(a["tid"])

@@ -80,10 +80,10 @@ def _counts(stored: dict) -> dict[str, tuple[int, int]]:
 
 
 def _meanwhile(store, seen: dict):
-    """upkeep._lock_organisation, with `store` run once first - after the step's read and scoring, before
+    """upkeep.lock_roster, with `store` run once first - after the step's read and scoring, before
     its lock: what `store` left is kept in `seen`. Once: a store that takes the lock itself goes straight to
     the real one."""
-    real, once = upkeep._lock_organisation, []
+    real, once = upkeep.lock_roster, []
 
     def lock(db, tenant_id):
         if not once:
@@ -108,7 +108,7 @@ def test_a_recompute_stored_after_its_read_stays(nightly, monkeypatch):  # noqa:
     a = _organisation("Northwind")
     one, two = a["people"]
     seen: dict = {}
-    monkeypatch.setattr(upkeep, "_lock_organisation", _meanwhile(_a_click_and_a_recompute(a), seen))
+    monkeypatch.setattr(upkeep, "lock_roster", _meanwhile(_a_click_and_a_recompute(a), seen))
     assert upkeep.recompute_organisation(a["tid"], NIGHT, NIGHT) is False        # it stored no score
     # by hand: the step read one's Winter click only - (1 scored, 1 engaged) each; Recompute counted one's
     # Spring click too: two campaigns scored, both engaged with (a click) - and that is what stays
@@ -141,7 +141,7 @@ def test_a_floor_written_after_its_read_stays(nightly, monkeypatch):  # noqa: F8
             read_at = m._now()
             persist_scores(s, tenant_id, *score_tenant_from_db(s, tenant_id, as_of=NIGHT), read_at=read_at)
     seen: dict = {}
-    monkeypatch.setattr(upkeep, "_lock_organisation", _meanwhile(floor_write, seen))
+    monkeypatch.setattr(upkeep, "lock_roster", _meanwhile(floor_write, seen))
     assert upkeep.recompute_organisation(a["tid"], NIGHT, NIGHT) is False
     # by hand: no campaign - 0.0 - held at the floor's 35.0: Moderate (25 to 49), org risk 35.0 x 1.0 (no
     # seniority), nothing scored or engaged with - the summary states the floored HRS (Phase 9c, C3); the
@@ -180,7 +180,7 @@ def test_its_row_of_the_night_is_the_nights_claim(nightly, scored, monkeypatch):
     a = _organisation("Northwind")
     one = a["people"][0]
     seen: dict = {}
-    monkeypatch.setattr(upkeep, "_lock_organisation", _meanwhile(_a_click_and_a_recompute(a), seen))
+    monkeypatch.setattr(upkeep, "lock_roster", _meanwhile(_a_click_and_a_recompute(a), seen))
     job = _job()
     job.run_once(NIGHT)
     scored.clear()
@@ -203,7 +203,7 @@ def test_another_processes_night_stored_meanwhile_is_its_claim_alone(nightly, mo
     a = _organisation("Northwind")
     seen: dict = {}
     other = upkeep.recompute_organisation                # the real step, as another process runs it
-    monkeypatch.setattr(upkeep, "_lock_organisation",
+    monkeypatch.setattr(upkeep, "lock_roster",
                         _meanwhile(lambda tenant_id: other(tenant_id, NIGHT, NIGHT), seen))
     assert other(a["tid"], NIGHT, NIGHT) is False        # this process: its read before the other's store
     [(at, detail)] = _rows(a["tid"])                    # the other's row - one
@@ -232,7 +232,7 @@ def test_another_organisations_newer_scores_are_not_its_own(nightly, monkeypatch
     store."""
     a, b = _organisation("Northwind"), _organisation("Southwind")
     seen: dict = {}
-    monkeypatch.setattr(upkeep, "_lock_organisation", _meanwhile(lambda _: _recompute(b["tid"]), seen))
+    monkeypatch.setattr(upkeep, "lock_roster", _meanwhile(lambda _: _recompute(b["tid"]), seen))
     before = _score_ids(a["tid"])
     assert upkeep.recompute_organisation(a["tid"], NIGHT, NIGHT) is True
     assert before == {} and set(_score_ids(a["tid"])) == set(a["people"])

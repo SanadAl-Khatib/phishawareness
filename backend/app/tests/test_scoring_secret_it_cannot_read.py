@@ -5,7 +5,7 @@ scoring settings (service.load_tenant_inputs), for its lock (persist_scores) and
 check that it exists - and loading the row decrypts its six EncryptedSecret columns (crypto.decrypt raises
 CryptoError on a value saved under another key): such an organisation could not be scored at all - not by
 Recompute, not by the nightly step. Now each reads only what it needs - the two settings, the id - as the
-summary's lock and the nightly step's list already did (upkeep._lock_organisation, _organisations: FX60).
+summary's lock and the nightly step's list already did (tenancy.lock_roster, upkeep._organisations: FX60).
 
 Two organisations hold the same people, campaigns and events, and the same scoring override - a blend of
 alpha 0.2, while the server's default is the average (alpha 0.5): the stored figures show that both setting
