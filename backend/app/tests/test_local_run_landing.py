@@ -5,7 +5,8 @@ TR-25, BD-14; N3110, N3111): the local runs' landing route, GET /sim/l?rid= and 
 * On this PC only, checked in code - else 404, as an unknown address: the client a loopback address; the Host
   header exactly the landing base's host (sim_runs.landing_base(): 127.0.0.1, or [::1]) with any port -
   `localhost`, the console's cookies' host, and every other name refused; none of routes_dev._PROXY_HEADERS
-  (imported, Via included). Not routes_dev's development clause, nor its Sec-Fetch-Site rule.
+  (imported, Via included). Not routes_dev's development clause, nor its Sec-Fetch-Site rule. Off this PC no
+  method, trailing slash or number of requests tells its addresses from an unknown one (R-c-2, N3543).
 * A console session's or sign-in's cookie - pa_session, pa_csrf, pa_pending, pa_pending_csrf, plain or
   __Host-, whatever the ENV, or the legacy pair - gets the teaching page, nothing recorded; pa_device alone
   is no session and is taken.
@@ -258,13 +259,76 @@ def test_the_proxy_headers_are_routes_devs_own_via_included():
     assert "via" in sim_landing._PROXY_HEADERS
 
 
+# R-c-3 (N3544): the headers proxies, load balancers and CDNs name the client, the first host or their own
+# pass by - one of them alone refuses. By hand: routes_dev's six, the second adversarial check's list and the
+# best known makers'
+FORWARDED = ("Forwarded", "Via", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP",
+             "X-Forwarded-Port", "X-Forwarded-Server", "X-Forwarded-Prefix", "X-Forwarded-Anything",
+             "X-Original-Forwarded-For", "X-Original-Host", "X-Client-IP", "X-Cluster-Client-IP",
+             "X-ARR-ClientIP", "True-Client-IP", "CF-Connecting-IP", "CF-Connecting-IPv6", "CF-Ray",
+             "CDN-Loop", "Fastly-Client-IP", "Fly-Client-IP", "X-Azure-ClientIP",
+             "X-Envoy-External-Address", "X-Amzn-Trace-Id")
+
+
+def test_routes_devs_own_are_among_them():
+    assert set(routes_dev._PROXY_HEADERS) <= {name.lower() for name in FORWARDED}
+
+
 @pytest.mark.parametrize("path", ["/sim/l?rid=", "/sim/beacon.js"])
-@pytest.mark.parametrize("header", routes_dev._PROXY_HEADERS)
+@pytest.mark.parametrize("header", FORWARDED)
 def test_each_proxy_header_is_404(running, path, header):
     _, rid = running
     r = pc().get(path + (rid if path.endswith("=") else ""), headers={header: "127.0.0.1"})
     assert (r.status_code, r.json()) == (404, NOT_FOUND)
     assert _all_events() == 0
+
+
+# R-c-2 (N3543): another method was 405 (with the methods it takes) and a trailing slash a redirect to the
+# page - answered by the router before the route's own check. Off this PC every such request is what an
+# unknown address answers, to the header.
+OFF = {"a client off this PC": ("203.0.113.9", {}),
+       "another Host": ("127.0.0.1", {"Host": "attacker.example"}),
+       "the console's Host": ("127.0.0.1", {"Host": "localhost:8000"}),
+       "a proxy": ("127.0.0.1", {"X-Forwarded-Server": "proxy"})}
+
+
+@pytest.mark.parametrize("off", OFF)
+@pytest.mark.parametrize("path", ["/sim/l", "/sim/l/", "/sim/beacon.js", "/sim/beacon.js/"])
+def test_off_this_pc_no_method_and_no_slash_tells_it_from_an_unknown_address(running, path, off):
+    _, rid = running
+    ip, headers = OFF[off]
+    browser = pc(client=ip)
+
+    def said(method, where):
+        r = browser.request(method, where, params={"rid": rid}, headers=headers, follow_redirects=False)
+        return r.status_code, r.text, sorted((k, v) for k, v in r.headers.items() if k != "date")
+    for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "PROPFIND"):
+        unknown = said(method, "/nothing/at/all")
+        assert unknown[0] == 404 and said(method, path) == unknown, method
+        assert said(method, "/sim/nothing-here") == unknown, method
+    assert _all_events() == 0
+
+
+def test_off_this_pc_its_rate_limit_does_not_tell_it_either(running, monkeypatch):
+    """An unknown address is never limited: nor are these, off this PC - on it the landing budget stays."""
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)              # the landing group: 10 a minute
+    ratelimit._reset()
+    try:
+        _, rid = running
+        away = pc(client="203.0.113.9")
+        assert {away.get(f"/sim/l?rid={rid}").status_code for _ in range(12)} == {404}
+        assert {_get(rid, headers={"Host": "localhost:8000"}).status_code for _ in range(12)} == {404}
+        assert [_get(rid).status_code for _ in range(12)] == [200] * 10 + [429] * 2
+    finally:
+        ratelimit._reset()
+
+
+def test_on_this_pc_another_method_and_a_slash_are_answered_as_before(running):
+    run_id, rid = running
+    assert (pc().put(f"/sim/l?rid={rid}").status_code, pc().post("/sim/beacon.js").status_code) == (405, 405)
+    r = _get(query=f"/?rid={rid}", follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (307, f"http://127.0.0.1:8000/sim/l?rid={rid}")
+    assert _events(run_id) == []
 
 
 @pytest.mark.parametrize("site", ["cross-site", "same-site", "none", "same-origin"])

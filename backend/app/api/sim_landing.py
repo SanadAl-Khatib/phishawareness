@@ -6,11 +6,18 @@ R4, PLAN_PHASE9C_BUILD.md section 7; decisions 3, 18, 19; N3110, N3111).
 
 On this PC only, checked in code (decision 19 (1), SR-06): every request is 404 - exactly as an unknown
 address - unless its client is a loopback address, its Host header names exactly the landing base's own host
-(sim_runs.landing_base(): 127.0.0.1 or [::1]) with any port, and it carries none of routes_dev's proxy
-headers (Via included; imported, not copied - TR-14). So the page never loads on `localhost`, the host whose
+(sim_runs.landing_base(): 127.0.0.1 or [::1]) with any port, and it carries no header a proxy adds:
+routes_dev's (Via included; imported, not copied - TR-14), any X-Forwarded one, the other well-known ones
+(FORWARDING - N3544). Asked as the router looks for a route (OnThisPC, N3543): for any other request these
+are not there, so another method, a trailing slash and the rate limit answer as at an unknown address too -
+never 405, a redirect or 429. So the page never loads on `localhost`, the host whose
 cookies hold the console's session (cookies are host-only and not split by port; decision 18 (1)), nor on a
 DNS-rebinding page's own name. Not routes_dev's development clause - this is the demo's - nor its
 Sec-Fetch-Site rule: the link is opened from the demo inbox, on the console's site.
+The limit of it: a forwarder on this PC that adds no header and sends the base's own Host on - nginx's bare
+proxy_pass, HAProxy without "option forwardfor", netsh portproxy, ssh -L, socat - cannot be told from a
+browser here: whoever reaches it gets the pages. To record anything still takes a run's own link (its rid,
+128 random bits), while that run is running.
 
 A console session's or sign-in's cookie - pa_session, pa_csrf, pa_pending, pa_pending_csrf, plain or
 __Host-, whatever the ENV, or the legacy pair - gets the teaching page and nothing is recorded; pa_device
@@ -46,9 +53,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, Response
+from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
+from starlette.routing import Match
 
 from app.api.routes_dev import _PROXY_HEADERS
 from app.api.security import CSRF_COOKIE, LEGACY_COOKIES, PENDING_COOKIE, PENDING_CSRF_COOKIE, SESSION_COOKIE
@@ -77,6 +86,12 @@ SESSION_COOKIES = tuple(f"{prefix}{name}" for name in (SESSION_COOKIE, CSRF_COOK
 # older JavaScript took for a line break - each written as its \uXXXX escape
 _ESCAPES = (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"), (chr(0x2028), "\\u2028"),
             (chr(0x2029), "\\u2029"))
+# what else a proxy, a load balancer or a CDN names the client, the first host or its own pass by, beside
+# routes_dev's and every X-Forwarded one (R-c-3, N3544) - lower case, as the headers are read
+FORWARDING = ("x-original-forwarded-for", "x-original-host", "x-client-ip", "x-cluster-client-ip",
+              "x-arr-clientip", "true-client-ip", "cf-connecting-ip", "cf-connecting-ipv6", "cf-ray",
+              "cdn-loop", "fastly-client-ip", "fly-client-ip", "x-azure-clientip",
+              "x-envoy-external-address", "x-amzn-trace-id")
 ACTOR = "landing-route"             # the audit rows' actor: the route, not a person (as the beacon's)
 
 
@@ -90,21 +105,34 @@ def landing_host() -> str:
     return urlsplit(landing_base()).netloc.rsplit(":", 1)[0]
 
 
-def _on_this_pc(request: Request) -> None:
-    """404, as an unknown address, unless the request comes from this PC (decision 19 (1), SR-06): a loopback
-    client, the Host header exactly landing_host() with any port (or none), no proxy header (design call
-    N3215)."""
-    h = request.headers
+def _through_a_proxy(headers) -> bool:
+    """Whether a proxy says it passed the request on (N3544) - one that says nothing cannot be told apart."""
+    return any(name in _PROXY_HEADERS or name in FORWARDING or name.startswith("x-forwarded")
+               for name in headers.keys())
+
+
+def on_this_pc(request: Request) -> bool:
+    """Whether the request comes from this PC (decision 19 (1), SR-06): a loopback client, the Host header
+    exactly landing_host() with any port (or none), no proxy header (design call N3215)."""
     host = re.escape(landing_host()) + r"(?::[0-9]{1,5})?"
-    allowed = (request.client is not None and is_loopback_host(request.client.host)
-               and re.fullmatch(host, h.get("host", "")) is not None
-               and not any(name in h for name in _PROXY_HEADERS))
-    if not allowed:
-        raise HTTPException(404, "Not Found")
+    return (request.client is not None and is_loopback_host(request.client.host)
+            and re.fullmatch(host, request.headers.get("host", "")) is not None
+            and not _through_a_proxy(request.headers))
 
 
-router = APIRouter(prefix="/sim", tags=["simulations-landing"], include_in_schema=False,
-                   dependencies=[Depends(_on_this_pc)])
+class OnThisPC(APIRoute):
+    """A route that is there for this PC alone (R-c-2, N3543): for any other request it matches nothing, so
+    the router goes on to its one answer for an unknown address - whatever the method, with a slash at the end
+    or not. A check inside the route comes too late: the router itself answers another method (405, naming
+    those there are) and a trailing slash (a redirect to the page)."""
+    def matches(self, scope):
+        match, child_scope = super().matches(scope)
+        if match is not Match.NONE and not on_this_pc(Request(scope)):
+            return Match.NONE, {}
+        return match, child_scope
+
+
+router = APIRouter(prefix="/sim", tags=["simulations-landing"], include_in_schema=False, route_class=OnThisPC)
 
 
 def policy(nonce: str) -> str:
