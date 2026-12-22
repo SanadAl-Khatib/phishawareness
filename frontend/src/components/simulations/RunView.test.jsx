@@ -9,7 +9,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Simulations from "../Simulations.jsx";
 import RunView from "./RunView.jsx";
-import { STALE_MS, cameToNone, newest, offeredKind, progress, shownDrafts, standing } from "./run.js";
+import {
+  AHEAD_MS, STALE_MS, cameToNone, isDrafting, newest, offeredKind, progress, shownDrafts, standing,
+} from "./run.js";
 import { APPROVE_UNREAD, DRAFT_UNREAD, SEND_UNREAD } from "../../simApi.js";
 import { FAILURES } from "../../draftWords.js";
 import { localDate, localDateTime } from "../../time.js";
@@ -453,20 +455,30 @@ describe("the draft", () => {
     noButton("Use the simulated draft");
   });
 
-  test("how long another request may be writing one is the server's own bound (caps.STALE)", () => {
-    const [, minutes] = /\nSTALE = timedelta\(minutes=(\d+)\)/.exec(backend("ai", "caps.py"));
-    expect(STALE_MS).toBe(Number(minutes) * 60_000);
+  test("when another request may be writing one: between the server's own two bounds (caps.STALE, caps.AHEAD)", () => {
+    const minutes = (name) => Number(new RegExp(`\\n${name} = timedelta\\(minutes=(\\d+)\\)`)
+      .exec(backend("ai", "caps.py"))[1]);
+    expect([STALE_MS, AHEAD_MS]).toEqual([minutes("STALE") * 60_000, minutes("AHEAD") * 60_000]);
+    expect(backend("ai", "caps.py")).toContain("since is not None and now - STALE <= since <= now + AHEAD\n");
+    const started = (ago) => isDrafting({ drafting_since: new Date(Date.now() - ago).toISOString() });
+    const second = 1000;
+    expect([STALE_MS + second, STALE_MS - 5 * second, 0, 5 * second - AHEAD_MS, -second - AHEAD_MS, -86_400_000]
+      .map(started)).toEqual([false, true, true, true, false, false]);
+    expect([null, undefined].map((since) => isDrafting({ drafting_since: since }))).toEqual([false, false]);
   });
 
-  test("another request writes one now: said, with a read again - an old, stuck one is not", async () => {
+  test("another request writes one now: said, with a read again - an old, stuck one is not, nor one of a clock put back", async () => {
     const now = { ...RUN, drafting_since: new Date(Date.now() - 60_000).toISOString() };
     const { user, unmount } = opened(now, { [RUN_READ()]: { body: ready() } });
     expect(screen.getByText(/A draft is being written for this run since/)).toBeInTheDocument();
     await user.click(button("Read it again"));
     expect(await screen.findByRole("article")).toBeInTheDocument();
     unmount();
-    opened({ ...RUN, drafting_since: new Date(Date.now() - 6 * 60_000).toISOString() });
-    expect(screen.queryByText(/A draft is being written/)).toBeNull();
+    for (const ago of [6, -2, -1440]) {           // minutes: stuck; the PC's clock was put back since it was taken
+      const { unmount: gone } = opened({ ...RUN, drafting_since: new Date(Date.now() - ago * 60_000).toISOString() });
+      expect(screen.queryByText(/A draft is being written/)).toBeNull();
+      gone();
+    }
   });
 });
 

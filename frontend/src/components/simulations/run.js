@@ -95,7 +95,12 @@ export function offeredKind(kinds, asked) {
   return failed.length === 1 ? failed[0].kind : undefined;
 }
 
-// A draft is being written for the run now, by another request: its slot taken, and not stale (caps.STALE).
+// A draft is being written for the run now, by another request: its slot taken, not stale (caps.STALE), and not taken more
+// than a minute from now (caps.AHEAD): the PC's clock was put back since, and the server counts that slot as free too.
 export const STALE_MS = 5 * 60_000;
-export const isDrafting = (run) => run.drafting_since !== null && run.drafting_since !== undefined
-  && Date.now() - Date.parse(run.drafting_since) < STALE_MS;
+export const AHEAD_MS = 60_000;
+export function isDrafting(run) {
+  if (run.drafting_since === null || run.drafting_since === undefined) return false;
+  const age = Date.now() - Date.parse(run.drafting_since);
+  return age < STALE_MS && age >= -AHEAD_MS;
+}
