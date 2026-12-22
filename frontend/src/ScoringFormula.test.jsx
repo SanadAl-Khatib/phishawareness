@@ -202,8 +202,8 @@ describe("the evaluation's threats to validity, and its record of the weight stu
       + "outcomes (below) is future work. Two modelling choices worth noting in the report. The distribution skews "
       + `Low: by default the headline HRS is the ${mode} (\`HRS_AGGREGATION=${mode}\`, alpha ${alpha}), and half of `
       + "it is the decay-weighted average, which spreads a single severe failure over all of the person's scored "
-      + "campaigns (each campaign with an event of theirs, an open or a report too); the other half, the worst "
-      + "decayed campaign (the peak), keeps a recent one in view. And a lone campaign fades too: the evidence floor "
+      + "campaigns (each campaign with an event of theirs beyond the send, an open or a report too); the other half, "
+      + "the worst decayed campaign (the peak), keeps a recent one in view. And a lone campaign fades too: the evidence floor "
       + "takes the total weight as at least 1, so a person's only campaign scores its risk times its weight, which "
       + "halves every 180 days (a weighted mean alone would cancel the weight). Both are faithful to the agreed "
       + "formula; the half-life, the floor and the points are tunable in `constants.py`, the aggregation by "
@@ -253,9 +253,9 @@ describe("the evaluation's threats to validity, and its record of the weight stu
         + "regression finds reporting protective.",
       "- **Today's points and tiers:** his search's seven other numbers carry little, and his reversed tiers "
         + "would make the HRS the Susceptibility Index.",
-      "**For Phase 9c:** a campaign the person ignored, counted as zero risk - for the Susceptibility Index only, "
-        + "once the product records who was sent an email (today a target means \"listed\", not \"sent\"); for "
-        + "the HRS it would dilute a recent dangerous failure.",
+      "**Added in Phase 9c:** a campaign the person was sent and ignored counts as zero risk, in the Susceptibility "
+        + "Index only, from 7 days after the send.",
+      "In the HRS it would dilute a recent dangerous failure, so there it counts nothing.",
       "The data is synthetic - one simulated company, one simulator: how real staff forget, improve or decline is "
         + "unknown, and the half-life is the most exposed to it.",
     ]) expect(study, said.slice(0, 40)).toContain(said);
@@ -278,10 +278,13 @@ describe("the evaluation's threats to validity, and its record of the weight stu
       "141 people instead of 461 under the average alone, 14",
     ]) expect(study, old).not.toContain(old);
     expect(study).not.toMatch(/holds for (?:B|both|A and B)\b/);
-    // no figure is "today's": the two "today" left are the points and tiers the product keeps, and what its target
-    // records
-    expect(study.match(/\b[Tt]oday\b/g)).toEqual(["Today", "today"]);
-    expect(study).toContain("- **Today's points and tiers:**");
-    expect(study).toContain("(today a target means \"listed\", not \"sent\")");
+    // no measured figure is "today's": each "today" left is of the weights the formula has now - the points and tiers
+    // the product keeps, and the learned values' table beside them (Phase 9c, Doc6; its cells are held to constants.py
+    // and learned.py by the backend's test_evaluation_document.py)
+    expect(study.match(/\b[Tt]oday\b/g)).toEqual(["Today", "today", "today", "Today"]);
+    for (const said of ["- **Today's points and tiers:**", "The table sets today's weights beside his.",
+      "scaled so that one step equals today's value:", "| Weight | Today | Learned: who engages next |"]) {
+      expect(study, said).toContain(said);
+    }
   });
 });

@@ -87,7 +87,7 @@ Three safety properties are enforced in code, not just policy:
 | Security | dedicated hardening pass - headers/CSP, cross-tenant guard, CSV-formula escaping, upload caps, HTML sanitiser, SSRF checks, fail-closed, rate limiting, encryption at rest for every integration secret, server-side httpOnly-cookie sessions in the console and the portal (revocable; 30-minute idle, 8-hour limit) with session-bound CSRF, least-privilege per-tenant service tokens | Done |
 | Platform | Alembic migrations, configurable HRS, Docker/Postgres option, CI, LICENSE | Done |
 
-**Tested:** **119 automated tests pass** (93 backend + 26 portal) plus a nine-scenario
+**Tested:** **119 automated tests pass** (93 backend + 26 portal) plus a ten-scenario
 score-sanity gate; `pip-audit` and `npm audit` report no known vulnerabilities.
 Both frontends build clean.
 

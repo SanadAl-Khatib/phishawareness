@@ -52,20 +52,25 @@ guards against regressions whenever the scoring constants are re-tuned.
    far short of its ceiling.
 8. **Org-overlay separation** - role changes org-priority but not the
    individual HRS (identical behaviour ⇒ identical HRS).
-9. **Band boundaries** - scores map to the correct Low/Moderate/High/
-   Critical bands at the boundary values.
+9. **An ignored campaign** - a campaign the person was sent and did
+   nothing with changes nothing in the HRS, and lowers the susceptibility
+   index once 7 days have passed.
+10. **Band boundaries** - scores map to the correct Low/Moderate/High/
+    Critical bands at the boundary values.
 
 ### Metric
 Pass/fail per scenario; the suite is a hard gate (any failure fails the
 process).
 
 ### Result
-**9 / 9 scenarios pass.** Illustrative values from a run:
+**10 / 10 scenarios pass.** Illustrative values from a run:
 
-- Tier severity: HRS 28.1 / 36.6 / 45.0 for Tiers 1 / 2 / 3 at equal depth.
-- Susceptibility inversion: 45.0 (T1) vs 32.1 (T3) on identical events.
-- Submitted-T1 (35.6) > Clicked-T3 (17.0).
-- Recency: recent-failure 32.2 vs old-failure 12.8 on identical events.
+- Tier severity: HRS 45.0 / 58.5 / 72.0 for Tiers 1 / 2 / 3 at equal depth.
+- Susceptibility inversion: 63.0 (T1) vs 45.0 (T3) on identical events.
+- Submitted-T1 (57.0) > Clicked-T3 (27.2).
+- Recency: recent-failure 45.8 vs old-failure 26.2 on identical events.
+- An ignored campaign: the Susceptibility Index 21.2, and 11.4 once it
+  counts; the HRS 15.1 in both cases.
 
 ### Reproduce
 ```bash
@@ -81,8 +86,8 @@ against real outcomes (below) is future work. Two modelling choices worth
 noting in the report. The distribution skews Low: by default the headline
 HRS is the blend (`HRS_AGGREGATION=blend`, alpha 0.5), and half of it is
 the decay-weighted average, which spreads a single severe failure over all
-of the person's scored campaigns (each campaign with an event of theirs, an
-open or a report too); the other half, the worst decayed campaign (the
+of the person's scored campaigns (each campaign with an event of theirs
+beyond the send, an open or a report too); the other half, the worst decayed campaign (the
 peak), keeps a recent one in view. And a lone campaign fades too: the
 evidence floor takes the total weight as at least 1, so a person's only
 campaign scores its risk times its weight, which halves every 180 days (a
@@ -142,10 +147,53 @@ checked it:
   little, and his reversed tiers would make the HRS the Susceptibility
   Index.
 
-**For Phase 9c:** a campaign the person ignored, counted as zero risk - for
-the Susceptibility Index only, once the product records who was sent an
-email (today a target means "listed", not "sent"); for the HRS it would
-dilute a recent dangerous failure.
+**What his models learned.** The table sets today's weights beside his. The
+formula uses none of them; the console shows the same values on its page
+"How this score is calculated". How to read it:
+
+- The two "learned" columns are the coefficients of his logistic
+  regression, one for each question, turned into points. Each column is
+  scaled so that one step equals today's value: clicked = 15 for the first,
+  sent the form = 30 for the second.
+- A negative value means that the step made that outcome less likely in the
+  next campaign. It is not a penalty. A negative share of the peak means
+  that the worst campaign told nothing beyond the average.
+- His models look at the past with a fixed 730-day half-life, so they
+  learned none.
+- The last column is the formula his search chose on the validation
+  campaigns. It also counts an ignored campaign as zero risk.
+
+| Weight | Today | Learned: who engages next | Learned: who gives a secret | His searched formula |
+|---|---|---|---|---|
+| Opened the email | 2 | 3.4 | 34 | 10 |
+| Clicked the link | 15 | 15 | 56.5 | 15 |
+| Stayed on the page over 10 s | 5 | -0.1 | 8.9 | 10 |
+| Focused a credential field | 5 | 3.3 | 2.5 | 5 |
+| Typed, never sent the form | 10 | -1.5 | -7 | 0 |
+| Sent the form | 30 | 10.6 | 30 | 30 |
+| Downloaded the attachment | 15 | 9.9 | 35.1 | 25 |
+| A turn with the chatbot | 8 | 1.5 | 6.8 | 4 |
+| Told the chatbot a secret | 15 | 1.3 | -7.6 | 15 |
+| The chatbot's turns together, at most | 30 | - | - | 30 |
+| Reported without engaging (the campaign's risk) | -10 | -16.8 | -48 | 0 |
+| Reported after engaging (the depth multiplied) | x0.4 | - | - | x0.7 |
+| Reported after engaging (points, in his models) | - | -13.2 | -58.2 | - |
+| Tier 1's weight (HRS) | 1 | 1 | 1 | 1.4 |
+| Tier 2's weight (HRS) | 1.3 | 1.37 | 1.28 | 1.3 |
+| Tier 3's weight (HRS) | 1.6 | 1.48 | 1.27 | 1 |
+| The peak's share (the blend's alpha) | 0.5 | -0.48 | -0.24 | 0 |
+| The half-life (days) | 180 | 730 (fixed) | 730 (fixed) | 2000 |
+
+**Added in Phase 9c:** a campaign the person was sent and ignored counts as
+zero risk, in the Susceptibility Index only, from 7 days after the send.
+The platform records who was sent an email since then; before, a target
+meant "listed", not "sent". In the HRS it would dilute a recent dangerous
+failure, so there it counts nothing. On the study's sample, on top of the
+180 days, it brings the index's correlation with the hidden truth from
+0.591 to 0.606. Two limits. The gain comes from a rule of our simulator,
+that people who are easier to fool open more emails; real open tracking is
+noisier. And it was measured on the sample's lists of targets, not measured
+again on recorded sends.
 
 The data is synthetic - one simulated company, one simulator: how real
 staff forget, improve or decline is unknown, and the half-life is the most
@@ -267,7 +315,7 @@ backend\.venv\Scripts\python.exe -m pytest portal\app\tests -q
 
 | Evaluation | Metric | Target | Result |
 |-----------|--------|--------|--------|
-| E1 Scoring validity | scenarios passing | 9 / 9 | **9 / 9** |
+| E1 Scoring validity | scenarios passing | 10 / 10 | **10 / 10** |
 | Software correctness | tests passing | all | **119 / 119** |
 | E2 Tracking accuracy | click/submit F1 | >= 0.95 | _QA run pending_ |
 | E2 Tracking accuracy | open F1 | report w/ caveat | _QA run pending_ |
