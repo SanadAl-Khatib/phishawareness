@@ -2,7 +2,8 @@
 R4, PLAN_PHASE9C_BUILD.md section 7; decisions 3, 18, 19; N3110, N3111).
 
 `GET /sim/l?rid=` - the page a local run's link opens - `POST /sim/l?rid=` - its form sent - and
-`GET /sim/beacon.js`, outside /api/v1 and out of the API description: a page, not the JSON API.
+`POST /sim/seen` - what the page's script saw - outside /api/v1 and out of the API description: a page, not
+the JSON API.
 
 On this PC only, checked in code (decision 19 (1), SR-06): every request is 404 - exactly as an unknown
 address - unless its client is a loopback address, its Host header names exactly the landing base's own host
@@ -41,10 +42,19 @@ reaches a page: both are fixed files.
 Each page has its own headers (SR-13): the Content-Security-Policy of R4 with a new nonce each answer - the
 nonce alone in script-src, no 'self' - `Referrer-Policy: no-referrer`, `Cache-Control: no-store`
 (security_headers.secure keeps what a route sets). The beacon's settings are one `<script nonce>` from
-json.dumps with <, >, & and U+2028 / U+2029 written as \\uXXXX: the same-origin beacon address, the
+json.dumps with <, >, & and U+2028 / U+2029 written as \\uXXXX: the same-origin address of its signals, the
 organisation and the token the beacon checks for it (beacon.beacon_token - its column alone; unreadable: the
-page carries none and it is said in the log). The rid is never in the page: beacon.js reads `?rid=`.
-`/sim/beacon.js` serves static/beacon.js, a byte-equal copy of instrumentation/beacon.js (BD-14).
+page carries none and it is said in the log). The rid is never in the page: its script reads `?rid=`.
+
+The page asks for no other file (N3740; 9c's rehearsal, 22 Dec 2026: a browser set to block trackers strictly
+never requested the script while it was a file called beacon.js, and the stay, the field and the typing were
+missing without a word). Its script is static/beacon.js, a byte-equal copy of instrumentation/beacon.js
+(BD-14), held inline under the answer's nonce without its opening comment - page_script(), which refuses a
+script that could end its own tag, so the app does not start with one. Its signals go to SIGNALS, an address
+of this route's own whose name no tracker list looks for: the beacon's own function (beacon.ingest_beacon -
+its models, token, rid rule, stores, audit row and answer, nothing copied) behind this page's gate - this PC
+only, and with a session's cookie the same answer and nothing recorded (N3741) - in the beacon's rate-limit
+group (N3742). The public address stays as it is, for the pages GoPhish hosts.
 """
 from __future__ import annotations
 
@@ -55,8 +65,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import HTMLResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 from starlette.routing import Match
@@ -71,13 +81,32 @@ from app.integrations.recipients import local_run_recording, record_landing_even
 from app.mail.mailer import is_loopback_host
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
-BEACON_JS = (STATIC / "beacon.js").read_bytes()
-LANDING_PAGE = (STATIC / "sim_landing.html").read_text(encoding="utf-8")
-TEACHING_PAGE = (STATIC / "sim_teaching.html").read_text(encoding="utf-8")
 NONCE_MARK = "{{nonce}}"            # in both pages: each <script> and <style> tag's nonce
 SETTINGS_MARK = "{{settings}}"      # in the landing page once: the beacon's settings, as a JSON object
+SCRIPT_MARK = "{{script}}"          # in the landing page once: static/beacon.js, as page_script() gives it
+# what the page's script must never hold, in any case: the tag's end, a comment's start, a CDATA section's
+# end - and the start of a mark, which would be filled in it
+NEVER_INLINE = ("</script", "<!--", "]]>", "{{")
 
-BEACON_ENDPOINT = f"{beacon.router.prefix}/events"       # same-origin: connect-src 'self'
+
+def page_script(source: str) -> str:
+    """static/beacon.js as the page holds it, inside a <script>: without its opening comment, which shows how
+    to embed it and so holds `</script>`. RuntimeError - at the import: the app does not start - when it does
+    not begin with that comment, or when what is left could end its own tag (NEVER_INLINE)."""
+    comment, end, script = source.partition("*/")
+    if not comment.startswith("/*") or not end:
+        raise RuntimeError("static/beacon.js does not begin with its /* ... */ comment")
+    held = [text for text in NEVER_INLINE if text in script.lower()]
+    if held:
+        raise RuntimeError(f"static/beacon.js cannot stand inside the landing page: its code holds {held}")
+    return script.strip()
+
+
+LANDING_PAGE = (STATIC / "sim_landing.html").read_text(encoding="utf-8").replace(
+    SCRIPT_MARK, page_script((STATIC / "beacon.js").read_text(encoding="utf-8")))
+TEACHING_PAGE = (STATIC / "sim_teaching.html").read_text(encoding="utf-8")
+
+SIGNALS = "/sim/seen"               # where the page's signals go; same-origin: connect-src 'self'
 RID = re.compile(r"[A-Za-z0-9_-]{1,64}")                 # the beacon's own rid shape (beacon.BeaconBatch)
 # a console session's or sign-in's cookies, in both spellings whatever the ENV (security.cookie_name), and the
 # legacy pair - never pa_device (SR-06, TR-09)
@@ -144,11 +173,11 @@ def policy(nonce: str) -> str:
 
 
 def settings_json(tenant_id: str, token: str | None) -> str:
-    """The beacon's settings as the page's script writes them: a JSON object - the beacon's same-origin
-    address, the organisation, the token (null: none) - with each of _ESCAPES written as its escape, so no
+    """The beacon's settings as the page's first script writes them: a JSON object - the same-origin address
+    (SIGNALS), the organisation, the token (null: none) - with each of _ESCAPES written as its escape, so no
     value can end the script or start a comment in it (SR-13). Read back by JSON.parse and by a browser as
     the same values."""
-    text = json.dumps({"endpoint": BEACON_ENDPOINT, "tenantId": tenant_id, "token": token},
+    text = json.dumps({"endpoint": SIGNALS, "tenantId": tenant_id, "token": token},
                       ensure_ascii=False)
     for char, escaped in _ESCAPES:
         text = text.replace(char, escaped)
@@ -245,8 +274,12 @@ def landing_form(request: Request, db: Session = Depends(get_db)) -> HTMLRespons
     return teaching()
 
 
-@router.get("/beacon.js")
-def beacon_script() -> Response:
-    """The beacon the page loads (`<script src="/sim/beacon.js" nonce>`): static/beacon.js, a byte-equal
-    copy of instrumentation/beacon.js (BD-14)."""
-    return Response(BEACON_JS, media_type="text/javascript")
+@router.post(SIGNALS.removeprefix(router.prefix), status_code=202)
+def landing_signals(request: Request, batch: beacon.BeaconBatch, tenant_id: str = Query(...),
+                    db: Session = Depends(get_db)) -> dict:
+    """What the page's script saw (N3740): the beacon's own function, with the beacon's own models - it takes,
+    refuses, stores and answers what the public address does. A session's cookie, as for the page: the answer
+    of a signal recorded, and nothing recorded (N3741)."""
+    if _signed_in(request):
+        return beacon.ACCEPTED
+    return beacon.ingest_beacon(batch, tenant_id, db)

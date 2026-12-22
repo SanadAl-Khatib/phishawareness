@@ -261,7 +261,7 @@ def _answer(request, page: bool = False):
     """A request's status code - and, for the link's GET, whether it got the sign-in page with the beacon (not
     the teaching page, nor an error page)."""
     r = request()
-    return (r.status_code, '<script src="/sim/beacon.js"' in r.text) if page else r.status_code
+    return (r.status_code, "window.PHISH_BEACON = " in r.text) if page else r.status_code
 
 
 def nothing_to_store_waits_for_no_lock(held) -> None:

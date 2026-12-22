@@ -1,6 +1,6 @@
 """Phase 9c, R4 (PLAN_PHASE9C_BUILD.md section 7; decisions 3, 18, 19; SR-06, SR-13, TR-01, TR-09, TR-14,
-TR-25, BD-14; N3110, N3111): the local runs' landing route, GET /sim/l?rid= and GET /sim/beacon.js - outside
-/api/v1, out of the API description.
+TR-25, BD-14; N3110, N3111): the local runs' landing route, GET /sim/l?rid= and POST /sim/seen, where
+its page's signals go (test_local_run_landing_signals.py) - outside /api/v1, out of the API description.
 
 * On this PC only, checked in code - else 404, as an unknown address: the client a loopback address; the Host
   header exactly the landing base's host (sim_runs.landing_base(): 127.0.0.1, or [::1]) with any port -
@@ -16,14 +16,16 @@ TR-25, BD-14; N3110, N3111): the local runs' landing route, GET /sim/l?rid= and 
 * GET records "clicked" once, its source "landing", with an audit row, and serves our fixed page
   (backend/app/static/sim_landing.html) - for link_only the teaching page at once. Its own headers: the CSP of
   R4 exactly (a new nonce each answer, no 'self' in script-src), no-referrer, no-store. Every <script> and
-  <style> carries the nonce; no inline event or style attribute; the only script source /sim/beacon.js; the
+  <style> carries the nonce; no inline event or style attribute; no script source at all; the
   form posts to the page's own address; its fields have no name. The beacon's settings one script, from
   json.dumps with <, >, &, U+2028 and U+2029 escaped; the rid never in the page; no draft text on it.
 * The token embedded is the one the beacon accepts (beacon.beacon_token): read by its column alone - with
   every other secret of the organisation unreadable the page carries it and the beacon records; unreadable,
   the page carries none (said in the log) and the beacon refuses the page's posts.
-* /sim/beacon.js serves backend/app/static/beacon.js, a byte-equal copy of instrumentation/beacon.js.
-* Its own rate-limit group ("/sim/", "landing", 10).
+* The page holds its script itself (chat 73, I-e: a strict tracker blocker never asks for a file called
+  beacon.js): backend/app/static/beacon.js, a byte-equal copy of instrumentation/beacon.js, without its
+  opening comment, in one <script> under the answer's nonce; the page asks for no other file.
+* Its own rate-limit group ("/sim/", "landing", 10); its signals' is the beacon's.
 """
 import json
 import logging
@@ -50,7 +52,7 @@ STATIC = REPO / "backend" / "app" / "static"
 TOKEN = "acme-own-beacon-token-0123456789"
 OTHER = ("webhook_secret", "gophish_api_key", "portal_service_token", "entra_client_secret",
          "ldap_bind_password")
-ENDPOINT = "/api/v1/integrations/beacon/events"
+ENDPOINT = "/sim/seen"                   # where the page's signals go, on its own origin
 POLICY = ("default-src 'none'; script-src 'nonce-{n}'; style-src 'nonce-{n}'; connect-src 'self'; "
           "form-action 'self'; img-src 'none'; frame-ancestors 'none'; base-uri 'none'")
 NONCE = re.compile(r"script-src 'nonce-([A-Za-z0-9_-]{22})'")
@@ -146,6 +148,17 @@ def _get(rid=None, *, query=None, browser=None, **kw):
     return (browser or pc()).get("/sim/l" + (query if query is not None else f"?rid={rid}"), **kw)
 
 
+def _signal(tid, rid, *, browser=None, **kw):
+    """A signal of the page - a field chosen - as its script posts it."""
+    return (browser or pc()).post(f"{ENDPOINT}?tenant_id={tid}", json={
+        "token": TOKEN, "rid": rid, "events": [{"type": "field_focus"}]}, **kw)
+
+
+def _ask(which, tid, rid, **kw):
+    """The route's two addresses, each asked as the browser asks it."""
+    return _get(rid, **kw) if which == "page" else _signal(tid, rid, **kw)
+
+
 class Page(HTMLParser):
     """What a page holds: each tag with its attributes; each script's text."""
 
@@ -179,14 +192,14 @@ def _nonce(r):
 
 
 def _inline(r) -> str:
-    """The text of the page's one inline script."""
+    """The text of the page's settings: the first of its two scripts, both inline."""
     page = Page(r.text)
-    [inline] = [s for s, attrs in zip(page.scripts, page.named("script"), strict=True) if "src" not in attrs]
-    return inline
+    assert len(page.scripts) == 2 and not any("src" in attrs for attrs in page.named("script"))
+    return page.scripts[0]
 
 
 def _settings(r) -> dict:
-    """The beacon's settings, read back from the page's one inline script."""
+    """The beacon's settings, read back from the page's first script."""
     inline = _inline(r)
     found = re.fullmatch(r"\s*window\.PHISH_BEACON = (.*);\s*", inline, re.S)
     assert found, inline
@@ -208,24 +221,24 @@ def _same_answer(r) -> tuple:
 
 
 # --- on this PC only ---------------------------------------------------------------------------------------
-@pytest.mark.parametrize("path", ["/sim/l?rid=", "/sim/beacon.js"])
+@pytest.mark.parametrize("which", ["page", "signals"])
 @pytest.mark.parametrize("host", ["localhost:8000", "localhost", "LOCALHOST:8000", "attacker.example",
                                   "127.0.0.1.nip.io:8000", "127.0.0.2:8000", "[::1]:8000", "127.0.0.1:",
                                   "127.0.0.1:8000:80", "127.0.0.1:80a", " 127.0.0.1:8000", "0.0.0.0:8000",
                                   ""])
-def test_another_host_is_404_as_an_unknown_address(running, path, host):
+def test_another_host_is_404_as_an_unknown_address(running, acme, which, host):
     _, rid = running
-    r = pc().get(path + (rid if path.endswith("=") else ""), headers={"Host": host})
+    r = _ask(which, acme, rid, headers={"Host": host})
     assert (r.status_code, r.json()) == (404, NOT_FOUND)
     assert _all_events() == 0
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1:8000", "127.0.0.1", "127.0.0.1:5173", "127.0.0.1:65535"])
-def test_the_base_host_with_any_port_is_answered(running, host):
+def test_the_base_host_with_any_port_is_answered(running, acme, host):
     run_id, rid = running
     r = _get(rid, headers={"Host": host})
     assert r.status_code == 200 and Page(r.text).named("form")
-    assert pc().get("/sim/beacon.js", headers={"Host": host}).status_code == 200
+    assert _signal(acme, rid, headers={"Host": host}).status_code == 202
 
 
 def test_the_ipv6_base_answers_its_own_host_only(running, monkeypatch):
@@ -238,11 +251,11 @@ def test_the_ipv6_base_answers_its_own_host_only(running, monkeypatch):
     assert pc().get(f"/sim/l?rid={rid}").status_code == 404
 
 
-@pytest.mark.parametrize("path", ["/sim/l?rid=", "/sim/beacon.js"])
+@pytest.mark.parametrize("which", ["page", "signals"])
 @pytest.mark.parametrize("ip", ["203.0.113.9", "192.168.1.5", "10.0.0.1", "testclient"])
-def test_a_client_off_this_pc_is_404(running, path, ip):
+def test_a_client_off_this_pc_is_404(running, acme, which, ip):
     _, rid = running
-    r = pc(client=ip).get(path + (rid if path.endswith("=") else ""))
+    r = _ask(which, acme, rid, browser=pc(client=ip))
     assert (r.status_code, r.json()) == (404, NOT_FOUND)
     assert _all_events() == 0
 
@@ -274,11 +287,11 @@ def test_routes_devs_own_are_among_them():
     assert set(routes_dev._PROXY_HEADERS) <= {name.lower() for name in FORWARDED}
 
 
-@pytest.mark.parametrize("path", ["/sim/l?rid=", "/sim/beacon.js"])
+@pytest.mark.parametrize("which", ["page", "signals"])
 @pytest.mark.parametrize("header", FORWARDED)
-def test_each_proxy_header_is_404(running, path, header):
+def test_each_proxy_header_is_404(running, acme, which, header):
     _, rid = running
-    r = pc().get(path + (rid if path.endswith("=") else ""), headers={header: "127.0.0.1"})
+    r = _ask(which, acme, rid, headers={header: "127.0.0.1"})
     assert (r.status_code, r.json()) == (404, NOT_FOUND)
     assert _all_events() == 0
 
@@ -293,7 +306,7 @@ OFF = {"a client off this PC": ("203.0.113.9", {}),
 
 
 @pytest.mark.parametrize("off", OFF)
-@pytest.mark.parametrize("path", ["/sim/l", "/sim/l/", "/sim/beacon.js", "/sim/beacon.js/"])
+@pytest.mark.parametrize("path", ["/sim/l", "/sim/l/", "/sim/seen", "/sim/seen/"])
 def test_off_this_pc_no_method_and_no_slash_tells_it_from_an_unknown_address(running, path, off):
     _, rid = running
     ip, headers = OFF[off]
@@ -318,6 +331,7 @@ def test_off_this_pc_its_rate_limit_does_not_tell_it_either(running, monkeypatch
         away = pc(client="203.0.113.9")
         assert {away.get(f"/sim/l?rid={rid}").status_code for _ in range(12)} == {404}
         assert {_get(rid, headers={"Host": "localhost:8000"}).status_code for _ in range(12)} == {404}
+        assert {_signal("x", rid, browser=away).status_code for _ in range(12)} == {404}
         assert [_get(rid).status_code for _ in range(12)] == [200] * 10 + [429] * 2
     finally:
         ratelimit._reset()
@@ -325,7 +339,7 @@ def test_off_this_pc_its_rate_limit_does_not_tell_it_either(running, monkeypatch
 
 def test_on_this_pc_another_method_and_a_slash_are_answered_as_before(running):
     run_id, rid = running
-    assert (pc().put(f"/sim/l?rid={rid}").status_code, pc().post("/sim/beacon.js").status_code) == (405, 405)
+    assert (pc().put(f"/sim/l?rid={rid}").status_code, pc().get(ENDPOINT).status_code) == (405, 405)
     r = _get(query=f"/?rid={rid}", follow_redirects=False)
     assert (r.status_code, r.headers["location"]) == (307, f"http://127.0.0.1:8000/sim/l?rid={rid}")
     assert _events(run_id) == []
@@ -518,11 +532,13 @@ def test_every_script_and_style_carries_the_nonce_and_no_inline_event_or_style(r
     assert "javascript:" not in r.text.lower()
 
 
-def test_the_only_script_source_is_the_beacon_and_the_form_posts_to_this_address(running):
+def test_the_page_asks_for_no_other_file_and_the_form_posts_to_this_address(running):
+    """Chat 73, I-e: nothing on it is fetched - no script, style, picture or frame from another address."""
     _, rid = running
     page = Page(_get(rid).text)
-    scripts = page.named("script")
-    assert [attrs.get("src") for attrs in scripts] == [None, "/sim/beacon.js"]
+    assert len(page.named("script")) == 2
+    for tag, attrs in page.tags:
+        assert not {"src", "srcset", "href", "data", "poster", "background"} & set(attrs), (tag, attrs)
     [form] = page.named("form")
     assert form.get("method") == "post" and "action" not in form
     inputs = page.named("input")
@@ -559,7 +575,7 @@ def test_the_settings_are_escaped_and_read_back_whole(running, acme, token):
     for raw in ("<", ">", "&", chr(0x2028), chr(0x2029)):
         assert raw not in inline, raw
     assert _settings(r)["token"] == token
-    assert r.text.count("window.PHISH_BEACON") == 1
+    assert r.text.count("window.PHISH_BEACON = ") == 1
 
 
 def test_the_token_embedded_is_the_one_the_beacon_accepts(running, acme):
@@ -628,31 +644,59 @@ def test_the_teaching_page_has_no_script_no_form_and_its_style_carries_the_nonce
 
 
 def test_the_pages_files_hold_their_marks_only_where_they_are_filled():
-    """The landing page: the nonce in its three tags, the settings once, in its inline script; the teaching
-    page: the nonce in its one style, no settings - so no value is ever put anywhere else."""
+    """The landing page: the nonce in its three tags, the settings once and our script once, each alone in an
+    inline script of its own; the teaching page: the nonce in its one style, neither of the others - so no
+    value is ever put anywhere else."""
     landing, teaching = ((STATIC / name).read_text(encoding="utf-8") for name in ("sim_landing.html",
                                                                                    "sim_teaching.html"))
     assert landing.count("{{nonce}}") == 3 and landing.count('nonce="{{nonce}}"') == 3
     assert landing.count("{{settings}}") == 1
     assert "<script nonce=\"{{nonce}}\">window.PHISH_BEACON = {{settings}};</script>" in landing
     assert teaching.count("{{nonce}}") == 1 and '<style nonce="{{nonce}}">' in teaching
-    assert "{{settings}}" not in teaching
+    assert landing.count("{{script}}") == 1
+    assert "<script nonce=\"{{nonce}}\">\n{{script}}\n</script>" in landing
+    assert "{{settings}}" not in teaching and "{{script}}" not in teaching
     for page in (landing, teaching):
         assert page.isascii()
 
 
-def test_the_served_beacon_is_the_static_copy_byte_for_byte_of_the_instrumentations():
-    """BD-14: backend/app/static/beacon.js is instrumentation/beacon.js, byte for byte - R6 changes both."""
-    served = (STATIC / "beacon.js").read_bytes()
-    assert served == (REPO / "instrumentation" / "beacon.js").read_bytes()
+def test_the_page_holds_the_static_script_without_its_opening_comment(running):
+    """BD-14: backend/app/static/beacon.js is instrumentation/beacon.js, byte for byte - R6 changes both. The
+    page's second script is that file from the line after its opening comment to its end, not a character
+    more: nothing of a run, of a person or of the settings is in it, whichever page it is on."""
+    source = (STATIC / "beacon.js").read_bytes()
+    assert source == (REPO / "instrumentation" / "beacon.js").read_bytes()
+    comment, script = source.decode("utf-8").split("\n */\n", 1)
+    assert comment.startswith("/*\n") and "</script>" in comment          # why it is left out
+    assert script.startswith("(function () {") and script.endswith("})();\n")
+    _, rid = running
+    page = Page(_get(rid).text)
+    assert page.scripts[1].strip("\n") == script.strip("\n")
+    assert page.scripts[1] == Page(_get(rid).text).scripts[1]
+
+
+@pytest.mark.parametrize("ends", ["</script", "</SCRIPT >", "<!--", "]]>", "{{nonce}}", "{{settings}}"])
+def test_a_script_that_could_end_its_own_tag_is_refused(ends):
+    """The app does not start with one (the page is put together at the import): not in a text, not in a
+    comment of the script. In the opening comment it is harmless - that is left out."""
+    fine = "/* paste <script></script> <!-- ]]> {{.RId}} */\n(function () { go(); })();\n"
+    assert sim_landing.page_script(fine) == "(function () { go(); })();"
+    for bad in (fine + f'var x = "{ends}";\n', fine + f"// {ends}\n", fine.replace("go();", f"/* {ends} */")):
+        with pytest.raises(RuntimeError, match="beacon.js"):
+            sim_landing.page_script(bad)
+
+
+@pytest.mark.parametrize("source", ["", "(function () {})();", "// one line\n(function () {})(); /* x */",
+                                    "/* never closed (function () {})();"])
+def test_a_script_without_its_opening_comment_is_refused(source):
+    """Else what is cut off would be code."""
+    with pytest.raises(RuntimeError, match="beacon.js"):
+        sim_landing.page_script(source)
+
+
+def test_the_scripts_own_address_is_gone(fresh_db):
     r = pc().get("/sim/beacon.js")
-    assert r.status_code == 200 and r.content == served
-    assert r.headers["content-type"] == "text/javascript; charset=utf-8"
-    assert r.headers["x-content-type-options"] == "nosniff"
-
-
-def test_beacon_js_is_served_beside_a_session_cookie_it_opens_nothing(fresh_db):
-    assert pc().get("/sim/beacon.js", headers={"Cookie": "pa_session=x"}).status_code == 200
+    assert (r.status_code, r.json()) == (404, NOT_FOUND)
 
 
 def test_the_landing_has_its_own_rate_limit_group(running, monkeypatch):
@@ -671,4 +715,4 @@ def test_the_landing_has_its_own_rate_limit_group(running, monkeypatch):
 
 def test_the_landing_is_outside_the_api_and_its_description():
     assert not any(path.startswith("/sim/") for path in app.openapi()["paths"])
-    assert {route.path for route in sim_landing.router.routes} == {"/sim/l", "/sim/beacon.js"}
+    assert {route.path for route in sim_landing.router.routes} == {"/sim/l", ENDPOINT}

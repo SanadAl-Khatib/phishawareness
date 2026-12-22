@@ -40,9 +40,11 @@ GROUPS = (("/api/v1/auth/login", "login", 1),
           ("/api/v1/setup", "login", 1),
           ("/api/v1/account/", "login", 1),
           ("/api/v1/integrations/beacon/", "beacon", 10),
-          # a local run's landing page, its form and its beacon.js (Phase 9c, R4 - N3111): this PC only,
-          # ten times the sign-in budget, as the beacon's - off this PC they are unknown addresses, never
-          # limited (N3543: a 429 there would tell that they exist)
+          # a local run's landing page's signals (sim_landing.SIGNALS - N3742): the beacon's own budget
+          ("/sim/seen", "beacon", 10),
+          # that page and its form (Phase 9c, R4 - N3111): ten times the sign-in budget, as the beacon's.
+          # All of /sim/ is for this PC only: off it they are unknown addresses, never limited (N3543: a 429
+          # there would tell that they exist)
           ("/sim/", "landing", 10),
           ("/api/v1/integrations/gophish/", "webhook", 50))
 # The portal's admin sign-ins all come from the portal server's address: the
@@ -173,7 +175,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         base = settings.rate_limit()
         group = next(((name, factor) for prefix, name, factor in GROUPS
                       if request.url.path.startswith(prefix)), None)
-        if base and group and group[0] == "landing":
+        if base and group and request.url.path.startswith("/sim/"):
             from app.api.sim_landing import on_this_pc
             group = group if on_this_pc(request) else None
         if base and group:

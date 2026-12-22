@@ -121,6 +121,10 @@ test("a local run: ten people on reserved domains, a random id, the PC alone, no
   expect(read(LANDING)).toContain('APIRouter(prefix="/sim"');
   expect(text).toContain("`/sim/l`");
   expect(text).toContain("`127.0.0.1` or `[::1]`, never `localhost`");
+  // the page's script is in the page; what it saw goes to an address behind the same checks, then the beacon's own code
+  expect(text).toContain(`\`${one(LANDING, /\nSIGNALS = "([^"]+)"/)}\``);
+  expect(text).toContain("asks for no other file");
+  expect(read(LANDING)).toContain("    return beacon.ingest_beacon(batch, tenant_id, db)\n");
   expect(read(LANDING)).toContain("is_loopback_host(request.client.host)");
   expect(read(LANDING)).toMatch(/SESSION_COOKIES = tuple\(/);
   expect(text).toMatch(/departmental viewer is refused/);

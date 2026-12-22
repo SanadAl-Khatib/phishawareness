@@ -589,8 +589,10 @@ must send nothing a person typed, whatever the answer.
   carries anything, records nothing. Its pages are fixed files: no text of a
   draft is ever put on them, their form fields have no name, so that a sent
   form is empty, and their content security policy runs only their own
-  scripts, by a nonce made for each answer. The page's script never reads what
-  is typed. A link records only while its run is running: **Halt** and
+  scripts, by a nonce made for each answer. The page's script is in the page,
+  which asks for no other file, and never reads what is typed. What it saw goes
+  to `/sim/seen`, which stands behind the same checks and then does what the
+  public beacon does, by the same code: the same token, the same refusals. A link records only while its run is running: **Halt** and
   **Complete** end that for good. The other ways to a campaign refuse a local
   run: a GoPhish link, a change of its status, tier or vector in Manage, and
   events sent through the API or a CSV file. Each step is on the audit log:

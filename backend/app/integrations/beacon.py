@@ -5,7 +5,9 @@ GoPhish emits only the coarse backbone (opened / clicked / submitted /
 reported). The signals that light up the compromise-depth ladder - how long
 someone lingered, whether they *focused* a credential field, whether they
 *typed* without submitting - have to come from the simulation landing page
-itself. This endpoint accepts exactly those signals and nothing else.
+itself. This endpoint accepts exactly those signals and nothing else. (A
+local run's page, Phase 9c, tells them at an address of its own route -
+app.api.sim_landing.landing_signals - which calls ingest_beacon below.)
 
 PRIVACY - the whole reason this is safe to run:
   * It records that an interaction *happened*, never its content.
@@ -82,7 +84,7 @@ ALLOWED_EVENTS = {"clicked", "dwell", "field_focus", "typed_no_submit"}
 # this bounds what junk rids can make the database hold.
 PENDING_CAP_PER_TENANT = 5000
 
-_ACCEPTED = {"status": "accepted"}
+ACCEPTED = {"status": "accepted"}
 
 # the line of an organisation whose beacon token this server cannot read: at once, then at most once
 # this often per organisation (the routes_portal._token_unreadable pattern; N3211)
@@ -285,4 +287,4 @@ def ingest_beacon(
                         "employee": target.employee_id, "count": stored},
             ))
     db.commit()
-    return _ACCEPTED
+    return ACCEPTED
