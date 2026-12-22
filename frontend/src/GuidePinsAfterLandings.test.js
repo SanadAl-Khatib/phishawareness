@@ -40,7 +40,12 @@ test("R10-d, CC-b: ... and its numbered names, its depth in points, and the calc
   const drawn = (name) => flat(read(`frontend/src/components/simulations/${name}`).replace(/^\s*\/\/.*$/gm, ""));
   const text = part("docs/Administration.md", "## Simulations: local runs (Phase 9c)");
   // once it runs, the inbox and the trace come to the top of the window
-  expect(drawn("RunLive.jsx")).toContain('if (run.status === "running") toTheTop(box.current);');
+  // (but where a press was refused as the run ran already: then the head, which says so)
+  const live = drawn("RunLive.jsx");
+  expect(live).toContain('if (run.status !== "running" || watched.current) return; watched.current = true; '
+    + "if (!below) toTheTop(box.current);");
+  expect(live).toMatch(/<div className="sim-live" ref=\{box\}> <DemoInbox [\s\S]*?<LiveTrace /);
+  expect(drawn("toTheTop.js")).toContain('box.scrollIntoView?.({ block: "start" });');
   expect(text).toContain("the page brings the demo inbox and the live trace to the top");
   // two people of one name (run.js numbered)
   expect(drawn("run.js")).toContain("full_name: `${p.full_name} (${ids.sort().indexOf(p.employee_id) + 1})`");

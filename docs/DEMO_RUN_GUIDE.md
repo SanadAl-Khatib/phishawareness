@@ -51,12 +51,12 @@ phone with your authenticator app.
    new key or another tick also needs the code from your authenticator app, in
    the field above the button.
 4. Press **Test**. In a few seconds a green line says "Claude answered in", the
-   time and the model.
+   time and the model. A red line instead says what is wrong: the key, the
+   credit or the internet, for example.
 5. Prepare a run for a day without internet. Do part 3, steps 3 to 5, with the
-   name "Kept drafts". Approve the upper email first, then the lower one, and
-   stop there: do not send them. If Claude cannot be reached on the day, you
-   send this run instead (part 4). A run that is not sent changes nobody's
-   score.
+   name "Kept drafts". Approve both emails, and stop there: do not send them.
+   If Claude cannot be reached on the day, you send this run instead (part 4).
+   A run that is not sent changes nobody's score.
 6. Keep a copy of the demo. Close the demo's two windows, then double-click
    `Keep-Demo.bat`. It says "[OK] The kept copy was taken" and where.
 7. Rehearse part 3 as often as you like, on this PC and from this folder; if
@@ -71,8 +71,10 @@ If you change the key or a setting later, do number 6 again. Otherwise part 7
 brings the old one back.
 
 If you want less to do in front of the judges, do steps 3 to 5 of part 3 the
-evening before, after part 7, and begin with step 6 in the session. Then they
-do not see Claude write.
+evening before, after part 7. In the session, press **Simulations**, then
+**Open** in the row of that run, and go on with step 6. The scores are the
+same, because a run's age counts from the moment it is sent. The judges then do
+not see Claude write.
 
 ## 2. Just before the session (30 minutes before)
 
@@ -347,7 +349,8 @@ The quickest way is the run you prepared in part 1, number 5:
 1. At the top of the page, press **Back to the runs**. In the row of "Kept
    drafts", press **Open**.
 2. Both emails are there, written by Claude and approved. Read one aloud and go
-   on with step 6.
+   on with step 6. The scores will be those of step 9: a run's age counts from
+   the moment it is sent.
 
 *You can say:* "Claude cannot be reached right now, so this is an email it
 wrote earlier. Everything after this point is live."
@@ -362,17 +365,15 @@ If that run was sent already, take other emails into the new run:
    PC's internet connection."
 3. Choose one of these:
    - Claude's earlier emails. Press **Use this kept draft**, beside "or one
-     approved for an earlier run". That brings the Tier 2 email. Press it once
-     more: that brings the one from the manager. They are offered only for a
-     run with the same tier and the same attack vector: Tier 3, Credential
-     harvest.
+     approved for an earlier run". That brings one of the two emails. Press it
+     once more: that brings the other. Between the two presses the page also
+     shows **Draft the missing email with Claude**. Leave it: it asks Claude
+     again. If only one of the two emails is missing, one press brings it. They
+     are offered only for a run with the same tier and the same attack vector:
+     Tier 3, Credential harvest.
    - Two fixed texts. Press **Use the simulated draft** once. The page marks
      both "Simulated - not written by Claude". Say so to the judges.
 4. Go on with step 5. These emails too need your approval.
-
-If the buttons are gone before both emails are there, press **Draft the missing
-email with Claude** and wait for the red line. Then the buttons are back. If
-only one of the two emails is missing, one press brings it.
 
 After three failures in a row the program calls Claude no more for five
 minutes. The other emails are still offered.
@@ -390,7 +391,8 @@ minutes. The other emails are still offered.
 | HR is grey: "too many for a run" | Press **AI provider**, set **People in a run** to 10 and press **Save**. Go back to **Simulations** and press **+ New run** |
 | "No Claude key is set" | Go on with part 4: it needs no key. Afterwards save a key on **AI provider** |
 | "Today's drafts are used up", or the daily dollar cap | On **AI provider**, raise **Drafts a day** or **Dollars a day** and press **Save**. Or go on with part 4 |
-| The trace says "not up to date" | Wait: it is asked again by itself. If it stays, look whether the two black windows are still open |
+| The trace says "not up to date" | Wait: while the run is running, it is asked again by itself. If there is a **Try again** beside it, press it. If it stays, look whether the two black windows are still open |
+| Two companies called Northwind Trading Co., each with the day it was created | Somebody pressed **Load sample data**. The demo's is the older one: open that one, and tick only that one |
 | "This was a phishing simulation" comes at once, without the sign-in page | Look at three things. The run must be marked "running". Its attack vector must be Credential harvest: a Link only run has no form. The console's address must begin with `http://localhost:5173` |
 | You reloaded the page, or the run is gone from the screen | Nothing is lost. Press **Simulations**, then **Open** in the row of your run |
 | The email's button is below the edge of the screen | Scroll down a little, or make the browser fill the screen (F11) |
@@ -410,6 +412,8 @@ minutes. The other emails are still offered.
 - Do not change the scoring model (**Manage**, **Settings**, **Scoring
   model**). It moves everybody's score at the next Recompute.
 - Do not press **Remove the key** on the AI provider page.
+- Do not press **Load sample data** on the Organisations page: it makes a
+  second company with the same name.
 - Do not open `http://localhost:8000/docs`: it loads a script from the internet
   beside your signed-in console.
 - Do not open `http://localhost:8000/dev/outbox` in front of others: it holds

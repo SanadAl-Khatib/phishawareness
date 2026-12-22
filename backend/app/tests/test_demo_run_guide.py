@@ -175,9 +175,9 @@ def _sent_and_played(demo, here: str, run: dict):
     return here, dana["link"]
 
 
-def _the_day_before(run_id: str) -> None:
-    """The run as if it had been made the evening before."""
-    then = datetime.now(timezone.utc) - timedelta(days=1)
+def _made_earlier(run_id: str, days: int) -> None:
+    """The run as if it had been made `days` days ago."""
+    then = datetime.now(timezone.utc) - timedelta(days=days)
     with base.SessionLocal() as s:
         s.get(m.Campaign, run_id).created_at = s.get(m.SimRun, run_id).created_at = then
         s.commit()
@@ -232,12 +232,15 @@ def test_steps_7_to_12_come_to_the_figures_the_guide_gives(demo):
     assert demo.ask("GET", f"{here}/trace")["people"] == seen
 
 
-def test_the_prepared_run_is_sent_live_as_it_is_and_comes_to_the_guides_scores(demo):
+@pytest.mark.parametrize("days", [1, 10])
+def test_the_prepared_run_is_sent_live_as_it_is_and_scores_as_one_made_now(demo, days):
     """Part 4's quickest way: the run of part 1, number 5 is opened and sent, with nothing to write or
-    approve; and a run made the evening before gives step 9's scores all the same."""
+    approve; and one made the evening before, or ten days before, gives step 9's scores all the same - its age
+    counts from its send (N3660)."""
     assert "Both emails are there, written by Claude and approved." in GUIDE
+    assert GUIDE.count("a run's age counts from the moment it is sent") == 2          # parts 1 and 4
     here = f"/sim/runs/{demo.prepared}"
-    _the_day_before(demo.prepared)
+    _made_earlier(demo.prepared, days)
     run = demo.ask("GET", here)
     assert [(d["kind"], d["status"], d["provider"]) for d in run["drafts"]] == [
         ("main", "approved", "anthropic"), ("tier2_fallback", "approved", "anthropic")]
@@ -247,6 +250,10 @@ def test_the_prepared_run_is_sent_live_as_it_is_and_comes_to_the_guides_scores(d
     before, now = _said(r"is about (\d+), \w+, and \*\*HRS now\*\* about (\d+), \w+\.")
     _about(dana["hrs_before"], before)
     _about(dana["hrs_now"], now)
+    # nothing of it has faded: in her details it is a campaign of today
+    hers = demo.ask("GET", f"/dashboard/employees/{dana['employee_id']}/explanation")["campaigns"]
+    mine = next(c for c in hers if c["campaign_id"] == demo.prepared)
+    assert mine["age_days"] < 0.01 and mine["w"] > 0.9999
 
 
 def test_the_kept_drafts_change_no_score_and_are_offered_for_the_same_tier_and_vector_alone(demo):

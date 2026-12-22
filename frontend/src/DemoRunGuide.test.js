@@ -4,9 +4,17 @@
 // prints (both ways: a new one in the guide needs its file here), and every number is the code's. Who is in the demo
 // and what their scores come to is held by the backend's own test, test_demo_run_guide.py, on a database the demo's
 // seed made. The guide is read as a file, its lines joined.
-import { expect, test } from "vitest";
-import { offeredKind, progress } from "./components/simulations/run.js";
+import { createElement } from "react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test } from "vitest";
+import RunView from "./components/simulations/RunView.jsx";
+import { FAILURES } from "./draftWords.js";
+import { orgLabels } from "./orgNames.js";
+import { localDate } from "./time.js";
 import { flat, isThere, number, one, part, read, words } from "./test/documents.js";
+import { CONTEXT, FAILED, MANAGER, PREVIEW, RUN3, RUN_READ, act, draft, nobodyIn } from "./test/simRuns.js";
+import { fakeServer, signIn } from "./test/server.js";
 
 const GUIDE = "docs/DEMO_RUN_GUIDE.md";
 const APP = "frontend/src/App.jsx";
@@ -48,7 +56,7 @@ const BOLD = {
   [`${UI}/Login.jsx`]: ["Sign in"],
   [`${UI}/CodeStep.jsx`]: ["Enter your code", "Sign in"],
   [`${UI}/Entrance.jsx`]: ["Try again"],
-  [`${UI}/Organisations.jsx`]: ["All organisations", "Open"],
+  [`${UI}/Organisations.jsx`]: ["All organisations", "Open", "Load sample data"],
   [`${UI}/Overview.jsx`]: ["Risk band distribution", "Department heatmap", "Campaigns"],
   [`${UI}/Simulations.jsx`]: ["+ New run"],
   [`${RUN}/RunForm.jsx`]: ["Name", "Tier", "Attack vector", "Who gets it", "A whole department", "Department",
@@ -122,7 +130,7 @@ const QUOTED_APART = ["Kept drafts", "Judges", "Dana Barakat", "HR - 9 people",
   "Claude is writing two emails - each can take up to about two minutes.", "57 of at most 57 points",
   "Dana Barakat's score if nothing more happens", "AI provider: Claude for the local runs", "Simulations: local runs"];
 // what the person may say is theirs, no word of the screen
-const screen = () => guide().replace(/\*You can say:\* "[^"]*"/g, "");
+const onScreen = () => guide().replace(/\*You can say:\* "[^"]*"/g, "");
 const found = (text, pattern) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]))].sort();
 const all = (...lists) => [...new Set(lists.flat())].sort();
 
@@ -134,7 +142,7 @@ test("every word in bold is on the screen as written - and every file that draws
 });
 
 test("every quoted word is what the page or the program says", () => {
-  expect(found(screen(), /"([^"]+)"/g)).toEqual(all(listed(QUOTED), Object.keys(IN_CODE), QUOTED_APART));
+  expect(found(onScreen(), /"([^"]+)"/g)).toEqual(all(listed(QUOTED), Object.keys(IN_CODE), QUOTED_APART));
   // demo_kept.main writes a refusal's first letter as a capital
   expect(read(KEPT)).toContain("{str(e)[:1].upper()}{str(e)[1:]}");
   const refusals = (text) => text.replace(/(Refused\(f?")(\w)/g, (_, before, first) => before + first.toUpperCase());
@@ -210,6 +218,11 @@ test("the settings to check, against the page's own bounds and the demo's depart
   // no <form>: Enter in a field saves nothing (SR-11)
   expect(says(`${UI}/AIProvider.jsx`)).not.toMatch(/<form|onKeyDown|onSubmit/);
   expect(settings).toContain("press **Save**: the Enter key does not save here.");
+  // a Test that fails says why, in red (the alert region): the key, the credit, the internet among the reasons
+  expect(says(`${UI}/AIProvider.jsx`)).toContain('<div role="alert" className={tested.failed || sampleErr');
+  expect(["authentication", "billing", "network"].map((kind) => /the key|credit|internet/.exec(FAILURES[kind])[0]))
+    .toEqual(["the key", "credit", "internet"]);
+  expect(settings).toContain("A red line instead says what is wrong: the key, the credit or the internet, for example.");
 });
 
 test("the points of steps 7 to 9 are the scoring model's", () => {
@@ -261,50 +274,89 @@ test("the landing page: a form the browser holds to an address with an @, and no
     .toContain("found = None if _signed_in(request) else _target(db, request)");
 });
 
-test("without Claude: how long it is waited for, when the other emails are offered, and the five minutes", () => {
+test("without Claude: how long it is waited for, which emails are on offer, and the five minutes", () => {
   const text = part(GUIDE, "## 4. If Claude does not write the emails");
   expect(one("backend/app/ai/claude.py", /\nDEADLINE_S = (\d+)/)).toBe("150");
   expect(text).toContain("given up after two and a half minutes at the latest");
-  expect(says(`${RUN}/DraftStep.jsx`)).toContain("const offers = failed.length > 0 || refused;");
-  expect(text).toContain("Only after Claude has failed does the page offer other emails.");
   // a kept draft is Claude's, approved, of another run, for the same tier and vector - sent or not; the newest first
   const offered = one(RUNS, /\ndef _on_offer\(([\s\S]*?)\n\ndef /);
   for (const rule of ["m.DraftStatus.approved", "m.DraftProvider.anthropic", "d.vector == campaign.attack_vector",
     "m.DraftKind.main: campaign.tier", "d.campaign_id != campaign.id"]) expect(offered, rule).toContain(rule);
   expect(offered).not.toContain("sent_at");
   expect(text).toContain("the same tier and the same attack vector: Tier 3, Credential harvest");
+  expect(says(RUNS)).toContain("order_by(d.approved_at.desc(), d.id.desc())");
   expect(number("backend/app/ai/breaker.py", "AFTER")).toBe(3);
   expect(one("backend/app/ai/breaker.py", /\nFOR = timedelta\(minutes=(\d+)\)/)).toBe("5");
   expect(text).toContain("After three failures in a row the program calls Claude no more for five minutes.");
 });
 
-test("... and its presses: the Tier 2 email first, then the manager's; the other way round the buttons go", () => {
-  const people = [{ employee_id: "a", effective_tier: 3 }, { employee_id: "b", effective_tier: 2 }];
-  const run = (...drafts) => ({ tier: 3, status: "draft", people, drafts });
-  const failed = { kind: "main", status: "failed", id: "f" };
-  const kept = (kind) => ({ kind, status: "ready", preview: {}, id: kind });
-  // which kinds are offered: null - none; "both"; or the one (DraftStep: a failed attempt offers, offeredKind whose)
-  const offers = (now) => {
-    const { kinds } = progress(now);
-    return kinds.some((k) => k.failed) ? offeredKind(kinds, undefined) || "both" : null;
-  };
-  const [mine, second] = ["main", "tier2_fallback"];
-  // Claude's first email failed: no second call is made, and both are offered; approved last, the Tier 2 one is on top
-  expect(offers(run(failed))).toBe("both");
-  expect(offers(run(failed, kept(second)))).toBe(mine);
-  expect(offers(run(failed, kept(second), kept(mine)))).toBe(null);
-  // the manager's taken first: nothing is offered for the other, which can be asked for alone
-  const early = run(failed, kept(mine));
-  expect(offers(early)).toBe(null);
-  expect(progress(early).missing.map((p) => p.employee_id)).toEqual(["b"]);
+// the run page itself, in the guide's run of two emails: `no` - what the request to Claude came to -, then a press of
+// "Use this kept draft" for each of the two, in the order they are on offer (the newest approval first)
+const SOME_DAY = "2026-12-30T17:00:00Z";
+const kept = (kind) => draft({ id: `copy-${kind}`, kind, tier: kind === "main" ? 3 : 2, kept_from_at: SOME_DAY,
+  preview: { ...PREVIEW, full_name: kind === "main" ? "Ana Lima" : "Cy Tran" } });
+const FAILED_MAIN = draft({ ...FAILED, id: "f", kind: "main", tier: 3 });
+describe.each([["Claude did not answer", [FAILED_MAIN], (run) => ({ body: run })],
+  ["there is no key", [], () => ({ status: 409, body: { detail: FAILURES.no_key } })]])(
+  "part 4's presses on the page itself - %s", (_, drafts, no) => {
+    test.each([["the Tier 2 email", ["tier2_fallback", "main"]], ["the manager's", ["main", "tier2_fallback"]]])(
+      "%s first: nothing is offered before Claude failed; each press brings one, and the offer stays till both are there",
+      async (__, kinds) => {
+        const offer = kinds.map((kind) => ({ id: `k-${kind}`, kind, approved_at: SOME_DAY }));
+        const run = (...more) => ({ ...RUN3, kept: offer, drafts: [...drafts, ...more] });
+        const [first, both] = [run(kept(kinds[0])), run(...kinds.map(kept))];
+        signIn(MANAGER);
+        const server = fakeServer({ ...nobodyIn(RUN3), [RUN_READ("r3")]: { body: run() },
+          [act("draft", "r3")]: [no(run()), { body: first }, { body: both }] });
+        render(createElement(RunView, { tenantId: "t1", id: "r3", made: { ...RUN3, kept: offer }, context: CONTEXT,
+          onBack: () => {} }));
+        const user = userEvent.setup();
+        const button = (name) => screen.queryByRole("button", { name });
+        const OTHERS = ["Use this kept draft", "Use the simulated draft"];
+        for (const name of OTHERS) expect(button(name), name).toBeNull();
+        await user.click(button("Draft with Claude"));
+        await waitFor(() => { for (const name of OTHERS) expect(button(name), name).not.toBeNull(); });
+        for (const n of [1, 2]) {
+          await user.click(button("Use this kept draft"));
+          await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(n));
+          // between the two: still offered, and the button the guide says to leave
+          for (const name of [...OTHERS, "Draft the missing email with Claude"]) {
+            expect(Boolean(button(name)), `${n}: ${name}`).toBe(n === 1);
+          }
+        }
+        expect(server.sent(act("draft", "r3")).slice(1).map((r) => r.json()))
+          .toEqual(offer.map((k) => ({ use: "kept", draft: k.id })));
+        expect(screen.getAllByRole("button", { name: "Approve this draft" })).toHaveLength(2);
+      });
+  });
+
+test("... as the guide writes them", () => {
   const text = part(GUIDE, "## 4. If Claude does not write the emails");
-  expect(text).toContain("That brings the Tier 2 email. Press it once more: that brings the one from the manager.");
-  expect(text).toContain("If the buttons are gone before both emails are there, press **Draft the missing email with "
-    + "Claude** and wait for the red line.");
-  expect(part(GUIDE, "## 1. Prepare the demo")).toContain("Approve the upper email first, then the lower one");
-  // the upper one is the manager's (run.js lists it first), and the newest approval is the first on offer
-  expect(progress(run(kept(second), kept(mine))).kinds.map((k) => k.kind)).toEqual([mine, second]);
-  expect(says(RUNS)).toContain("order_by(d.approved_at.desc(), d.id.desc())");
+  expect(text).toContain("Only after Claude has failed does the page offer other emails.");
+  expect(text).toContain("That brings one of the two emails. Press it once more: that brings the other.");
+  expect(text).toContain("Between the two presses the page also shows **Draft the missing email with Claude**. Leave it: "
+    + "it asks Claude again.");
+  expect(text).toContain("If only one of the two emails is missing, one press brings it.");
+  // the simulated texts: one press for all that is missing (the server writes each kind the run needs)
+  expect(text).toContain("Press **Use the simulated draft** once.");
+  expect(says(RUNS))
+    .toContain("kinds = [source.kind] if source is not None else [m.DraftKind(body.kind)] if body.kind else needed");
+});
+
+test("two organisations of one name: the page adds the day each was created, and the demo's is the older", () => {
+  const [demo, sample] = [["a", "2026-12-20T14:10:00Z"], ["b", "2026-12-31T09:00:00Z"]]
+    .map(([id, created_at]) => ({ id, name: "Northwind Trading Co.", created_at }));
+  const names = [...orgLabels([demo, sample]).values()];
+  expect(names).toEqual([demo, sample].map((o) => `Northwind Trading Co. - created ${localDate(o.created_at)}`));
+  expect([...orgLabels([demo]).values()]).toEqual(["Northwind Trading Co."]);
+  expect(part(GUIDE, "## 5. If something else goes wrong"))
+    .toMatch(/\| Two companies called Northwind Trading Co\., each with the day it was created \| [^|]*is the older one/);
+  // "Load sample data" makes one of the demo's name; the demo's own is made before the API it is pressed on has started
+  expect(says("backend/app/synthetic/generator.py")).toContain('tenant_name: str = "Northwind Trading Co."');
+  expect(says("backend/scripts/demo_seed.py")).toContain('DEMO_NAME = "Northwind Trading Co."');
+  const start = read("Start-Demo.bat");
+  expect(start.indexOf("scripts\\demo_seed.py")).toBeLessThan(start.indexOf("uvicorn app.main:app"));
+  expect(part(GUIDE, "## 6. What never to do on the day")).toContain("Do not press **Load sample data**");
 });
 
 test("the two addresses never to open are there, and why", () => {
