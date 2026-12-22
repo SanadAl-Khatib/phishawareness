@@ -213,9 +213,10 @@ When a closed account opens again, its old password and authenticator no longer 
 because the address may belong to a new colleague by then. The mailbox gets a notice
 that says what to do: choose **Forgot password?** on the sign-in page, then set two-step
 sign-in up again. Finished training stays. If the address has a new staff record in
-PhishAwareness, the account counts as a new person's, and the onboarding and the policy
-acknowledgements start again as well. Deleting a roster and importing it afresh gives
-everybody a new record, so everybody would have to do this once.
+PhishAwareness under another name, the account counts as a new person's, and the
+onboarding and the policy acknowledgements start again as well. A new record under the
+same name, which everybody gets when a roster is deleted and imported afresh, is only
+linked: nobody has to do anything.
 
 
 ---

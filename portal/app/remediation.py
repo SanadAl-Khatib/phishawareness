@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import threading
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_, select
@@ -211,18 +213,21 @@ def on_confirmed(user, person: dict) -> None:
     mapped). Only the link: the score fields stay for the sync to compare, or a
     failure scored meanwhile would never be remediated (review CR M1).
 
-    The address has another record than the account knew: it is another
+    The address has another record than the account knew: of the same person
+    (_same_name), the account is linked to it (_relink). Else it is another
     person's now, and they were faster than the sync (_changes_hands). The
     password they have just chosen stays; everything else of the old person's
     goes, or their authenticator would stand in the new one's way."""
     if not person.get("employee_id"):
         return
-    if _another_record(user, person):
+    if _another_person(user, person):
         db = object_session(user)
         was_closed = user.status == m.STATUS_DEPARTED
         done = leavers.take_ways_in_away(db, user, _now(), by_link=True)
         done.update(_start_as_new(db, user, person), was_closed=was_closed)
         leavers.on_record(db, user, "account_reset_new_record", actor=user, **done)
+    elif _another_record(user, person):
+        _relink(object_session(user), user, person, actor=user)
     user.pa_employee_id = person["employee_id"]
 
 
@@ -231,6 +236,38 @@ def _another_record(user, sig: dict) -> bool:
     linked to? An account never linked has none to compare: its first link is
     no change."""
     return bool(user.pa_employee_id) and sig["employee_id"] != user.pa_employee_id
+
+
+def _name_words(name) -> list[str]:
+    """The words of a name, sorted: without case and accents, whatever stands
+    between them - "Al-Khatib, Sanad" has those of "Sanad Al-Khatib"."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(c))
+    return sorted(re.findall(r"[^\W_]+", plain.casefold()))
+
+
+def _same_name(a, b) -> bool:
+    """One person's name? One that is missing, on either side, is nobody's."""
+    words = _name_words(a)
+    return bool(words) and words == _name_words(b)
+
+
+def _another_person(user, sig: dict) -> bool:
+    """Another record with another name than the roster last gave the account.
+    With the same name it is the same person's: a roster emptied and imported
+    again, or another organisation they were imported into, gives everybody a
+    new record - that must lock nobody out (N3830). A name that is missing
+    counts as another person, the safe side."""
+    return _another_record(user, sig) and not _same_name(user.full_name, sig.get("full_name"))
+
+
+def _relink(db, user, sig: dict, *, actor=None) -> None:
+    """The same person under another record: the account is linked to it, on
+    the record, and nothing that is theirs changes. The score is the new
+    record's from here on, not compared with the old one's: each record
+    counts its own campaigns, and the difference is no failure."""
+    leavers.on_record(db, user, "roster_record_changed", actor=actor, record_before=user.pa_employee_id,
+                      record=sig["employee_id"])
+    _apply_snapshot(user, sig)
 
 
 def _start_as_new(db, user, sig: dict) -> dict:
@@ -259,19 +296,24 @@ def _start_as_new(db, user, sig: dict) -> dict:
 
 
 def _changes_hands(db, user, sig: dict, now: datetime, res: dict) -> None:
-    """A closed account opens again, or its address has another roster record:
-    the person there now may not be the one who set the account up - a
-    directory gives a new hire with the same address the old record - and the
-    portal cannot tell them from the same person coming back. So nothing of
-    before opens it (leavers.take_ways_in_away). With another record it starts
-    anew (_start_as_new); without, what was finished stays. One transaction,
+    """A closed account opens again, or its address has another roster record.
+    Another record of the same person is only linked (_relink). Otherwise the
+    person there now may not be the one who set the account up: it has
+    another name - or it was closed, and a directory gives a new hire with the
+    same address the old record, whom the portal cannot tell from the same
+    person coming back, whatever the name. So nothing of before opens it
+    (leavers.take_ways_in_away). Another person starts anew (_start_as_new);
+    for one who is back, what was finished stays. One transaction,
     the name with it: a record that cannot be kept (N1816) opens nothing. Then
     the mailbox is told. Judged on the account as it is under the person's
     lock: a link used while PhishAwareness answered (on_confirmed) has made it
     the new person's already, with the password they chose."""
     sessions.lock_subject(db, sessions.EMPLOYEE, user.id)
     db.refresh(user)
-    back, another = user.status == m.STATUS_DEPARTED, _another_record(user, sig)
+    back, another = user.status == m.STATUS_DEPARTED, _another_person(user, sig)
+    if _another_record(user, sig) and not another:
+        _relink(db, user, sig)
+        res["actions"].append("record_changed")
     if not (back or another):
         db.commit()
         return
@@ -800,6 +842,10 @@ def _sync_all(db, now: datetime | None = None) -> dict:
                     "to the right PhishAwareness organisation (its tenant id)?",
                     out["not_on_roster"], out["synced"])
     out["reset"] = sum(1 for r in results if {"returned", "new_record"}.intersection(r["actions"]))
+    out["record_changed"] = sum(1 for r in results if "record_changed" in r["actions"])
+    if out["record_changed"]:
+        log.info("sync: %d accounts were linked to a new staff record of the same name - was the staff list "
+                 "imported again?", out["record_changed"])
     leavers.close_removed(db, out, ids, now)
     if out["not_closed"]:
         log.warning("sync: %d accounts on no roster record stay open: %s", out["not_closed"],

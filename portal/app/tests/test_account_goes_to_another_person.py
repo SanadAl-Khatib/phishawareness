@@ -2,14 +2,15 @@
 became the new person's, and the old password and authenticator opened it: Ann, who had left, read the new
 Ann's name, department and risk.
 
-An account changes hands in two ways, and the portal cannot tell either from the same person coming back: a
-closed account opens again (a directory gives the new hire the SAME staff record), or the address has another
-staff record. In both, nothing that was set up until then opens the account: the password is set aside,
-two-step sign-in is reset, every sign-in ends. Whoever reads the mailbox now gets in with "Forgot password?".
-With another record the onboarding starts again too.
+An account changes hands in two ways: a closed account opens again (a directory gives the new hire the SAME
+staff record, so the portal cannot tell them from the same person coming back), or the address has another
+staff record with another name. In both, nothing that was set up until then opens the account: the password
+is set aside, two-step sign-in is reset, every sign-in ends. Whoever reads the mailbox now gets in with
+"Forgot password?". With another record the onboarding starts again too.
 
-What it costs is tested here as well: a person who really comes back, and everybody after a roster was deleted
-and imported again, need a new password and authenticator - and nothing else of theirs is lost."""
+Another record with the SAME name is the same person: a roster emptied and imported again gives everybody a
+new record, and must lock nobody out (N3830). What the rule costs is tested as well: a person who really
+comes back needs a new password and authenticator, and loses nothing else."""
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -26,6 +27,7 @@ from app.mail import mailer, outbox
 from app.main import app
 from app.tests.accounts import (
     admin_sign_in,
+    choose_password,
     make_employee,
     password_step,
     recovery_codes_for,
@@ -110,7 +112,12 @@ def _by_the_mailbox(who=ANN, password=NEW) -> dict:
 
 
 def _another_record(fake_pa, who=ANN, **now):
-    """The address has another staff record: somebody new, or the roster imported again."""
+    """The address has another staff record, somebody new's: their name is another one."""
+    _imported_again(fake_pa, who, **{"full_name": "Noor Newcomer", **now})
+
+
+def _imported_again(fake_pa, who=ANN, **now):
+    """The address has another staff record, of the same person: the roster was made anew."""
     fake_pa.emps[who] = {**fake_pa.emps[who], "employee_id": f"pa-new-{who}", "risk_floor": None, **now}
 
 
@@ -167,7 +174,7 @@ def test_another_staff_record_for_the_address_is_another_person(client, three, f
     assert client.get("/api/portal/me", headers=auth(token)).status_code == 200
 
 
-def test_a_closed_account_with_another_record_is_both(client, three, fake_pa):
+def test_a_closed_account_with_another_persons_record_is_both(client, three, fake_pa):
     _closed(fake_pa)
     _another_record(fake_pa)
     assert {"returned", "new_record"} <= set(_actions(_sync()))
@@ -251,30 +258,136 @@ def test_an_account_with_no_record_yet_is_linked_and_nothing_else(client, three,
     assert client.get("/api/portal/me", headers=auth(token)).status_code == 200
 
 
+# --- the same person under another record (N3830) ----------------------------------------------
+def _as_it_was(who, uid) -> tuple:
+    """Everything of an account that an import must not touch."""
+    user = _user(who)
+    with dbm.SessionLocal() as db:
+        running = db.query(m.PortalSession).filter_by(subject=uid, revoked_at=None).count()
+        training = sorted((a.module_id, a.status, a.reason)
+                          for a in db.query(m.Assignment).filter_by(user_id=uid))
+    return (user.password_hash, secret_of(who), user.status, user.onboarded_at, user.confirmed_at, running,
+            training, *(_count(table, uid) for table in (m.PolicyAck, m.PortalDevice, m.PortalRecoveryCode)))
+
+
 def test_a_roster_deleted_and_imported_again_locks_nobody_out(client, three, fake_pa):
-    """The cost of the rule, whole: everybody has another record. Nobody is closed; everybody is told, and
-    gets in by the mailbox."""
+    """Everybody has another record and the name they had: every sign-in, password, authenticator, policy
+    read and onboarding stays. It is on the record once each, and the next sync has nothing to do."""
+    tokens = {who: sign_in(TestClient(app), who)["session"] for who in three}
+    recovery_codes_for(three[ANN])
+    before = {who: _as_it_was(who, uid) for who, uid in three.items()}
     for who in three:
-        _another_record(fake_pa, who)
+        _imported_again(fake_pa, who)
     out = _sync()
-    assert (out["reset"], out["closed"], out["not_on_roster"]) == (3, 0, 0)
+    assert (out["record_changed"], out["reset"], out["closed"], out["not_on_roster"]) == (3, 0, 0, 0)
+    assert {who: _as_it_was(who, uid) for who, uid in three.items()} == before
+    for who, token in tokens.items():
+        assert client.get("/api/portal/me", headers=auth(token)).status_code == 200
+        assert _user(who).pa_employee_id == f"pa-new-{who}" and _mails(who) == []
+    assert sorted((r.action, r.subject_email, r.detail["record_before"], r.detail["record"])
+                  for r in _records()) == [
+        ("roster_record_changed", who, f"pa-{who}", f"pa-new-{who}") for who in sorted(three)]
+    again = _sync()
+    assert (again["record_changed"], again["changed"]) == (0, 0) and len(_records()) == 3
+    assert {who: _as_it_was(who, uid) for who, uid in three.items()} == before
+
+
+def test_one_address_given_on_in_that_import_starts_anew_alone(client, three, fake_pa):
+    bob = sign_in(client, BOB)["session"]
+    before = {who: _as_it_was(who, three[who]) for who in (BOB, CAT)}
     for who in three:
-        assert _user(who).status == m.STATUS_ONBOARDING
-        assert [x["subject"] for x in _mails(who)] == [
-            "Awareness Portal security notice: Your account waits for a new password"]
-        _by_the_mailbox(who)
+        _imported_again(fake_pa, who)
+    fake_pa.emps[ANN]["full_name"] = "Ann Newcomer"
+    out = _sync()
+    assert (out["record_changed"], out["reset"]) == (2, 1)
+    assert "new_record" in _actions(out, ANN) and _user(ANN).status == m.STATUS_ONBOARDING
+    assert password_step(TestClient(app), ANN).status_code == 401
+    assert {who: _as_it_was(who, three[who]) for who in (BOB, CAT)} == before
+    assert client.get("/api/portal/me", headers=auth(bob)).status_code == 200
 
 
-def test_another_organisation_with_some_of_the_addresses_closes_nobody(client, three, fake_pa):
+E_ACUTE, UMLAUT, COMBINED = chr(0xe9), chr(0xfc), "e" + chr(0x301)
+
+
+@pytest.mark.parametrize("had,now,same", [
+    ("Ann Smith", "ann SMITH", True),
+    ("Sanad Al-Khatib", "Al-Khatib, Sanad", True),
+    ("Ann Smith", "  Ann   Smith ", True),
+    (f"Ren{E_ACUTE} M{UMLAUT}ller", "Rene Muller", True),
+    (f"Ren{E_ACUTE} Roy", f"Ren{COMBINED} Roy", True),
+    ("Ann Smith", "Ann Newcomer", False),                       # another surname
+    ("Ann Smith", "Ann", False),                                # a part of the name is not the name
+    ("Ann Ann Smith", "Ann Smith", False),
+    ("Ann Smith", "", False), ("Ann Smith", "   ", False), ("Ann Smith", None, False),
+    ("", "Ann Smith", False), ("", "", False), ("-", ".", False),
+])
+def test_the_name_says_whether_it_is_the_same_person(client, three, fake_pa, had, now, same):
+    """Without case, accents and spaces, the words in any order. A name that is not there says nothing:
+    another person, the safe side."""
+    with dbm.SessionLocal() as db:
+        db.get(m.PortalUser, three[ANN]).full_name = had
+        db.commit()
+    _imported_again(fake_pa, full_name=now)
+    out = _sync()
+    assert (out["record_changed"], out["reset"]) == ((1, 0) if same else (0, 1))
+    assert password_step(TestClient(app), ANN).status_code == (200 if same else 401)
+
+
+def test_a_closed_account_loses_its_ways_in_whatever_the_name(client, three, fake_pa):
+    """The first rule stands beside this one: who comes back needs a new password, and keeps what they
+    finished."""
+    _closed(fake_pa)
+    _imported_again(fake_pa)
+    out = _sync()
+    assert {"returned", "record_changed"} <= set(_actions(out)) and "new_record" not in _actions(out)
+    assert password_step(TestClient(app), ANN).status_code == 401
+    assert (_user().status, _user().onboarded_at) == (m.STATUS_ACTIVE, T0)
+    assert _count(m.PolicyAck, three[ANN]) == 1
+    assert [r.action for r in _records()] == ["account_closed_inactive", "roster_record_changed",
+                                              "account_reset_returned"]
+
+
+def test_two_records_are_not_compared(client, three, fake_pa):
+    """The counts belong to a record. In another organisation the same person has engaged with five
+    campaigns, here with three: no new failure for anybody, and what they do from now on is one."""
+    with dbm.SessionLocal() as db:
+        user = db.get(m.PortalUser, three[ANN])
+        user.last_hrs, user.last_band = 5.0, "Low"
+        user.last_campaigns_scored, user.last_campaigns_engaged = 3, 3
+        db.commit()
+    _imported_again(fake_pa, risk_floor=35.0)
+    fake_pa.set_state(ANN, hrs=60, campaigns=5, engaged=5)
+    assert _actions(_sync()) == ["record_changed"]
+    fake_pa.set_state(ANN, hrs=62, campaigns=6, engaged=6)
+    assert [a.split(":")[0] for a in _actions(_sync())] == ["remediation"]
+
+
+@pytest.mark.parametrize("others,closed", [(1, False), (3, True)])
+def test_a_relinked_person_counts_as_missing_beside_a_removed_one(client, three, fake_pa, others, closed):
+    """Bob has a new record, Cat is gone. Of three people that is most, and nobody is closed in that sync:
+    what was made anew may not be whole yet. Of five it is not."""
+    for n in range(others - 1):
+        make_employee(fake_pa, f"p{n}@acme.test")
+    _imported_again(fake_pa, BOB)
+    del fake_pa.emps[CAT]
+    out = _sync()
+    assert (out["record_changed"], out["closed"], out["not_closed"]) == ((1, 1, 0) if closed else (1, 0, 1))
+    assert (_user(CAT).status == m.STATUS_DEPARTED) is closed and _user(BOB).status == m.STATUS_ACTIVE
+    _sync()                                                       # Bob is linked now: Cat alone is missing
+    assert _user(CAT).status == m.STATUS_DEPARTED
+
+
+@pytest.mark.parametrize("change", [_another_record, _imported_again])
+def test_another_organisation_with_some_of_the_addresses_closes_nobody(client, three, fake_pa, change):
     """The portal bound to the demo organisation by mistake: it knows Ann's address under a record of its
-    own, and neither Bob nor Cat nor Dan. Two of five missing is not "most"; three of five are not who they
-    were."""
+    own, and neither Bob nor Cat. Two of five missing is not "most"; three of five are not who they were."""
     for who in ("dan@acme.test", "eve@acme.test"):
         make_employee(fake_pa, who)
-    _another_record(fake_pa, ANN)
+    change(fake_pa, ANN)
     del fake_pa.emps[BOB], fake_pa.emps[CAT]
     out = _sync()
-    assert (out["not_on_roster"], out["reset"], out["closed"], out["not_closed"]) == (2, 1, 0, 2)
+    assert (out["not_on_roster"], out["closed"], out["not_closed"]) == (2, 0, 2)
+    assert out["reset"] + out["record_changed"] == 1
     assert _user(BOB).status == _user(CAT).status == m.STATUS_ACTIVE and "tenant ID" in out["not_closed_why"]
 
 
@@ -349,6 +462,21 @@ def test_a_link_used_while_the_sync_was_asking_wins(client, three, fake_pa, monk
     assert not {"new_record", "returned"} & set(_actions(_sync()))
     assert password_step(TestClient(app), ANN, NEW).status_code == 200
     assert len([r for r in _records() if r.action == "account_reset_new_record"]) == 1
+
+
+def test_the_same_person_with_a_link_before_the_sync_keeps_the_rest(client, three, fake_pa):
+    """The roster was imported again, and she used "Forgot password?" before any sync: a new password, and
+    nothing else is touched."""
+    secret = secret_of(ANN)
+    _imported_again(fake_pa, full_name="SMITH, Ann")
+    choose_password(client, ANN, NEW)
+    user = _user()
+    assert (user.pa_employee_id, user.onboarded_at, user.status) == (f"pa-new-{ANN}", T0, m.STATUS_ACTIVE)
+    assert secret_of(ANN) == secret and _count(m.PolicyAck, three[ANN]) == 1
+    [row] = _records()
+    assert (row.action, row.actor_email) == ("roster_record_changed", ANN)
+    assert _actions(_sync()) in ([], ["floor_pushed"]) and len(_records()) == 1
+    assert password_step(TestClient(app), ANN, NEW).json()["next"] == "code"
 
 
 def test_an_ordinary_reset_link_still_leaves_the_authenticator(client, three, fake_pa):

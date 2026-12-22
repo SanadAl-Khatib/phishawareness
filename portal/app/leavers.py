@@ -112,6 +112,9 @@ NEVER_LINKED = "An account that was never linked to a staff record is not closed
 NOT_AGREED = "The staff list was changing while it was read - the next sync looks again."
 # a result with one of these says nothing about whose organisation this is
 _NOT_ANSWERED = {"pa_unreachable", "not_synced", "stays_closed"}
+# another record than the account knew, somebody else's or the same person's: when most of the list was made
+# anew it may not be whole yet, so nobody is closed by it in that sync (N3830)
+_MADE_ANEW = {"new_record", "record_changed"}
 
 
 def close_removed(db, out: dict, ids: list[str], now: datetime) -> None:
@@ -141,7 +144,7 @@ def close_removed(db, out: dict, ids: list[str], now: datetime) -> None:
     if not off:
         return
     answered = sum(1 for res in results if not _NOT_ANSWERED.intersection(res["actions"]))
-    strangers = len(off) + sum(1 for res in results if "new_record" in res["actions"])
+    strangers = len(off) + sum(1 for res in results if _MADE_ANEW.intersection(res["actions"]))
     if looks_misbound(out) or looks_misbound({"not_on_roster": strangers, "synced": answered}):
         out["not_closed_why"] = MOST_MISSING
         return
