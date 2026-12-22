@@ -339,8 +339,8 @@ test("... as the guide writes them", () => {
   expect(text).toContain("If only one of the two emails is missing, one press brings it.");
   // the simulated texts: one press for all that is missing (the server writes each kind the run needs)
   expect(text).toContain("Press **Use the simulated draft** once.");
-  expect(says(RUNS))
-    .toContain("kinds = [source.kind] if source is not None else [m.DraftKind(body.kind)] if body.kind else needed");
+  expect(says(RUNS)).toContain("kinds = [source.kind] if source is not None else [m.DraftKind(body.kind)] "
+    + "if body.kind else needed for kind in kinds:");
 });
 
 test("two organisations of one name: the page adds the day each was created, and the demo's is the older", () => {
