@@ -291,7 +291,7 @@ def test_the_system_prompt_holds_its_tier_and_vector_alone(tier, vector):
 @pytest.mark.parametrize("tier, headline", [(1, "Low sophistication"), (2, "Moderate sophistication"),
                                             (3, "High sophistication")])
 def test_each_tier_is_the_documents_tier(tier, headline):
-    assert f"Tier {tier} - {headline}" in DOC.read_text(encoding="utf-8")
+    assert f"### Tier {tier}: {headline.lower()} (" in DOC.read_text(encoding="utf-8")
     assert headline.lower() in prompt.TIERS[tier].lower()
 
 

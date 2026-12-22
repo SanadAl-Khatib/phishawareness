@@ -161,8 +161,8 @@ def test_the_tier_document_has_these_figures():
     text = TIERS_DOC.read_text(encoding="utf-8")
     for vector, deepest in DEEPEST.items():
         reference, breakdown = re.findall(rf"^\| `{vector}` \| .*$", text, re.M)
-        assert f" | {deepest} | " in reference and breakdown.endswith(f" | **{deepest}** |"), vector
-    examples = re.findall(r"^\| ([^|]+) \| ([\d+]+) \| (\d+) \| (\d+) \| \*\*(\d\.\d\d)\*\* \|$", text,
+        assert f" | {deepest} | " in reference and breakdown.endswith(f" | {deepest} |"), vector
+    examples = re.findall(r"^\| ([^|]+) \| ([\d+]+) \| (\d+) \| (\d+) \| (\d\.\d\d) \|$", text,
                           re.M)
     lures = {"Credential": "credential_harvest", "Link-only": "link_only",
              "Attachment": "attachment_download"}
@@ -180,7 +180,8 @@ def test_the_tier_document_has_these_figures():
                        [(79.8, "Critical"), (68.4, "High"), (57.0, "High")]]      # x 1.4, x 1.2, x 1.0
     assert "`r = 57 x tier`" in text and "67 x t" not in text
     # the shares saved before are said to follow
-    assert "still counted both the typing and the sent form (67)\nfollow at the next one" in text
+    assert ("Percentages saved before 22 December 2026 still counted both the typing and the sent form for a "
+            "credential lure (67); the next recompute corrects them.") in " ".join(text.split())
 
 
 # --- and nothing else moves ---------------------------------------------------------------------------------
