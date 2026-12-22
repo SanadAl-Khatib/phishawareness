@@ -87,7 +87,7 @@ from app.db.base import get_db, give_back
 from app.logging_config import get_logger
 from app.mail import mailer, templates
 from app.tenancy import lock_roster
-from app.timeutil import as_utc
+from app.timeutil import AHEAD, as_utc
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 log = get_logger(__name__)
@@ -1139,7 +1139,8 @@ def _widened(db: Session, tenant_id: str, now: datetime) -> list:
     are told in a day."""
     a = m.AuditLog
     return db.execute(select(a.actor, a.detail, a.created_at).where(
-        a.tenant_id == tenant_id, a.action == WIDER_ACTION, a.created_at > now - timedelta(days=1))
+        a.tenant_id == tenant_id, a.action == WIDER_ACTION, a.created_at > now - timedelta(days=1),
+        a.created_at <= now + AHEAD)              # none of a clock that was ahead (N3784)
         .order_by(a.created_at.desc()).limit(WIDER_A_DAY)).all()
 
 

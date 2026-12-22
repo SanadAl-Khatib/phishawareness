@@ -42,6 +42,7 @@ from app.accounts import sessions
 from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
+from app.timeutil import AHEAD
 
 log = get_logger(__name__)
 K = m.SignInEventKind
@@ -235,7 +236,8 @@ def _heavy_guessing(db, user_id: str, at: datetime, app: m.SessionApp, minute: _
     if total < HEAVY:
         return
     if db.execute(select(e.id).where(e.user_id == user_id, e.kind == K.heavy_guessing,
-                                     e.created_at > now - HEAVY_EVERY).limit(1)).first() is not None:
+                                     e.created_at > now - HEAVY_EVERY,
+                                     e.created_at <= now + AHEAD).limit(1)).first() is not None:      # N3784
         return
     db.add(e(user_id=user_id, app=app, kind=K.heavy_guessing, ua_family=minute.family,
              ip_prefix=minute.network, count=total, created_at=now, listed_at=now))

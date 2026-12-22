@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from app import models as m
 from app.config import settings
+from app.timeutil import AHEAD
 
 TTL_HOURS = {                        # decision C (activation = the invitation's 72 h)
     m.LINK_ACTIVATION: 72,
@@ -119,7 +120,8 @@ def recent(db: Session, email: str, *, since: datetime) -> int:
     per-address limit on self-service requests."""
     return db.execute(select(func.count()).select_from(m.AccountLink).where(
         m.AccountLink.email == _address(email),
-        m.AccountLink.created_at >= since)).scalar_one()
+        m.AccountLink.created_at >= since,
+        m.AccountLink.created_at <= _now() + AHEAD)).scalar_one()  # not of a clock that was ahead (N3784)
 
 
 def find(db: Session, token, purposes: Iterable[str] = m.LINK_PURPOSES, *,

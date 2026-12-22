@@ -59,7 +59,7 @@ from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
 from app.mail import mailer, templates
-from app.timeutil import as_utc
+from app.timeutil import AHEAD, as_utc
 
 log = get_logger(__name__)
 
@@ -374,7 +374,7 @@ def _session_full(db: Session, user_id: str, session_id: str, now: datetime) -> 
     e = m.SignInEvent
     rows = db.execute(select(e.id).where(
         e.user_id == user_id, e.kind.in_((K.outside_country, K.blocked_country)),
-        e.created_at >= now - timedelta(hours=1), e.session_id == session_id)
+        e.created_at >= now - timedelta(hours=1), e.created_at <= now + AHEAD, e.session_id == session_id)
         .limit(OUTSIDE_PER_SESSION_HOUR)).all()
     return len(rows) >= OUTSIDE_PER_SESSION_HOUR
 
@@ -583,7 +583,8 @@ def _told_of(db: Session, user_id: str, kind: K, since: datetime, countries, *, 
     person and country: a sign-in from a country not told of yet is told."""
     e = m.SignInEvent
     # these kinds are mailed when written (notified_at == created_at): both read the index's window (S4)
-    q = select(e.detail).where(e.user_id == user_id, e.kind == kind, e.created_at >= since)
+    q = select(e.detail).where(e.user_id == user_id, e.kind == kind, e.created_at >= since,
+                               e.created_at <= _now() + AHEAD)      # not of a clock that was ahead (N3784)
     q = q if admins else q.where(e.notified_at >= since)
     told = set()
     for detail in db.execute(q).scalars():
@@ -876,7 +877,8 @@ def _mailed_since(db: Session, user_id: str, kind: K, since: datetime, *, app=No
     """Was the person told of a `kind` event since `since` (in `app`, from
     `family` - when given)?"""
     e = m.SignInEvent
-    q = select(e.id).where(e.user_id == user_id, e.kind == kind, e.notified_at >= since)
+    q = select(e.id).where(e.user_id == user_id, e.kind == kind, e.notified_at >= since,
+                           e.notified_at <= _now() + AHEAD)
     if app is not None:
         q = q.where(e.app == app)
     if family is not ...:
