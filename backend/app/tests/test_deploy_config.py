@@ -36,8 +36,64 @@ def test_postgres_credentials_come_from_env_and_stay_local():
     db = _services()["db"]
     assert db["environment"]["POSTGRES_PASSWORD"].startswith("${POSTGRES_PASSWORD:?")
     assert db["ports"] == ["127.0.0.1:5432:5432"]
-    url = _services()["backend"]["environment"]["DATABASE_URL"]
-    assert "${POSTGRES_PASSWORD:?" in url and "${POSTGRES_USER" in url
+    backend = _services()["backend"]["environment"]
+    assert "${POSTGRES_USER" in backend["DATABASE_URL"]
+    assert "POSTGRES_PASSWORD" not in backend["DATABASE_URL"]        # any character of it: the test below
+    assert backend["PGPASSWORD"].startswith("${POSTGRES_PASSWORD:?")
+
+
+def _filled(value: str, given: dict) -> str:
+    """What compose makes of a value of the file: ${NAME:-default} and ${NAME:?message}."""
+    import re
+    return re.sub(r"\$\{(\w+)(?::([-?])([^}]*))?\}",
+                  lambda found: given.get(found[1]) or (found[3] if found[2] == "-" else ""), value)
+
+
+def _password_asked_for(server) -> bytes:
+    """One Postgres server's side of a sign-in, as far as the password, which is asked for in clear."""
+    import struct
+    server.settimeout(60)
+    with server, server.accept()[0] as asked, asked.makefile("rb") as said:
+        while True:
+            size, code = struct.unpack("!II", said.read(8))
+            said.read(size - 8)
+            if code == 196608:                                               # the startup message (3.0)
+                break
+            asked.sendall(b"N")                                              # encryption asked for: none here
+        asked.sendall(b"R" + struct.pack("!II", 8, 3))
+        size = struct.unpack("!I", said.read(5)[1:])[0]
+        return said.read(size - 4).rstrip(b"\0")
+
+
+def test_a_postgres_password_of_any_characters_reaches_the_database_whole():
+    """Final security review, scripts-10: the password stood in the address. An "@" in it cut the address, so
+    the backend looked for a host named after the password's second half and wrote that into its log at every
+    try; a "%41" was read as an "A". The real driver, with what compose gives the backend, against a socket
+    that asks for the password."""
+    import os
+    import socket
+    import subprocess
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlalchemy.engine import make_url
+    password = "Spring@Gate7%41/:#?&=x"
+    environment = {name: _filled(value, {"POSTGRES_PASSWORD": password})
+                   for name, value in _services()["backend"]["environment"].items()
+                   if name == "DATABASE_URL" or name.startswith("PG")}
+    address = make_url(environment["DATABASE_URL"])
+    assert (address.host, address.port, address.username, address.database) == ("db", 5432, "phish",
+                                                                                "phishawareness")
+    server = socket.create_server(("127.0.0.1", 0))
+    environment["DATABASE_URL"] = environment["DATABASE_URL"].replace(
+        "@db:5432/", f"@127.0.0.1:{server.getsockname()[1]}/")
+    connect = "import os, sqlalchemy; sqlalchemy.create_engine(os.environ['DATABASE_URL']).connect()"
+    with ThreadPoolExecutor() as pool:
+        told = pool.submit(_password_asked_for, server)
+        run = subprocess.run([sys.executable, "-c", connect], env={**os.environ, **environment},
+                             capture_output=True, text=True, timeout=120)
+        assert told.result(timeout=60) == password.encode()
+    assert run.returncode == 1 and "Gate7" not in run.stdout + run.stderr
 
 
 def test_the_api_is_local_by_default_and_proxy_aware():

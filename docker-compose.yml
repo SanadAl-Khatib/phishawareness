@@ -27,7 +27,10 @@ services:
     # database not ready yet) the process exits and compose starts it again
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-phish}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-phishawareness}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-phish}@db:5432/${POSTGRES_DB:-phishawareness}
+      # the driver takes the password from here: in the address an "@" or a "%" of it would be read as
+      # part of the address, and the host's name in the log would hold the rest of the password
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       ENV: ${ENV:-development}
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env}
