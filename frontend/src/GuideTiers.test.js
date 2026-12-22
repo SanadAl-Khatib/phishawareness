@@ -30,7 +30,7 @@ test("Manage chooses the tier and the vector for a new campaign, and only shows 
 
 test("a campaign that a sync brings in: the tier and the vector it starts with", () => {
   const [, tier, vector] = read("backend/app/integrations/gophish_sync.py")
-    .match(/camp = m\.Campaign\([^\n]*\n +tier=(\d), attack_vector=m\.AttackVector\.(\w+),/);
+    .match(/ camp = m\.Campaign\([\s\S]{0,300}?\btier=(\d),\s*attack_vector=m\.AttackVector\.(\w+),/);
   expect(setting()).toContain(`comes in with **Sync now** gets Tier ${tier} and \`${vector}\`.`);
 });
 
