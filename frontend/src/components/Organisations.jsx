@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { DEV_OUTBOX_URL, createOrganisation, recompute, seedSample } from "../api.js";
 import { focusIsStill } from "../hooks.js";
+import { localDate } from "../time.js";
 import ScrollBox from "./ScrollBox.jsx";
 
 // The super administrator's organisations (audit N6, decision G): the list,
@@ -134,7 +135,7 @@ export default function Organisations({ view, orgs, error, onReload, current, on
                   <td>{o.users}</td>
                   <td>{o.invited}</td>
                   <td>{o.employees}</td>
-                  <td className="dim">{o.created_at ? new Date(o.created_at).toLocaleDateString() : "-"}</td>
+                  <td className="dim">{localDate(o.created_at) || "-"}</td>
                   <td className="actions">
                     {o.id === current ? (
                       <span className="faint" style={{ fontSize: 11 }}>Open now</span>

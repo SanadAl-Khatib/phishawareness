@@ -4,6 +4,7 @@ import { getAIProvider, isSimulated, removeAIKey, sampleDraft, saveAIProvider, t
 import { holdSecret } from "../away.js";
 import { FAILURES, NOT_READY, modelName, notReady, redFlagsLine, took, usd } from "../draftWords.js";
 import { STORED_SECRET, useLatest } from "../hooks.js";
+import { orgLabels } from "../orgNames.js";
 import { localDateTime } from "../time.js";
 import { refusalText } from "../twoStep.js";
 import DraftFrame from "./DraftFrame.jsx";
@@ -182,6 +183,7 @@ export default function AIProvider() {
   const saved = status.ticked.map((t) => t.id);
   // the organisations to tick: the list, and any allowed now that it does not hold; in the list's order
   const choices = orgs ? [...orgs, ...status.ticked.filter((t) => !orgs.some((o) => o.id === t.id))] : null;
+  const names = orgLabels(choices || []);          // two of one name are told apart (F-c, R11-3)
   const ticked = choices ? choices.map((o) => o.id).filter((tid) => ticks.includes(tid)) : saved;
   const ticksChanged = !sameSet(ticked, saved);
   const nameOf = (model) => status.models.find((x) => x.id === model)?.name || modelName(model);
@@ -377,7 +379,7 @@ export default function AIProvider() {
                   <input type="checkbox" checked={ticks.includes(o.id)}
                          onChange={(e) => setTicks((now) => (e.target.checked ? [...now, o.id]
                            : now.filter((x) => x !== o.id)))} />
-                  {" "}{o.name}
+                  {" "}{names.get(o.id)}
                 </label>
               )) : <p className="faint">No organisations yet.</p>
             ) : orgsErr ? (

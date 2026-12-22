@@ -10,6 +10,7 @@ import { linkInAddress, takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { accountMark, readRoute, routeHash } from "./route.js";
 import { useShell } from "./shell.js";
+import { orgLabels } from "./orgNames.js";
 import { localDate, localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
@@ -613,6 +614,7 @@ function Console({ initialLink }) {
   // The organisation on show: the account's own - or the super admin's pick,
   // once the list confirms it still exists (a stale id opens nothing).
   const org = isSuper ? (orgs || []).find((o) => o.id === orgId) || null : null;
+  const orgNames = orgLabels(isSuper && orgs ? orgs : []);      // two of one name are told apart (F-c, R11-3)
   const tid = isSuper ? (org ? org.id : null) : session?.tenant_id ?? null;
   // the two lines a later wait could take back (F57-3 (b)); "Showing <organisation>" cannot: a later wait begins only
   // while the list is not known - no organisation is shown then
@@ -1119,7 +1121,7 @@ function Console({ initialLink }) {
               <select id="org-picker" className="select" value={choice ?? (org ? org.id : "")}
                       disabled={!orgs?.length} onChange={(e) => setChoice(e.target.value)}>
                 <option value="">{orgs ? "Choose..." : orgsErr ? "Could not load" : "Loading..."}</option>
-                {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                {(orgs || []).map((o) => <option key={o.id} value={o.id}>{orgNames.get(o.id)}</option>)}
               </select>
               {/* aria-disabled, not disabled: it is disabled right after use, while focused */}
               <button className="btn btn-xs" aria-label="Open organisation"
@@ -1131,7 +1133,7 @@ function Console({ initialLink }) {
               {/* the organisation open, said as it changes - quiet while the notice line says the address's was not
                   opened (R1b3): its sentence names the one shown, and is heard once */}
               <span className="sr-only" aria-live="polite">{!orgRefused && org && !nameWaits
-                ? `Showing ${org.name}` : ""}</span>
+                ? `Showing ${orgNames.get(org.id)}` : ""}</span>
             </div>
           )}
           {/* busy: aria-disabled, never disabled - a disabled button drops the keyboard focus (RA15, FX9's rule) */}
@@ -1259,7 +1261,7 @@ function Console({ initialLink }) {
             views={[...listed, "account"].map((id) => ({ id, name: PAGES[id].name, act: () => paletteGo(id) }))}
             // the organisation already open is not opened again - a Recompute running for it goes on (R-6): its act
             // is its Overview
-            organisations={isSuper ? (orgs || []).map((o) => ({ id: o.id, name: o.name,
+            organisations={isSuper ? (orgs || []).map((o) => ({ id: o.id, name: orgNames.get(o.id),
               act: o.id === tid ? () => paletteGo("overview") : () => unlessHeld(() => pick(o.id)) })) : null}
             tenantId={tid} canManage={canManage && Boolean(tid)}
             // a person opens in their drawer - on People, a move from another view; People on show is left exactly
