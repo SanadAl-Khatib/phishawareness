@@ -16,7 +16,7 @@ import app.db.base as base
 from app.db import models as m
 from app.main import app
 from app.tests import manage_figures_cases as cases
-from app.tests.local_runs import organisation, person, sent_run, signed_in
+from app.tests.local_runs import make_run, organisation, person, sent_run, signed_in
 
 
 @pytest.mark.parametrize("case", cases.CASES, ids=lambda case: case.__name__)
@@ -52,3 +52,59 @@ def test_a_local_runs_sends_are_its_sent_figure_and_no_integrations_traffic(fres
         s.commit()
     assert cases.figures(client, tid, auth) == {"The run": (2, 2)}
     assert _status(client, tid, auth) == {"other": 3, "gophish": (0, {}), "beacon": (2, {"dwell": 2})}
+
+
+# --- a local run's mark -------------------------------------------------------------------------------------
+def _marks(client, tid: str, headers: dict) -> dict:
+    """Manage's list: {campaign: is it a local run} - each a JSON true or false."""
+    r = client.get(f"/api/v1/tenants/{tid}/manage/campaigns", headers=headers)
+    assert r.status_code == 200, r.text
+    return {c["name"]: c["local_run"] for c in r.json()}
+
+
+def test_manages_list_says_which_campaigns_are_local_runs(fresh_db):
+    """What its screen needs to offer no status, tier, vector or GoPhish link for one (sim_guards refuses
+    each)."""
+    client, tid = TestClient(app), organisation()
+    ann = person(tid, "Ann")
+    auth, _ = signed_in(tid, "operator")
+    path = f"/api/v1/tenants/{tid}/manage/campaigns"
+    run = make_run(client, tid, auth, [ann], name="The run")
+    sent_run(client, tid, auth, [ann], name="Sent run")
+    plain = client.post(path, headers=auth,
+                        json={"name": "GoPhish's", "tier": 1, "attack_vector": "link_only"})
+    assert (plain.status_code, plain.json()["local_run"]) == (201, False), plain.text
+    assert _marks(client, tid, auth) == {"The run": True, "Sent run": True, "GoPhish's": False}
+    # an edit's answer says it too
+    for cid, name, local in ((run["id"], "The run, renamed", True), (plain.json()["id"], "Renamed", False)):
+        r = client.patch(f"{path}/{cid}", json={"name": name}, headers=auth)
+        assert (r.status_code, r.json()["name"], r.json()["local_run"]) == (200, name, local), r.text
+    # a department viewer's list as well: the runs that reached their people
+    viewer, _ = signed_in(tid, "dept_viewer", department_scope="Finance")
+    assert _marks(client, tid, viewer) == {"The run, renamed": True, "Sent run": True}
+
+
+def test_the_marks_cost_no_query_of_their_own(fresh_db):
+    """One query for the whole list, never one a campaign: a list of two runs and one of nine cost the
+    same."""
+    from sqlalchemy import event
+    client = TestClient(app)
+    asked = []
+    for runs in (2, 9):
+        tid = organisation(f"Org{runs}")
+        ann = person(tid, "Ann")
+        auth, _ = signed_in(tid, "operator")
+        for n in range(runs):
+            make_run(client, tid, auth, [ann], name=f"Run {n}")
+        said = []
+
+        def _one(_conn, _cur, statement, *_a, _said=said, **_k):
+            if "campaign" in statement or "sim_runs" in statement:
+                _said.append(statement)
+        event.listen(base.engine, "before_cursor_execute", _one)
+        try:
+            assert _marks(client, tid, auth) == {f"Run {n}": True for n in range(runs)}
+        finally:
+            event.remove(base.engine, "before_cursor_execute", _one)
+        asked.append(len(said))
+    assert asked == [3, 3]                 # the campaigns with their marks, the targets, the events

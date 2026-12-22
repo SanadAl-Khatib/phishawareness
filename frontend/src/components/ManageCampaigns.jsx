@@ -62,9 +62,11 @@ export default function ManageCampaigns({ tenantId }) {
     try { await updateCampaign(tenantId, cid, { status }); await load(); }
     catch (e) { setErr(e.message); } finally { setRowBusy(""); setPending(null); }
   }
-  async function remove(cid, name) {
+  async function remove({ id: cid, name, local_run }) {
     if (rowBusy) return;
-    if (!window.confirm(`Delete campaign "${name}" and its events? Scores refresh on Recompute.`)) return;
+    if (!window.confirm(local_run
+      ? `Delete the local run "${name}" with its drafts, its emails and its events? Scores refresh on Recompute.`
+      : `Delete campaign "${name}" and its events? Scores refresh on Recompute.`)) return;
     const from = document.activeElement;
     setRowBusy(`delete:${cid}`); setErr(""); setOk("");
     try {
@@ -160,11 +162,22 @@ export default function ManageCampaigns({ tenantId }) {
                     )}
                   </td>
                   <td>
-                    <select className="inline" value={pending?.id === c.id ? pending.status : c.status}
-                            aria-disabled={rowBusy ? true : undefined} aria-label={`Status of ${c.name}`}
-                            onChange={(e) => setStatus(c.id, e.target.value)}>
-                      {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-                    </select>
+                    {/* a local run's status moves only by its own Send, Halt and Complete (Phase 9c, R7): said here,
+                        never chosen */}
+                    {c.local_run ? (
+                      <>
+                        {c.status}
+                        <div className="dim" style={{ fontSize: 11, maxWidth: 160 }}>
+                          A local run: open it on the Simulations page.
+                        </div>
+                      </>
+                    ) : (
+                      <select className="inline" value={pending?.id === c.id ? pending.status : c.status}
+                              aria-disabled={rowBusy ? true : undefined} aria-label={`Status of ${c.name}`}
+                              onChange={(e) => setStatus(c.id, e.target.value)}>
+                        {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                      </select>
+                    )}
                   </td>
                   <td className="num dim">{c.targets}</td>
                   <td className="num dim">{c.sent}</td>
@@ -172,7 +185,7 @@ export default function ManageCampaigns({ tenantId }) {
                   <td className="dim mono" style={{ fontSize: 12 }}>{c.external_ref || "-"}</td>
                   <td className="actions">
                     <button className="btn btn-xs btn-danger" aria-disabled={rowBusy ? true : undefined}
-                            aria-describedby={`${ids}-c-${c.id}`} onClick={() => remove(c.id, c.name)}>
+                            aria-describedby={`${ids}-c-${c.id}`} onClick={() => remove(c)}>
                       {rowBusy === `delete:${c.id}` ? "Deleting..." : "Delete"}</button>
                   </td>
                 </tr>

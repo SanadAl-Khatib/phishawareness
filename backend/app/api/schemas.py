@@ -199,6 +199,7 @@ class CampaignOut(BaseModel):
     targets: int = 0
     events: int = 0                   # all but the sends; a person's dwell rows once (N3328)
     sent: int = 0                     # how many people were sent it (Phase 9c, D3)
+    local_run: bool = False           # a local run (Simulations): its status, tier and vector are its own
     notice: Optional[str] = None      # something an admin should correct
 
 

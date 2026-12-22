@@ -17,7 +17,7 @@ from app.api.security import (
     visible_campaign_filter,
     visible_employee_ids,
 )
-from app.api.sim_guards import refuse_edit
+from app.api.sim_guards import is_local_run, not_a_local_run, refuse_edit
 from app.db import models as m
 from app.db.base import get_db
 from app.integrations.recipients import (
@@ -62,17 +62,20 @@ def _event_figures(db, tenant_id: str, *, people=None, campaign_id: str | None =
     return {cid: (events, sent) for cid, events, sent in q.group_by(e.campaign_id)}
 
 
-def _campaign_out(db, c, targets: int | None = None, figures: tuple | None = None) -> s.CampaignOut:
+def _campaign_out(db, c, targets: int | None = None, figures: tuple | None = None,
+                  local_run: bool | None = None) -> s.CampaignOut:
     if targets is None:
         targets = db.query(m.CampaignTarget).filter_by(campaign_id=c.id).count()
     if figures is None:                 # one campaign's, as the list counts them
         figures = _event_figures(db, c.tenant_id, campaign_id=c.id).get(c.id, (0, 0))
+    if local_run is None:
+        local_run = is_local_run(db, c.id)
     events, sent = figures
     return s.CampaignOut(
         id=c.id, name=c.name, tier=c.tier, attack_vector=_vec(c.attack_vector),
         status=_vec(c.status), scheduled_at=c.scheduled_at,
         external_ref=c.external_ref, created_at=c.created_at,
-        targets=targets, events=events, sent=sent,
+        targets=targets, events=events, sent=sent, local_run=local_run,
         # linked to GoPhish before "mixed" was refused for real campaigns
         notice=MIXED_GOPHISH_NOTICE if c.external_ref and is_mixed(c.attack_vector) else None,
     )
@@ -83,15 +86,18 @@ def list_campaigns(tenant_id: str, db: Session = Depends(get_db),
                    user: CurrentUser = Depends(_ANY)):
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
-    # a departmental viewer is listed only the campaigns that reached their people (N1139)
-    camps = (db.query(m.Campaign).filter(*visible_campaign_filter(tenant_id, user))
-             .order_by(m.Campaign.created_at.desc()).all())
+    # a departmental viewer is listed only the campaigns that reached their people (N1139); each with whether
+    # it is a local run, asked in the same query (Phase 9c, R7: its status, tier, vector and link are refused
+    # here - sim_guards.refuse_edit -, so the screen offers none)
+    camps = (db.query(m.Campaign, (~not_a_local_run()).label("local_run"))
+             .filter(*visible_campaign_filter(tenant_id, user)).order_by(m.Campaign.created_at.desc()).all())
     # two grouped counts for the whole list, not two per campaign (audit M7);
     # a departmental viewer's cover only the people they may see
     people = visible_employee_ids(tenant_id, user) if dept_filter_for(user) else None
     targets = _targets_by_campaign(db, tenant_id, people=people)
     figures = _event_figures(db, tenant_id, people=people)
-    return [_campaign_out(db, c, targets.get(c.id, 0), figures.get(c.id, (0, 0))) for c in camps]
+    return [_campaign_out(db, c, targets.get(c.id, 0), figures.get(c.id, (0, 0)), local_run)
+            for c, local_run in camps]
 
 
 @router.post("/campaigns", response_model=s.CampaignOut, status_code=201)
