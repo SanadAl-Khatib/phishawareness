@@ -544,8 +544,8 @@ must send nothing a person typed, whatever the answer.
   each is its own app's: with the backend's alone off, the portal still checks
   its sessions, and what it refuses is still put on record here (FX21);
   `DEV_LOOPBACK_COUNTRY` / `PORTAL_DEV_LOOPBACK_COUNTRY` give a loopback address
-  a country for a test on one machine (development only - refused in
-  production). The super administrator is never checked (no organisation), and
+  a country for a test on one machine (any `ENV` but a development one
+  refuses it). The super administrator is never checked (no organisation), and
   neither are service tokens (`pa_svc_`): the check is about people's sign-ins.
 - **Claude, the AI provider (Phase 9c):** the emails of an organisation's
   local runs (below) may be drafted by Claude, Anthropic's model. Every call

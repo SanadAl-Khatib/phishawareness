@@ -351,15 +351,20 @@ def test_dev_loopback_country_gives_loopback_a_country(server, monkeypatch):
     assert countries.country_of("127.0.0.0/24") == countries.PRIVATE
 
 
-def test_dev_loopback_country_is_refused_in_production(server, monkeypatch):
+@pytest.mark.parametrize("env", ["production", "prod", "staging", "prodution", ""])
+def test_dev_loopback_country_is_refused_outside_development(server, monkeypatch, env):
+    """An allow-list, as the start's (N3768): a staging server behind a proxy on the same machine that names
+    no client would have taken every sign-in for one from that country."""
     monkeypatch.setattr(settings, "DEV_LOOPBACK_COUNTRY", "FR")
-    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "ENV", env)
     monkeypatch.setattr(countries, "_dev_refused", False)
     said = []
     monkeypatch.setattr(countries.log, "error", lambda msg, *a: said.append(msg % a))
     assert countries.country_of("127.0.0.0/24") == countries.PRIVATE
     assert countries.country_of("127.0.0.0/24") == countries.PRIVATE
-    assert said == ["DEV_LOOPBACK_COUNTRY is set in production - it is not used"]
+    assert said == ["DEV_LOOPBACK_COUNTRY is set outside development - it is not used"]
+    monkeypatch.setattr(settings, "ENV", "development")
+    assert countries.country_of("127.0.0.0/24") == "FR"
 
 
 # --- N184: the data's state --------------------------------------------------------------------------------

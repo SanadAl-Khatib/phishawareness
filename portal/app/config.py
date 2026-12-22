@@ -160,7 +160,7 @@ class Settings:
 
     # The SPA is served same-origin, so cross-origin access is OFF by default
     # ("" -> no cross-origin allowed). Set an explicit origin list, or "*", to
-    # open it up. "*" is refused in production.
+    # open it up. "*" is refused outside development (N3768).
     CORS_ORIGINS = os.getenv("PORTAL_CORS_ORIGINS", "")
     # Per-IP request cap per minute on the auth endpoints (0 = disabled;
     # set e.g. 30 in production to blunt credential brute-forcing).
@@ -255,7 +255,7 @@ class Settings:
     def cors_list(self) -> list[str]:
         v = (self.CORS_ORIGINS or "").strip()
         if v == "*":
-            return [] if self.is_production() else ["*"]
+            return ["*"] if self.is_development() else []
         return [o.strip() for o in v.split(",") if o.strip()]
 
 

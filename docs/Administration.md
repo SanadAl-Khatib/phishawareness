@@ -547,7 +547,7 @@ organisation may tick "Also check with IPinfo Lite".
   both. A switch takes on or off (or 1 / true / yes, 0 / false / no); any
   other value is taken as on - the start's log and the setting page say so.
   `DEV_LOOPBACK_COUNTRY` (the portal: `PORTAL_DEV_LOOPBACK_COUNTRY`;
-  development only - refused in production) gives a loopback address a
+  any `ENV` but a development one refuses it) gives a loopback address a
   country, to try it on one machine.
 - *The client's address* decides the country: behind a reverse proxy, set
   `FORWARDED_ALLOW_IPS` to the proxy's address - **never `*`**: then any
