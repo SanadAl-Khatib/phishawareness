@@ -345,6 +345,65 @@ def test_an_api_that_cannot_have_the_demo_says_so_and_opens_nothing(demo_dir, tm
     assert told.stderr.count("\n") == 1 and ALREADY in told.stderr and "Close this window" in told.stderr
 
 
+# --- what backend/.env names of the real install's ----------------------------------------------------------
+# every server-wide connection and token a backend/.env can hold, each made up
+_THE_INSTALLS_OWN = {
+    "GOPHISH_API_KEY": "made-up-gophish-key", "GOPHISH_WEBHOOK_SECRET": "made-up-webhook-secret",
+    "BEACON_INGEST_TOKEN": "made-up-beacon-token", "ENTRA_TENANT_ID": "made-up-directory",
+    "ENTRA_CLIENT_ID": "made-up-app", "ENTRA_CLIENT_SECRET": "made-up-app-secret",
+    "LDAP_URI": "ldaps://dc.example", "LDAP_BIND_DN": "CN=reader", "LDAP_BIND_PASSWORD": "made-up-password",
+    "LDAP_BASE_DN": "DC=example",
+}
+
+# the API's script with a stand-in for uvicorn that asks the app what the demo's organisation may use; the app
+# reads its .env by its own call, the file a scratch one in backend/.env's place
+_WHAT_THE_DEMO_MAY_USE = f"""
+import json, sys, types
+import dotenv
+sys.path.insert(0, r"{BACKEND / 'scripts'}")
+import demo_api
+read = dotenv.load_dotenv
+dotenv.load_dotenv = lambda path: read(sys.argv[1])
+
+def main(args, **_kwargs):
+    from app.config import settings
+    from app.db import models as m
+    from app.db.base import SessionLocal
+    from app.integrations import entra, gophish_sync, ldap_dir
+    with SessionLocal() as db:
+        [organisation] = db.query(m.Tenant).all()
+        may = {{part.__name__.rsplit(".")[-1]: part.connection(organisation).source
+               for part in (gophish_sync, entra, ldap_dir)}}
+    may |= {{name: getattr(settings, name) for name in ("GOPHISH_WEBHOOK_SECRET", "BEACON_INGEST_TOKEN",
+                                                       "PASSWORD_BREACH_CHECK")}}
+    print(json.dumps(may))
+sys.modules["uvicorn"] = types.SimpleNamespace(main=main)
+sys.exit(demo_api.main([]))
+"""
+
+
+def test_the_demo_never_uses_the_real_installs_connections(demo_dir, tmp_path, monkeypatch):
+    """Final security review, scripts-3: the server-wide GoPhish key and directory account are for the one
+    organisation of a single-organisation install - and the demo's database holds exactly one. A press on
+    Sync before the judges would have put the real install's campaigns and people into the demo. The API's own
+    script leaves them out, whatever backend/.env names; every other line of that file still counts."""
+    from app.integrations import entra, ldap_dir
+    fallbacks = {setting for fields in (entra._FIELDS, ldap_dir._FIELDS) for _, _, setting, _ in fields}
+    assert fallbacks < set(_THE_INSTALLS_OWN)            # a new one: name it here, and in demo_api.py
+    assert ds.main([]) == 0
+    env_file = tmp_path / "the real install's.env"
+    env_file.write_text("".join(f"{name}={value}\n" for name, value in _THE_INSTALLS_OWN.items())
+                        + "PASSWORD_BREACH_CHECK=local\n", encoding="utf-8")
+    for name in (*_THE_INSTALLS_OWN, "PASSWORD_BREACH_CHECK", "USE_DOTENV"):
+        monkeypatch.delenv(name, raising=False)
+    run = subprocess.run([sys.executable, "-c", _WHAT_THE_DEMO_MAY_USE, str(env_file)], cwd=BACKEND,
+                         capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == {"gophish_sync": None, "entra": None, "ldap_dir": None,
+                                      "GOPHISH_WEBHOOK_SECRET": "", "BEACON_INGEST_TOKEN": "",
+                                      "PASSWORD_BREACH_CHECK": "local"}
+
+
 # --- a start cut short --------------------------------------------------------------------------------------
 @pytest.mark.parametrize("moment", ["while it migrates", "once it is seeded"])
 def test_a_first_start_cut_short_is_simply_started_again(demo_dir, capsys, moment):
