@@ -3,9 +3,9 @@ organisation - who is in it, whom the guide plays, and what their scores come to
 
 The guide's steps are walked here as it writes them, on a scratch database that the demo's own seed made
 (scripts/demo_seed.py, through its function): a run of the HR department, Dana Barakat's open, click, stay,
-focus and sent form, Farah Hamdan's report, the calculation, Recompute, Dana's details, her score ahead, the
-end. Each name and figure is read from the guide's text, so neither the guide nor the seed or the scoring can
-change without the other. The demo database itself is never opened: it holds the user's password, two-step
+focus and sent form, Farah Hamdan's report, the calculation, the end, Recompute, Dana's details, her score
+ahead. Each name and figure is read from the guide's text, so neither the guide nor the seed or the scoring
+can change without the other. The demo database itself is never opened: it holds the user's password, two-step
 secret and Claude key (4.11).
 
 The words on the screen, the points and the times are held by the console's test,
@@ -16,7 +16,7 @@ import importlib.util
 import json
 import re
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -30,14 +30,17 @@ from app.ai import caps, claude, cost, prompt
 from app.db import models as m
 from app.main import app
 from app.scoring.engine import band_for
+from app.scoring.service import load_tenant_inputs
 from app.tests.local_runs import CONTENT, draft, signed_in
 
 ROOT = Path(__file__).resolve().parents[3]
 GUIDE = " ".join((ROOT / "docs" / "DEMO_RUN_GUIDE.md").read_text(encoding="utf-8").split())
 SCRIPT = ROOT / "backend" / "scripts" / "demo_seed.py"
 DANA, FARAH = "Dana Barakat", "Farah Hamdan"
-A_POINT = 1.0                      # "Yours may differ by a point"
+A_POINT = 1.0                      # "off by more than one point"
 KEPT = "Kept drafts"               # the name part 1, number 5 gives the run that is never sent
+MADE = datetime(2026, 12, 20, 13, 6, tzinfo=timezone.utc)       # when the demo database was made
+THE_DAY = date(2027, 1, 1)                                      # the session
 
 
 def _load():
@@ -58,9 +61,15 @@ def _said(pattern: str) -> tuple[str, ...]:
     return found.groups()
 
 
-# the day the demo database is made, and twelve days later: it was made on 20 December, the session is on
-# 1 January
-@pytest.fixture(params=[0, 12])
+def _scores(name: str) -> tuple[float, str, float, str]:
+    """A person's line of step 9's table: before the run and now, each with its band, on THE_DAY."""
+    before, band_before, now, band_now = _said(rf"\| {name} \| ([\d.]+), (\w+) \| ([\d.]+), (\w+) \|")
+    return float(before), band_before, float(now), band_now
+
+
+ON_THE_DAY = (THE_DAY - MADE.date()).days          # 12
+# the day the demo database is made, and the day of the session
+@pytest.fixture(params=[0, ON_THE_DAY])
 def demo(fresh_db, request):
     """The demo's organisation in a scratch database, seeded `param` days ago and allowed to draft with
     Claude, with the kept drafts of part 1 (written by Claude, the one from their manager approved first,
@@ -100,12 +109,24 @@ def test_the_company_the_guide_describes_is_the_one_the_seed_makes(demo):
     assert "with 60 made-up people" in GUIDE
     assert f'with the name "{KEPT}"' in GUIDE
     assert "eight past campaigns" in GUIDE
-    assert "Leave the four events ticked" in GUIDE
+    assert "Four events are ticked, each with its date" in GUIDE
     # the Overview's list: the kept drafts' run, everything still 0, and the eight
     listed = demo.ask("GET", "/dashboard/campaigns")
     assert len(listed) == 9
     mine = next(c for c in listed if c["name"] == KEPT)
     assert [mine[k] for k in ("opened", "clicked", "submitted", "reported")] == [0, 0, 0, 0]
+
+
+def test_the_events_whose_date_is_past_on_the_day_are_the_ones_the_guide_names():
+    """The seed dates its events from the day the demo is made: on the day one is past, one is today."""
+    days = {title: (MADE + timedelta(days=n)).date() for title, _, _, n in ds.EVENTS}
+    past = {title: day for title, day in days.items() if day < THE_DAY}
+    assert past == {"Quarter-end close": date(2026, 12, 29)}
+    assert ("take the tick off \"Quarter-end close\", because its date, 29 December, is past on 1 "
+            "January") in GUIDE
+    assert "On 1 January that is \"Quarter-end close\", 29 December." in GUIDE
+    assert [title for title, day in days.items() if day == THE_DAY] == ["Email system move"]
+    assert "\"Email system move\" has the date of the day itself and can stay." in GUIDE
 
 
 def test_hr_is_the_department_to_choose_and_its_two_first_names_are_the_ones_played(demo):
@@ -115,10 +136,14 @@ def test_hr_is_the_department_to_choose_and_its_two_first_names_are_the_ones_pla
     assert f"Press **Send to {len(hr)} people**" in GUIDE
     assert f"With fewer than {len(hr)} the HR department cannot be chosen" in GUIDE
     assert hr[:2] == [DANA, FARAH]                    # the inbox shows the first by name: "chosen already"
+    assert f"press **{FARAH}**, the second name. The third, {hr[2]}, is another person in HR." in GUIDE
     assert len(set(hr)) == len(hr)                    # no two of one name: nobody is numbered
     # ... but People finds two of Dana's name, one of them in HR
     assert sorted(p.department == "HR" for p in everyone if p.full_name == DANA) == [False, True]
     assert "Two people in the company have this name: press the one whose department is HR." in GUIDE
+    [other] = [p for p in everyone if p.full_name == DANA and p.department != "HR"]
+    assert (other.department, other.job_title) == ("Legal", "Legal Manager")
+    assert "The other is a manager in Legal" in GUIDE
 
 
 def test_the_run_needs_two_emails_and_danas_is_from_her_own_manager(demo):
@@ -154,8 +179,12 @@ def _played(demo):
     return _sent_and_played(demo, here, run)
 
 
-def _sent_and_played(demo, here: str, run: dict):
-    """Steps 6 to 8 for a run whose two emails are approved: sent as the page sends it, its drafts named."""
+SEEN = ({"type": "clicked"}, {"type": "field_focus"}, {"type": "dwell", "seconds": 12})
+
+
+def _sent_and_played(demo, here: str, run: dict, seen=SEEN):
+    """Steps 6 to 8 for a run whose two emails are approved: sent as the page sends it, its drafts named.
+    `seen`: what the landing page's script tells of Dana's visit."""
     demo.ask("POST", f"{here}/send", {"authorized": True, "drafts": [d["id"] for d in run["drafts"]]})
     dana, farah = demo.ask("GET", f"{here}/messages")[:2]
     assert (dana["full_name"], farah["full_name"]) == (DANA, FARAH)
@@ -166,7 +195,7 @@ def _sent_and_played(demo, here: str, run: dict):
     assert "Sign in to continue" in page
     beacon = json.loads(re.search(r"PHISH_BEACON = (\{.*?\});", page)[1])
     rid = parse_qs(urlsplit(dana["link"]).query)["rid"][0]
-    for event in ({"type": "clicked"}, {"type": "field_focus"}, {"type": "dwell", "seconds": 12}):
+    for event in seen:
         told = browser.post(f"{beacon['endpoint']}?tenant_id={beacon['tenantId']}",
                             json={"token": beacon["token"], "rid": rid, "events": [event]})
         assert told.status_code == 202, told.text
@@ -183,16 +212,25 @@ def _made_earlier(run_id: str, days: int) -> None:
         s.commit()
 
 
-def _about(score: float, said: str, band: str | None = None) -> None:
-    assert abs(score - float(said)) <= A_POINT, (score, said)
+def _about(score: float, said, band: str | None = None, within: float = A_POINT) -> None:
+    assert abs(score - float(said)) <= within + 1e-9, (score, said)
     if band is not None:
         assert band_for(score) == band
+
+
+def _as_the_table_says(demo, name: str, score: dict) -> None:
+    """On the day the table's figures (0.1 for the hour) and bands; on another day within a point."""
+    before, band_before, now, band_now = _scores(name)
+    the_day = demo.age == ON_THE_DAY
+    within = 0.1 if the_day else A_POINT
+    _about(score["hrs_before"], before, band_before if the_day else None, within)
+    _about(score["hrs_now"], now, band_now, within)
 
 
 def test_steps_7_to_12_come_to_the_figures_the_guide_gives(demo):
     here, link = _played(demo)
     trace = {p["full_name"]: p for p in demo.ask("GET", f"{here}/trace")["people"]}
-    assert f"The large number is **{trace[DANA]['compromise_depth']:.0f}**" in GUIDE
+    assert f"The large number is {trace[DANA]['compromise_depth']:.0f}, and" in GUIDE
     assert trace[FARAH]["compromise_depth"] == 0 and "her number stays 0" in GUIDE
     assert trace[FARAH]["opened_at"] is None and "Do not open her email." in GUIDE
 
@@ -200,17 +238,18 @@ def test_steps_7_to_12_come_to_the_figures_the_guide_gives(demo):
     who = {p["employee_id"]: p["full_name"] for p in trace.values()}
     scores = {who[p["employee_id"]]: p for p in demo.ask("GET", f"{here}/explanation")["people"]}
     dana, farah = scores[DANA], scores[FARAH]
-    before, band_before, now, band_now = _said(
-        r"\*\*HRS before the run\*\* is about (\d+), (\w+), and \*\*HRS now\*\* about (\d+), (\w+)\.")
-    _about(dana["hrs_before"], before, band_before)
-    _about(dana["hrs_now"], now, band_now)
+    _as_the_table_says(demo, DANA, dana)
+    _as_the_table_says(demo, FARAH, farah)
     assert f"= {round(dana['r'], 2)}: her depth" in GUIDE
-    high, low = _said(r"Her score went down, from about (\d+) to about (\d+)\.")
-    _about(farah["hrs_before"], high)
-    _about(farah["hrs_now"], low)
     assert farah["report_rule"] == "protective"
 
-    # step 10: Recompute stores the same score, and the run comes first in her details
+    # step 11: the end - its links record nothing any more
+    assert demo.ask("POST", f"{here}/complete")["status"] == "completed"
+    seen = demo.ask("GET", f"{here}/trace")["people"]
+    assert "This was a phishing simulation" in _on_this_pc().get(link).text
+    assert demo.ask("GET", f"{here}/trace")["people"] == seen
+
+    # step 12: Recompute stores the same score, and the run comes first in her details
     demo.ask("POST", "/recompute")
     row = next(e for e in demo.ask("GET", "/dashboard/employees")
                if (e["full_name"], e["department"]) == (DANA, "HR"))
@@ -218,18 +257,73 @@ def test_steps_7_to_12_come_to_the_figures_the_guide_gives(demo):
     details = demo.ask("GET", f"/dashboard/employees/{row['employee_id']}")
     assert details["campaigns"][0]["campaign_name"] == "Judges"
 
-    # step 11: her score a year ahead, if nothing more happens
+    # ... and her score a year ahead, if nothing more happens
     after, band = _said(r"It falls with time, to about (\d+), (\w+), after a year\.")
     hers = f"/dashboard/employees/{row['employee_id']}/explanation"
     ahead = [demo.ask("GET", f"{hers}?as_of_days={days}")["hrs"] for days in (0, 30, 90, 180, 365)]
     assert ahead == sorted(ahead, reverse=True) and len(set(ahead)) == 5
     _about(ahead[-1], after, band)
 
-    # step 12: the end - its links record nothing any more
-    assert demo.ask("POST", f"{here}/complete")["status"] == "completed"
-    seen = demo.ask("GET", f"{here}/trace")["people"]
-    assert "This was a phishing simulation" in _on_this_pc().get(link).text
-    assert demo.ask("GET", f"{here}/trace")["people"] == seen
+    # part 8: why she is not at 91.2 - half of that one, and half the average of all her campaigns
+    mine = demo.ask("GET", hers)
+    assert len(mine["campaigns"]) == 5 and (mine["mode"], mine["alpha"]) == ("blend", 0.5)
+    if demo.age == ON_THE_DAY:
+        _about(mine["average"], *_said(r"the average of all five is about (\d+)"))
+        assert f"Dana is at {_scores(DANA)[2]} and not at {round(dana['r'], 2)}" in GUIDE
+
+
+@pytest.mark.parametrize("depth, seen, said", [
+    (52, SEEN[:2], r"52 x 1\.6 = 83\.2, and her score in step 9 is about (55), still (High)\."),
+    (47, (), r"47 x 1\.6 = 75\.2, and her score in step 9 stays just under (50), so she is (Moderate) and "
+             r"not High\.")])
+def test_a_visit_told_in_part_comes_to_the_score_step_7_gives(demo, depth, seen, said):
+    """Left too early (no stay that counts), and a browser that stops the page's script (nothing of it)."""
+    run = demo.ask("GET", f"/sim/runs/{demo.prepared}")
+    here, _ = _sent_and_played(demo, f"/sim/runs/{demo.prepared}", run, seen)
+    dana = next(p for p in demo.ask("GET", f"{here}/trace")["people"] if p["full_name"] == DANA)
+    assert dana["compromise_depth"] == depth and f"*If the number is {depth},*" in GUIDE
+    score = next(p for p in demo.ask("GET", f"{here}/explanation")["people"]
+                 if p["employee_id"] == dana["employee_id"])
+    about, band = _said(said)
+    _about(score["hrs_now"], about, band)
+
+
+def test_farahs_band_before_the_run_changes_on_the_day_the_guide_says(fresh_db):
+    """The history fades: 25 or a little more, Moderate, up to 30 December; under it, Low, from the 31st."""
+    with sessionmaker(bind=fresh_db, autoflush=False, expire_on_commit=False)() as db:
+        ds.seed(db, now=MADE)
+        farah = db.query(m.Employee.id).filter_by(full_name=FARAH, department="HR").scalar()
+        inputs = load_tenant_inputs(db, ds.DEMO_TENANT_ID)
+        bands = {}
+        for n in range(1, ON_THE_DAY + 1):
+            when = MADE + timedelta(days=n)
+            bands[when.date()] = band_for(inputs.score(as_of=when)[0][farah].hrs)
+    assert {day for day, band in bands.items() if band == "Low"} == {date(2026, 12, 31), THE_DAY}
+    assert set(bands.values()) == {"Low", "Moderate"}
+    assert ("In a rehearsal up to 30 December Farah begins at 25 or a little more, which is Moderate; from "
+            "31 December she is Low before and after.") in GUIDE
+
+
+def test_someone_who_changes_their_mind_goes_as_the_guide_says(demo):
+    """Noor Younes, in the running run: a quick click, then the report - 0.4 of the points."""
+    run = demo.ask("GET", f"/sim/runs/{demo.prepared}")
+    here, _ = _sent_and_played(demo, f"/sim/runs/{demo.prepared}", run)
+    name = "Noor Younes"
+    before, clicked, reported = _said(rf"In the demo inbox choose {name}, .*? Her score goes from ([\d.]+) "
+                                      r"to about (\d+) with the click, and with the report down to about "
+                                      r"(\d+)\.")
+    noor = next(x for x in demo.ask("GET", f"{here}/messages") if x["full_name"] == name)
+
+    def score():
+        return next(p for p in demo.ask("GET", f"{here}/explanation")["people"]
+                    if p["employee_id"] == noor["employee_id"])
+    demo.ask("POST", f"{here}/messages/{noor['id']}/open")
+    assert "Sign in to continue" in _on_this_pc().get(noor["link"]).text
+    _about(score()["hrs_before"], before)
+    _about(score()["hrs_now"], clicked)
+    demo.ask("POST", f"{here}/messages/{noor['id']}/report")
+    assert score()["report_rule"] == "partial_credit"
+    _about(score()["hrs_now"], reported)
 
 
 @pytest.mark.parametrize("days", [1, 10])
@@ -238,7 +332,7 @@ def test_the_prepared_run_is_sent_live_as_it_is_and_scores_as_one_made_now(demo,
     approve; and one made the evening before, or ten days before, gives step 9's scores all the same - its age
     counts from its send (N3660)."""
     assert "Both emails are there, written by Claude and approved." in GUIDE
-    assert GUIDE.count("a run's age counts from the moment it is sent") == 2          # parts 1 and 4
+    assert GUIDE.count("a run's age counts from the moment it is sent") == 2          # parts 2 and 4
     here = f"/sim/runs/{demo.prepared}"
     _made_earlier(demo.prepared, days)
     run = demo.ask("GET", here)
@@ -247,9 +341,7 @@ def test_the_prepared_run_is_sent_live_as_it_is_and_scores_as_one_made_now(demo,
     _sent_and_played(demo, here, run)
     who = {p["employee_id"]: p["full_name"] for p in run["people"]}
     dana = next(p for p in demo.ask("GET", f"{here}/explanation")["people"] if who[p["employee_id"]] == DANA)
-    before, now = _said(r"is about (\d+), \w+, and \*\*HRS now\*\* about (\d+), \w+\.")
-    _about(dana["hrs_before"], before)
-    _about(dana["hrs_now"], now)
+    _as_the_table_says(demo, DANA, dana)
     # nothing of it has faded: in her details it is a campaign of today
     hers = demo.ask("GET", f"/dashboard/employees/{dana['employee_id']}/explanation")["campaigns"]
     mine = next(c for c in hers if c["campaign_id"] == demo.prepared)

@@ -49,7 +49,7 @@ const BOLD = {
     "Sign out", "How this score is calculated"],
   [`${UI}/ThemeSwitch.jsx`]: ["Dark mode"],
   [`${UI}/AIProvider.jsx`]: ["Model", "People in a run", "Drafts a day", "Dollars a day", "Save", "Test",
-    "The organisations allowed to draft with Claude", "Remove the key"],
+    "The organisations allowed to draft with Claude", "Remove the key", "Settings", "Claude API key"],
   [`${UI}/StillThere.jsx`]: ["Stay signed in"],
   [`${UI}/SignedOut.jsx`]: ["Sign in again"],
   [`${UI}/ConfirmNetwork.jsx`]: ["Go on"],
@@ -83,13 +83,12 @@ const BOLD = {
   [`${UI}/Manage.jsx`]: ["Settings"],
   [`${UI}/ManageSettings.jsx`]: ["Scoring model"],
 };
-// ... in bold too, and held apart: the address, a button that counts and the depth (below), two people of the demo (the
-// backend's test)
-const BOLD_APART = ["bold", "localhost", "Dana Barakat", "Farah Hamdan", "Send to 9 people", "57"];
+// ... in bold too, and held apart: a button that counts (below), two people of the demo (the backend's test)
+const BOLD_APART = ["Dana Barakat", "Farah Hamdan", "Send to 9 people"];
 
 // the quoted words, by the file that draws or prints them
 const QUOTED = {
-  [`${UI}/AIProvider.jsx`]: ["Claude answered in"],
+  [`${UI}/AIProvider.jsx`]: ["Claude answered in", "(set - leave blank to keep)"],
   [APP]: ["Signed in until"],
   [`${UI}/StillThere.jsx`]: ["Still there?"],
   [`${UI}/People.jsx`]: ["Search by name or job title"],
@@ -97,13 +96,14 @@ const QUOTED = {
   [`${UI}/SignedOut.jsx`]: ["Signed out after inactivity"],
   [`${UI}/ConfirmNetwork.jsx`]: ["Type your code to go on"],
   "Start-Demo.bat": ["PhishAwareness demo - API", "PhishAwareness demo - console", "The demo is running",
-    "The demo did not start"],
+    "The demo did not start", "The console's packages are missing or not complete"],
   [READY]: ["Something already answers on port"],
   "backend/scripts/demo_seed.py": ["the demo is starting or running already"],
   [KEPT]: ["Something answers on port", "There is no kept copy to put back", "[OK] The kept copy was taken",
     "[OK] The kept copy (taken"],
   [`${UI}/Simulations.jsx`]: ["No new run yet: the super administrator has not allowed this organisation"],
   [`${RUN}/RunForm.jsx`]: ["too many for a run"],
+  [`${RUN}/RunList.jsx`]: ["not sent"],
   [`${RUN}/RunHead.jsx`]: ["Next: draft its email.", "It is completed: its links record nothing any more."],
   [`${RUN}/RunView.jsx`]: ["Complete this run?", "Approved."],
   [`${RUN}/DraftStep.jsx`]: ["or one approved for an earlier run"],
@@ -113,7 +113,7 @@ const QUOTED = {
   [`${RUN}/SendStep.jsx`]: ["I confirm this phishing simulation is authorised for these people."],
   [`${RUN}/DemoInbox.jsx`]: ["You stand in for", "reported"],
   [`${RUN}/LiveTrace.jsx`]: ["live", "not up to date"],
-  [`${RUN}/trace.js`]: ["without engaging - protective credit"],
+  [`${RUN}/trace.js`]: ["without engaging - protective credit", "counted in the sent form"],
   "backend/app/static/sim_teaching.html": ["This was a phishing simulation"],
   [`${UI}/DraftFrame.jsx`]: ["Simulated - not written by Claude"],
   "backend/app/ai/caps.py": ["Today's drafts are used up"],
@@ -126,12 +126,14 @@ const IN_CODE = {
   running: [`${RUN}/Status.jsx`, 'running: "band-Low"'],
   halted: [`${RUN}/Status.jsx`, 'halted: "band-High"'],
 };
-// ... what the person types, two sections of another document, and what is worked out (held below)
-const QUOTED_APART = ["Kept drafts", "Judges", "Dana Barakat", "HR - 9 people",
+// ... what the person types, two sections of another document, two events of the demo (the backend's test), and what is
+// worked out (held below)
+const QUOTED_APART = ["Kept drafts", "Judges", "Dana Barakat", "Quarter-end close", "Email system move", "HR - 9 people",
+  "At most 10 people a run.",
   "Claude is writing two emails - each can take up to about two minutes.", "57 of at most 57 points",
   "Dana Barakat's score if nothing more happens", "AI provider: Claude for the local runs", "Simulations: local runs"];
 // what the person may say is theirs, no word of the screen
-const onScreen = () => guide().replace(/\*You can say:\* "[^"]*"/g, "");
+const onScreen = () => guide().replace(/\*You can say(?:,\*[^":]*:|:\*) "[^"]*"/g, "");
 const found = (text, pattern) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]))].sort();
 const all = (...lists) => [...new Set(lists.flat())].sort();
 
@@ -164,6 +166,8 @@ test("the words that hold a number or a name, as the page builds them", () => {
   expect(says(`${RUN}/RunForm.jsx`)).toContain(
     '{name} - {people(n)}{n > cap ? ", too many for a run: pick people instead" : ""}');
   expect(says(`${RUN}/SendStep.jsx`)).toContain("`Send to ${people(run.people.length)}`");
+  expect(says(`${RUN}/RunForm.jsx`)).toContain("At most {people(cap)} a run{whose}.");
+  expect(step(3)).toContain(`"At most ${number("backend/app/ai/provider.py", "PER_RUN_CEILING")} people a run."`);
   const writing = says(`${RUN}/DraftStep.jsx`);
   expect(writing).toMatch(/Claude is writing\{" "\}/);
   expect(writing).toContain('? "two emails - each" : "the email - it"} can take up to about two minutes.');
@@ -182,17 +186,27 @@ test("the files, the addresses and the ports are the launcher's", () => {
   }
   const start = read("Start-Demo.bat");
   expect(start).toContain('start "" http://localhost:5173');
-  expect(step(1)).toContain("opens at `http://localhost:5173`. The address must say **localhost**.");
+  const starting = part(GUIDE, "### Start the demo and sign in");
+  expect(starting).toContain("opens at `http://localhost:5173`. The address must say `localhost`.");
   expect(one(READY, /^PORTS = \(([^)]*)\)/m)).toBe("8000, 5173");
   expect(text).toContain("the same two ports, 8000 and 5173");
   expect(text).toContain(`waits up to ${number(READY, "WAIT_S")} seconds for them`);
   // two starts, whenever the second one comes: it is refused, the first goes on (test_demo_start.py) - by the lock until
   // the demo answers, then by its ports, whose line says so too; the API's own window says the lock's words (demo_api.py)
-  expect(step(1)).toContain('"the demo is starting or running already" means that the file was double-clicked twice: '
-    + "close this window only, the other one starts the demo.");
+  expect(starting).toContain('"the demo is starting or running already": the file was double-clicked twice. '
+    + "Close this window only, the other one starts the demo.");
   expect(says("backend/scripts/demo_api.py")).toContain("the demo is starting or running already");
-  expect(step(1)).toContain('"Something already answers on port" means the same if the demo\'s two windows are open.');
+  expect(starting).toContain('"Something already answers on port": the same, if the demo\'s two windows are open.');
   expect(says(READY)).toContain("The demo itself, started already? Close this window only.");
+  // a half-made node_modules is refused, and setup.bat makes it again (npm ci)
+  expect(start).toMatch(/node_modules\\\.package-lock\.json" goto NONODE/);
+  expect(starting).toContain("an install was stopped half-way. Run `setup.bat` once");
+  expect(read("setup.ps1")).toMatch(/^ {4}npm ci\r?$/m);
+  // the real launcher asks its ports first, the demo's two among them, and starts nothing when one is taken
+  expect(read("Start-PhishAwareness.bat")).toMatch(/ports_free\.py\r?\nif errorlevel 1 goto TAKEN/);
+  expect(read("backend/scripts/ports_free.py")).toMatch(/^PORTS = \{8000: [^}]*\b5173: /m);
+  expect(part(GUIDE, "## 6. What never to do on the day")).toContain("While the demo runs it finds the ports taken and "
+    + "starts nothing; started first, it keeps the demo from starting.");
   // it installs nothing and leaves the trusted countries off, so neither is a step here
   expect(start).toContain('set "SIGN_IN_COUNTRIES=off"');
   expect(start).toContain('set "NIGHTLY_RECOMPUTE=0"');
@@ -207,6 +221,11 @@ test("the sign-in's times, and the question before it ends", () => {
   const idle = one(sessions, /^IDLE = timedelta\(minutes=(\d+)\)/m);
   const whole = one(sessions, /^ABSOLUTE = timedelta\(hours=(\d+)\)/m);
   expect(guide()).toContain(`A sign-in lasts at most ${whole} hours, and it ends after ${idle} minutes without use.`);
+  expect(one("frontend/src/sessionWatch.js", /^export const WARN_MS = (\d+) \* 60_000;/m)).toBe("2");
+  expect(guide()).toContain('The question "Still there?" comes two minutes before that');
+  // the last thing before the slides, and again in the discussion: a poll is no use (SR-02), another view is
+  expect(part(GUIDE, "### The last thing before you speak")).toContain("Press **People**, then **Overview**.");
+  expect(part(GUIDE, "### Back to the slides")).toContain(`${idle} minutes without use end the sign-in here too`);
 });
 
 test("the settings to check, against the page's own bounds and the demo's department", () => {
@@ -223,6 +242,10 @@ test("the settings to check, against the page's own bounds and the demo's depart
   // a new key or another tick needs the code, the rest does not (AIProvider's `coded`)
   expect(says(`${UI}/AIProvider.jsx`)).toContain('const coded = key !== "" || ticksChanged;');
   expect(settings).toContain("A new key or another tick also needs the code from your authenticator app");
+  // the key's field: dots, and nothing a browser offers to save (N3808)
+  expect(says(`${UI}/AIProvider.jsx`)).toContain("{...STORED_SECRET}");
+  expect(one("frontend/src/hooks.js", /export const STORED_SECRET = (\{[^}]*\})/)).toMatch(/type: "text".*autoComplete: "off"/s);
+  expect(settings).toContain("A key you type is shown as dots, and Brave and Edge do not offer to save it.");
   // no <form>: Enter in a field saves nothing (SR-11)
   expect(says(`${UI}/AIProvider.jsx`)).not.toMatch(/<form|onKeyDown|onSubmit/);
   expect(settings).toContain("press **Save**: the Enter key does not save here.");
@@ -242,27 +265,30 @@ test("the points of steps 7 to 9 are the scoring model's", () => {
   expect(step(9)).toContain(`${parts.join(" + ")} = ${depth}`);
   const risk = Number((depth * weight).toFixed(2));
   expect(step(9)).toContain(`${depth} x ${weight} = ${risk}: her depth, the weight of a Tier 3 email`);
-  expect(step(7)).toContain(`is **${depth}**, and under it stands "${depth} of at most ${depth} points"`);
+  expect(step(7)).toContain(`is ${depth}, and under it stands "${depth} of at most ${depth} points"`);
   expect(says(`${RUN}/trace.js`)).toContain(`const MOST = { form: ${depth},`);
   // left too early: no stay
   const stay = number(CONSTANTS, "DWELL_THRESHOLD_SECONDS");
-  expect(step(7)).toContain(`*If the number is ${depth - points.dwell_over_threshold},* the page was left before `
-    + `${stay} seconds were over.`);
+  const early = depth - points.dwell_over_threshold;
+  const times = (n) => `${n} x ${weight} = ${Number((n * weight).toFixed(2))}, and her score in step 9`;
+  expect(step(7)).toContain(`*If the number is ${early},* the page was left before ${stay} seconds were over.`);
+  expect(step(7)).toContain(times(early));
   expect(step(7)).toContain(`only when it is longer than ${stay} seconds`);
   // the page's script stopped by the browser (9c's rehearsal): what the server records by itself is left
   const alone = points.opened + points.clicked + points.submitted;
   expect(step(7)).toContain(`*If the number is ${alone},* the browser stopped the page's script`);
+  expect(step(7)).toContain(times(alone));
   expect(step(7)).toContain(`The number goes up to ${depth}.`);
-  expect(part(GUIDE, "## 2. Just before the session")).toMatch(/Use the browser you rehearsed with: Brave or Microsoft Edge/);
+  expect(part(GUIDE, "### The last half hour")).toMatch(/Use the browser you rehearsed with: Brave or Microsoft Edge/);
   expect(guide()).toContain(`multiplied by ${one(CONSTANTS, /\nREPORTED_AFTER_CLICK_MULTIPLIER = ([\d.]+)/)}`);
-  expect(step(11)).toContain(`After ${number(CONSTANTS, "DECAY_HALF_LIFE_DAYS")} days it weighs half.`);
+  expect(step(10)).toContain(`after ${number(CONSTANTS, "DECAY_HALF_LIFE_DAYS")} days it weighs half.`);
 });
 
-test("step 11's days are the page's, and its parts in the page's order", () => {
+test("step 12's days are the page's, and step 10's parts in the page's order", () => {
   const days = one("frontend/src/explainApi.js", /WHAT_IF_DAYS = \[([^\]]*)\]/).split(",").map((n) => n.trim());
   expect(days[0]).toBe("0");
-  expect(step(11)).toContain(`today, and in ${days.slice(1, -1).join(", ")} and ${days.at(-1)} days`);
-  const titles = [...step(11).matchAll(/\*\*([^*]+)\*\*/g)].map(([, title]) => title).slice(1);
+  expect(step(12)).toContain(`today, and in ${days.slice(1, -1).join(", ")} and ${days.at(-1)} days`);
+  const titles = [...step(10).matchAll(/\*\*([^*]+)\*\*/g)].map(([, title]) => title).slice(1);
   const page = says(`${UI}/ScoreCalculation.jsx`);
   const mounted = [...page.slice(page.lastIndexOf('className="fade-in stack"')).matchAll(/<([A-Z]\w+) /g)]
     .map(([, name]) => name);
@@ -290,7 +316,11 @@ test("the landing page: a form the browser holds to an address with an @, and no
 test("without Claude: how long it is waited for, which emails are on offer, and the five minutes", () => {
   const text = part(GUIDE, "## 4. If Claude does not write the emails");
   expect(one("backend/app/ai/claude.py", /\nDEADLINE_S = (\d+)/)).toBe("150");
-  expect(text).toContain("given up after two and a half minutes at the latest");
+  expect(text).toContain("The program itself gives up a call without an answer only after two and a half minutes.");
+  // the presenter gives up sooner: one limit, said in step 4 and here - and the way back is open while Claude writes
+  expect(step(4)).toContain("*If nothing has come after 30 seconds, or a red line comes instead of the emails,*");
+  expect(text).toContain("Give Claude 30 seconds, not more.");
+  expect(says(`${RUN}/RunView.jsx`)).toContain('ref={back} onClick={onBack}>Back to the runs</button>');
   // a kept draft is Claude's, approved, of another run, for the same tier and vector - sent or not; the newest first
   const offered = one(RUNS, /\ndef _on_offer\(([\s\S]*?)\n\ndef /);
   for (const rule of ["m.DraftStatus.approved", "m.DraftProvider.anthropic", "d.vector == campaign.attack_vector",
@@ -396,6 +426,10 @@ test("what it answers the judges: who a run may reach, what Claude is given, who
     .toMatch(/The platform never sends it a person's name, email address,[^.]*job title or scores/);
   expect(says(RUNS)).toContain('_MANAGERS = require_roles("org_admin", "operator")');
   expect(text).toContain("The super administrator, the organisation's administrator and its operators.");
+  // the real install's connections, which the demo's API leaves out (scripts-3)
+  const own = one("backend/scripts/demo_api.py", /^THE_INSTALLS_OWN = \(([^)]*)\)/m);
+  for (const name of ["GOPHISH_API_KEY", "ENTRA_CLIENT_SECRET", "LDAP_URI"]) expect(own).toContain(`"${name}"`);
+  expect(text).toContain("leaves out the GoPhish and directory settings of the real installation");
   // the two halves of a score, as the server has them unless told otherwise
   const config = read("backend/app/config.py");
   expect(config).toContain('os.getenv("HRS_AGGREGATION", "blend")');
@@ -404,18 +438,25 @@ test("what it answers the judges: who a run may reach, what Claude is given, who
     + "campaigns.");
 });
 
-test("each step has its place in the table, and the minutes add up", () => {
+test("each step has its place in the table, and the clock adds up", () => {
   const session = part(GUIDE, "## 3. The session");
-  const rows = [...session.matchAll(/\| (\d+) \| ([^|]+) \| (?:(\d+) minutes?|before the session) \|/g)];
-  expect(rows).toHaveLength(12);
-  let minutes = 0;
-  for (const [, n, what, m] of rows) {
-    const about = m ? `${m} minute${m === "1" ? "" : "s"}` : "3 minutes, before the session";
-    expect(session, what).toContain(`### Step ${n}. ${what} (about ${about})`);
-    minutes += Number(m || 0);
+  const rows = [...session.matchAll(/\| (\d+:\d\d|if there is time) \| (\d*) ?\| ([^|]+) \| (\d+:\d\d) \|/g)]
+    .map((row) => row.slice(1));
+  const seconds = (clock) => clock.split(":").reduce((sum, n) => 60 * sum + Number(n), 0);
+  expect(rows.filter(([, n]) => n).map(([, n]) => Number(n))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  let at = 0;
+  for (const [clock, n, what, about] of rows) {
+    if (clock !== "if there is time") {
+      expect(seconds(clock), what).toBe(at);
+      at += seconds(about);
+    }
+    const more = clock === "if there is time" ? ", if there is time" : "";
+    if (n) expect(session, what).toContain(`### Step ${n}. ${what} (${about}${more})`);
   }
-  expect(session).toContain(`## 3. The session (about ${minutes} minutes)`);
-  expect(guide()).toContain(`| 3. The session | about ${minutes} minutes |`);
+  expect(session).toContain("### Back to the slides (0:15)");
+  expect(at).toBe(12 * 60);
+  expect(session).toContain("## 3. The session (12 minutes)");
+  expect(guide()).toContain("| 3. The session | 12 minutes, after slide 10 |");
 });
 
 // it stays in the project and out of the submission archive, with this test: SubmissionArchive.test.js
