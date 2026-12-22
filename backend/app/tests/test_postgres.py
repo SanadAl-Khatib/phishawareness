@@ -2219,3 +2219,17 @@ def test_the_reads_narrowed_to_a_run_or_a_person_answer_on_postgres():
     assert [(r["id"], r["people"]) for r in get("/sim/runs")] == [(run_id, 1)]
     assert [c["r"] for c in get(f"/dashboard/employees/{ann}/explanation")["campaigns"]] == [19.5]
     assert [c["campaign_risk_severity"] for c in get(f"/dashboard/employees/{ann}")["campaigns"]] == [19.5]
+
+
+# --- Phase 9c, G-a: a local run is a department viewer's from its send (N3646) -----------------------------
+from app.tests import local_run_department_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("how", ["halt", "complete"])
+def test_a_run_is_a_departments_from_its_send_on_postgres(how):
+    """Chosen by Postgres as by SQLite (local_run_department_cases). On a client of its own."""
+    local_run_department_cases.a_run_is_a_departments_from_its_send(TestClient(app), how)
+
+
+def test_a_run_never_sent_is_no_departments_on_postgres():
+    local_run_department_cases.a_run_never_sent_is_no_departments_whatever_its_status_says(TestClient(app))
