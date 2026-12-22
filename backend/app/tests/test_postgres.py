@@ -2277,3 +2277,14 @@ def test_a_run_that_ended_early_is_ignored_by_nobody_on_postgres(client, how):
     assert ignored() == [[True], [True]]
     assert run.ask(how)[0] == 200
     assert ignored() == [[], []]
+
+
+# --- Phase 9c, H-b: what GoPhish launched stays on record (N3694) ------------------------------------------
+from app.tests import launch_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", launch_race_cases.CASES, ids=lambda case: case.__name__)
+def test_a_launch_and_another_write_at_once_on_postgres(client, case):
+    """A person deleted between the launch's read of the roster and its INSERT failed the foreign key after
+    GoPhish had launched: the launch holds the organisation's row, as the sync does (launch_race_cases)."""
+    case()

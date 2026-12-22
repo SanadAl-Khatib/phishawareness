@@ -7,18 +7,20 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
 from app.api.manage.common import _ADMIN, _MANAGE, _allowed_host, _audit
 from app.api.security import CurrentUser, enforce_tenant
 from app.db import models as m
-from app.db.base import get_db
+from app.db.base import NulInText, get_db
 from app.db.maintenance import normalise_email
 from app.integrations import gophish_admin as _gpa
 from app.integrations import gophish_sync as _gp
 from app.integrations.recipients import MIXED_GOPHISH_ERROR, is_mixed, record_recipients
 from app.logging_config import one_line
+from app.tenancy import lock_roster
 
 log = logging.getLogger(__name__)
 
@@ -244,13 +246,55 @@ class LaunchCampaignIn(BaseModel):
     authorized: bool = False  # explicit operator authorization (required)
 
 
+# what GoPhish launched and the database did not take (N3694): the launch has gone out either way
+LAUNCHED_NOT_RECORDED = ("GoPhish has launched this campaign - its number {id} - but it could not be "
+                         "recorded here. Do not launch it again: an administrator's Sync now adds it, with "
+                         "its recipients.")
+RECIPIENTS_NOT_RECORDED = ("The campaign is recorded here, but its recipients could not be: an "
+                           "administrator's Sync now adds them.")
+
+
+def _record_launch(db: Session, tenant_id: str, gid: str, new: m.Campaign, actor: str, detail: dict) -> str:
+    """The campaign GoPhish has just launched on record - the one linked to it already (a sync was the
+    quicker), or `new` - with the launch's audit row, committed before anything that depends on its people:
+    its id. Under the lock the sync takes for each campaign (tenancy.lock_roster), so the two never make
+    two."""
+    lock_roster(db, tenant_id)
+    local = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=gid).first()
+    if local is None:
+        local = new
+        db.add(local)
+        db.flush()
+    local_id = local.id
+    _audit(db, tenant_id, actor, "gophish_launch_campaign", detail)
+    db.commit()
+    return local_id
+
+
+def _record_launched_to(db: Session, tenant_id: str, campaign_id: str, results: list) -> None:
+    """The launch's recipients, with the rids GoPhish answers it with: recorded now, so landing-page beacons
+    bind from the very first click. The roster is read under the organisation's lock and written before it is
+    let go, as the sync does: a person deleted between the two failed the write's foreign key, after GoPhish
+    had launched (Phase 9c, H-b; N3694)."""
+    sent = {normalise_email(r.get("email") or ""): (str(r["id"]) if r.get("id") else None) for r in results}
+    lock_roster(db, tenant_id)
+    local = db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).first()
+    if local is not None:               # else deleted in Manage since it was recorded
+        roster = {e.email: e for e in db.query(m.Employee).filter(
+            m.Employee.tenant_id == tenant_id, m.Employee.email.in_(list(sent)))}
+        record_recipients(db, local, [(roster[em], rid) for em, rid in sent.items() if em in roster])
+    db.commit()
+
+
 @router.post("/integration/gophish/campaigns/launch")
 def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
                             db: Session = Depends(get_db),
                             user: CurrentUser = Depends(_MANAGE)):
     """Create (launch/schedule) a GoPhish campaign referencing existing
     content, and link it to a local campaign so scoring picks up the results.
-    Requires an explicit authorization confirmation."""
+    Requires an explicit authorization confirmation. What GoPhish launched
+    stays on record: once it has answered, nothing here fails as if it had
+    not (N3694)."""
     enforce_tenant(user, tenant_id)
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
@@ -306,31 +350,30 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
         raise _gp_error(e) from e
 
     gid = str(res.get("id")) if res.get("id") is not None else None
-    local = None
-    if gid:
-        local = db.query(m.Campaign).filter_by(
-            tenant_id=tenant_id, external_ref=gid).first()
-        if local is None:
-            local = m.Campaign(
-                tenant_id=tenant_id, name=body.name, tier=body.tier,
-                attack_vector=vec, status=m.CampaignStatus.running,
-                external_ref=gid)
-            db.add(local)
-            db.flush()
-        # GoPhish answers a launch with its recipients and their rids; record
-        # them now so landing-page beacons bind from the very first click
-        sent = {normalise_email(r.get("email") or ""): (str(r["id"]) if r.get("id") else None)
-                for r in res.get("results") or []}
-        roster = {e.email: e for e in db.query(m.Employee).filter(
-            m.Employee.tenant_id == tenant_id, m.Employee.email.in_(list(sent)))}
-        record_recipients(db, local, [(roster[em], rid) for em, rid in sent.items()
-                                      if em in roster])
-    _audit(db, tenant_id, user.email, "gophish_launch_campaign",
-           {"name": body.name, "gophish_id": gid, "template": body.template,
-            "page": body.page, "group": body.group, "authorized": True,
-            "password_capture_warning": bool(warning)})
-    db.commit()
-    return {"gophish_id": gid, "local_campaign_id": local.id if local else None,
+    detail = {"name": body.name, "gophish_id": gid, "template": body.template,
+              "page": body.page, "group": body.group, "authorized": True,
+              "password_capture_warning": bool(warning)}
+    if not gid:
+        _audit(db, tenant_id, user.email, "gophish_launch_campaign", detail)
+        db.commit()
+        return {"gophish_id": gid, "local_campaign_id": None, "status": res.get("status"), "warning": warning}
+    new = m.Campaign(tenant_id=tenant_id, name=body.name, tier=body.tier, attack_vector=vec,
+                     status=m.CampaignStatus.running, external_ref=gid)
+    try:
+        local_id = _record_launch(db, tenant_id, gid, new, user.email, detail)
+    except (SQLAlchemyError, NulInText) as e:
+        db.rollback()
+        log.error("launch in tenant %s: GoPhish launched campaign %s, which could not be recorded (%s)",
+                  tenant_id, one_line(gid), type(e).__name__)
+        raise HTTPException(503, LAUNCHED_NOT_RECORDED.format(id=gid)) from e
+    try:
+        _record_launched_to(db, tenant_id, local_id, res.get("results") or [])
+    except (SQLAlchemyError, NulInText) as e:
+        db.rollback()
+        log.warning("launch in tenant %s: the recipients of GoPhish campaign %s could not be recorded (%s)",
+                    tenant_id, one_line(gid), type(e).__name__)
+        warning = " ".join(filter(None, [warning, RECIPIENTS_NOT_RECORDED]))
+    return {"gophish_id": gid, "local_campaign_id": local_id,
             "status": res.get("status"), "warning": warning}
 
 
