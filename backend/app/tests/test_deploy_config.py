@@ -160,7 +160,8 @@ def test_both_env_examples_name_every_trusted_countries_setting():
 
 
 # what a person calls a copy of a .env kept beside it (setup.ps1 asks for a backup), and other .env files
-KEY_FILE_COPIES = (".env.bak", ".env.old", ".env.backup", ".env.2026-12-22", ".env.production")
+# - and make_local_secrets.py's lock beside them (an empty file)
+KEY_FILE_COPIES = (".env.bak", ".env.old", ".env.backup", ".env.2026-12-22", ".env.production", ".env.lock")
 
 
 def test_backend_image_never_contains_local_data_or_environments():
