@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app import models as m
@@ -930,10 +930,32 @@ class ExamIn(BaseModel):
     answers: list[int]
 
 
+def _held_assignment(db: Session, user_id: str, assignment_id: str) -> m.Assignment | None:
+    """This person's assignment, held until the request's own commit, and read
+    as it is then: a no-op UPDATE of its row as the transaction's first write
+    (as sessions.lock_subject - SQLite's write lock; another database: the
+    row's), then a read past what this session had in memory. What follows is
+    decided on it, so nothing may commit in between. None: no such assignment
+    of theirs. Busy: short_wait's 503, nothing written (N3800)."""
+    with short_wait(db):
+        held = db.execute(update(m.Assignment)
+                          .where(m.Assignment.id == assignment_id, m.Assignment.user_id == user_id)
+                          .values(id=m.Assignment.id)
+                          .execution_options(synchronize_session=False)).rowcount == 1
+    if not held:
+        return None
+    return db.execute(select(m.Assignment).where(m.Assignment.id == assignment_id)
+                      .execution_options(populate_existing=True)).scalar_one()
+
+
 @router.post("/assignments/{assignment_id}/exam")
 def submit_exam(assignment_id: str, body: ExamIn,
                 user=Depends(current_employee), db: Session = Depends(get_db)):
-    a = db.query(m.Assignment).filter_by(id=assignment_id, user_id=user.id).first()
+    """One try. Answers sent at the same moment are graded one after the
+    other, each on what the one before it left (_held_assignment): read
+    without a hold, a dozen sent at once were all graded against "no failed
+    try yet", and three tries per lesson (audit H4) held nobody back."""
+    a = _held_assignment(db, user.id, assignment_id)
     if not a:
         raise HTTPException(404, "assignment not found")
     mod = db.query(m.Module).filter_by(id=a.module_id).first()
