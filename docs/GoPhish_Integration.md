@@ -116,8 +116,9 @@ record one: the events endpoints do not take a `sent` event.
 Versions before Phase 9c dropped "Email Sent". The first **Sync now** after
 the upgrade records the sends of every campaign GoPhish still lists, each
 with its own time; a second sync stores nothing twice. At the next
-Recompute, or the nightly one, the Susceptibility Index of everybody who
-ignored a past campaign therefore moves once, down. That is a change in what
+Recompute, or the nightly one, the Susceptibility Index of people who ignored
+a past campaign can therefore go down, once. It stays as it is for somebody
+whose index is 0, or whose campaigns are few and old. That is a change in what
 is counted, not in the people. The HRS and the bands do not change, and the
 portal does not read the index, so nobody gets training because of it. An
 organisation that uses only the webhook gets no back-fill: there, campaigns

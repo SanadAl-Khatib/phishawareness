@@ -1006,10 +1006,11 @@ Since Phase 9c the platform records who was sent a campaign: from GoPhish's
 sent and did nothing with counts as a zero in their Susceptibility Index, from
 7 days after the send. The HRS, its band and its counts do not change by it.
 
-**At the upgrade the index moves once.** The first **Sync now** records the
+**At the upgrade the index can go down, once.** The first **Sync now** records the
 sends of every past campaign GoPhish still lists. At the next Recompute, or
-the nightly one, the index of everybody who ignored one of them goes down,
-with nothing new done by them. Say so to whoever reads the figures. An
+the nightly one, the index of people who ignored one of them can go down, with
+nothing new done by them. It stays as it is for somebody whose index is 0, or
+whose campaigns are few and old. Say so to whoever reads the figures. An
 organisation that uses only the webhook sees no such move: its campaigns count
 from the first one sent after the upgrade (`docs/GoPhish_Integration.md`,
 section 5).

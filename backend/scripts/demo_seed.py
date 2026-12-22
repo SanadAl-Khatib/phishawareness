@@ -387,7 +387,7 @@ def _say(path: Path, done: Seeded) -> None:
     if done.sends:
         again = "" if "organisation" in done.added else ", and worked its scores out again"
         print(f"demo seed: added {done.sends} sends to its past campaigns, one for each person of each - who "
-              f"did nothing with one has a lower Susceptibility Index for it{again}")
+              f"did nothing with one can have a lower Susceptibility Index for it{again}")
     its = [said for part, said in (("profile", "its profile"), ("beacon token", "its own beacon token"),
                                    ("company events", "its events - the context Claude may be given"))
            if part in done.added]

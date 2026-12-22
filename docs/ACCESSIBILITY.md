@@ -2,7 +2,7 @@
 
 *PhishAwareness: the operator console (`frontend/`) and the page of the
 Awareness & Remediation Portal (`portal/app/static/`). Written in Phase 8, on
-5 December 2026, and last brought up to date on 12 December 2026, from the
+5 December 2026, and last brought up to date on 22 December 2026, from the
 project's own record of its tests, its reviews and its looks in a browser.*
 
 ## 1. The aim

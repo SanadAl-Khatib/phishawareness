@@ -288,8 +288,12 @@ describe("the page, from the scoring model read", () => {
         + "download step (15 points) or the chatbot's (8 a turn, 15 for a secret told).",
       "A change of the scoring model (Manage, Settings, Scoring model: the average, the peak or the blend, and its "
         + "alpha) changes the HRS at the next Recompute and moves people between bands - and the remediation portal "
-        + "reads a person's band rising as a failure, so it gives them its \"failure\" modules.",
+        + "reads a person's band rising to High or Critical as a failure, so it gives them its \"failure\" modules.",
     ]);
+    // as the portal has it: no failure at another band (remediation._fresh_failure asks that first)
+    const portal = read("portal", "app", "remediation.py");
+    expect(portal).toContain('\n_ELEVATED = ("High", "Critical")\n');
+    expect(portal).toMatch(/\n {4}scored, engaged, band = before\n {4}if user\.last_band not in _ELEVATED:\n {8}return False\n/);
     // as the engine and a local run's create have them
     expect(constantsPy()).toContain('\nSCORES_ONLY_WITHOUT = {"typed_no_submit": "submitted"}\n');
     expect(engine()).toContain('\n    if "typed_no_submit" in types and '

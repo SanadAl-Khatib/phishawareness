@@ -572,18 +572,19 @@ test("its known limits of the cover, as the eighth look found them - held to the
 // day with no year is read rightly from the audit's month to the month before it a year on. So a look or a review
 // written into 2.2 or 2.3 with a later day so written - with its year, or without one in that span -, the date not
 // moved, fails here. The words and the rule are two tests, so that a mutant of the date is seen by the rule itself,
-// not only by the words
+// not only by the words. Section 3's paragraph on Phase 9c's screens carries a day of its own, and the rule reads it
+// too (chat 72, the final review's s5-scores-6: the paragraph came on 22 December, the date stayed at the 12th)
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
   "November", "December"];
 function dayOf(date, month, year) {
   expect(MONTHS, month).toContain(month);
   return Date.UTC(Number(year), MONTHS.indexOf(month), Number(date));
 }
-test("its date: written on 5 December 2026, last brought up to date on 12 December 2026", () => {
+test("its date: written on 5 December 2026, last brought up to date on 22 December 2026", () => {
   expect(statement().replace(/\s+/g, " ")).toContain("Written in Phase 8, on 5 December 2026, and last brought up to "
-    + "date on 12 December 2026, from the project's own record of its tests, its reviews and its looks in a browser.*");
+    + "date on 22 December 2026, from the project's own record of its tests, its reviews and its looks in a browser.*");
 });
-test("its date is never earlier than its last look, the day its reviews run to, or any day 2.2 and 2.3 name", () => {
+test("its date is never earlier than its last look, the day its reviews run to, any day 2.2 and 2.3 name, or Phase 9c's", () => {
   const text = statement().replace(/\s+/g, " ");
   const dated = /and last brought up to date on (\d{1,2}) (\w+) (\d{4}), from the project's own record/.exec(text);
   expect(dated, "the day it was last brought up to date").not.toBeNull();
@@ -609,6 +610,10 @@ test("its date is never earlier than its last look, the day its reviews run to, 
   for (const [day, date, month, year] of days) {
     expect(updated, day).toBeGreaterThanOrEqual(dayOf(date, month, year ?? yearOf(month)));
   }
+  // the day section 3 gives the screens of Phase 9c
+  const screens = /- \*\*The screens of Phase 9c\*\* \(as they stand on (\d{1,2}) (\w+) (\d{4})\)/.exec(text);
+  expect(screens, "the day the screens of Phase 9c stand for").not.toBeNull();
+  expect(updated, screens[0]).toBeGreaterThanOrEqual(dayOf(screens[1], screens[2], screens[3]));
 });
 
 // Phase 9c, Doc5 (the user's A1 of 19 December: "All of it to Phase 10"): what 9c drew is not checked, and the

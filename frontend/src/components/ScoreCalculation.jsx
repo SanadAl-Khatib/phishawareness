@@ -235,7 +235,8 @@ function Notes({ c }) {
         {" "}{figure(p.chatbot_disclosure)} for a secret told).</P>
       <P><strong>A change of the scoring model</strong> (Manage, Settings, Scoring model: the average, the peak or the
         blend, and its alpha) changes the HRS at the next Recompute and moves people between bands - and the
-        remediation portal reads a person's band rising as a failure, so it gives them its "failure" modules.</P>
+        remediation portal reads a person's band rising to High or Critical as a failure, so it gives them its
+        "failure" modules.</P>
     </Panel>
   );
 }

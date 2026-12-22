@@ -37,15 +37,21 @@ test("what a send does: nothing in the HRS, a zero in the Susceptibility Index a
   expect(text).toMatch(/events endpoints do not take a `sent` event/);
 });
 
-test("the upgrade's note is in both guides: the first sync back-fills, the index moves once, the webhook alone does not", () => {
+test("the upgrade's note is in both guides: the first sync back-fills, the index can go down once, the webhook alone does not", () => {
   const notes = [part(GUIDE, "### Upgrading to Phase 9c: the sends of past campaigns"),
     part(ADMIN, "### Sent emails in the Susceptibility Index (Phase 9c)")];
   for (const note of notes) {
     expect(note).toContain("**Sync now**");
-    expect(note).toMatch(/moves once/);
+    // not everybody's: it stays where nothing is left to lower, or the evidence floor holds it - worked out by the engine
+    // in the backend's test_what_the_upgrade_does_to_the_index.py, which reads the same sentence
+    expect(note).toMatch(/of people who ignored (?:a past campaign|one of them) can (?:therefore )?go down/);
+    expect(note).toMatch(/down, once|down, with nothing new done by them/);
+    expect(note).toMatch(/[Ii]t stays as it is for somebody whose index is 0, or whose campaigns are few and old\./);
+    expect(note).not.toMatch(/everybody|moves once/);
     expect(note).toMatch(/uses only the webhook/);
     expect(note).toMatch(/The HRS[^.]*(?:do|does) not (?:move|change)/);
   }
+  expect(notes[1]).toContain("**At the upgrade the index can go down, once.**");
   expect(notes[1]).toContain(`${WAIT()} days`);
   expect(flat(read("frontend/src/components/integration/GoPhishSyncPanel.jsx"))).toContain("Sync now");
   // the portal never reads the index: none of its modules names it

@@ -420,6 +420,9 @@ def test_the_start_says_the_sends_it_added(scratch, monkeypatch, capsys):
     n = scratch.execute(select(func.count()).select_from(m.InteractionEvent)).scalar()
     assert f"{n - TARGETS} interaction events and their scores" in first
     assert f"added {TARGETS} sends" in first and "again" not in first
+    # never "has a lower one": for somebody whose index is 0, or whose campaigns are few and old, it stays
+    # (test_what_the_upgrade_does_to_the_index.py)
+    assert "who did nothing with one can have a lower Susceptibility Index for it" in first
     scratch.query(m.InteractionEvent).filter_by(event_type=m.EventType.sent).delete()
     scratch.commit()
     ds._say(path, ds.seed(scratch))
