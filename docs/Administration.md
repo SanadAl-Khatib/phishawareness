@@ -712,6 +712,37 @@ The **Export** button in the top bar (and `GET /api/v1/tenants/{tid}/manage/expo
 downloads current risk scores. A departmental viewer's export is scoped to
 their department.
 
+## How this score is calculated (Phase 9c)
+
+The page **How this score is calculated**, in the side menu for everyone who
+sees People, a department viewer too, shows how the scores come about. It only
+shows: nothing on it changes a score. It has six parts:
+
+- **The formula:** the points of each step, the two rules for a report, the
+  tier's weight, the decay, and how the campaigns are combined; then the
+  Susceptibility Index and the organisation risk. The weights are read from
+  the server as they are now, with this organisation's own scoring model.
+- **The half-life:** a campaign's weight halves every 180 days (90 until Phase
+  9b).
+- **A worked example:** one person, one campaign, from the steps to the score,
+  half a year later.
+- **The bands** and where each begins.
+- **Today's weights beside the team's study:** what Saad Thibian's models
+  learned and the formula his search chose, for comparison; the formula uses
+  none of them. The study's units and caveats stand with the table.
+  `docs/Evaluation.md`, section 2, records the study and what was kept.
+- **What the steps alone do not say:** typing and sending the form are
+  alternatives; a local run cannot reach the download and the chatbot steps;
+  and a change of the scoring model moves people between bands.
+
+**For one person,** open them in People. At the foot of their details, "How
+this score adds up" lists each campaign that scored: its steps with their
+points, the tier's weight, the decay, and what is left of it today; then the
+average, the peak, the blend, and the band they lead to. It is worked out at
+that moment ("Live now"). The scores above it are those of the last Recompute,
+so the two can differ, by events that came in since and by the days that
+passed. A link there opens the page.
+
 ## Score calibration (HRS aggregation)
 
 The headline HRS can combine a person's campaigns three ways, set via env
@@ -720,15 +751,21 @@ The headline HRS can combine a person's campaigns three ways, set via env
 - **`average`** - decay-weighted mean, `sum(r x w)/max(sum(w), 1)`: the
   evidence floor makes a lone, stale failure fade in absolute terms
   instead of scoring as if it happened yesterday. Faithful to the original
-  spec; a single severe failure is diluted by ignored campaigns.
+  spec; a single severe failure is diluted by the person's other scored
+  campaigns, one whose email they only opened among them. A campaign they
+  were only sent is not scored, so it dilutes nothing.
 - **`peak`** - the single worst campaign, so one bad failure always stands
   out and never hides behind good behaviour.
 - **`blend`** (default) - `HRS_BLEND_ALPHA x peak + (1-alpha) x average`
   (alpha default 0.5); a tunable middle ground.
 
-The susceptibility index always uses the weighted mean. Change the mode in
-`.env` (or the environment) and run **Recompute**. Nothing else hard-codes
-the choice - all point values remain in `app/scoring/constants.py`.
+The Susceptibility Index always uses the weighted mean. A campaign the person
+was sent and ignored counts as a zero in it from 7 days after the send
+("Sent emails in the Susceptibility Index", at the end of this guide).
+
+Change the mode in `.env` (or the environment) and run **Recompute**. Nothing
+else hard-codes the choice - all point values remain in
+`app/scoring/constants.py`.
 
 **A change of the model moves people's bands** with nothing new done by them,
 and the portal can answer a higher band with remedial training. The same holds
@@ -744,6 +781,8 @@ recompute, the portal's floor write), the server log says so in a
 WARNING - at most once a day per organisation, by each server process:
 `scoring: organisation ... holds N event(s) of kinds this version does
 not know (...)`, each kind with its count; never a person or a secret.
+That is what the version before Phase 9c does with the `sent` events, after
+going back to it.
 
 ## Serving the console (the web host)
 
@@ -931,7 +970,7 @@ Two changes fixed the "everything shows Low" problem:
 2. **Blend is the default aggregation** (`HRS_AGGREGATION=blend`,
    alpha 0.5). Half the headline is the worst *decayed residual*
    campaign, half the decayed average - one credential submit no longer
-   hides behind seven ignored emails. `average` and `peak` remain
+   hides behind seven emails the person only opened. `average` and `peak` remain
    selectable. An **evidence floor** (sumw floored at 1) makes a lone,
    stale failure fade in absolute terms instead of scoring as if it
    happened yesterday.

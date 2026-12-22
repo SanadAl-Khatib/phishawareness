@@ -101,7 +101,8 @@ describe("the administrators' guide's score calibration", () => {
     const { alpha } = defaults();
     expect(section()).toContain("- **`average`** - decay-weighted mean, `sum(r x w)/max(sum(w), 1)`: the evidence "
       + "floor makes a lone, stale failure fade in absolute terms instead of scoring as if it happened yesterday. "
-      + "Faithful to the original spec; a single severe failure is diluted by ignored campaigns.");
+      + "Faithful to the original spec; a single severe failure is diluted by the person's other scored campaigns, one "
+      + "whose email they only opened among them. A campaign they were only sent is not scored, so it dilutes nothing.");
     expect(section()).toContain("- **`blend`** (default) - `HRS_BLEND_ALPHA x peak + (1-alpha) x average` (alpha "
       + `default ${alpha}); a tunable middle ground.`);
     const guide = read("docs", "Administration.md");
