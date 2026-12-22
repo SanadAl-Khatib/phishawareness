@@ -110,7 +110,7 @@ def test_a_new_account_starts_with_its_campaign_counts_known(client, fake_pa):
     campaigns scored (3) and, of them, those engaged with (2) - so the new
     account's first sync compares with a known count, never by the old rule."""
     person = on_roster(fake_pa, "ann@acme.test")
-    person.update(campaigns_scored=3, campaigns_engaged=2)
+    person.update(campaigns_scored=3, campaigns_engaged=2, scored=True)
     token = _issue("ann@acme.test")
     assert client.post(COMPLETE, json={"token": token, "password": NEW}).status_code == 200
     user = _user("ann@acme.test")

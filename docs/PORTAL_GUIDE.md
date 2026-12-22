@@ -246,6 +246,11 @@ write, or its own step once a night - together with the HRS, the band and the
 campaigns scored: a click shows at the first sync after that recompute, as the
 band does.
 
+**Back from leave.** PhishAwareness keeps no score for somebody who has left, and
+stores one again at its next recompute. Until then the portal keeps what it last
+knew of a person who is back: the band, the in-person mark and the FLAGGED status. It
+gives no module and clears no mark in that time.
+
 **The floor write's answer is judged too.** When the portal writes a floor -
 at the end of onboarding, or at a sync that pushes a floor that did not
 arrive - PhishAwareness recomputes the whole organisation and answers with the

@@ -156,7 +156,10 @@ def _signal(db, tenant_id: str, e) -> dict:
     """The single employee 'signal' object the portal reads back: current
     score plus the two portal-written marks. HRS/band and the two counts of
     campaigns come from the cached score row - as the last recompute stored
-    them, all of one moment (0 / Low before the first campaign is scored)."""
+    them, all of one moment (0 / Low before the first campaign is scored).
+    `scored`: whether there is such a row. A recompute stores one for every
+    active person, so an active one without has not been recomputed since they
+    were added or came back - their 0 / Low is no score."""
     row = (db.query(m.EmployeeScoreRow)
            .filter_by(tenant_id=tenant_id, employee_id=e.id).first())
     tenant = db.get(m.Tenant, tenant_id)      # the session's identity map: one query a list
@@ -169,6 +172,7 @@ def _signal(db, tenant_id: str, e) -> dict:
         "department": e.department,
         "job_title": e.job_title,
         "seniority_level": _sl(e),
+        "scored": row is not None,
         "hrs": row.hrs if row else 0.0,
         "hrs_band": row.hrs_band if row else "Low",
         "susceptibility_index": row.susceptibility_index if row else 0.0,

@@ -110,7 +110,9 @@ class FakePA:
     def _new(self, email, full_name, department, job_title):
         # campaigns_engaged: of them, those engaged with - clicked or deeper (Phase 9b, N2920); a test of
         # an older PhishAwareness takes the field away
-        return {"employee_id": "pa-" + email, "email": email,
+        # scored: PhishAwareness stores a score for every active person at a recompute, and drops the one of
+        # somebody who left (recompute); a new person has none yet (the final review's py-1)
+        return {"employee_id": "pa-" + email, "email": email, "scored": False,
                 "full_name": full_name, "department": department,
                 "job_title": job_title, "hrs": 0.0, "hrs_band": "Low",
                 "campaigns_scored": 0, "campaigns_engaged": 0, "susceptibility_index": 0.0,
@@ -121,9 +123,17 @@ class FakePA:
 
     @staticmethod
     def _served(e) -> dict:
-        """A record as an answer carries it - never one with more campaigns engaged with than scored."""
+        """A record as an answer carries it - never one with more campaigns engaged with than scored. Without
+        a stored score: 0 / Low, nothing scored (backend app/api/routes_portal.py _signal)."""
         _never_more_engaged(e)
-        return dict(e)
+        return dict(e) if e.get("scored", True) else {
+            **e, "hrs": 0.0, "hrs_band": "Low", "campaigns_scored": 0, "campaigns_engaged": 0}
+
+    def recompute(self):
+        """PhishAwareness's recompute (the nightly step, a floor's write): a score stored for every active
+        person - of the events it holds - and none for the others."""
+        for e in self.emps.values():
+            e["scored"] = e["active"]
 
     def get_by_email(self, db, email):
         e = self.emps.get(email)
@@ -142,6 +152,7 @@ class FakePA:
         what not_recomputed_yet set is stored now and in the answer (N3001) - then holds a score below the
         floor at it, to the HRS's one decimal, with its band (scoring/service.py)."""
         e = self._by_id(pid)
+        self.recompute()
         if e["email"] in self.unscored:
             self.set_state(e["email"], **self.unscored.pop(e["email"]))
         e["risk_floor"] = value
@@ -240,7 +251,7 @@ class FakePA:
         models a phishing failure raises it (Phase 9b, N2920 - a scored one alone is no failure). Never more
         engaged than scored: refused at once, nothing changed (P6 = M6)."""
         e = self.emps[email]
-        new = {"hrs": float(hrs), "hrs_band": band or _band(float(hrs))}
+        new = {"hrs": float(hrs), "hrs_band": band or _band(float(hrs)), "scored": True}
         if campaigns is not None:
             new["campaigns_scored"] = campaigns
         if engaged is not None:

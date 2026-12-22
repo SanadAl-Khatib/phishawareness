@@ -93,7 +93,8 @@ def test_the_sync_holds_no_write_lock_during_an_outbound_call(client, fake_pa, m
     if case in ("floor", "flag", "ticket"):
         # a fresh failure -> a remediation (a write): a click (engaged 0 -> 1), and Low -> High (N2920)
         fake_pa.set_state(ANN, 60, campaigns=1, engaged=1)
-    if case == "clear_flag":     # came back while flagged; a policy to re-train on (a write)
+    if case == "clear_flag":     # came back while flagged, scored Low since; a policy to train on (a write)
+        fake_pa.recompute()
         _set(status=m.STATUS_DEPARTED, inperson_escalated=True)
         db = dbm.SessionLocal()
         try:

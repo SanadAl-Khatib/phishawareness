@@ -176,6 +176,14 @@ def _apply_snapshot(user, sig: dict) -> None:
         user.pa_employee_id = sig["employee_id"]
 
 
+def _has_score(sig: dict) -> bool:
+    """Does the signal carry a score? PhishAwareness keeps none for somebody
+    who left, and for one who is back none until its next recompute: its 0 /
+    Low then is no score, and nothing to judge by (the final review's py-1).
+    Only a clear False says so: an older PhishAwareness sends no such key."""
+    return sig.get("scored") is not False
+
+
 def _onboarding_modules(db):
     return (db.query(m.Module)
             .filter_by(kind=m.KIND_ONBOARDING, active=True)
@@ -302,7 +310,7 @@ def _complete_onboarding(db, user) -> None:
         floor = onboarding_floor(db)
         before = _snapshot(user)
         try:
-            _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, floor))
+            _apply_answer(user, pa.set_risk_floor(db, user.pa_employee_id, floor))
         except pa.PAError as e:
             _floor_failed(user, e, "onboarding floor of %s not pushed yet (%s) - the next sync "
                                    "pushes it")
@@ -312,6 +320,24 @@ def _complete_onboarding(db, user) -> None:
             if _fresh_failure(before, user, floor=floor):
                 _remediate(db, user)
     db.commit()
+
+
+def _apply_answer(user, answer: dict) -> None:
+    """The snapshot of a floor write's answer - unless it carries no score:
+    they left while it was written, and what was known of them stays."""
+    if _has_score(answer):
+        _apply_snapshot(user, answer)
+
+
+def _standing(db, user) -> str:
+    """The status of an open account by what is true of it: marked for
+    in-person awareness, else the onboarding still to finish, else a module of
+    _REMEDIATION_REASONS open, else in good standing."""
+    if user.inperson_escalated:
+        return m.STATUS_FLAGGED
+    if not user.onboarded_at:
+        return m.STATUS_ONBOARDING
+    return m.STATUS_REMEDIATION if _remediation_open(db, user) else m.STATUS_ACTIVE
 
 
 def _maybe_clear_remediation(db, user) -> None:
@@ -428,7 +454,7 @@ def _deescalate_inperson(db, user) -> bool:
             return False
     user.inperson_escalated = False
     if user.status == m.STATUS_FLAGGED:
-        user.status = m.STATUS_ACTIVE
+        user.status = _standing(db, user)
     return True
 
 
@@ -573,6 +599,8 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
         return res
     if user.status == m.STATUS_DEPARTED or _another_record(user, sig):
         _changes_hands(db, user, sig, now, res)
+    if not _has_score(sig):
+        return _sync_unscored(db, user, sig, now, res)
 
     before = _snapshot(user)
     _apply_snapshot(user, sig)           # also (re)maps pa_employee_id (audit M1)
@@ -619,6 +647,20 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     return res
 
 
+def _sync_unscored(db, user, sig: dict, now: datetime, res: dict) -> dict:
+    """An active person without a score (_has_score): who they are is
+    followed, a missing floor pushed (its answer comes after a recompute, so
+    it has one) - and what the portal last knew of their risk stays: the
+    snapshot, the weeks at High, the mark. Nothing is judged."""
+    user.pa_employee_id = sig["employee_id"]
+    _follow_roster(user, sig)
+    _push_missing_floor(db, user, sig, res)
+    user.last_synced_at = now
+    db.commit()
+    res.update(hrs=user.last_hrs, band=user.last_band, status=user.status)
+    return res
+
+
 def _follow_roster(user, sig: dict) -> None:
     """Who someone is comes from the roster (H3): the sync keeps the name,
     department, job title and seniority as PhishAwareness has them."""
@@ -654,7 +696,7 @@ def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
     before = _snapshot(user)
     _save_before_calling_out(db)
     try:
-        _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, floor))
+        _apply_answer(user, pa.set_risk_floor(db, user.pa_employee_id, floor))
         res["actions"].append("floor_pushed")
     except pa.PAError as e:
         _floor_failed(user, e, "onboarding floor of %s still not pushed (%s)")
@@ -668,17 +710,14 @@ def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
 
 def _return(db, user) -> None:
     """Someone who left is back: catch up on policies that asked for
-    re-training while they were away, and resume any open work."""
+    re-training while they were away, and resume any open work - with the mark
+    for in-person awareness they left with, until a score says otherwise."""
     acked = {a.policy_id for a in db.query(m.PolicyAck).filter_by(user_id=user.id)}
     for policy in db.query(m.Policy).filter_by(active=True, triggers_remediation=True):
         mod = _policy_module(db, policy) if policy.id not in acked else None
         if mod:
             assign(db, user, mod, m.REASON_POLICY)
-    open_rem = _remediation_open(db, user)
-    if not user.onboarded_at:
-        user.status = m.STATUS_ONBOARDING
-    else:
-        user.status = m.STATUS_REMEDIATION if open_rem else m.STATUS_ACTIVE
+    user.status = _standing(db, user)
 
 
 # what a sync finds without changing anything
