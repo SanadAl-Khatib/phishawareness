@@ -3,8 +3,10 @@
 *PhishAwareness - AI-Powered Phishing Awareness & Risk-Scoring Platform*
 *Reference document for the measurement model. This classifies how hard a
 simulation lure is to detect and how that difficulty feeds the risk score.
-It does not contain, and the platform does not generate, any deployable lure
-content - only difficulty **characteristics** and defensive **red flags**.*
+It contains no lure, only difficulty **characteristics** and defensive **red
+flags**. The platform writes lure text in one place: the email of a local run
+(Phase 9c), drafted by Claude or by a labelled simulated writer. The fixed
+prompt behind it (`backend/app/ai/prompt.py`) describes the same three tiers.*
 
 ---
 
@@ -136,12 +138,15 @@ can go. Tier is independent of vector - it scales whatever depth was reached.
 
 - Each campaign carries a `tier` (1-3) and an `attack_vector`, set under
   **Manage -> Campaigns** (or synced from GoPhish, where the operator refines it).
+  A local run's are chosen when it is made, on the **Simulations** page, and
+  never change: its email is drafted for them.
 - `mixed` campaigns randomise a concrete vector per recipient; the resolved
   `effective_tier` and `assigned_vector` on each `campaign_target` are what the
   engine actually scores.
-- The tier is a **design decision made when the lure is authored** (in GoPhish),
-  recorded here for measurement. The platform never generates or rates the lure
-  content itself - it scores the behaviour that comes back.
+- The tier is a **design decision made before the lure is written** - by its
+  author in GoPhish, or for a local run by the person who makes the run. The
+  platform does not rate the text itself: it scores the behaviour that comes
+  back.
 
 ---
 

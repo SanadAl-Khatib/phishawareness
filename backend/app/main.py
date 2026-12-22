@@ -3,10 +3,14 @@ FastAPI application entrypoint.
 
     uvicorn app.main:app --reload
 
-This is the measurement-layer API: it ingests interaction-event metadata
-and serves risk analytics. It does not generate lures, clone pages or
-capture credentials, and it sends no simulations - only account and
-security email to its own users (app/mail).
+This API ingests interaction-event metadata and serves risk analytics. It
+also runs the prototype's local runs (Phase 9c): a small exercise whose email
+is drafted by Claude or by a labelled simulated writer (app/ai), approved by
+a manager and shown in the console's demo inbox (api/sim_runs.py), its link
+opening one fixed page of ours on this computer only (api/sim_landing.py).
+It sends no simulation by email - GoPhish does that - only account and
+security email to its own users (app/mail). It clones no page, and it never
+takes what someone types on a landing page.
 """
 
 from __future__ import annotations

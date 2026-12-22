@@ -1,9 +1,11 @@
 # GoPhish Runbook - connecting the offensive tool to the scoring platform
 
-This platform is the **measurement layer**. GoPhish (MIT-licensed, separate) is
-the **delivery layer** that sends the simulated mail and hosts the landing page.
-This runbook is the seam between them: stand up GoPhish, run one internal
-campaign, and let its signals flow into scoring.
+For a GoPhish campaign this platform is the **measurement layer**. GoPhish
+(MIT-licensed, separate) is the **delivery layer** that sends the simulated mail
+and hosts the landing page. This runbook is the seam between them: stand up
+GoPhish, run one internal campaign, and let its signals flow into scoring. (The
+platform's own local runs, Phase 9c, need no GoPhish and send no mail:
+`docs/Administration.md`, "Simulations".)
 
 > **Before anything technical - get approval.** Running a phishing simulation
 > against real people, even colleagues, needs explicit written sign-off

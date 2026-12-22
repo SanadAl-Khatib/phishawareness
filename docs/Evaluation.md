@@ -4,9 +4,10 @@ AI-Powered Phishing Awareness & Risk-Scoring Platform - Capstone 2.
 
 This document defines how the platform is evaluated, the metrics used, how
 to reproduce every result, and the current findings. It is written to drop
-into the capstone report. It covers the **measurement layer** built here;
-the simulation engine (GoPhish) is evaluated only through the events it
-feeds in.
+into the capstone report. It covers the **measurement layer**: the scores
+and the events they rest on. GoPhish is evaluated only through the events
+it feeds in. The emails Claude drafts for the prototype's local runs
+(Phase 9c) have not been rated: E3's panel is where they would be.
 
 ## 1. Evaluation questions
 

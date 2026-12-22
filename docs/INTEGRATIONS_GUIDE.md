@@ -20,10 +20,15 @@ core as an explicit, authorized **operator capability**:
 
 Where earlier the GoPhish link was read-only, the console can now drive the
 campaign lifecycle. One line is held deliberately: the **email templates and
-landing pages are authored inside GoPhish**, and this console only *selects and
-uses* them - it does not compose lures or clone/credential-capture pages, and it
+landing pages are authored inside GoPhish**, and for a GoPhish campaign this
+console only *selects and uses* them. It writes no template, clones no page, and
 never receives or stores what a target types. Launches are **authorization-gated
 and audit-logged**, and the UI warns if a chosen landing page captures passwords.
+
+The one phishing email the platform does write is the draft of a **local run**
+(Phase 9c), by Claude or by a labelled simulated writer. It goes to made-up
+people in a demo inbox of the console, never to GoPhish and never to a mailbox
+(`docs/Administration.md`, "Simulations").
 
 Both integrations live under **Manage -> Integration**, are tenant-scoped, and
 are RBAC-gated (config is admin-only; sync/launch is operator+admin; delete is
@@ -137,8 +142,9 @@ sync and this control surface.
   capture flags; if you pick one with *Capture Passwords* on, the console shows a
   prominent warning. (This platform never receives or stores those values
   regardless - the boundary is structural.)
-* **Content stays in GoPhish** - the console never creates or clones templates
-  or landing pages; it only references what the operator authored in GoPhish.
+* **Content stays in GoPhish** - for these campaigns the console never creates or
+  clones templates or landing pages; it only references what the operator
+  authored in GoPhish.
 
 ### Scoring linkage
 A launched campaign is linked to a local campaign by GoPhish id (`external_ref`).

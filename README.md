@@ -31,22 +31,45 @@ whole loop with no external parts.
 
 ## Scope & the safety boundary (read this first)
 
-The platform **measures human risk and trains people - it never manufactures the
-attack.** It can orchestrate authorised simulations (build target groups, launch,
-schedule, complete, delete campaigns) using **GoPhish** (MIT-licensed) as the
-delivery tool, but the deception artefacts - email templates and landing pages -
-stay authored **inside GoPhish**. The console selects and uses them; it never
-composes, clones, sends, or stores a lure.
+The platform **measures human risk and trains people**. The simulated phishing
+emails it measures come in two ways, each with its own limits.
+
+**Real mailboxes: only through GoPhish.** The console can orchestrate authorised
+simulations (build target groups, launch, schedule, complete, delete campaigns)
+with **GoPhish** (MIT-licensed) as the delivery tool. Their email templates and
+landing pages are written **inside GoPhish**: the console selects and uses them,
+and never writes, copies or sends one.
+
+**The prototype: local runs on one computer (Phase 9c).** For a *local run* the
+platform does write a phishing email. Claude, or a simulated writer that calls
+nobody, drafts it, and the platform keeps the draft and each person's copy. The
+server holds a run to these limits:
+
+- It is only for an organisation the super administrator has allowed, and for
+  at most 10 active people, each with an address on a reserved domain
+  (`.example`, `.test`, `.invalid`, `.localhost`): made-up people, no real
+  mailbox.
+- Nothing is sent before a person has approved the draft and ticked that the run
+  is authorised.
+- No email leaves the computer. The messages go to a demo inbox in the console,
+  and their link opens one fixed page of ours that answers on this computer
+  only. No page is cloned.
+- What does leave is the request for a draft, to Anthropic. The platform puts no
+  person's name, address or score in it (`SECURITY.md`, section 5), and
+  `AI_DRAFTS=off` stops it.
 
 Three safety properties are enforced in code, not just policy:
 
-- **No credential ever enters the system.** There is no password/secret column
-  anywhere in the schema. On a submission only two booleans are recorded
-  (`submitted`, `breached` - the latter from an in-browser HIBP k-anonymity check).
-  Ingestion actively **rejects** any event or CSV column that looks like a
-  credential (`password`, `otp`, `token`, ...).
-- **Tenant isolation + RBAC.** Every domain table carries a `tenant_id`; every
-  endpoint is authenticated, role-scoped, and tenant-filtered.
+- **Nothing a target types is kept.** An event says that something happened: its
+  kind, its time and, for a stay on the page, the seconds. A sent form is
+  recorded as sent, with at most one more yes or no, `breached`: whether the
+  password is known from a leak. A script that sends events can say so; no page
+  in this repository makes that check. Ingestion **rejects** any event or CSV
+  column that looks like a credential (`password`, `otp`, `token`, ...).
+- **Tenant isolation + RBAC.** Every organisation's data carries its `tenant_id`;
+  every endpoint that reads it is authenticated, role-scoped, and
+  tenant-filtered. The two ingestion endpoints and a local run's landing page
+  take events without a sign-in, and answer nothing about anyone.
 - **Directory sync reads metadata only.** Entra ID and LDAP pull name, email,
   department, title, and office - never anyone's password.
 
@@ -59,6 +82,7 @@ Three safety properties are enforced in code, not just policy:
 | Directory sync | Microsoft Entra ID (Graph) **and** on-prem Active Directory (LDAP) - metadata only | Done |
 | GoPhish control | build groups from the roster, launch / schedule / complete / delete campaigns - authorization gate + audit | Done |
 | Operator console | React/Vite - dashboards, people, trends, management, integration | Done |
+| Local runs (Phase 9c) | a prototype on one computer: the super administrator's **AI provider** page (the Claude key, the model, the caps), an email drafted by Claude or by the labelled simulated writer, its approval, send and halt, a demo inbox, our own landing page and a live trace; `Start-Demo.bat` starts it on a demo database of its own | Prototype |
 | Remediation portal | separate FastAPI service - non-skippable training, exams, policies, an escalation engine, and outbound ticketing | Done |
 | Security | dedicated hardening pass - headers/CSP, cross-tenant guard, CSV-formula escaping, upload caps, HTML sanitiser, SSRF checks, fail-closed, rate limiting, encryption at rest for every integration secret, server-side httpOnly-cookie sessions in the console and the portal (revocable; 30-minute idle, 8-hour limit) with session-bound CSRF, least-privilege per-tenant service tokens | Done |
 | Platform | Alembic migrations, configurable HRS, Docker/Postgres option, CI, LICENSE | Done |

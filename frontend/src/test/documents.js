@@ -21,7 +21,7 @@ export const one = (path, pattern) => {
 export const number = (path, name) => Number(one(path, new RegExp(`^ *${name} = ([\\d_]+)`, "m")).replaceAll("_", ""));
 // the quoted words of a Python tuple, list or set: `NAME = ("a", "b")`
 export const words = (path, name) => [...one(path, new RegExp(`^${name} = [({[]([^)}\\]]*)[)}\\]]`, "m"))
-  .matchAll(/"([^"]+)"/g)].map((found) => found[1]);
+  .matchAll(/"([^"]*)"/g)].map((found) => found[1]);
 // a part of a document, from its heading to the next one of the same level or higher
 export const part = (path, heading) => {
   const text = read(path);
