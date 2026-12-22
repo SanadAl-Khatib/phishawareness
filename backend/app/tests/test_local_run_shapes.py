@@ -1,12 +1,13 @@
-"""Phase 9c, R1-R3 (PLAN_PHASE9C_BUILD.md section 7 and 2.3; BD-03): the local runs' answers in the API
-description are the plan's shapes - the console's batch (R10, simApi.js) codes against them.
+"""Phase 9c, R1-R3, R8 and R9 (PLAN_PHASE9C_BUILD.md section 7 and 2.3; BD-03): the local runs' answers in
+the API description are the plan's shapes - the console's batch (R10, simApi.js) codes against them.
 
 `Run`, its person, `DraftRow` with its `Draft`, the kept draft, the list's row, the run form's context with
-its profile and event, and `Message` with its body: each with exactly the plan's fields, and each `time`
-written as a date-time. `DraftRow` has two fields more (R2, design calls N3462, N3463 - told to R10-a):
-`rescued` (a boolean) and `preview` - the draft in our frame as one person of the run will receive it
-(`Preview`: whom it is for, the From line, the subject and the `Message` body). The draft, the approval, the
-send, the halt and the complete answer `Run`, as one run's read does.
+its profile and event, `Message` with its body, and the trace with its person: each with exactly the plan's
+fields, and each `time` written as a date-time. `DraftRow` has two fields more (R2, design calls N3462,
+N3463 - told to R10-a): `rescued` (a boolean) and `preview` - the draft in our frame as one person of the
+run will receive it (`Preview`: whom it is for, the From line, the subject and the `Message` body). The
+draft, the approval, the send, the halt and the complete answer `Run`, as one run's read does; the open and
+the report `Message`.
 """
 import pytest
 
@@ -32,6 +33,10 @@ EVENT = {"id", "title", "event_date"}
 MESSAGE = {"id", "employee_id", "full_name", "sender_name", "sender_address", "subject", "body", "link",
            "simulated", "kept_from_at", "sent_at", "opened_at", "reported_at"}
 BODY = {"greeting", "paragraphs", "button_label", "sign_off"}
+TRACE = {"run_id", "status", "as_of", "people"}
+SIGNALS = {"sent_at", "opened_at", "clicked_at", "field_focus_at", "typed_at", "submitted_at", "reported_at"}
+TRACE_PERSON = SIGNALS | {"employee_id", "full_name", "longest_stay_s", "compromise_depth",
+                          "penetration_ratio"}
 
 
 def _named(ref):
@@ -61,6 +66,8 @@ ROW_SCHEMA = _named(_ref_in(_answer("/runs", "get", "200")))
 CONTEXT_SCHEMA = _named(_answer("/context", "get", "200"))
 MESSAGES = _answer("/runs/{run_id}/messages", "get", "200")
 MESSAGE_SCHEMA = _named(_ref_in(MESSAGES))
+TRACE_SCHEMA = _named(_answer("/runs/{run_id}/trace", "get", "200"))
+TRACE_PERSON_SCHEMA = _named(_ref_in(TRACE_SCHEMA["properties"]["people"]))
 
 
 @pytest.mark.parametrize("schema, fields, times", [
@@ -79,8 +86,10 @@ MESSAGE_SCHEMA = _named(_ref_in(MESSAGES))
     (_named(_ref_in(CONTEXT_SCHEMA["properties"]["events"])), EVENT, {"event_date"}),
     (MESSAGE_SCHEMA, MESSAGE, {"kept_from_at", "sent_at", "opened_at", "reported_at"}),
     (_named(_ref_in(MESSAGE_SCHEMA["properties"]["body"])), BODY, set()),
+    (TRACE_SCHEMA, TRACE, {"as_of"}),
+    (TRACE_PERSON_SCHEMA, TRACE_PERSON, SIGNALS),
 ], ids=["Run", "person", "DraftRow", "Draft", "preview", "kept", "list row", "context", "profile", "event",
-        "Message", "body"])
+        "Message", "body", "trace", "trace person"])
 def test_each_answer_has_the_plans_fields_and_its_times_are_date_times(schema, fields, times):
     assert set(schema["properties"]) == fields
     assert {name for name, prop in schema["properties"].items() if _is_time(prop)} == times
@@ -103,6 +112,18 @@ def test_the_messages_read_answers_a_list_of_messages():
     assert "link" in MESSAGE_SCHEMA["required"]
     assert message["body"]["$ref"].endswith("/MessageBodyOut")
     assert _named(_ref_in(message["body"]))["properties"]["paragraphs"]["type"] == "array"
+
+
+@pytest.mark.parametrize("how", ["open", "report"])
+def test_the_open_and_the_report_answer_the_message(how):
+    assert _answer(f"/runs/{{run_id}}/messages/{{message_id}}/{how}", "post", "200") == _ref_in(MESSAGES)
+
+
+def test_the_traces_depth_and_ratio_are_numbers_and_its_longest_stay_whole_seconds_or_null():
+    person = TRACE_PERSON_SCHEMA["properties"]
+    assert person["compromise_depth"]["type"] == person["penetration_ratio"]["type"] == "number"
+    assert {"compromise_depth", "penetration_ratio"} <= set(TRACE_PERSON_SCHEMA["required"])
+    assert sorted(s["type"] for s in person["longest_stay_s"]["anyOf"]) == ["integer", "null"]
 
 
 def test_a_draft_says_whether_a_fallback_served_it_and_its_preview_may_be_null():

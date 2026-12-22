@@ -2,9 +2,9 @@
 
 Area R's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it,
 so the console's shape checks (simApi.js, R10) code against the plan: `Run` (RunOut), its list row
-(RunRowOut), the run form's context (ContextOut) and `Message` (MessageOut). The send's body is SendIn, the
-open's and the report's NothingIn. A refusal is ErrorOut ({detail: a sentence}) - or FastAPI's own 422 for a
-body of the wrong shape, which never echoes what was sent (main.py's handler).
+(RunRowOut), the run form's context (ContextOut), `Message` (MessageOut) and the trace (TraceOut). The send's
+body is SendIn, the open's and the report's NothingIn. A refusal is ErrorOut ({detail: a sentence}) - or
+FastAPI's own 422 for a body of the wrong shape, which never echoes what was sent (main.py's handler).
 """
 from __future__ import annotations
 
@@ -242,6 +242,35 @@ class MessageOut(BaseModel):
     sent_at: datetime
     opened_at: Optional[datetime] = None
     reported_at: Optional[datetime] = None
+
+
+class TracePersonOut(BaseModel):
+    """One person of a run's live trace (R9): when each signal first came - null: not yet -, the longest stay
+    on the landing page in whole seconds (rounded up; null: none told yet), and the compromise depth (points)
+    and penetration ratio (0 to 1, of what the run's vector can reach) of the events so far, as the engine
+    scores them. `typed_at`: typed without sending the form, as it was first told - it stays when the form is
+    then sent, and scores nothing from there."""
+    employee_id: str
+    full_name: str
+    sent_at: Optional[datetime] = None
+    opened_at: Optional[datetime] = None
+    clicked_at: Optional[datetime] = None
+    longest_stay_s: Optional[int] = None
+    field_focus_at: Optional[datetime] = None
+    typed_at: Optional[datetime] = None
+    submitted_at: Optional[datetime] = None
+    reported_at: Optional[datetime] = None
+    compromise_depth: float
+    penetration_ratio: float
+
+
+class TraceOut(BaseModel):
+    """GET .../runs/{id}/trace (R9; N3121): the run's people, by name. `status`: the run's, read before its
+    events - polled while it is "running"; `as_of`: when this was read."""
+    run_id: str
+    status: str
+    as_of: datetime
+    people: list[TracePersonOut]
 
 
 class ContextProfileOut(BaseModel):

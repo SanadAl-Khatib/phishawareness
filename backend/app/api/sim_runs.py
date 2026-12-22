@@ -59,6 +59,12 @@ and only while the run is running - asked again under that hold, so nothing is r
 (N3510). The message found by the organisation, the run and its id in one query. One audit row for each event
 stored; a repeat stores nothing, takes no lock and answers the same Message (N3511).
 
+R9 - the live trace (decision 23 (1); SR-02, N3121): GET .../trace - for each of the run's people when each
+signal first came, their longest stay and, computed on read by the engine's own score_campaign on the tier and
+vector the scores use (service.scored_as), the compromise depth and the penetration ratio: the figures a
+Recompute then stores. It writes nothing, reads as often for one person as for all, and is polled: it
+authenticates with require_roles_quiet, so a poll never keeps a session alive.
+
 R3's link (N3110): a message's only link is message_link(rid) - `<base>/sim/l?rid=<rid>`, our own landing
 page on this PC. The base, landing_base(), is SIM_LANDING_BASE when it is http://127.0.0.1:<port> or
 http://[::1]:<port>, else http://127.0.0.1:8000 - never localhost (the console's cookies' host, SR-06) and
@@ -66,6 +72,7 @@ never PUBLIC_BASE_URL; a value not taken is said once, never quoted (design call
 """
 from __future__ import annotations
 
+import math
 import re
 import secrets
 import threading
@@ -83,13 +90,15 @@ from app.ai import caps, drafting, errors, gate, prompt
 from app.api import schemas as s
 from app.api import sim_schemas as ss
 from app.api.manage.common import _audit, _require_tenant
-from app.api.security import CurrentUser, enforce_tenant, require_roles
+from app.api.security import CurrentUser, enforce_tenant, require_roles, require_roles_quiet
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
 from app.integrations.recipients import effective_tier, record_landing_events, records_landing
 from app.logging_config import get_logger
+from app.scoring.engine import CampaignContext, Event, score_campaign
+from app.scoring.service import scored_as
 
 log = get_logger(__name__)
 
@@ -99,6 +108,7 @@ router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/sim", tags=["simulations"
 # operators, and the super administrator (require_roles' own); a department viewer gets 403 on every /sim/
 # route
 _MANAGERS = require_roles("org_admin", "operator")
+_MANAGERS_QUIET = require_roles_quiet("org_admin", "operator")     # the trace: polled, no activity (SR-02)
 
 MAX_PEOPLE = 10            # people in a run at most, whatever cap is saved (decisions 5, 7; N3106's ceiling)
 RESERVED_DOMAINS = (".example", ".test", ".invalid", ".localhost")    # RFC 2606 / 6761: no real mailbox
@@ -1171,6 +1181,62 @@ def report_message(tenant_id: str, run_id: str, message_id: str, body: Optional[
     """The demo inbox's "Report phishing" (R8): the message's person reported it - "reported", once, opened
     before or not."""
     return _stand_in(db, tenant_id, run_id, message_id, user, m.EventType.reported, "report_sim_message")
+
+
+# --- R9: the live trace -------------------------------------------------------------------------------------
+# each time of the trace and the kind whose first event it is
+_FIRSTS = {"sent_at": m.EventType.sent, "opened_at": m.EventType.opened, "clicked_at": m.EventType.clicked,
+           "field_focus_at": m.EventType.field_focus, "typed_at": m.EventType.typed_no_submit,
+           "submitted_at": m.EventType.submitted, "reported_at": m.EventType.reported}
+
+
+def _events_by_person(db: Session, campaign: m.Campaign) -> dict[str, list[Event]]:
+    """The run's events as the engine reads them, by person, the oldest first - of the kinds this version
+    knows (M3: another kind's row does not load) - in one query."""
+    e = m.InteractionEvent
+    rows = db.execute(select(e.employee_id, e.event_type, e.value, e.breached, e.occurred_at)
+                      .where(e.tenant_id == campaign.tenant_id, e.campaign_id == campaign.id,
+                             m.known_event_kinds())
+                      .order_by(e.occurred_at))
+    found: dict[str, list[Event]] = {}
+    for who, kind, value, breached, at in rows:
+        found.setdefault(who, []).append(Event(event_type=_value(kind), value=value, breached=breached,
+                                               occurred_at=at))
+    return found
+
+
+def _trace_line(campaign: m.Campaign, target: m.CampaignTarget, person: m.Employee,
+                events: list[Event]) -> ss.TracePersonOut:
+    """One person's line of the trace from their events of the run, the oldest first. The longest stay is in
+    whole seconds, rounded up, so it reads above 10 exactly when the engine scores it as above 10; a stay
+    without its seconds is one of 0, as the engine reads it (N3513)."""
+    first: dict[str, datetime] = {}
+    for e in events:
+        first.setdefault(e.event_type, e.occurred_at)
+    stays = [e.value or 0 for e in events if e.event_type == m.EventType.dwell.value]
+    tier, vector = scored_as(campaign, target, person)
+    score = score_campaign(events, CampaignContext(campaign_id=campaign.id, tier=tier, vector=vector,
+                                                   campaign_date=campaign.created_at))
+    return ss.TracePersonOut(
+        employee_id=person.id, full_name=person.full_name,
+        **{name: first.get(kind.value) for name, kind in _FIRSTS.items()},
+        longest_stay_s=math.ceil(max(stays)) if stays else None,
+        compromise_depth=score.compromise_depth, penetration_ratio=score.penetration_ratio)
+
+
+@router.get("/runs/{run_id}/trace", response_model=ss.TraceOut, responses=_READ_REFUSALS)
+def run_trace(tenant_id: str, run_id: str, db: Session = Depends(get_db),
+              user: CurrentUser = Depends(_MANAGERS_QUIET)):
+    """The run's live trace (R9): each of its people, by name, with what they did so far and how deep it went.
+    The run - its status - is read before its events: an answer whose status is no longer "running" holds
+    every event recorded while it was, so a poll stops on it and misses none (N3514)."""
+    enforce_tenant(user, tenant_id)
+    as_of = _now()
+    campaign, _ = find_run(db, tenant_id, run_id)
+    people = _people(db, campaign)
+    events = _events_by_person(db, campaign)
+    return ss.TraceOut(run_id=campaign.id, status=_value(campaign.status), as_of=as_of,
+                       people=[_trace_line(campaign, t, e, events.get(e.id, [])) for t, e in people])
 
 
 @router.get("/runs", response_model=list[ss.RunRowOut], responses=_READ_REFUSALS)
