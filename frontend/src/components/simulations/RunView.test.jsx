@@ -412,8 +412,9 @@ describe("the send", () => {
   });
 
   // sim_runs.NOT_THE_DRAFTS_SHOWN (F-b)
-  const NOT_SHOWN = "What would be sent is not what this page showed: another draft was approved since, or someone is "
-    + "sent another draft now. Read the run again, then send what it shows. Nothing was sent.";
+  const NOT_SHOWN = "What would be sent is not what this page showed: another draft was approved since, someone is sent "
+    + "another draft now, or someone was removed from the run. Read the run again, then send what it shows. Nothing was "
+    + "sent.";
   test("another draft was approved since: the server's sentence stays beside the send, the run read again shows that "
     + "draft, and the tick is given anew for it", async () => {
     const theirs = draft({ id: "d9", ...APPROVAL, preview: { ...PREVIEW, subject: "Somebody else's" } });

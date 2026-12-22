@@ -169,8 +169,8 @@ FAILS_THE_GATE_TO_SEND = ("The approved draft does not pass the output gate as i
                           "draft's text have changed since it was approved: {which}. Write a new draft and "
                           "approve it. Nothing was sent.")
 NOT_THE_DRAFTS_SHOWN = ("What would be sent is not what this page showed: another draft was approved since, "
-                        "or someone is sent another draft now. Read the run again, then send what it shows. "
-                        "Nothing was sent.")
+                        "someone is sent another draft now, or someone was removed from the run. Read the "
+                        "run again, then send what it shows. Nothing was sent.")
 NOT_APPROVED = ("Each person needs the approved draft of their kind - the newest draft of that kind, "
                 "approved, for this run's tier and vector - and these have none: {who}. Nothing was sent.")
 KIND_LABELS = {m.DraftKind.main: "the run's draft",
@@ -751,9 +751,12 @@ def _draft_audit(d: m.AIDraft, use: str) -> dict:
 
 def _came_to(call: m.AIDraft | drafting.Outcome, by_fallback: bool) -> dict:
     """What a call to Claude came to, for its "not kept" audit row: what was asked, served and paid - `call`,
-    the draft's row as its store saw it, or K's outcome of a run deleted meanwhile (N3577)."""
+    the draft's row as its store saw it, or K's outcome of a run deleted meanwhile (N3577) - and why it failed
+    or was refused, as a stored draft's row says (_draft_audit; N3582): the cost is the estimate from the
+    answer's usage, so a call with no answer reads 0 whatever the day keeps for it."""
     return {"status": _value(call.status), "model_asked": call.model_asked, "model_served": call.model_served,
-            "rescued": by_fallback, "cost_micro_usd": call.cost_micro_usd}
+            "rescued": by_fallback, "cost_micro_usd": call.cost_micro_usd, "error_kind": call.error_kind,
+            "refusal_category": call.refusal_category}
 
 
 class _NotKept(Exception):

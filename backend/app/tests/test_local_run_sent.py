@@ -629,6 +629,23 @@ def test_a_draft_shown_for_someone_sent_another_kind_now_is_not_what_is_sent(cli
     assert send(client, acme, run["id"], auth, drafts=[main]).status_code == 200
 
 
+def test_a_draft_shown_for_someone_removed_since_is_not_what_is_sent(client, acme, operator):
+    """Bob deleted from the roster since the page was read: nobody is left for the Tier 2 draft it named -
+    the third cause the sentence names."""
+    auth, _ = operator
+    ann, bob = person(acme, "Ann Lee", manager_email="boss@acme.example"), person(acme, "Bob Ray")
+    run = make_run(client, acme, auth, [ann, bob], tier=3)
+    main, fallback = draft(run["id"]), draft(run["id"], "tier2_fallback")
+    assert client.delete(f"/api/v1/tenants/{acme}/manage/employees/{bob}", headers=auth).status_code == 200
+    r = send(client, acme, run["id"], auth, drafts=[main, fallback])
+    assert (r.status_code, r.json()) == (409, {"detail": (
+        "What would be sent is not what this page showed: another draft was approved since, someone is sent "
+        "another draft now, or someone was removed from the run. Read the run again, then send what it shows. "
+        "Nothing was sent.")})
+    assert _state(run["id"]) == NOT_SENT
+    assert send(client, acme, run["id"], auth, drafts=[main]).status_code == 200
+
+
 def test_an_unapproved_newer_draft_is_told_as_such_whatever_is_named(client, acme, operator):
     auth, _ = operator
     run = make_run(client, acme, auth, [person(acme, "Ann Lee")])

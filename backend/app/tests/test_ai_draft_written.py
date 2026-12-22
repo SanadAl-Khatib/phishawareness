@@ -393,16 +393,17 @@ def test_a_run_deleted_during_the_call_stores_nothing_but_is_settled(run, one_co
             other.commit()
     spend = Spend()
     with pytest.raises(drafting.RunGone) as gone:
-        write(run, Mock(during=delete), spend=spend)
+        write(run, Mock(message(model=OPUS), during=delete), spend=spend)
     assert drafts() == [] and spend.done() == ["reserve", "settle", "ended"]
     _the_outcome_of_the_call(gone.value.outcome, spend)
 
 
 def _the_outcome_of_the_call(outcome, spend):
-    """RunGone's outcome is the one settled: what was asked, served and paid (N3577; the mock's answer)."""
+    """RunGone's outcome is the one settled: what was asked (the model saved - a new row's), served and paid
+    (N3577; each answer names the model that served it, Claude Opus 5.5)."""
     assert outcome is spend.settled
     assert (outcome.status, outcome.model_asked, outcome.model_served, outcome.rescued,
-            outcome.cost_micro_usd) == ("ready", OPUS, OPUS, False, 1_000 * 4 + 500 * 20)
+            outcome.cost_micro_usd) == ("ready", m.AI_DEFAULT_MODEL, OPUS, False, 1_000 * 4 + 500 * 20)
 
 
 def _at_the_insert(act):
@@ -428,7 +429,7 @@ def test_an_insert_that_fails_is_the_runs_delete_only_when_the_run_is_gone(run, 
     event.listen(base.engine, "before_cursor_execute", hook)
     try:
         with pytest.raises(drafting.RunGone if gone else IntegrityError) as raised:
-            write(run, Mock(), spend=spend)
+            write(run, Mock(message(model=OPUS)), spend=spend)
     finally:
         event.remove(base.engine, "before_cursor_execute", hook)
     assert drafts() == []

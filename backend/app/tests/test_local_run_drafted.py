@@ -48,7 +48,7 @@ from app.db import models as m
 from app.main import app
 from app.tests import ai_provider_cases, ai_smoke_cases
 from app.tests.ai_provider_cases import made_up_key, under_another_key
-from app.tests.ai_smoke_cases import ANSWER, failure, message
+from app.tests.ai_smoke_cases import ANSWER, failure, message, timeout
 from app.tests.local_runs import (
     TICKED_BY,
     draft,
@@ -759,7 +759,8 @@ def test_a_draft_that_lands_after_the_run_was_sent_is_not_kept(client, acme, ope
         assert audits(NOT_KEPT) == [(acme, account["email"], {
             "run": run["id"], "kind": "main", "use": "claude", "provider": "anthropic", "status": "ready",
             "model_asked": SONNET, "model_served": OPUS, "rescued": False,
-            "cost_micro_usd": 1_000 * 4 + 500 * 20, "why": "sent"})]
+            "cost_micro_usd": 1_000 * 4 + 500 * 20, "error_kind": None, "refusal_category": None,
+            "why": "sent"})]
     else:
         assert audits(NOT_KEPT) == []
 
@@ -800,6 +801,7 @@ def test_a_run_deleted_while_its_draft_is_written_is_not_found(client, acme, ope
     null)."""
     auth, account = operator
     run = a_run(client, acme, auth)
+    claude.answers = [message(model=OPUS)]              # not the model asked: the record names both
     claude.during = _deleted_meanwhile(run["id"])
     r = post_draft(client, acme, run["id"], auth)
     assert (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND})
@@ -808,8 +810,45 @@ def test_a_run_deleted_while_its_draft_is_written_is_not_found(client, acme, ope
     assert audits() == [] and today()[0] == 1
     assert audits(NOT_KEPT) == [(acme, account["email"], {
         "run": run["id"], "kind": "main", "use": "claude", "provider": "anthropic", "status": "ready",
-        "model_asked": SONNET, "model_served": OPUS, "rescued": False,        # the mock's default answer
-        "cost_micro_usd": 1_000 * 4 + 500 * 20, "why": "deleted"})]
+        "model_asked": SONNET, "model_served": OPUS, "rescued": False,
+        "cost_micro_usd": 1_000 * 4 + 500 * 20, "error_kind": None, "refusal_category": None,
+        "why": "deleted"})]
+
+
+REFUSED = message(stop="refusal", stop_details={"type": "refusal", "category": "cyber"})
+
+
+@pytest.mark.parametrize("meanwhile", ["deleted", "sent"])
+@pytest.mark.parametrize("answer, status, kind, category, served, cost, kept_in_full", [
+    (timeout, "failed", errors.TIMEOUT, None, None, 0, True),
+    (lambda request: failure(529, "overloaded_error", retry=False),
+     "failed", errors.OVERLOADED, None, None, 0, True),
+    (lambda request: failure(401, "authentication_error"),
+     "failed", errors.AUTHENTICATION, None, None, 0, False),
+    (REFUSED, "refused", None, "cyber", SONNET, 1_000 * 2 + 500 * 10, False),
+], ids=["a timeout", "a 529", "a refused key", "a refusal"])
+def test_a_call_sent_that_came_to_no_draft_of_a_run_gone_or_sent_meanwhile_has_its_row(
+        client, acme, operator, claude, meanwhile, answer, status, kind, category, served, cost,
+        kept_in_full):
+    """It left this PC - the organisation's profile and events with it - so it is on the record like one that
+    was answered (N3577), with why it came to nothing (N3582): the row's cost is the estimate from the
+    answer's usage, 0 for a timeout as for a refused key, while the day keeps a timeout's whole worst case."""
+    auth, account = operator
+    run = a_run(client, acme, auth)
+    claude.answers = [answer]
+    claude.during = {"deleted": _deleted_meanwhile, "sent": _sent_meanwhile}[meanwhile](run["id"])
+    r = post_draft(client, acme, run["id"], auth)
+    assert (r.status_code, r.json()["detail"]) == {
+        "deleted": (404, sim_runs.RUN_NOT_FOUND), "sent": (409, sim_runs.SENT_WHILE_DRAFTING)}[meanwhile]
+    assert audits(NOT_KEPT) == [(acme, account["email"], {
+        "run": run["id"], "kind": "main", "use": "claude", "provider": "anthropic", "status": status,
+        "model_asked": SONNET, "model_served": served, "rescued": False, "cost_micro_usd": cost,
+        "error_kind": kind, "refusal_category": category, "why": meanwhile})]
+    assert audits() == [] and rows(run["id"]) == []
+    with base.SessionLocal() as s:
+        day = s.execute(select(m.AIDay.drafts, m.AIDay.cost_micro_usd, m.AIDay.reserved_micro_usd)).one()
+    assert (day.drafts, day.reserved_micro_usd) == (1, 0)
+    assert day.cost_micro_usd > 500_000 if kept_in_full else day.cost_micro_usd == cost
 
 
 def test_a_rescued_call_of_a_run_deleted_meanwhile_says_the_model_that_served_it(client, acme, operator,
@@ -984,6 +1023,6 @@ def test_a_run_gone_at_its_drafts_hold_is_not_found(client, acme, operator, clau
     assert audits(NOT_KEPT) == ([] if write != "claude" else [(acme, account["email"], {
         "run": run["id"], "kind": "main", "use": "claude", "provider": "anthropic", "status": "ready",
         "model_asked": SONNET, "model_served": OPUS, "rescued": False, "cost_micro_usd": 1_000 * 4 + 500 * 20,
-        "why": "deleted"})])
+        "error_kind": None, "refusal_category": None, "why": "deleted"})])
     with base.SessionLocal() as s:
         assert s.get(m.SimRun, run["id"]) is not None             # the refusal rolled the delete back too
