@@ -9,7 +9,7 @@ from datetime import datetime
 from sqlalchemy import func, select, update
 
 from app.db import models as m
-from app.db.models import CampaignScoreRow, EmployeeScoreRow, Tenant
+from app.db.models import Campaign, CampaignScoreRow, Employee, EmployeeScoreRow, Tenant
 from app.logging_config import get_logger
 from app.timeutil import as_utc
 
@@ -59,6 +59,11 @@ def _newer(session, tenant_id: str, read_at: datetime) -> datetime | None:
     return newest if newest > read_at else None
 
 
+def _ids(session, model, tenant_id: str) -> set[str]:
+    """The ids of the organisation's rows of `model` (Campaign, Employee) that are there now."""
+    return set(session.scalars(select(model.id).where(model.tenant_id == tenant_id)))
+
+
 def persist_scores(session, tenant_id: str, employee_scores, campaign_scores, *, read_at: datetime,
                    record: Callable[[datetime | None], object] | None = None) -> datetime | None:
     """Replace the tenant's cached scores in one transaction - unless newer ones are stored.
@@ -77,6 +82,11 @@ def persist_scores(session, tenant_id: str, employee_scores, campaign_scores, *,
     lock from the outcome - None, or the newer scores' stamp - and added in the same transaction: there only
     if what it says was done.
 
+    A campaign, or a person, deleted since the read has no row to refer to: its scores are left out, and
+    everyone else's stored (Phase 9c, F-c; before it the store failed their foreign key). What stands then is
+    what a store that ended just before the delete would have left - the others' HRS as read (N3587). Asked
+    under the lock, which both deletes take first, so none can go before this commit.
+
     Overlapping recomputes are serialised on the tenant row: otherwise each deletes only the rows it can see
     and both insert (audit H14). Any failure rolls the whole replacement back, so the previous scores stay in
     place (L7)."""
@@ -90,7 +100,11 @@ def persist_scores(session, tenant_id: str, employee_scores, campaign_scores, *,
             session.query(CampaignScoreRow).filter_by(tenant_id=tenant_id).delete()
             session.query(EmployeeScoreRow).filter_by(tenant_id=tenant_id).delete()
 
+            campaigns = _ids(session, Campaign, tenant_id)
+            people = _ids(session, Employee, tenant_id)
             for emp_id, cs in campaign_scores:
+                if str(cs.campaign_id) not in campaigns or emp_id not in people:
+                    continue
                 session.add(CampaignScoreRow(
                     tenant_id=tenant_id, campaign_id=str(cs.campaign_id),
                     employee_id=emp_id, compromise_depth=cs.compromise_depth,
@@ -102,6 +116,8 @@ def persist_scores(session, tenant_id: str, employee_scores, campaign_scores, *,
                 ))
 
             for emp_id, es in employee_scores.items():
+                if emp_id not in people:
+                    continue
                 session.add(EmployeeScoreRow(
                     tenant_id=tenant_id, employee_id=emp_id, hrs=es.hrs,
                     hrs_band=es.hrs_band, susceptibility_index=es.susceptibility_index,

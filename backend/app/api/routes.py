@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
@@ -31,6 +33,7 @@ from app.integrations.recipients import MIXED_GOPHISH_ERROR, forget_rids, is_mix
 from app.scoring.persist import NEWER_STORED, persist_scores
 from app.scoring.service import score_tenant_from_db
 from app.synthetic import generate_dataset
+from app.tenancy import lock_roster
 
 router = APIRouter(prefix="/api/v1")
 
@@ -121,6 +124,22 @@ def _takes_events(db: Session, tenant_id: str) -> set[str]:
                                                          not_a_local_run())}
 
 
+def _stored(db: Session, tenant_id: str, store: Callable[[], s.IngestResult]) -> s.IngestResult:
+    """An events batch stored: `store()` looks which campaigns and people are the organisation's, adds the
+    events that name them, writes the audit row and commits. One of them deleted between its look and its
+    INSERT fails the batch's foreign key (Phase 9c, F-c): all of it is undone, and it is asked again under
+    the organisation's lock, which the delete of a campaign and of a person both take first - so whatever
+    it finds then stays until its commit, and an event of the deleted one is rejected as one of an id never
+    there (N3586). The first try takes no lock: a batch does not wait while scores are stored or a
+    directory is synced."""
+    try:
+        return store()
+    except IntegrityError:
+        db.rollback()
+        lock_roster(db, tenant_id)
+        return store()
+
+
 @router.post("/tenants/{tenant_id}/events", response_model=s.IngestResult)
 def ingest_events(tenant_id: str, batch: s.EventBatchIn,
                   db: Session = Depends(get_db),
@@ -129,6 +148,10 @@ def ingest_events(tenant_id: str, batch: s.EventBatchIn,
     # by its id alone, as Recompute checks it (F1; the rest of it: N2984)
     if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
+    return _stored(db, tenant_id, lambda: _ingest_events(db, tenant_id, batch, user))
+
+
+def _ingest_events(db: Session, tenant_id: str, batch: s.EventBatchIn, user: CurrentUser) -> s.IngestResult:
     # Only accept references to THIS tenant's own campaigns/employees - never a local run's (Phase 9c, R7)
     valid_campaigns = _takes_events(db, tenant_id)
     valid_employees = {r.id for r in db.query(m.Employee.id).filter_by(tenant_id=tenant_id)}
@@ -175,7 +198,11 @@ def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.Inges
     required = {"campaign_id", "employee_id", "event_type"}
     if not required <= header_lower:
         raise HTTPException(400, f"CSV missing required columns: {sorted(required - header_lower)}")
+    rows = list(reader)
+    return _stored(db, tenant_id, lambda: _store_csv_rows(db, tenant_id, rows, user))
 
+
+def _store_csv_rows(db: Session, tenant_id: str, rows: list[dict], user: CurrentUser) -> s.IngestResult:
     # Only accept references to THIS tenant's own campaigns/employees, so a
     # crafted CSV can't attach events to another tenant's rows - and never a
     # local run's (Phase 9c, R7)
@@ -183,7 +210,7 @@ def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.Inges
     valid_employees = {r.id for r in db.query(m.Employee.id).filter_by(tenant_id=tenant_id)}
 
     ingested = rejected = 0
-    for row in reader:
+    for row in rows:
         try:
             et = (row.get("event_type") or "").strip()
             cid = (row.get("campaign_id") or "").strip()

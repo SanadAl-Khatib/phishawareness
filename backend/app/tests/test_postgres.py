@@ -2178,3 +2178,14 @@ def test_an_event_past_its_last_question_when_the_run_ends_counts_on_postgres(ho
     """The declared rest (W2; no sim_runs lock - N3510): the end holds the run's rows alone, so it does not
     wait for an Open that has asked its last question - the Open is stored a moment after it, and counts."""
     local_run_end_race_cases.an_event_past_its_last_question_counts(how)
+
+
+# --- Phase 9c, F-c: an events batch or a recompute whose campaign or person is deleted meanwhile ------------
+from app.tests import deleted_meanwhile_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", deleted_meanwhile_race_cases.CASES, ids=lambda case: case.__name__)
+def test_a_store_and_a_delete_at_once_on_postgres(client, case):
+    """The event of a campaign, or of a person, gone when it is stored is counted as rejected, its scores are
+    left out, and everything else is stored - never a foreign key's 500 (deleted_meanwhile_race_cases)."""
+    case()
