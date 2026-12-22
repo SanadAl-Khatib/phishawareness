@@ -125,6 +125,13 @@ _STOPPED_WORDS = {
     K.bad_code: "the password was typed - then a wrong code",
     K.network_paused: "your sign-in was used from a new network - and the code asked for there was not typed",
 }
+# the portal's one-call sign-in, refused right after its password (turned_away; the event's `step`)
+_TURNED_AWAY = {
+    "not_for_the_portal": "the password was typed - this account cannot sign in there",
+    "set_up_first": "the password was typed - two-step sign-in is not set up yet, so it went no further",
+    "two_step_unreadable": "the password was typed - its two-step sign-in cannot be read on the server",
+}
+_STOPPED_WORDS.update({(K.unfinished, why): words for why, words in _TURNED_AWAY.items()})
 _STOPPED_FACT = ("What it means", "whoever did it knows your password - or, on a new network, has your "
                  "sign-in; if it was not you, change your password or say \"This wasn't me\" under "
                  "Security")         # where Security is: the notice's closing (G2-F 1)
@@ -695,11 +702,25 @@ def bad_code(db: Session, user, *, family: str | None, network: str | None) -> N
            network=network, now=now, notify_after=now + DELAY)
 
 
+def turned_away(db: Session, user, why: str, *, family: str | None, network: str | None) -> None:
+    """The portal's one-call sign-in had the right password and was refused
+    before its code was looked at (`why`: the refusal's code - _TURNED_AWAY).
+    That answer says the password was right, so the owner hears of it as of
+    any sign-in that stops there: DELAY later, and on the "To review" list,
+    unless a completed sign-in follows (still_news) - never in silence
+    (N3763). It has no session: no sign-in was started."""
+    now = _now()
+    _event(db, user.id, m.SessionApp.portal_admin, K.unfinished, session_id=None, family=family,
+           network=network, now=now, detail={"step": why}, notify_after=now + DELAY)
+
+
 def still_news(db: Session, row: m.SignInEvent) -> bool:
     """Is a delayed event that came due still worth telling? Not when the
     code was typed on that network after all (N19), nor when the sign-in was
     completed, told at once already (tries used up), or ended by the owner -
-    nor when a completed sign-in of that app followed: it was the owner. The
+    nor when a completed sign-in of that app followed: it was the owner. One
+    turned away at the portal's admin pages may never complete there: a
+    completed sign-in of ANY app settles it (N3763). The
     session is read only when the event has one (FX58: by a NULL id
     SQLAlchemy warns, and may raise in a later release)."""
     s, n = m.AuthSession, m.SessionNetwork
@@ -710,13 +731,15 @@ def still_news(db: Session, row: m.SignInEvent) -> bool:
         session = db.get(s, row.session_id) if row.session_id is not None else None
         return confirmed is None and not (session is not None and session.revoked_reason in
                                           (sessions.NETWORK_CODE_FAILED, sessions.REPORTED))
-    if row.kind == K.unfinished:
+    away = row.kind == K.unfinished and (row.detail or {}).get("step") in _TURNED_AWAY
+    if row.kind == K.unfinished and not away:
         sign_in = db.get(s, row.session_id) if row.session_id is not None else None
         if sign_in is None or sign_in.revoked_reason in _TOLD_OR_DONE:
             return False
-    later = db.execute(_completed(row.user_id, "").where(s.app == row.app, s.created_at > row.created_at)
-                       .limit(1)).first()
-    return later is None
+    later = _completed(row.user_id, "").where(s.created_at > row.created_at)
+    if not away:
+        later = later.where(s.app == row.app)
+    return db.execute(later.limit(1)).first() is None
 
 
 def stopped_notice(to: str, rows: list[m.SignInEvent]) -> mailer.Mail:

@@ -877,8 +877,9 @@ class _NotForThePortal(Exception):
 def _never_admitted(user: m.User, forwarded) -> str | None:
     """Why the portal could never admit this account - None: it may (the
     portal judges the rest). Told right after the password, before the code
-    is looked at: no code is spent, no session started and nothing mailed
-    for a sign-in that cannot happen (review P1). "role": not an
+    is looked at: no code is spent and no session started for a sign-in that
+    cannot happen (review P1) - its owner hears of the right password later
+    (sign_in_watch.turned_away). "role": not an
     administrator or operator; "other_organisation": the request comes from
     another organisation's portal, as its token proves (a super admin may
     sign in at any). The portal says each in its own words."""
@@ -935,6 +936,11 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     judged = network if forwarded else sessions.ip_prefix(client_ip(request))
     _wait_for_the_lookup(db, user, judged)
     refusal, notices, countries = None, [], _Countries()
+
+    def turned_away(refused: StepRefused) -> StepRefused:
+        """Its password was right, and it says so: told later, never in silence (N3763)."""
+        sign_in_watch.turned_away(db, user, refused.code, family=sessions.ua_family(ua), network=network)
+        return refused
     with _short_wait(db):
         user = _checked_account(db, user, VERIFY_REFUSED)
         why = _never_admitted(user, forwarded)
@@ -949,9 +955,11 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
                 raise mfa.WrongCode()
             how = mfa.check(db, user.id, code)
         except _NotForThePortal:
-            refusal = StepRefused(403, NOT_FOR_THE_PORTAL, "not_for_the_portal", why=why)
+            refusal = turned_away(StepRefused(403, NOT_FOR_THE_PORTAL, "not_for_the_portal", why=why))
         except mfa.NotSetUp:
-            refusal = StepRefused(403, SET_UP_FIRST, "set_up_first")
+            refusal = turned_away(StepRefused(403, SET_UP_FIRST, "set_up_first"))
+        except mfa.Unreadable as refused:
+            refusal = turned_away(two_step.unreadable(refused))
         except mfa.Refused as refused:
             notices = two_step.note_lock(db, user, refused, "portal_sign_in",
                                          family=sessions.ua_family(ua), network=network,

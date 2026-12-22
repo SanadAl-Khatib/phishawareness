@@ -229,8 +229,12 @@ must send nothing a person typed, whatever the answer.
   an administrator or operator, or another organisation's when the portal's
   token proves whose portal asks) is refused right after its password,
   before the code is looked at (`not_for_the_portal` with the reason, which
-  the portal says in its own words): no code is spent, no session started,
-  nothing mailed. When the portal cannot finish a sign-in after that call
+  the portal says in its own words): no code is spent and no session is
+  started. That answer tells the caller the password was right, so the owner
+  hears of it by email 15 minutes later and it goes on the "To review" list,
+  unless the owner completes a sign-in to either app first. An account told to
+  set two-step sign-in up first is treated the same way (N3763). When the
+  portal cannot finish a sign-in after that call
   (PhishAwareness unreachable, its own database busy) it asks for a new
   code - the typed one may have been used. The upgrade that introduced all this ended
   every running sign-in. In the console the second step never reads as "you
