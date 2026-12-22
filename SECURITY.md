@@ -1229,11 +1229,13 @@ endpoints actively reject credential-shaped fields.
   the `.pre-<revision>-<time>.bak` a migration keeps, the demo's kept copy
   (`demo/phishawareness-demo.kept.db`) and the copies set aside beside it.
   Protect each as you protect `backend/.env`, which holds the key that opens
-  them. Removing the Claude key leaves it in the copies made before; revoking
-  it in the Claude Console is what retires it. (4) The output check is a list
-  of rules, not a proof: an address written in a way the rules do not know can
-  stay in a draft, as text and never as a link. The approval is the last
-  check, by a person who has read the draft. (5) The caps' day is the UTC day.
+  them. A change of `ENCRYPTION_KEY` re-encrypts one database, not the demo's
+  files: `backend/.env.example` says what to do for those before the previous
+  key is removed. Removing the Claude key leaves it in the copies made before;
+  revoking it in the Claude Console is what retires it. (4) The output check is
+  a list of rules, not a proof: an address written in a way the rules do not
+  know can stay in a draft, as text and never as a link. The approval is the
+  last check, by a person who has read the draft. (5) The caps' day is the UTC day.
   The spend is an estimate, from token counts and a price table in the code;
   the Claude Console shows the real figure and can hold a monthly spend limit
   of its own. A call cut off by a crash or a stop of the server keeps its

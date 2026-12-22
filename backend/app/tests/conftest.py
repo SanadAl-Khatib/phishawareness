@@ -35,6 +35,9 @@ os.environ["NIGHTLY_RECOMPUTE"] = "0"
 # the country data lives in a folder of the run's own, empty at the start.
 os.environ["COUNTRY_DOWNLOAD"] = "0"
 os.environ["COUNTRY_DATA_DIR"] = __import__("tempfile").mkdtemp(prefix="pa-country-data-")
+# Nor the demo's folder, the user's own (their password hash, two-step secret and Claude key): the scripts
+# that take it from DEMO_DIR, and are not given one, look into a folder that is not there (N3697).
+os.environ["DEMO_DIR"] = os.path.join(os.environ["COUNTRY_DATA_DIR"], "no-demo-here")
 # Nor a country lookup service (N202): off; a test that needs one sets it on the settings.
 os.environ["COUNTRY_LOOKUP"] = ""
 os.environ["COUNTRY_LOOKUP_KEY"] = ""

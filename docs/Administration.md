@@ -715,6 +715,14 @@ database is not touched. It refuses to start while something else uses port
 the password hash, the two-step secret and the Claude key among them: never
 share it. `docs/DEMO_RUN_GUIDE.md` leads through a demonstration, step by step.
 
+**If you change `ENCRYPTION_KEY`,** the key change's script re-encrypts the
+install's own database, not the demo's: it only names the demo's files. Do the
+demo's own steps before you remove the previous key. They are in
+`backend/.env.example`: the script once more, for the demo's database, then
+`Keep-Demo.bat`, then the older copies in `demo` deleted. Without them the
+demo's sign-in fails, its Claude key cannot be read, and the copies stay open to
+whoever holds the previous key.
+
 ## CSV export
 
 The **Export** button in the top bar (and `GET /api/v1/tenants/{tid}/manage/export/employees.csv`)

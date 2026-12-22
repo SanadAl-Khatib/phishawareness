@@ -101,6 +101,10 @@ test("every copy of the database holds the key, and only revoking it retires it"
   const kept = one("backend/scripts/demo_kept.py", /\nKEPT_NAME = "([^"]+)"/);
   expect(text).toContain(`\`demo/${kept}\``);
   expect(text).toMatch(/revoking it in the Claude Console is what retires it/);
+  // ... and the key change re-encrypts one database of them (its steps are followed in test_key_change_with_a_demo.py)
+  expect(text).toContain("A change of `ENCRYPTION_KEY` re-encrypts one database, not the demo's files: "
+    + "`backend/.env.example` says what to do for those before the previous key is removed.");
+  expect(flat(read("backend/.env.example"))).toContain("do this BEFORE you remove the previous key");
 });
 
 test("a local run: ten people on reserved domains, a random id, the PC alone, no console cookie", () => {
