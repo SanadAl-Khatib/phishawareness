@@ -5,6 +5,7 @@ enough). Nothing recorded who had done it; SECURITY.md said such changes are aud
 The header goes with the scheme, host and port it was saved for. A change of the webhook, the PhishAwareness
 connection or the policy's numbers is on the portal's record, with the administrator's address."""
 import pytest
+from sqlalchemy import text
 
 import app.db as dbm
 from app import models as m
@@ -40,7 +41,7 @@ def _stored():
 
 def _records(action=None) -> list[m.PortalAuditLog]:
     with dbm.SessionLocal() as db:
-        rows = db.query(m.PortalAuditLog).order_by(m.PortalAuditLog.at, m.PortalAuditLog.id).all()
+        rows = db.query(m.PortalAuditLog).order_by(text("rowid")).all()          # as they were written
         return [r for r in rows if action in (None, r.action)]
 
 

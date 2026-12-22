@@ -10,6 +10,7 @@ import logging
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 import app.db as dbm
 from app import models as m
@@ -55,7 +56,7 @@ def _me(token):
 
 def _records(action=None):
     with dbm.SessionLocal() as db:
-        rows = db.query(m.PortalAuditLog).order_by(m.PortalAuditLog.at).all()
+        rows = db.query(m.PortalAuditLog).order_by(text("rowid")).all()          # as they were written
         return [r for r in rows if action in (None, r.action)]
 
 

@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 import app.db as dbm
 from app import models as m
@@ -491,7 +492,7 @@ def test_an_ordinary_reset_link_still_leaves_the_authenticator(client, three, fa
 # --- the record and the notice ----------------------------------------------------------------
 def _records() -> list[m.PortalAuditLog]:
     with dbm.SessionLocal() as db:
-        return db.query(m.PortalAuditLog).order_by(m.PortalAuditLog.at, m.PortalAuditLog.id).all()
+        return db.query(m.PortalAuditLog).order_by(text("rowid")).all()        # as they were written
 
 
 def test_the_administrators_can_read_what_was_reset_and_why(client, three, fake_pa):
