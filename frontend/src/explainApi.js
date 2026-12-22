@@ -16,7 +16,7 @@
 // - The scoring model (the page, C5; the run's view, C6): today's constants by their names in constants.py (BANDS as
 //   each band's lower bound - N3350), the organisation's mode and alpha, and the study's learned values by column
 //   (N3351).
-import { aBool, aNumber, aRecord, aText, aTime, asShaped, listOf, noneOr, numbers, req } from "./api.js";
+import { aBool, aDay, aNumber, aRecord, aText, aTime, asShaped, listOf, noneOr, numbers, req } from "./api.js";
 
 const t = (tid) => `/api/v1/tenants/${tid}`;
 const BANDS = ["Low", "Moderate", "High", "Critical"];
@@ -63,7 +63,6 @@ export const getRunExplanation = async (tid, id) => asShaped(
 // --- the scoring model (GET .../scoring/model, ScoringModelOut) ---
 const aTable = (v) => aRecord(v) && Object.values(v).every(aNumber);
 const aWeight = (v) => aNumber(v) || aTable(v);
-const aDay = (v) => aText(v) && /^\d{4}-\d{2}-\d{2}$/.test(v);
 // what the page draws: these numbers, these tables with these keys
 const SCALARS = ["DWELL_THRESHOLD_SECONDS", "CHATBOT_TURN_CAP", "CD_CAP", "REPORTED_AFTER_CLICK_MULTIPLIER",
   "PROTECTIVE_CREDIT_R", "DECAY_HALF_LIFE_DAYS", "IGNORED_AFTER_DAYS", "CAMPAIGN_RISK_CAP", "EVIDENCE_FLOOR",

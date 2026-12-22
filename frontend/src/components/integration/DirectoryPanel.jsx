@@ -3,7 +3,7 @@ import {
   UNREAD_CHANGE, getEntraStatus, setEntraConfig, previewEntra, syncEntra, getLdapStatus, setLdapConfig, previewLdap,
   syncLdap,
 } from "../../api.js";
-import { useLatest, useTypedSecret } from "../../hooks.js";
+import { STORED_SECRET, useLatest, useTypedSecret } from "../../hooks.js";
 import ScrollBox from "../ScrollBox.jsx";
 import { notSyncedSaid } from "./util.jsx";
 
@@ -83,7 +83,13 @@ export default function DirectoryPanel({ tenantId, role }) {
         const s = await getLdapStatus(tenantId); setSt(s);
         setMsg(s.ok ? "Bound to Active Directory." : (s.error || "Saved, but not reachable yet."));
       }
-    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+    } catch (e) {
+      // saved, its answer unread: said where "Saved" is, and what was typed goes as after any save (F-c, TS-2; N1131)
+      if (e.code === UNREAD_CHANGE) {
+        if (source === "entra") { secret.empty(); setClientId(""); } else bindPw.empty();
+        setMsg(e.message);
+      } else setErr(e.message);
+    } finally { setBusy(""); }
   };
 
   const doPreview = async () => {
@@ -158,7 +164,7 @@ export default function DirectoryPanel({ tenantId, role }) {
             <input id={`${ids}-2`} className="input" value={clientId} onChange={(e) => setClientId(e.target.value)}
                    placeholder={ownSet("client_id_set") ? "---- (set - blank keeps)" : "app registration client id"} />
             <label className="int-label" htmlFor={`${ids}-3`}>Client secret {ownSet("client_secret_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input id={`${ids}-3`} className="input" type="password" ref={secret.ref} autoComplete="new-password"
+            <input id={`${ids}-3`} className="input" type="password" ref={secret.ref} {...STORED_SECRET}
                    placeholder={ownSet("client_secret_set") ? "-------- (unchanged)" : "client secret value"} />
             <div style={{ marginTop: 8 }}>
               <button className="btn-primary btn-sm" onClick={save} aria-disabled={wait}>{busy === "save" ? "Saving..." : "Save & test"}</button>
@@ -176,7 +182,7 @@ export default function DirectoryPanel({ tenantId, role }) {
             <label className="int-label" htmlFor={`${ids}-5`}>Bind DN (read-only service account)</label>
             <input id={`${ids}-5`} className="input" value={bindDn} onChange={(e) => setBindDn(e.target.value)} placeholder="svc-directory@corp.local  or  CN=svc,OU=...,DC=corp,DC=local" />
             <label className="int-label" htmlFor={`${ids}-6`}>Bind password {ownSet("bind_password_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input id={`${ids}-6`} className="input" type="password" ref={bindPw.ref} autoComplete="new-password"
+            <input id={`${ids}-6`} className="input" type="password" ref={bindPw.ref} {...STORED_SECRET}
                    placeholder={ownSet("bind_password_set") ? "-------- (unchanged)" : "service account password"} />
             <label className="int-label" htmlFor={`${ids}-7`}>Search base DN</label>
             <input id={`${ids}-7`} className="input" value={baseDn} onChange={(e) => setBaseDn(e.target.value)} placeholder="DC=corp,DC=local" />

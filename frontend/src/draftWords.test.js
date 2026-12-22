@@ -2,6 +2,8 @@
 // why it is not ready, its cost and its time, and its red flags in one line. The key sitting of 20 December showed the
 // flags joined as they came ("...change.; Urgency..." and a final ".."): a flag may end with a stop of its own or not,
 // and the line reads the same.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import { FAILURES, NOT_READY, modelName, notReady, redFlagsLine, took, usd } from "./draftWords.js";
 import * as view from "./components/AIProvider.jsx";
@@ -10,15 +12,25 @@ import { failureKinds } from "./test/aiProvider.js";
 // the key sitting's finding 3: "Written by claude-sonnet-5-5" - a model is called by its name
 describe("a model's name", () => {
   test.each([["claude-sonnet-5-5", "Claude Sonnet 5.5"], ["claude-opus-4-8", "Claude Opus 4.8"],
-    ["claude-haiku-10-12", "Claude Haiku 10.12"]])("%s: %s", (id, name) => {
+    ["claude-haiku-10-12", "Claude Haiku 10.12"],
+    // a fallback may serve one of these (backend/app/ai/cost.py's prices), its version one number (F-c)
+    ["claude-opus-5", "Claude Opus 5"], ["claude-sonnet-5", "Claude Sonnet 5"], ["claude-haiku-12", "Claude Haiku 12"]])("%s: %s", (id, name) => {
     expect(modelName(id)).toBe(name);
   });
 
-  test.each(["claude-opus-5", "claude-haiku-4-5-20251001", "claude-opus-4-20250514", "claude-sonnet-5-5-latest",
+  test.each(["claude-opus-", "claude-opus-5-", "claude-opus-20250514", "claude-haiku-4-5-20251001", "claude-opus-4-20250514", "claude-sonnet-5-5-latest",
     "my-claude-sonnet-5-5", "claude-Sonnet-5-5", "claude-5-5", "Claude", "<b>claude-sonnet-5-5</b>", ""])(
     "any other id is shown as it is: %s", (id) => {
       expect(modelName(id)).toBe(id);
     });
+});
+
+// every model the backend knows a price of - the ones offered and the ones a fallback may serve - has a name here
+test("each model of the price table is called by its name", () => {
+  const cost = readFileSync(resolve("..", "backend", "app", "ai", "cost.py"), "utf-8");
+  const ids = [...cost.matchAll(/^ {4}"(claude-[^"]+)": Price\(/gm)].map((found) => found[1]);
+  expect(ids).toContain("claude-sonnet-5");
+  expect(ids.map(modelName).filter((name) => !/^Claude [A-Z][a-z]+ \d+(\.\d+)?$/.test(name))).toEqual([]);
 });
 
 describe("the red flags in one line", () => {

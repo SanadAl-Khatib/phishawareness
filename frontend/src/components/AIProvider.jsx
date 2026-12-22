@@ -3,7 +3,7 @@ import { NOT_RESENT, UNREAD_CHANGE, listOrganisations } from "../api.js";
 import { getAIProvider, isSimulated, removeAIKey, sampleDraft, saveAIProvider, testAIKey } from "../aiApi.js";
 import { holdSecret } from "../away.js";
 import { FAILURES, NOT_READY, modelName, notReady, redFlagsLine, took, usd } from "../draftWords.js";
-import { useLatest } from "../hooks.js";
+import { STORED_SECRET, useLatest } from "../hooks.js";
 import { localDateTime } from "../time.js";
 import { refusalText } from "../twoStep.js";
 import DraftFrame from "./DraftFrame.jsx";
@@ -339,8 +339,7 @@ export default function AIProvider() {
               Claude API key{status.key_set && <> <span className="faint">(set - leave blank to keep)</span></>}
             </label>
             <input id={`${id}-key`} ref={keyField} className="input mono" type="password"
-                   autoComplete="new-password" spellCheck={false} autoCapitalize="off" data-1p-ignore=""
-                   data-lpignore="true" data-bwignore=""
+                   {...STORED_SECRET}
                    placeholder={status.key_set ? "(unchanged)" : "Paste the key from the Claude Console"}
                    onChange={(e) => { setTyped(e.target.value !== ""); setKeyLine(""); }} />
             <div className="field-hint">

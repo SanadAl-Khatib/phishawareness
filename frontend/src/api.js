@@ -1318,9 +1318,9 @@ const gophishCampaignsShaped = listOf((c) => noneOr(c.id, aNumber) && texts(c, [
     && ["opened", "clicked", "submitted"].every((k) => noneOr(st[k], aNumber))));
 export const getGoPhishStatus = async (tid) =>
   asShaped(await req(`${mg(tid)}/integration/gophish/status`), gophishShaped);
+const CONNECTION_UNREAD = "Saved, but the server's answer could not be read - reload the page to see the connection.";
 export const setGoPhishConfig = async (tid, body) => change(`${mg(tid)}/integration/gophish/config`,
-  { method: "POST", body: JSON.stringify(body) }, gophishShaped,
-  "Saved, but the server's answer could not be read - reload the page to see the connection.");
+  { method: "POST", body: JSON.stringify(body) }, gophishShaped, CONNECTION_UNREAD);
 export const listGoPhishCampaigns = async (tid) =>
   asShaped(await req(`${mg(tid)}/integration/gophish/campaigns`), gophishCampaignsShaped);
 // The sync's answer (GoPhishSyncResult) - what its line draws: the campaigns synced, the events ingested and those
@@ -1343,8 +1343,11 @@ const entraShaped = (s) => directoryShaped(s) && texts(s, ["entra_tenant_id"])
   && bools(s, ["client_id_set", "client_secret_set"]);
 const previewShaped = (p) => aRecord(p) && listOf((u) => ["full_name", "email", "department", "job_title"]
   .every((k) => aText(u[k])) && texts(u, ["seniority_level"]))(p.users);
-export const setEntraConfig = (tid, body) =>
-  req(`${mg(tid)}/integration/entra/config`, { method: "POST", body: JSON.stringify(body) });
+// A directory's save is a change too (F-c, TS-2). Nothing of its answer is drawn - the panel reads the status after it,
+// held to its own shape - so whatever JSON it is will do
+const anyAnswer = () => true;
+export const setEntraConfig = (tid, body) => change(`${mg(tid)}/integration/entra/config`,
+  { method: "POST", body: JSON.stringify(body) }, anyAnswer, CONNECTION_UNREAD);
 export const getEntraStatus = async (tid) => asShaped(await req(`${mg(tid)}/integration/entra/status`), entraShaped);
 export const previewEntra = async (tid) => asShaped(await req(`${mg(tid)}/integration/entra/preview`), previewShaped);
 // The directory sync's answer (upsert_roster_from_directory, Entra's and on-prem AD's) - what its line draws: the people
@@ -1380,8 +1383,8 @@ export const gpDelete = (tid, id) =>
 
 
 // --- management: on-prem AD (LDAP) directory sync ---
-export const setLdapConfig = (tid, body) =>
-  req(`${mg(tid)}/integration/ldap/config`, { method: "POST", body: JSON.stringify(body) });
+export const setLdapConfig = (tid, body) => change(`${mg(tid)}/integration/ldap/config`,
+  { method: "POST", body: JSON.stringify(body) }, anyAnswer, CONNECTION_UNREAD);
 const ldapShaped = (s) => directoryShaped(s)
   && texts(s, ["ldap_uri", "ldap_base_dn", "ldap_bind_dn", "ldap_user_filter"]) && bools(s, ["bind_password_set"]);
 export const getLdapStatus = async (tid) => asShaped(await req(`${mg(tid)}/integration/ldap/status`), ldapShaped);
@@ -1392,5 +1395,5 @@ export const syncLdap = (tid) => change(`${mg(tid)}/integration/ldap/sync`, { me
 // What the area modules of Phase 9c (aiApi.js, simApi.js, explainApi.js) build their calls from (S4 - TR-12): the one
 // request function, a JSON POST, a save whose answer may not be read (UNREAD_CHANGE) and a coded save, an answer held
 // to its shape - and the shape checks, so each new answer is checked as the console's own are.
-export { req, post, change, asShaped, withCode, aText, aNumber, aRecord, aBool, aCount, aTime, noneOr, listOf, numbers,
-  texts, bools, textOrNull };
+export { req, post, change, asShaped, withCode, aText, aNumber, aRecord, aBool, aCount, aDay, aTime, noneOr, listOf,
+  numbers, texts, bools, textOrNull };

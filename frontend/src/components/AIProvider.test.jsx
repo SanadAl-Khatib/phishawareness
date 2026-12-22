@@ -611,7 +611,7 @@ describe("Sample draft (decision 38's smoke call, N3104)", () => {
     expect(within(frame).queryByRole("link")).toBeNull();
     expect(frame).not.toHaveTextContent(SIMULATED);
     const out = tryIt();
-    expect(out).toHaveTextContent("Asked of Claude Opus 5.5; served by claude-opus-5.");
+    expect(out).toHaveTextContent("Asked of Claude Opus 5.5; served by Claude Opus 5.");
     expect(out).toHaveTextContent("Estimated cost $0.0268, 14.3 s. Stop reason: end_turn.");
     expect(out).toHaveTextContent("message on claude-opus-5-5: 1200 tokens in, 0 out");
     expect(out).toHaveTextContent("fallback_message on claude-opus-5: 1200 tokens in, 640 out");

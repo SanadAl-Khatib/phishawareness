@@ -42,6 +42,12 @@ export function useTypedSecret() {
   }), []);
 }
 
+// What the field of a connection's stored secret says of itself (Phase 9c, SR-11; F-c, TS-4): it is no sign-in's
+// password - the browser does not fill this site's own saved one into it - and the password managers that read an
+// attribute of their own are asked to leave it alone; none of it guarantees that none offers to save what is typed.
+export const STORED_SECRET = { autoComplete: "new-password", spellCheck: false, autoCapitalize: "off",
+  "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "" };
+
 // What a live region says. A region whose text does not change is not
 // announced - so the same sentence said twice would be heard once: the
 // region is emptied and filled a moment later (review A7). `say("")` empties

@@ -238,12 +238,14 @@ describe("a secret typed is in its field's value alone (N3536)", () => {
     nowhereInThePage();
   });
 
-  // a password manager neither offers this site's own saved password for a connection's secret nor saves one (as the
-  // Claude key's field, SR-11)
+  // a connection's secret says what the Claude key's field says (SR-11; F-c, TS-4): "new-password", so that the browser
+  // does not fill this site's own saved password into it; and the password managers that read an attribute of their own
+  // are asked to leave it alone - no attribute guarantees that none offers to save it
   test.each(FIELDS.filter(([, it]) => it.saved))("%s is no sign-in's password to a password manager", async (_, it) => {
     const { field } = await typed(it, it.saved);
-    expect(field).toHaveAttribute("autocomplete", "new-password");
-    expect(field).toHaveAttribute("type", "password");
+    const says = { type: "password", autocomplete: "new-password", spellcheck: "false", autocapitalize: "off",
+                   "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "" };
+    expect(Object.fromEntries(Object.keys(says).map((name) => [name, field.getAttribute(name)]))).toEqual(says);
   });
 });
 

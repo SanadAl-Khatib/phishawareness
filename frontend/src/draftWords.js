@@ -58,11 +58,12 @@ export function redFlagsLine(flags) {
   return line && `Its red flags: ${line}${/[!?]$/.test(line) ? "" : "."}`;
 }
 
-// a model by its name: "claude-sonnet-5-5" is Claude Sonnet 5.5; an id of any other form is shown as it is
-const MODEL = /^claude-([a-z])([a-z]*)-(\d{1,2})-(\d{1,2})$/;
+// a model by its name: "claude-sonnet-5-5" is Claude Sonnet 5.5, "claude-opus-5" - a fallback may serve one - Claude
+// Opus 5; an id of any other form is shown as it is
+const MODEL = /^claude-([a-z])([a-z]*)-(\d{1,2})(?:-(\d{1,2}))?$/;
 export function modelName(id) {
   const found = MODEL.exec(id);
-  return found ? `Claude ${found[1].toUpperCase()}${found[2]} ${found[3]}.${found[4]}` : id;
+  return found ? `Claude ${found[1].toUpperCase()}${found[2]} ${found[3]}${found[4] ? `.${found[4]}` : ""}` : id;
 }
 
 // money in millionths of a US dollar (the API's), in dollars - the day's to the cent, one call's to a hundredth of one

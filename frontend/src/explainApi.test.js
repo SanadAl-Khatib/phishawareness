@@ -196,6 +196,10 @@ describe("the scoring model", () => {
     ["learned missing", without(MODEL, "learned")],
     ["learned no record", model({ learned: [] })],
     ["the source no text", learned({ source: null })],
+    // by hand: February 2026 has 28 days, no year has a 13th month - drawn, the first was "Mar 3, 2026", the second a
+    // page that could not be drawn (the eleventh check's TS-3)
+    ["the date a day that does not exist", learned({ date: "2026-02-31" })],
+    ["the date of a 13th month", learned({ date: "2026-13-45" })],
     ["the date no day", learned({ date: "28 November 2026" })],
     ["the date a time", learned({ date: "2026-11-28T00:00:00Z" })],
     ["the units no text", learned({ units: 1 })],

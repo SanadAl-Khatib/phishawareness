@@ -4,7 +4,7 @@
 // the person must do to see it; never "try again" as for a read (tried again, a rotation makes a second secret, and
 // the first one, never shown, has replaced the old one already). A save's caveat is said where its "Saved" is (the
 // status line, as "Saved, but GoPhish isn't reachable."); a rotation that cannot be shown is a problem: its alert says
-// to rotate again. Only fetch and the browser's "are you sure?" are replaced.
+// to rotate again. The directory's two saves follow the same rule since F-c. Only fetch and the browser's "are you sure?" are replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -13,6 +13,7 @@ import { fakeServer, signIn } from "../test/server.js";
 import { setting } from "../test/signInCountries.jsx";
 import Integration from "./Integration.jsx";
 import ManageSettings from "./ManageSettings.jsx";
+import DirectoryPanel from "./integration/DirectoryPanel.jsx";
 import GoPhishSyncPanel from "./integration/GoPhishSyncPanel.jsx";
 
 const M = "/api/v1/tenants/t1/manage";
@@ -88,6 +89,48 @@ describe("a change whose answer cannot be read is said as made (C-4, N1131)", ()
       expect(said("alert")).not.toMatch(/try again|did not answer/i);
       expect(key).toHaveValue("");                                          // saved: the key is not held on screen
     });
+
+  // F-c, TS-2: the directory's two saves did not follow the rule - an answer that is no JSON was "try again", over a
+  // secret that was saved and still held in its field. Nothing of what they answer is drawn (the status read after it
+  // is), so only one that cannot be read at all is unread
+  test.each([["Entra", "entra", /^Client secret/], ["LDAP", "ldap", /^Bind password/]])(
+    "the %s connection's save, its answer that is no JSON: \"Saved\" - reload to see the connection",
+    async (_, source, label) => {
+      const status = { ok: false, configured: true, error: "", source: "tenant" };
+      const server = fakeServer({ [`GET ${M}/integration/entra/status`]: { body: status },
+        [`GET ${M}/integration/ldap/status`]: { body: status },
+        [`POST ${M}/integration/${source}/config`]: { body: status } });
+      pageFor("POST", `${M}/integration/${source}/config`);
+      render(<main><DirectoryPanel tenantId="t1" role="org_admin" /></main>);
+      const user = userEvent.setup();
+      await screen.findByText(/^configured but/);
+      if (source === "ldap") {
+        await user.click(screen.getByRole("button", { name: "On-prem AD (LDAP)" }));
+        await screen.findByText(/^configured but/);
+      } else await user.type(screen.getByLabelText(/^Application/), "an-app-id");
+      const secret = screen.getByLabelText(label);
+      await user.type(secret, "a-new-secret");
+      const reads = server.sent(`GET ${M}/integration/${source}/status`).length;
+      await user.click(screen.getByRole("button", { name: "Save & test" }));
+      await waitFor(() => expect(said("status")).toContain(CONNECTION));
+      expect(said("alert")).not.toMatch(/try again|did not answer/i);
+      expect(secret).toHaveValue("");                                       // saved: not held on screen
+      if (source === "entra") expect(screen.getByLabelText(/^Application/)).toHaveValue("");   // as after any save
+      expect(server.sent(`GET ${M}/integration/${source}/status`)).toHaveLength(reads);
+    });
+
+  test("a directory's save that is refused is said as refused, its secret still in the field", async () => {
+    fakeServer({ [`GET ${M}/integration/entra/status`]: { body: { ok: false, configured: true, error: "",
+      source: "tenant" } }, [`POST ${M}/integration/entra/config`]: { status: 409, body: { detail: "Refused." } } });
+    render(<main><DirectoryPanel tenantId="t1" role="org_admin" /></main>);
+    const user = userEvent.setup();
+    await screen.findByText(/^configured but/);
+    await user.type(screen.getByLabelText(/^Client secret/), "a-new-secret");
+    await user.click(screen.getByRole("button", { name: "Save & test" }));
+    await waitFor(() => expect(said("alert")).toContain("Refused."));
+    expect(said("status")).not.toContain("Saved");
+    expect(screen.getByLabelText(/^Client secret/)).toHaveValue("a-new-secret");
+  });
 
   test("a read keeps its words: its answer of another shape is a failed read - try again", async () => {
     fakeServer({ [`GET ${M}/integration/gophish/status`]: { body: { ...GOPHISH, reachable: "yes" } } });

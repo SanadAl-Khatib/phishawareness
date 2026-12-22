@@ -18,16 +18,12 @@
 // A refusal of any of them is the server's own sentence (api.js ApiError). The console's call() sends a 503 with a
 // Retry-After of 30 s or less once more by itself (a breaker refusal in its last 30 s: nothing was done) - nothing
 // here sends anything again.
-import { aBool, aCount, aRecord, aText, aTime, asShaped, change, listOf, noneOr, post, req, withCode } from "./api.js";
+import { aBool, aCount, aDay, aRecord, aText, aTime, asShaped, change, listOf, noneOr, post, req, withCode } from "./api.js";
 
 const P = "/api/v1/ai-provider";
 export const OK = "ok";                                     // the Test's status word when Claude answered
 export const CAPS = ["per_run_cap", "daily_draft_cap", "daily_cost_cap_cents"];
 const PROVIDERS = ["anthropic", "simulated"];               // models.DraftProvider
-// a day as the server writes one (YYYY-MM-DD) - a real one, checked as api.js's own aDay (not exported - S4's file):
-// Date rolls an impossible day on ("2026-02-31" is 3 March), so it must come back as itself (K8-a-3, N3412)
-const aDay = (v) => aText(v) && /^\d{4}-\d{2}-\d{2}$/.test(v) && aTime(`${v}T00:00:00Z`)
-  && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
 const named = (x) => aText(x.id) && aText(x.name);
 // a test: when, whether Claude answered, how long, the model, the status word - "ok" exactly when it answered (which
 // holds `ok` to a boolean)
