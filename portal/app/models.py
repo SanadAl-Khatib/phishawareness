@@ -587,7 +587,8 @@ class TicketConfig(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     webhook_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     auth_header_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    auth_header_value: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    # deferred, as pa_service_token below: read only where a ticket is sent or Ticketing is shown
+    auth_header_value: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     system_label: Mapped[str] = mapped_column(String(80), default="Jira")
     updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
@@ -617,7 +618,10 @@ class Setting(Base):
     # /portal signal surface - replaces a stored human operator email+
     # password, which granted this automation the full operator/admin JWT
     # blast radius. Write-only, encrypted at rest like every secret here.
-    pa_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    # deferred: read only where it is used (pa_client.resolve_conn) - the start
+    # and every other load of the row go on when this server cannot decrypt it
+    # (another PORTAL_ENCRYPTION_KEY), so it can be typed again in Settings
+    pa_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     onboarding_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
     inperson_after_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)

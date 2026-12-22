@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app import models as m
+from app.crypto import CryptoError
 from app.db import _holds_nul
 from app.logging_config import one_line
 from app.outbound import HostNotAllowed, check_webhook_url
@@ -21,6 +22,9 @@ log = logging.getLogger(__name__)
 # what the ticket's row keeps in place of a text holding a NUL character, which no
 # database is given (the webhook's answer, or a value of what was sent - N1816)
 NOT_KEPT = "(not kept: it held a NUL character (0x00))"
+# never sent without its header: the ticketing system would refuse it, a person's data in it
+HEADER_UNREADABLE = ("not sent: the stored auth header cannot be read (PORTAL_ENCRYPTION_KEY may have "
+                     "changed since it was saved) - type it again under Ticketing, or put the old key back")
 
 
 def _kept(value):
@@ -108,8 +112,14 @@ def _send(db, payload: dict, event: str, user=None) -> dict:
         return {"ok": False, "reason": row.response_snippet}
 
     headers = {"Content-Type": "application/json"}
-    if cfg.auth_header_name and cfg.auth_header_value:
-        headers[cfg.auth_header_name] = cfg.auth_header_value
+    try:
+        if cfg.auth_header_name and cfg.auth_header_value:      # deferred: decrypted here
+            headers[cfg.auth_header_name] = cfg.auth_header_value
+    except CryptoError:
+        row.ok = False
+        row.response_snippet = HEADER_UNREADABLE
+        _write(db, row, event)
+        return {"ok": False, "reason": row.response_snippet}
     try:
         # no redirects, and no proxy from the environment: a proxy would
         # resolve names the check above could not see

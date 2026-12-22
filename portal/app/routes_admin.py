@@ -1140,9 +1140,13 @@ def get_ticket_config(admin=Depends(current_org_admin), db: Session = Depends(ge
         c = m.TicketConfig(id="singleton")
         db.add(c)
         db.commit()
+    try:
+        header_set, unreadable = bool(c.auth_header_value), False
+    except CryptoError:                      # another PORTAL_ENCRYPTION_KEY: to be typed again
+        header_set, unreadable = False, True
     return {"enabled": c.enabled, "webhook_url": c.webhook_url,
             "auth_header_name": c.auth_header_name,
-            "auth_header_set": bool(c.auth_header_value),
+            "auth_header_set": header_set, "auth_header_unreadable": unreadable,
             "system_label": c.system_label}
 
 
@@ -1197,11 +1201,17 @@ class SettingsIn(BaseModel):
     code: str | None = Field(default=None, max_length=64)
 
 
-def _connection_after(s, body: SettingsIn) -> dict:
-    """The connection's stored values as `body` leaves them (a field not
-    sent stays as it is)."""
-    out = {"pa_base_url": s.pa_base_url, "pa_tenant_id": s.pa_tenant_id,
-           "pa_service_token": s.pa_service_token}
+def _connection_after(s, body: SettingsIn) -> tuple[dict, pa.PAConn]:
+    """(the connection's stored values as `body` leaves them - a field not
+    sent stays as it is -, the connection they make). A stored token this
+    server cannot read is not read when a new one comes for it."""
+    out, unreadable = {"pa_base_url": s.pa_base_url, "pa_tenant_id": s.pa_tenant_id,
+                       "pa_service_token": None}, False
+    if body.pa_service_token is None:
+        try:
+            out["pa_service_token"] = s.pa_service_token
+        except CryptoError:
+            unreadable = True
     if body.pa_base_url is not None:
         u = body.pa_base_url.strip().rstrip("/")
         if u and not u.lower().startswith(("http://", "https://")):
@@ -1211,11 +1221,13 @@ def _connection_after(s, body: SettingsIn) -> dict:
         out["pa_tenant_id"] = body.pa_tenant_id.strip() or None
     if body.pa_service_token is not None:
         out["pa_service_token"] = body.pa_service_token.strip() or None
-    return out
+    return out, pa.connection(out["pa_base_url"], out["pa_tenant_id"], out["pa_service_token"],
+                              unreadable=unreadable)
 
 
 def _same_connection(a: pa.PAConn, b: pa.PAConn) -> bool:
-    return (a.base_url, a.tenant_id, a.token) == (b.base_url, b.tenant_id, b.token)
+    return ((a.base_url, a.tenant_id, a.token, a.unreadable)
+            == (b.base_url, b.tenant_id, b.token, b.unreadable))
 
 
 @router.get("/settings")
@@ -1226,6 +1238,7 @@ def get_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)
         "pa_base_url": conn.base_url,
         "pa_tenant_id": conn.tenant_id,
         "pa_service_token_set": bool(conn.token),
+        "pa_service_token_unreadable": conn.unreadable,
         "onboarding_floor": rem.onboarding_floor(db),
         "inperson_after_days": rem.inperson_days(db),
     }
@@ -1243,8 +1256,7 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
     own organisation - another one, or none, would hand the portal to another
     organisation and sign theirs out (P14); a super administrator may set any."""
     s = rem.ensure_setting(db)
-    new = _connection_after(s, body)
-    after = pa.connection(new["pa_base_url"], new["pa_tenant_id"], new["pa_service_token"])
+    new, after = _connection_after(s, body)
     if not _same_connection(after, pa.resolve_conn(db)):
         row, who = acting_org_admin(request, db)        # role and organisation as they are now
         own = who.get("tenant_id") or ""

@@ -317,7 +317,7 @@ def _claim(now: datetime) -> tuple[pa.PAConn | None, list, int]:
         if not due:
             return None, [], 0
         try:
-            conn = pa.resolve_conn(db)
+            conn = pa.resolve_conn(db, strict=True)
         except CryptoError:
             return None, [], len(due)
         if not (conn.token and conn.tenant_id):
@@ -378,7 +378,7 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
     now = now or _now()
     try:
         with SessionLocal() as db:
-            conn = pa.resolve_conn(db)
+            conn = pa.resolve_conn(db, strict=True)
     except CryptoError:
         conn = None
     try:
@@ -497,7 +497,7 @@ def summarise(now: datetime) -> int:
     once a day. How many entries were told."""
     with SessionLocal() as db:
         try:
-            conn = pa.resolve_conn(db)
+            conn = pa.resolve_conn(db, strict=True)
         except CryptoError:
             conn = None
         no_data, missed, no_service = _summary_lines(db, now)

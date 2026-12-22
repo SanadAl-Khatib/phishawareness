@@ -18,6 +18,7 @@ import httpx
 from app import models as m
 from app.accounts import devices
 from app.config import settings
+from app.crypto import CryptoError
 from app.logging_config import one_line
 from app.timeutil import as_utc
 
@@ -56,7 +57,7 @@ def describe(exc: PAError) -> str:
     (the detail is the server's text). Never the address that was asked about:
     it travels as a query parameter, which no message contains."""
     if exc.kind == "not_configured":
-        text = "not configured: no service token or tenant id"
+        text = f"not configured: {exc.detail or 'no service token or tenant id'}"
     elif exc.kind == "network":
         text = f"no answer: {exc.detail or exc}"
     elif exc.kind == "answer":
@@ -141,12 +142,22 @@ class PASessionEnded(PAError):
         self.where = where
 
 
+# an administrator reads it (Test connection, a sync's log line): what is wrong, and both ways out
+TOKEN_UNREADABLE = ("the stored service token cannot be read (PORTAL_ENCRYPTION_KEY may have changed "
+                    "since it was saved) - type it again in Settings, or put the old key back")
+
+
 class PAConn:
-    def __init__(self, base_url, tenant_id, token, verify_tls=True):
+    """`unreadable`: a service token is stored and this server cannot decrypt
+    it (another PORTAL_ENCRYPTION_KEY) - the connection has none, and says why
+    (_req): it is not "none set" (the final review's po-auth-3)."""
+
+    def __init__(self, base_url, tenant_id, token, verify_tls=True, *, unreadable=False):
         self.base_url = (base_url or "").rstrip("/")
         self.tenant_id = tenant_id or ""
-        self.token = token or ""
+        self.token = "" if unreadable else token or ""
         self.verify_tls = verify_tls
+        self.unreadable = unreadable
 
     @property
     def portal_base(self) -> str:
@@ -157,22 +168,35 @@ def _setting(db):
     return db.query(m.Setting).filter_by(id="singleton").first()
 
 
-def connection(base_url, tenant_id, token) -> PAConn:
+def connection(base_url, tenant_id, token, *, unreadable: bool = False) -> PAConn:
     """The PA connection these stored values make: each one unset falls back
-    to its config.py boot value."""
+    to its config.py boot value - but a stored token that is `unreadable`
+    never to PA_SERVICE_TOKEN: another token would be used without a word."""
     base = base_url or settings.PA_BASE_URL
     tid = tenant_id or settings.PA_TENANT_ID
     token = token or settings.PA_SERVICE_TOKEN
     # a secret mounted from a file usually ends with a newline (re-review RR2)
-    return PAConn(base, (tid or "").strip(), (token or "").strip(), settings.PA_VERIFY_TLS)
+    return PAConn(base, (tid or "").strip(), (token or "").strip(), settings.PA_VERIFY_TLS,
+                  unreadable=unreadable)
 
 
-def resolve_conn(db) -> PAConn:
-    """Effective PA connection: DB Setting overrides config.py boot values."""
+def resolve_conn(db, *, strict: bool = False) -> PAConn:
+    """Effective PA connection: DB Setting overrides config.py boot values.
+    A stored service token this server cannot decrypt makes one without a
+    token, marked `unreadable`: an administrator's sign-in, each check of
+    their session and Settings need no token, and they are how a new one is
+    typed. `strict`: raises the CryptoError instead - the upkeep job, whose
+    log lines say so in words of their own."""
     s = _setting(db)
     if s is None:
         return connection(None, None, None)
-    return connection(s.pa_base_url, s.pa_tenant_id, s.pa_service_token)
+    try:
+        token = s.pa_service_token           # deferred: decrypted here, nowhere else
+    except CryptoError:
+        if strict:
+            raise
+        return connection(s.pa_base_url, s.pa_tenant_id, None, unreadable=True)
+    return connection(s.pa_base_url, s.pa_tenant_id, token)
 
 
 def forwarded_client(service: PAConn | None, client_ip: str | None,
@@ -567,6 +591,9 @@ def _sent(e: Exception) -> bool:
 
 
 def _req(conn: PAConn, method: str, path: str, **kw):
+    if conn.unreadable:
+        raise PAError(f"PhishAwareness connection: {TOKEN_UNREADABLE}", kind="not_configured",
+                      detail=TOKEN_UNREADABLE)
     if not (conn.token and conn.tenant_id):
         raise PAError("PhishAwareness connection is not configured "
                       "(missing service token or tenant id)", kind="not_configured")
