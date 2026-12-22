@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, undefer
 from sqlalchemy.orm.exc import StaleDataError
@@ -256,13 +257,18 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     #    a plain 200 (N3521). Any other database error is raised as before.
     campaign_id, employee_id = campaign.id, employee.id
     try:
-        answer = _store(db, campaign, employee, rid, event_type, message, occurred_at)
+        answer = _store(db, campaign, gp_campaign, employee, rid, event_type, message, occurred_at)
     except (IntegrityError, StaleDataError):
         db.rollback()
         if (db.query(m.Campaign.id).filter_by(id=campaign_id).first()
                 and db.query(m.Employee.id).filter_by(id=employee_id).first()):
             raise
         answer = None
+    if answer == RELINKED:
+        db.rollback()
+        log.info("gophish webhook ignored: tenant=%s campaign_ref=%s: its campaign was linked to another "
+                 "GoPhish campaign meanwhile", tenant_id, one_line(gp_campaign))
+        return RELINKED
     if answer is None:
         db.rollback()
         log.info("gophish webhook ignored: tenant=%s campaign_ref=%s: its campaign or recipient was "
@@ -271,11 +277,41 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     return answer
 
 
-def _store(db: Session, campaign: m.Campaign, employee: m.Employee, rid: str | None, event_type: str,
-           message: str, occurred_at: datetime) -> dict | None:
-    """The recipient on record and the event stored once, committed: the webhook's answer - or None when the
-    recipient's row is gone at its hold (their campaign or they themselves deleted meanwhile)."""
+RELINKED = {"status": "ignored", "reason": "its campaign was linked to another GoPhish campaign meanwhile"}
+
+
+def _still_linked(db: Session, campaign_id: str, ref: str) -> bool | None:
+    """Is the campaign, looked up by its number `ref`, still linked to it (py-7; N3783)? None: it is gone.
+
+    Postgres: its row is held until the commit, so that it stays so while the event is stored - FOR SHARE,
+    which two webhooks hold at once and an edit of the link does not (manage.campaigns.hold_to_relink): that
+    one waits here, or this request waits for it and reads its number. Before the recipients' rows, as there.
+    SQLite has no row locks: the answer is certain once the transaction has written, and held the database
+    since."""
+    c = m.Campaign
+    row = db.execute(select(c.external_ref).where(c.id == campaign_id).with_for_update(read=True)).first()
+    return None if row is None else row.external_ref == ref
+
+
+def _store(db: Session, campaign: m.Campaign, ref: str, employee: m.Employee, rid: str | None,
+           event_type: str, message: str, occurred_at: datetime) -> dict | None:
+    """The recipient on record and the event stored once, committed: the webhook's answer - RELINKED when the
+    campaign has another number than `ref` by now, None when it or the recipient's row is gone (their campaign
+    or they themselves deleted meanwhile)."""
     tenant_id = campaign.tenant_id
+
+    def stored() -> bool:
+        return db.query(m.InteractionEvent.id).filter_by(
+            tenant_id=tenant_id, campaign_id=campaign.id, employee_id=employee.id,
+            event_type=m.EventType(event_type), occurred_at=occurred_at).first() is not None
+
+    # 4b) the campaign held as this number's, before anything is written - unless nothing will be: a repeat
+    #    delivery takes no lock (N3520)
+    known = db.query(m.CampaignTarget.gophish_rid).filter_by(campaign_id=campaign.id,
+                                                             employee_id=employee.id).first()
+    writes = known is None or (rid and known.gophish_rid != rid) or not stored()
+    if writes and not (linked := _still_linked(db, campaign.id, ref)):
+        return None if linked is None else RELINKED
     # 5) record the recipient - with the rid, the only key the public beacon
     #    may use - and apply any beacon events that were waiting for it (C2)
     target = upsert_recipient(db, campaign, employee, rid)
@@ -284,17 +320,14 @@ def _store(db: Session, campaign: m.Campaign, employee: m.Employee, rid: str | N
     #    same timeline: one event, one row (audit M4). Asked first, then
     #    again with the recipient's row held (hold_target): another delivery
     #    or a sync of the same event at the same moment waits there, or this
-    #    one does (rd-4); a repeat delivery takes no lock (N3520)
-    def stored() -> bool:
-        return db.query(m.InteractionEvent.id).filter_by(
-            tenant_id=tenant_id, campaign_id=campaign.id, employee_id=employee.id,
-            event_type=m.EventType(event_type), occurred_at=occurred_at).first() is not None
-
+    #    one does (rd-4)
     duplicate = stored()
     if not duplicate:
         if not hold_target(db, target):
             return None
         duplicate = stored()
+    if writes and not _still_linked(db, campaign.id, ref):        # SQLite: certain only now
+        return RELINKED
     if duplicate:
         log.info("gophish webhook duplicate ignored: tenant=%s campaign=%s employee=%s "
                  "event=%s at=%s", tenant_id, campaign.id, employee.id, event_type,

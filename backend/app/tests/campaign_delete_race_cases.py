@@ -261,19 +261,28 @@ def _person_deleted(told: Told, auth: dict) -> tuple:
                  "deleted")
 
 
-def _nothing_of_the_person(told: Told) -> None:
+def _nothing_of_the_person(told: Told, audited: int = 0) -> None:
+    """No recipient, no event, no signal waiting - and `audited` events on the trail, stored before the
+    delete."""
     assert told.signals() == (None, [], 0), told.signals()
-    assert told.stored() == ([], 0), told.stored()
+    assert told.stored() == ([], audited), told.stored()
 
 
-def a_first_event_told_as_its_campaign_or_person_is_deleted_is_ignored():
+def _as_its_campaign_is_deleted() -> tuple:
+    """What a delivery about to write its recipient says when its campaign is deleted then: on Postgres it
+    holds the campaign's row by now (gophish_webhook._still_linked, N3783), so the delete waits, and takes the
+    event too; SQLite holds nothing before the first write."""
+    return IGNORED if base.engine.dialect.name == "sqlite" else (200, "recorded")
+
+
+def a_first_event_told_as_its_campaign_or_person_is_deleted_leaves_nothing():
     """A person with no target row yet - the first thing told of them, a send or a click: the delivery has
     found both and is about to record the recipient when the campaign, or the person, is deleted."""
     for message in ("Email Sent", "Clicked Link"):
         told = Told(message, known=False)
         auth, _ = signed_in(told.tid, "operator")
         _holds(at_once(told.deliver, lambda told=told, auth=auth: deleted(told.tid, told.cid, auth),
-                       RECIPIENT), (IGNORED, (200, told.cid)), told.cid)
+                       RECIPIENT), (_as_its_campaign_is_deleted(), (200, told.cid)), told.cid)
         told = Told(message, known=False)
         auth, _ = signed_in(told.tid, "operator")
         answers = at_once(told.deliver, lambda told=told, auth=auth: _person_deleted(told, auth), RECIPIENT)
@@ -290,7 +299,7 @@ def a_first_event_that_comes_as_its_campaign_is_deleted_is_ignored():
            ((200, told.cid), IGNORED), told.cid)
 
 
-def a_rid_bound_as_its_campaign_or_person_is_deleted_is_ignored():
+def a_rid_bound_as_its_campaign_or_person_is_deleted_leaves_nothing():
     """A recipient on record without their rid: the delivery is about to write it on their row."""
     for whose in ("campaign", "person"):
         told = Told()
@@ -301,8 +310,10 @@ def a_rid_bound_as_its_campaign_or_person_is_deleted_is_ignored():
         delete = {"campaign": lambda told=told, auth=auth: deleted(told.tid, told.cid, auth),
                   "person": lambda told=told, auth=auth: _person_deleted(told, auth)}[whose]
         answers = at_once(told.deliver, delete, "UPDATE campaign_targets SET gophish_rid")
-        assert answers == (IGNORED, (200, told.cid if whose == "campaign" else told.eid)), answers
-        _nothing_of_the_person(told)
+        want = ((_as_its_campaign_is_deleted(), (200, told.cid)) if whose == "campaign"
+                else (IGNORED, (200, told.eid)))
+        assert answers == want, answers
+        _nothing_of_the_person(told, audited=want[0] != IGNORED)
 
 
 def a_delete_as_the_events_api_stores_takes_it_too():
@@ -433,9 +444,9 @@ def a_second_delete_at_once_finds_the_campaign_gone():
 CASES = [a_delete_as_the_run_is_sent_waits_for_the_send, a_send_as_the_run_is_deleted_finds_it_gone,
          a_delete_as_the_run_ends_waits_for_its_end, an_end_as_the_run_is_deleted_finds_it_gone,
          a_delete_as_an_event_is_stored_takes_it_too, an_event_told_as_its_campaign_is_deleted_is_not_stored,
-         a_first_event_told_as_its_campaign_or_person_is_deleted_is_ignored,
+         a_first_event_told_as_its_campaign_or_person_is_deleted_leaves_nothing,
          a_first_event_that_comes_as_its_campaign_is_deleted_is_ignored,
-         a_rid_bound_as_its_campaign_or_person_is_deleted_is_ignored,
+         a_rid_bound_as_its_campaign_or_person_is_deleted_leaves_nothing,
          a_delete_as_a_landing_event_is_stored_takes_it_too,
          a_landing_event_as_its_run_is_deleted_is_not_stored,
          a_delete_as_an_inbox_event_is_stored_takes_it_too,

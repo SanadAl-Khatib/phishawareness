@@ -61,12 +61,13 @@ def hold_for_delete(db: Session, tenant_id: str, row: Select, targets: Select, g
     the delete's statements failed the last one's foreign key (a 500).
 
     The order: the organisation's row, as every roster writer, a run's create and send, the sync and the
-    recompute take it first (tenancy.lock_roster); `first`; the targets, as a landing hit, the inbox's Open
-    and Report (recipients.record_landing_events), a webhook and an edit of the link take theirs before the
-    campaign's and the person's rows, which their event refers to; then the row - from there on nothing new
-    can refer to it. Then the targets once more: one recorded after the first look at them was not held, and
-    its person's next event could be holding it while it waits for the row (N3605). Any not to be had at once:
-    all is let go, as below.
+    recompute take it first (tenancy.lock_roster); `first`; the targets, as a landing hit and the inbox's Open
+    and Report (recipients.record_landing_events) take theirs before the campaign's and the person's rows,
+    which their event refers to (a webhook and an edit of the link hold the campaign's first, N3783: this
+    never waits for it while it holds another, below); then the row - from there on nothing new can refer to
+    it. Then the targets once more: one recorded after the first look at them was not held, and its person's
+    next event could be holding it while it waits for the row (N3605). Any not to be had at once: all is let
+    go, as below.
 
     It never WAITS for the row while it holds another (N3528): who holds it may ask for one of those next - a
     draft's store has the campaign's row before the run's (sim_runs._hold_unsent, N3492). Held by another

@@ -35,6 +35,7 @@ from app.integrations.recipients import (
     forget_rids,
     is_mixed,
 )
+from app.tenancy import lock_roster
 
 router = APIRouter()
 
@@ -137,6 +138,20 @@ def create_campaign(tenant_id: str, body: s.CampaignCreate,
     return _campaign_out(db, c)
 
 
+def hold_to_relink(db: Session, tenant_id: str, campaign_id: str) -> m.Campaign:
+    """The campaign read again and held until the commit, for a new GoPhish number; 404 when it is gone. The
+    organisation's lock first, which a sync holds while it works on a campaign it found by its number; then
+    the campaign's row, before its recipients', as a webhook takes them (gophish_webhook._still_linked).
+    Without the two, the old number's rids and events were put back on the campaign once the edit had blanked
+    them (py-7; N3783). GoPhish is asked before: nobody waits here for its answer."""
+    lock_roster(db, tenant_id)
+    c = (db.query(m.Campaign).populate_existing().filter_by(tenant_id=tenant_id, id=campaign_id)
+         .with_for_update(key_share=True).first())
+    if c is None:
+        raise HTTPException(404, "campaign not found")
+    return c
+
+
 def write_or_gone(db: Session, campaign_id: str) -> None:
     """An edit of the campaign written, or its 404 (common.written_or_gone). Manage's edit and the link route
     (routes.link_gophish_campaign) end with it."""
@@ -160,6 +175,9 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
     launched = None
     if body.external_ref is not None and body.external_ref != c.external_ref:
         launched = check_gophish_link(db, tenant_id, body.external_ref)
+        c = hold_to_relink(db, tenant_id, campaign_id)
+        if body.external_ref and is_mixed(body.attack_vector or c.attack_vector):       # it may be by now
+            raise HTTPException(422, MIXED_GOPHISH_ERROR)
     if body.name is not None:
         c.name = body.name
     if body.tier is not None:

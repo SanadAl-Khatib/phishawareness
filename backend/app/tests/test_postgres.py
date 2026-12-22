@@ -2112,6 +2112,15 @@ def test_a_text_longer_than_its_column_on_postgres(case):
     case()
 
 
+from app.tests import relink_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", relink_race_cases.CASES, ids=lambda case: case.__name__)
+def test_a_link_moved_at_the_same_moment_on_postgres(case):
+    """The final security review, py-7 (N3783) - test_relink_races.py on SQLite."""
+    case()
+
+
 from app.tests import gophish_race_cases  # noqa: E402
 
 
