@@ -9,7 +9,9 @@ call npm ci
 if errorlevel 1 goto NPMFAIL
 
 :RUN
-call npm run dev -- --strictPort
+REM what "npm run dev" starts, by node itself: the file npm starts it through does not work
+REM in a folder whose path has an ampersand in it
+node node_modules\vite\bin\vite.js --strictPort
 pause
 exit /b
 

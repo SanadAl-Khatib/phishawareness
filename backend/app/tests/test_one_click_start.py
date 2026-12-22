@@ -15,6 +15,7 @@ The launcher itself is never run here: it installs software and opens windows. I
 test_install_scripts.py reads it, and single lines of it are run in cmd in scratch folders, on stand-ins."""
 import hashlib
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -101,9 +102,12 @@ def test_the_launcher_asks_its_ports_before_it_installs_and_again_before_its_win
 
 def test_the_console_takes_its_own_port_or_none():
     """Vite moved to the next port when 5173 was taken, and the browser opened what answers on 5173 - the
-    demo's console, say. run_web.bat then says why and waits: `call`, npm is a batch file itself."""
+    demo's console, say. The window then says why, and waits. Vite is started by node itself: the file npm
+    starts it through (node_modules/.bin/vite.cmd) finds nothing when the folder's path has an "&" in it."""
     lines = _lines("run_web.bat")
-    at = _at(lines, "call npm run dev -- --strictPort")
+    at = _at(lines, r"node node_modules\vite\bin\vite.js --strictPort")
+    package = json.loads((ROOT / "frontend/package.json").read_text(encoding="utf-8"))
+    assert package["scripts"]["dev"] == "vite"                       # the same program `npm run dev` starts
     assert lines[at + 1:at + 3] == ["pause", "exit /b"]
 
 
@@ -419,9 +423,10 @@ def test_setup_makes_a_half_made_environment_again(venv_stage):
 
 @pytest.fixture
 def web(tmp_path, monkeypatch):
-    """run_web.bat beside a frontend folder, with an npm that says what it is asked."""
+    """run_web.bat beside a frontend folder, with an npm and a node that say what they are asked."""
     (tmp_path / "bin").mkdir()
-    _bat(tmp_path / "bin" / "npm.cmd", ["echo npm %*", 'if "%1"=="ci" exit /b %NPM_CI%'])
+    _bat(tmp_path / "bin" / "npm.cmd", ["echo asked: npm %*", 'if "%1"=="ci" exit /b %NPM_CI%'])
+    _bat(tmp_path / "bin" / "node.cmd", ["echo asked: node %*"])
     (tmp_path / "frontend").mkdir()
     (tmp_path / "run_web.bat").write_bytes((ROOT / "run_web.bat").read_bytes())
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
@@ -429,11 +434,13 @@ def web(tmp_path, monkeypatch):
     return tmp_path
 
 
+VITE = r"node node_modules\vite\bin\vite.js --strictPort"
+
+
 @windows
 @pytest.mark.parametrize(("there", "asked"), [
-    ((), ["npm ci", "npm run dev -- --strictPort"]),
-    (("node_modules/react/index.js",), ["npm ci", "npm run dev -- --strictPort"]),
-    (("node_modules/react/index.js", "node_modules/.package-lock.json"), ["npm run dev -- --strictPort"])])
+    ((), ["npm ci", VITE]), (("node_modules/react/index.js",), ["npm ci", VITE]),
+    (("node_modules/react/index.js", "node_modules/.package-lock.json"), [VITE])])
 def test_the_console_installs_again_what_was_installed_in_part(web, there, asked):
     """npm writes node_modules/.package-lock.json when everything else is there; the folder itself comes
     first, and run_web.bat asked for the folder."""
@@ -442,14 +449,14 @@ def test_the_console_installs_again_what_was_installed_in_part(web, there, asked
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}", encoding="utf-8")
     run = _run_bat(web, "run_web.bat")
-    assert [line.strip() for line in run.stdout.splitlines() if line.startswith("npm")] == asked
+    assert re.findall(r"^asked: (.*?) *$", run.stdout, re.M) == asked
 
 
 @windows
 def test_a_console_that_could_not_be_installed_is_not_started(web, monkeypatch):
     monkeypatch.setenv("NPM_CI", "1")
     run = _run_bat(web, "run_web.bat")
-    assert run.returncode == 1 and "npm run dev" not in run.stdout and "[ERROR]" in run.stdout
+    assert run.returncode == 1 and "asked: node" not in run.stdout and "[ERROR]" in run.stdout
 
 
 def _sha256(path):

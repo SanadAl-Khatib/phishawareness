@@ -376,7 +376,7 @@ def main(args, **_kwargs):
                for part in (gophish_sync, entra, ldap_dir)}}
     may |= {{name: getattr(settings, name) for name in ("GOPHISH_WEBHOOK_SECRET", "BEACON_INGEST_TOKEN",
                                                        "PASSWORD_BREACH_CHECK")}}
-    print(json.dumps(may))
+    print(json.dumps([may, sorted(demo_api.THE_INSTALLS_OWN)]))
 sys.modules["uvicorn"] = types.SimpleNamespace(main=main)
 sys.exit(demo_api.main([]))
 """
@@ -399,9 +399,10 @@ def test_the_demo_never_uses_the_real_installs_connections(demo_dir, tmp_path, m
     run = subprocess.run([sys.executable, "-c", _WHAT_THE_DEMO_MAY_USE, str(env_file)], cwd=BACKEND,
                          capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stderr
-    assert json.loads(run.stdout) == {"gophish_sync": None, "entra": None, "ldap_dir": None,
-                                      "GOPHISH_WEBHOOK_SECRET": "", "BEACON_INGEST_TOKEN": "",
-                                      "PASSWORD_BREACH_CHECK": "local"}
+    may, left_out = json.loads(run.stdout)
+    assert may == {"gophish_sync": None, "entra": None, "ldap_dir": None, "GOPHISH_WEBHOOK_SECRET": "",
+                   "BEACON_INGEST_TOKEN": "", "PASSWORD_BREACH_CHECK": "local"}
+    assert left_out == sorted(_THE_INSTALLS_OWN)         # a connection lacks one value more than it needs to
 
 
 # --- a start cut short --------------------------------------------------------------------------------------
