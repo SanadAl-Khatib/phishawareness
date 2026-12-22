@@ -11,6 +11,10 @@ REM --- 1. require Python 3.12 (deps do NOT build on 3.14) ---
 py -3.12 --version >nul 2>&1
 if errorlevel 1 goto NOPY
 
+REM --- 1b. nothing on its ports yet: a second start would break the first one ---
+py -3.12 backend\scripts\ports_free.py
+if errorlevel 1 goto TAKEN
+
 REM --- 2. backend venv must be Python 3.12 (rebuild if wrong/absent) ---
 cd backend
 if not exist ".venv\Scripts\python.exe" goto MAKEVENV
@@ -35,6 +39,10 @@ echo [i] Checking this install's own keys...
 ".venv\Scripts\python.exe" scripts\make_local_secrets.py
 if errorlevel 1 goto KEYFAIL
 cd ..
+
+REM --- 2c. asked again: another start may have come while this one installed ---
+py -3.12 backend\scripts\ports_free.py
+if errorlevel 1 goto TAKEN
 
 REM --- 3. start GoPhish (delivery tool) if it sits beside the project ---
 echo [i] Starting GoPhish (optional - only needed for live campaigns)...
@@ -78,6 +86,10 @@ exit /b 0
 echo [ERROR] Python 3.12 not found (py -3.12).
 echo Install it from https://www.python.org/downloads/release/python-31210/
 echo Tick "Add python.exe to PATH" during setup, then re-run this file.
+pause & exit /b 1
+
+:TAKEN
+echo [ERROR] Nothing was started - read the lines above.
 pause & exit /b 1
 
 :VENVFAIL

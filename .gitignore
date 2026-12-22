@@ -21,6 +21,8 @@ portal/data/
 .env
 .env.*
 !.env.example
+# the running API's lock, an empty file (backend/scripts/api_start.py)
+.api.lock
 
 # Node / frontend
 node_modules/

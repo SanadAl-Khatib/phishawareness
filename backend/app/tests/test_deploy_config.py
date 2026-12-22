@@ -180,7 +180,8 @@ def test_backend_image_never_contains_local_data_or_environments():
                  ".ruff_cache/x", "app/__pycache__/main.cpython-312.pyc",
                  "app/tests/test_api.py",
                  "..env.0123abcd.tmp/.env",          # make_local_secrets.py's private folder (5d)
-                 *KEY_FILE_COPIES, *(f"kept/{name}" for name in KEY_FILE_COPIES)]
+                 *KEY_FILE_COPIES, *(f"kept/{name}" for name in KEY_FILE_COPIES),
+                 ".api.lock"]                        # api_start.py's, an empty file
     for rel in must_skip:
         assert _docker_ignored(rel, patterns), rel
     must_keep = ["app/main.py", "app/db/migrate.py", "migrations/env.py",
@@ -217,6 +218,7 @@ def test_a_copy_of_a_key_file_is_never_committed():
         for name in (".env", *KEY_FILE_COPIES):
             assert ignored(folder + name), f"{folder}{name} is not git-ignored"
         assert (repo / folder / ".env.example").is_file() and not ignored(f"{folder}.env.example"), folder
+    assert ignored("backend/.api.lock")                      # api_start.py's, an empty file
 
 
 def test_database_copies_and_journals_are_never_committed():

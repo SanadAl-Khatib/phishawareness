@@ -30,6 +30,7 @@ venv/
 **/.env
 **/.env.*
 !**/.env.example
+.api.lock
 
 # Tests are not needed at runtime
 app/tests/

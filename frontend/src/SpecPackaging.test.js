@@ -44,7 +44,7 @@ test("as the README and the launchers run them: the console by npm run dev, the 
   // the launchers (CRLF files): each goes to its own folder first
   const web = read("run_web.bat");
   expect(web).toMatch(/\r\ncd \/d "%~dp0frontend"\r\n/);
-  expect(web).toMatch(/\r\nnpm run dev\r\n/);
+  expect(web).toMatch(/\r\ncall npm run dev -- --strictPort\r\n/);
   const portal = read("run_portal.bat");
   expect(portal).toMatch(/\r\ncd \/d "%~dp0portal"\r\n/);
   expect(portal).toMatch(/\r\n"%PYEXE%" -m uvicorn app\.main:app --port 8100\r\n/);

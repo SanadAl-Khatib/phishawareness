@@ -33,8 +33,8 @@ START_WAIT_S = 60       # a second start's seed that got in between: at most thi
 # organisation of a single-organisation install, and the demo's database holds exactly one: a press on Sync
 # would have put the real install's campaigns and people into the demo (final security review, scripts-3).
 THE_INSTALLS_OWN = ("GOPHISH_API_KEY", "GOPHISH_WEBHOOK_SECRET", "BEACON_INGEST_TOKEN", "ENTRA_TENANT_ID",
-                    "ENTRA_CLIENT_ID", "ENTRA_CLIENT_SECRET", "LDAP_URI", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD",
-                    "LDAP_BASE_DN")
+                    "ENTRA_CLIENT_ID", "ENTRA_CLIENT_SECRET", "LDAP_URI", "LDAP_BIND_DN",
+                    "LDAP_BIND_PASSWORD", "LDAP_BASE_DN")
 
 
 def _refuse() -> int:

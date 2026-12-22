@@ -1,0 +1,166 @@
+"""The one-click start of the real install (final security review, chat 75): Start-PhishAwareness.bat, the
+four .bat files it opens in windows of their own, and what they run from backend/scripts.
+
+- It asks its ports first, and starts nothing when one is taken (scripts-2). The API's own script asks again
+  and holds a lock while it runs: a second API ends before the app's start, which would put a new setup code in
+  the place of the one the first API's window shows.
+
+The launcher itself is never run here: it installs software and opens windows. Its text is read, as
+test_install_scripts.py reads it, and single lines of it are run in cmd in scratch folders, on stand-ins."""
+import importlib.util
+import os
+import re
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from cryptography.fernet import Fernet
+
+from app.config import settings
+from app.tests.test_demo_start import _free_port, _setup_with, _until, _window
+
+BACKEND = Path(__file__).resolve().parents[2]
+ROOT = BACKEND.parent
+LAUNCHER = "Start-PhishAwareness.bat"
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(f"{name}_under_test", BACKEND / "scripts" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _lines(name):
+    return (ROOT / name).read_bytes().decode("ascii").split("\r\n")
+
+
+def _at(lines, text):
+    [at] = [i for i, line in enumerate(lines) if line == text]
+    return at
+
+
+# --- its ports ----------------------------------------------------------------------------------------------
+@pytest.fixture
+def listening():
+    """A port this test listens on: another program's."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        yield s.getsockname()[1]
+
+
+def test_the_ports_asked_are_the_ones_its_windows_take():
+    ports = _load("ports_free").PORTS
+    served = {int(re.search(r"--port (\d+)", (ROOT / name).read_text(encoding="ascii"))[1])
+              for name in ("run_api.bat", "run_portal.bat")}
+    vite = re.search(r"\n    port: (\d+),\n", (ROOT / "frontend/vite.config.js").read_text(encoding="utf-8"))
+    assert set(ports) == served | {int(vite[1])}
+
+
+def test_a_taken_port_is_named_and_what_to_do(monkeypatch, capsys, listening):
+    ports_free, free = _load("ports_free"), _free_port()
+    monkeypatch.setattr(ports_free, "PORTS", {free: "the API", listening: "the console"})
+    assert ports_free.main() == 1
+    out, err = capsys.readouterr()
+    assert out == "" and f"port {listening}, which the console needs" in err and str(free) not in err
+    assert "close its windows first" in err and "Close that first" in err
+    monkeypatch.setattr(ports_free, "PORTS", {free: "the API"})
+    assert ports_free.main() == 0
+    assert capsys.readouterr() == ("", "")
+
+
+def test_the_launcher_asks_its_ports_before_it_installs_and_again_before_its_windows():
+    """With Python itself, the virtual environment is not there at a first start. The second question is for a
+    start that came while this one installed; a taken port ends the launcher, and nothing is started."""
+    lines = _lines(LAUNCHER)
+    ask = [i for i, line in enumerate(lines) if "ports_free.py" in line and not line.startswith("REM")]
+    assert [lines[i] for i in ask] == [r"py -3.12 backend\scripts\ports_free.py"] * 2
+    assert [lines[i + 1] for i in ask] == ["if errorlevel 1 goto TAKEN"] * 2
+    first_window = next(i for i, line in enumerate(lines) if line.startswith("start "))
+    installs = next(i for i, line in enumerate(lines) if "-m venv" in line)
+    assert _at(lines, "if errorlevel 1 goto NOPY") < ask[0] < _at(lines, "cd backend") < installs
+    assert _at(lines, "cd ..") < ask[1] < first_window
+    between = lines[ask[1] + 2:first_window]
+    assert not [line for line in between if line and not line.startswith(("REM", "echo"))]
+    label = _at(lines, ":TAKEN")
+    assert lines[label + 1].startswith("echo [ERROR] ") and lines[label + 2] == "pause & exit /b 1"
+
+
+def test_the_console_takes_its_own_port_or_none():
+    """Vite moved to the next port when 5173 was taken, and the browser opened what answers on 5173 - the
+    demo's console, say. run_web.bat then says why and waits: `call`, npm is a batch file itself."""
+    lines = _lines("run_web.bat")
+    at = _at(lines, "call npm run dev -- --strictPort")
+    assert lines[at + 1:] == ["pause", ""]
+
+
+# --- one API at a time --------------------------------------------------------------------------------------
+@pytest.fixture
+def install(tmp_path, monkeypatch):
+    """An install with nothing in it yet: a database that is not there, a lock's file of its own."""
+    for name, value in {"DATABASE_URL": f"sqlite:///{(tmp_path / 'install.db').as_posix()}",
+                        "ENV": "development", "SECRET_KEY": settings.SECRET_KEY, "USE_DOTENV": "0",
+                        "ENCRYPTION_KEY": Fernet.generate_key().decode(), "ENCRYPTION_OLD_KEYS": "",
+                        "UPKEEP": "0", "MAIL_OUTBOX_DIR": str(tmp_path / "outbox")}.items():
+        monkeypatch.setenv(name, value)
+    return tmp_path
+
+
+# run_api.bat's script, on a lock's file of this test's: another API may run in this checkout
+_API_START = f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, r"{BACKEND / 'scripts'}")
+import api_start
+api_start.LOCK = Path(sys.argv[1])
+api_start.LOCK_WAIT_S = 0.5
+sys.exit(api_start.main(sys.argv[2:]))
+"""
+
+
+def _api(folder, port):
+    """run_api.bat's own command, on a port of this test's."""
+    [command] = re.findall(r'^"\.venv\\Scripts\\python\.exe" (.*) --port 8000\r?$',
+                           (ROOT / "run_api.bat").read_text(encoding="ascii"), re.M)
+    given = command.split()
+    if given[0] == r"scripts\api_start.py":
+        given[:1] = ["-c", _API_START, str(folder / "api.lock")]
+    return [sys.executable, *given, "--port", str(port)]
+
+
+def _run(command):
+    return subprocess.run(command, cwd=BACKEND, capture_output=True, text=True, timeout=120)
+
+
+def test_a_second_api_ends_before_it_touches_the_setup_code_of_the_first(install):
+    """The last check's sec-2 in the real launcher: a second start at any time before there is a super
+    administrator replaced the setup code, and the code in the window of the API that runs was refused."""
+    port, output = _free_port(), install / "the first API's window.txt"
+    with _window(_api(install, port), output) as api:
+        _until(output, "Started server process")
+        second = [_run(_api(install, port))]                             # while the first one starts
+        code = re.search(r"Setup code:\s+(\S+)", _until(output, "Uvicorn running on"))[1]
+        second.append(_run(_api(install, port)))                         # while it runs
+        assert _setup_with(port, code) == 202 and api.poll() is None
+    for told in second:
+        assert told.returncode == 1 and told.stdout == "", told.stdout + told.stderr
+        assert told.stderr.count("\n") == 1 and "starting or running already" in told.stderr
+        assert "Close this window" in told.stderr
+
+
+def test_an_api_whose_port_another_program_has_changes_nothing(install, listening):
+    """The demo runs on 8000: the real API migrated the real database, and only then found the port taken."""
+    told = _run(_api(install, listening))
+    assert told.returncode == 1 and told.stdout == "", told.stdout + told.stderr
+    assert f"already answers on port {listening}" in told.stderr and "Traceback" not in told.stderr
+    assert not (install / "install.db").exists()
+
+
+def test_an_api_that_cannot_have_its_lock_does_not_start(install):
+    (install / "api.lock").mkdir()
+    told = _run(_api(install, _free_port()))
+    assert told.returncode == 1 and "api.lock" in told.stderr and "Traceback" not in told.stderr
+    assert not (install / "install.db").exists() and os.listdir(install / "api.lock") == []
