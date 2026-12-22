@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   UNREAD_CHANGE, getGoPhishStatus, setGoPhishConfig, listGoPhishCampaigns, syncGoPhish, gpComplete, gpDelete,
 } from "../../api.js";
-import { focusIsStill, useLatest } from "../../hooks.js";
+import { focusIsStill, useLatest, useTypedSecret } from "../../hooks.js";
 import { Icon } from "../icons.jsx";
 import ScrollBox from "../ScrollBox.jsx";
 import { notSyncedSaid } from "./util.jsx";
@@ -16,7 +16,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   // The field shows the URL in use, which may be the server-wide one; only a
   // URL the admin typed is saved as this organisation's own.
   const [urlEdited, setUrlEdited] = useState(false);
-  const [apiKey, setApiKey] = useState("");
+  const apiKey = useTypedSecret();        // in its field alone, never in the page's HTML (N3536)
   const [verifyTls, setVerifyTls] = useState(null); // null = inherit server default
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
@@ -49,9 +49,10 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
     try {
       const body = { verify_tls: verifyTls };
       if (urlEdited) body.base_url = baseUrl;
-      if (apiKey) body.api_key = apiKey;
+      const key = apiKey.read();
+      if (key) body.api_key = key;
       const s = await setGoPhishConfig(tenantId, body);
-      setSt(s); setApiKey(""); setUrlEdited(false); setVerifyTls(s.verify_tls_override ?? null);
+      setSt(s); apiKey.empty(); setUrlEdited(false); setVerifyTls(s.verify_tls_override ?? null);
       setMsg(s.reachable
         ? `Connected - ${s.campaign_count} campaign(s) visible.`
         : (s.error || "Saved, but GoPhish isn't reachable."));
@@ -59,7 +60,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
       // saved, its answer unread (C-4, N1131): said where "Saved" is, with what to do to see the connection - the key
       // typed is saved, and not held on screen
       if (e.code === UNREAD_CHANGE) {
-        setApiKey(""); setUrlEdited(false);
+        apiKey.empty(); setUrlEdited(false);
         setMsg(e.message);
       } else setErr(e.message);
     } finally { setBusy(""); }
@@ -166,7 +167,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
             <label className="int-label" htmlFor={`${ids}-1`}>GoPhish admin URL</label>
             <input id={`${ids}-1`} className="input" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); setUrlEdited(true); }} placeholder="https://127.0.0.1:3333" />
             <label className="int-label" htmlFor={`${ids}-2`}>API key {st && st.api_key_set && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input id={`${ids}-2`} className="input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
+            <input id={`${ids}-2`} className="input" type="password" ref={apiKey.ref} autoComplete="new-password"
                    placeholder={st && st.api_key_set ? "-------- (unchanged)" : "paste GoPhish API key"} />
             <label className="int-label" htmlFor={`${ids}-3`}>TLS certificate verification</label>
             <select id={`${ids}-3`} className="input" value={verifyTls === null ? "" : String(verifyTls)}

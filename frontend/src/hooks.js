@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 // Stale-response guard (audit M9). Call it when a request starts; the
 // function it returns tells whether that request is still the latest one
@@ -16,6 +16,29 @@ export function useLatest() {
     const mine = ++seq.current;
     return () => alive.current && mine === seq.current;
   }, []);
+}
+
+// A field a password or a connection's secret is typed into (Phase 9c, F-a, N3536 - as the Claude key's, N3410): an
+// UNCONTROLLED input, `ref={field.ref}` and no `value`. React writes a controlled input's value into its value
+// ATTRIBUTE, so what was typed stood in the page's HTML - DevTools, a saved copy, a CSS attribute selector's reach;
+// here it is in the field's value property alone. `read()` - what the field holds now; `empty()` empties it. While
+// the field is not shown (the directory's other form) what was typed is kept in memory, as a state would keep it, and
+// is in the field again when it is.
+export function useTypedSecret() {
+  const node = useRef(null);
+  const kept = useRef("");
+  return useMemo(() => ({
+    ref: (input) => {
+      if (input) input.value = kept.current;
+      else if (node.current) kept.current = node.current.value;
+      node.current = input;
+    },
+    read: () => (node.current ? node.current.value : kept.current),
+    empty: () => {
+      kept.current = "";
+      if (node.current) node.current.value = "";
+    },
+  }), []);
 }
 
 // What a live region says. A region whose text does not change is not

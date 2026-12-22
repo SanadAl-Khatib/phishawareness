@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { completeLink, inspectLink } from "../api.js";
 import { LEFT_LINK, holdSecret } from "../away.js";
-import { useLatest } from "../hooks.js";
+import { useLatest, useTypedSecret } from "../hooks.js";
 import { ended } from "../sentence.js";
 import { localDateTime } from "../time.js";
 import AuthCard from "./AuthCard.jsx";
@@ -37,8 +37,9 @@ export default function AccountLink({ token, onDone, onCancel }) {
   const [info, setInfo] = useState(null);           // {purpose, email, organisation, expires_at}
   const [dead, setDead] = useState(token ? "" : UNUSABLE);
   const [loadErr, setLoadErr] = useState("");
-  const [password, setPassword] = useState("");
-  const [repeat, setRepeat] = useState("");
+  const password = useTypedSecret();                // each in its field alone, never in the page's HTML (N3536)
+  const repeat = useTypedSecret();
+  const [typed, setTyped] = useState({ password: false, repeat: false });     // ... here only whether one is typed
   const [problems, setProblems] = useState([]);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,10 +51,10 @@ export default function AccountLink({ token, onDone, onCancel }) {
   const cancel = React.useRef(onCancel);
   cancel.current = onCancel;
   useEffect(() => holdSecret(() => {
-    setPassword("");
-    setRepeat("");
+    password.empty();
+    repeat.empty();
     cancel.current();
-  }, { unfinished: true, left: LEFT_LINK }), []);
+  }, { unfinished: true, left: LEFT_LINK }), [password, repeat]);
 
   const load = useCallback(() => {
     if (!token) return;
@@ -73,7 +74,8 @@ export default function AccountLink({ token, onDone, onCancel }) {
     e.preventDefault();
     if (busy) return;
     setProblems([]);
-    if (password !== repeat) {
+    const chosen = password.read();
+    if (chosen !== repeat.read()) {
       setErr(MISMATCH);
       return;
     }
@@ -81,7 +83,7 @@ export default function AccountLink({ token, onDone, onCancel }) {
     setBusy(true);
     const current = latestSave();
     try {
-      const done = await completeLink(token, password);
+      const done = await completeLink(token, chosen);
       if (current()) await onDone(done.email);     // stays "Saving..." until App has moved on
     } catch (ex) {
       if (!current()) return;
@@ -117,6 +119,11 @@ export default function AccountLink({ token, onDone, onCancel }) {
   }
 
   const refused = problems.length > 0;
+  function edited(which, e) {
+    const some = e.target.value !== "";
+    setTyped((now) => ({ ...now, [which]: some }));
+    setErr("");
+  }
   return (
     <AuthCard title={TITLES[info.purpose] || TITLES.reset} sub={explain(info)}>
       <form onSubmit={submit}>
@@ -135,8 +142,8 @@ export default function AccountLink({ token, onDone, onCancel }) {
             required
             className="input"
             type="password"
-            value={password}
-            onChange={(e) => { setPassword(e.target.value); setErr(""); }}
+            ref={password.ref}
+            onChange={(e) => edited("password", e)}
             autoComplete="new-password"
             aria-describedby="link-hints link-problems"
             aria-invalid={refused}
@@ -149,14 +156,14 @@ export default function AccountLink({ token, onDone, onCancel }) {
             required
             className="input"
             type="password"
-            value={repeat}
-            onChange={(e) => { setRepeat(e.target.value); setErr(""); }}
+            ref={repeat.ref}
+            onChange={(e) => edited("repeat", e)}
             aria-describedby="link-problems"
             aria-invalid={err === MISMATCH}
             autoComplete="new-password"
           />
         </div>
-        <button className="primary-btn" disabled={!password || !repeat} aria-disabled={busy || undefined}>
+        <button className="primary-btn" disabled={!typed.password || !typed.repeat} aria-disabled={busy || undefined}>
           {busy ? <><span className="spinner" />Saving...</> : "Set password"}
         </button>
         <div className="err" role="alert" id="link-problems">
