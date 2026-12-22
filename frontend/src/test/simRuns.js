@@ -13,6 +13,7 @@
 //   people)`: GET .../trace (TraceOut) - the run's status as it was read (R9).
 // - `sentence(name, values)`: a refusal of sim_runs.py's, read from the file and filled in.
 import { DRAFT, backend, pyStrings } from "./aiProvider.js";
+import { calculated } from "./explanation.js";
 
 export const TID = "t1";
 const S = `/api/v1/tenants/${TID}/sim`;
@@ -98,8 +99,9 @@ export const traced = (p, more = {}) => ({
 export const TRACE_READ = (id = "r1") => `GET ${S}/runs/${id}/trace`;
 export const trace = (run, people = run.people.map((p) => traced(p)), more = {}) => ({
   run_id: run.id, status: run.status, as_of: "2026-12-22T06:20:00Z", people, ...more });
-// a sent run's inbox and trace with nobody in them - for a test of the rest of its page; a draft's: once it is sent
-export const nobodyIn = (run) => ({ [MESSAGES_READ(run.id)]: { body: [] },
+// a sent run's inbox, trace and calculation with nobody in them - for a test of the rest of its page; a draft's: once it
+// is sent
+export const nobodyIn = (run) => ({ ...calculated(run, []), [MESSAGES_READ(run.id)]: { body: [] },
   [TRACE_READ(run.id)]: { body: trace(run, [], run.sent_at ? {} : { status: "running" }) } });
 
 const person = (id, full_name, department, more = {}) => ({ id, full_name, department, job_title: "Clerk",

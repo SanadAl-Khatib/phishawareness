@@ -53,7 +53,7 @@ function Line({ person: p, run, chosen, onChoose }) {
   );
 }
 
-function State({ running, live, failed }) {
+export function State({ running, live, failed }) {
   if (!running) return <span className="tag">as it ended</span>;
   return live && !failed ? <span className="chip band-Low"><span className="dot" />live</span>
     : <span className="chip band-High"><span className="dot" />not up to date</span>;

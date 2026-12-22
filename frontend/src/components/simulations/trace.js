@@ -18,7 +18,7 @@ const STEPS = [
 ];
 const stayed = (p) => p.longest_stay_s !== null && p.longest_stay_s !== undefined;
 // anything past opening the email (constants.ENGAGEMENT_EVENTS): a report after it is partial credit, alone it protects
-const engaged = (p) => Boolean(p.clicked_at || p.field_focus_at || p.typed_at || p.submitted_at) || stayed(p);
+export const engaged = (p) => Boolean(p.clicked_at || p.field_focus_at || p.typed_at || p.submitted_at) || stayed(p);
 
 function noteOf(key, p) {
   if (key === "stay" && stayed(p) && p.longest_stay_s <= STAY_SCORES_ABOVE_S) {

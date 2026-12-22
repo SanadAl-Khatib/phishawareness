@@ -1,20 +1,24 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { UNREAD_CHANGE } from "../../api.js";
+import { getRunExplanation } from "../../explainApi.js";
 import { useLatest } from "../../hooks.js";
 import { getMessages, openMessage, reportMessage } from "../../simApi.js";
 import DemoInbox from "./DemoInbox.jsx";
 import LiveTrace from "./LiveTrace.jsx";
+import RunCalculation from "./RunCalculation.jsx";
 import { NOTHING } from "./Said.jsx";
 import { useRunPoll } from "./useRunPoll.js";
 
 // A run once it is sent (Phase 9c, R10-b, R10-c): its demo inbox and its live trace, side by side on a wide screen -
-// press in the one, watch the other - for the one person chosen in either.
-// - What follows the run is read on ONE timer, useRunPoll's: the trace, and what is read beside it (`more` - below).
+// press in the one, watch the other - and what those events come to under both (C6), for the one person chosen in any.
+// - What follows the run is read on ONE timer, useRunPoll's: the trace, and beside it the run's explanation (MORE).
 // - Open and Report, one at a time: each answers the message as it is after it. One writer of the messages at a time
 //   (hooks.js useLatest), so a read that answers late never closes what an Open opened.
 // - A refusal is the server's own sentence, and an answer that cannot be read is said as asked for (UNREAD_CHANGE):
 //   after either the inbox is read again - and the run (`onStale`), which may have ended meanwhile. The trace is asked
 //   at once after an Open or a Report, and an email opened or reported elsewhere is so here as the trace hears it.
+const MORE = { explanation: getRunExplanation };
+
 export default function RunLive({ tenantId, run, onStale }) {
   const latest = useLatest();
   const [messages, setMessages] = useState(null);
@@ -22,7 +26,7 @@ export default function RunLive({ tenantId, run, onStale }) {
   const [chosen, setChosen] = useState(null);              // the employee_id; null: the first by name
   const [busy, setBusy] = useState("");                    // "open:<message id>" or "report:<message id>"
   const [note, setNote] = useState(NOTHING);
-  const { answers, failed, live, ask } = useRunPoll({ tenantId, run, onEnded: onStale });
+  const { answers, failed, live, ask } = useRunPoll({ tenantId, run, more: MORE, onEnded: onStale });
 
   const read = useCallback(() => {
     const current = latest();
@@ -68,11 +72,9 @@ export default function RunLive({ tenantId, run, onStale }) {
         <LiveTrace run={run} trace={answers.trace} running={running} live={live} failed={failed.trace} onAsk={ask}
                    person={one?.employee_id} name={one?.full_name} onChoose={setChosen} />
       </div>
-      {/* WHERE THE RUN'S CALCULATION MOUNTS (CC-b, C6): a panel across the page, for `one.employee_id` - what each
-          event added to the depth and what it does to the score. Its read goes on the poll above, never on a timer of
-          its own: a constant of this module, `const MORE = { explanation: getRunExplanation }` ((tenantId, runId) => a
-          promise), given to useRunPoll as `more: MORE`; then `answers.explanation`, and `failed.explanation` when its
-          last read failed. The trace lists everyone, the explanation the active people only: join by employee_id. */}
+      <RunCalculation tenantId={tenantId} run={run} trace={answers.trace} explanation={answers.explanation}
+                      failed={failed} running={running} live={live} onAsk={ask} person={one?.employee_id}
+                      onChoose={setChosen} />
     </>
   );
 }

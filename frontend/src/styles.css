@@ -1323,6 +1323,44 @@ fieldset.countries-modes legend { padding: 0; margin-bottom: 5px; font-size: 12.
 .trace-foot { min-height: 38px; margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-faint); }
 .trace-foot.failed { color: var(--critical-text); }
 .sim-live .field-hint { font-size: 12.5px; }
+/* ... and what those events come to, under both (C6): the points each signal gave on the left, the depth x the weight and
+   the scores on the right, everyone in the run under them */
+.calc-one { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 50px; }
+@media (max-width: 1000px) { .calc-one { grid-template-columns: minmax(0, 1fr); } }
+.calc-one h3 { margin: 0 0 8px; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+/* a row as tall before its signal has come as after: nothing under it moves */
+.calc-steps .trace-step { display: grid; grid-template-columns: minmax(0, 1fr) auto 62px; gap: 0 12px; min-height: 33px;
+  padding: 5px 0 5px 30px; font-size: 15.5px; }
+.calc-steps .trace-step time { font-size: 13.5px; }
+.calc-points { grid-column: 3; text-align: right; }
+.calc-steps .trace-step.on .calc-points { font-size: 17px; font-weight: 600; }
+.calc-steps .trace-step.on .calc-points.none { font-weight: 400; color: var(--text-faint); }
+.calc-total { display: flex; justify-content: space-between; gap: 12px; margin: 8px 0 0; padding: 10px 0 0 30px;
+  border-top: 1px solid var(--line); font-size: 15.5px; }
+.calc-total span:last-child { flex: none; font-size: 19px; font-weight: 600; }
+.calc-equation { display: flex; align-items: flex-start; gap: 16px; }
+.calc-figure { font-size: 38px; font-weight: 500; line-height: 1.15; letter-spacing: -0.03em; }
+.calc-words { font-size: 12.5px; }
+.calc-sign { font-size: 26px; line-height: 44px; }
+.calc-scores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 22px; padding-top: 18px;
+  border-top: 1px solid var(--line); }
+.calc-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 2px 0 8px; }
+.calc-line .chip { font-size: 13.5px; }
+.calc-share { margin: 14px 0 0; font-size: 15px; }
+.calc-how { margin: 6px 0 0; font-size: 13px; line-height: 1.5; }
+.calc-one + .section-label { margin-top: 22px; }
+/* columns of one width whatever is in them, where they fit: a figure that changes moves no other */
+@media (min-width: 1300px) {
+  .calc-people { table-layout: fixed; }
+  .calc-people thead th:first-child { width: 24%; }
+  .calc-people thead th.num ~ th:not(.num) { width: 18%; }
+}
+.calc-people tr.chosen { background: var(--ink-700); }
+.calc-people th.num, .calc-people td.calc-credit { text-align: right; }
+.calc-people td, .calc-people tbody th { vertical-align: baseline; }
+.calc-people .chip { margin-left: 6px; }
+.calc-people td.calc-hrs { padding-left: 24px; white-space: nowrap; }
+.calc-people th.num ~ th:not(.num) { padding-left: 24px; }
 /* a signal lights up as it comes - only for those who allow motion */
 @media (prefers-reduced-motion: no-preference) {
   .trace-bar > div { transition: width 0.5s ease, background-color 0.5s ease; }

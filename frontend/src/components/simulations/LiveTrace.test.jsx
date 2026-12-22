@@ -19,6 +19,7 @@ import {
   COMPLETED, CONTEXT, CONTEXT_READ, HALTED, MANAGER, MESSAGES, MESSAGES_READ, PEOPLE, RUN, RUNS_READ, RUN_READ, SENT,
   TRACE_READ, act as change, message, ready, row, standIn, trace, traced,
 } from "../../test/simRuns.js";
+import { calculated } from "../../test/explanation.js";
 import { deferred, fakeServer, signIn } from "../../test/server.js";
 
 const [ANA, BEN, CY] = PEOPLE;
@@ -30,7 +31,7 @@ const ALL = traced(ANA, { opened_at: at("16:10"), clicked_at: at("16:24"), longe
 function drawn(run, answer, routes = {}) {
   signIn(MANAGER);
   const server = fakeServer({ [RUN_READ(run.id)]: { body: run }, [MESSAGES_READ()]: { body: MESSAGES },
-    [TRACE_READ()]: answer, ...routes });
+    [TRACE_READ()]: answer, ...calculated(run), ...routes });
   const view = render(<RunView tenantId="t1" id={run.id} made={run} context={CONTEXT} onBack={() => {}} />);
   return { server, ...view };
 }
@@ -246,7 +247,8 @@ describe("as it comes", () => {
       await wait(0);
       expect(server.sent(TRACE_READ())).toHaveLength(2);
       expect(steps(true)).toHaveLength(2);
-      act(() => screen.getByRole("button", { name: "Ben Okoro" }).click());
+      act(() => within(screen.getByRole("group", { name: "Whose inbox" })).getByRole("button",
+        { name: "Ben Okoro" }).click());
       expect(screen.getByText(/^Not opened yet/)).toBeInTheDocument();
       await wait(POLL_MS);
       expect(screen.getByText("Hello Ben,")).toBeInTheDocument();
@@ -302,7 +304,7 @@ describe("as it comes", () => {
     window.history.replaceState(null, "", "/#/simulations");
     signIn(MANAGER);
     const server = fakeServer({ [CONTEXT_READ]: { body: CONTEXT }, [RUNS_READ]: { body: [row(SENT)] },
-      [RUN_READ()]: { body: SENT }, [MESSAGES_READ()]: { body: MESSAGES },
+      [RUN_READ()]: { body: SENT }, [MESSAGES_READ()]: { body: MESSAGES }, ...calculated(SENT),
       ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map((p) => [
         `GET /api/v1/tenants/t1/dashboard/${p}`, DOWN])),
       [TRACE_READ()]: [{ body: trace(SENT, [ALL]) }, { status: 401, body: { code: "signed_out",
@@ -323,7 +325,7 @@ describe("as it comes", () => {
     const theirs = trace(other, [traced(ANA, { compromise_depth: 15, clicked_at: at("16:24") })]);
     const server = fakeServer({ [CONTEXT_READ]: { body: CONTEXT }, [RUNS_READ]: { body: [row(SENT), row(other)] },
       [RUN_READ()]: { body: SENT }, [RUN_READ("r2")]: { body: other }, [MESSAGES_READ()]: { body: MESSAGES },
-      [MESSAGES_READ("r2")]: { body: MESSAGES }, [TRACE_READ()]: () => held.promise,
+      [MESSAGES_READ("r2")]: { body: MESSAGES }, ...calculated(SENT), ...calculated(other), [TRACE_READ()]: () => held.promise,
       [TRACE_READ("r2")]: { body: theirs } });
     render(<Simulations tenantId="t1" />);
     const user = userEvent.setup();
