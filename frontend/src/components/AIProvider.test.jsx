@@ -620,6 +620,15 @@ describe("Sample draft (decision 38's smoke call, N3104)", () => {
     await waitFor(() => expect(server.sent(GET)).toHaveLength(2));            // today's counts read again
   });
 
+  test("a model that served and is not offered is called by its name; each attempt keeps the id it was told by",
+    async () => {
+      const { user } = await shown({ [SAMPLE]: { body: { ...SAMPLED, model_served: "claude-opus-4-8", usage: [
+        { type: "fallback_message", model: "claude-opus-4-8", input_tokens: 1200, output_tokens: 640 }] } } });
+      await click(user, tryIt(), "Sample draft");
+      await waitFor(() => expect(tryIt()).toHaveTextContent("Asked of Claude Opus 5.5; served by Claude Opus 4.8."));
+      expect(tryIt()).toHaveTextContent("fallback_message on claude-opus-4-8: 1200 tokens in, 640 out");
+    });
+
   test("the model for the sample starts as the saved one", async () => {
     await shown({ [GET]: { body: { ...STATUS, model: "claude-sonnet-5-5" } } });
     expect(field(tryIt(), "Model for the sample draft")).toHaveValue("claude-sonnet-5-5");

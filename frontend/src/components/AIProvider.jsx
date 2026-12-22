@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { NOT_RESENT, UNREAD_CHANGE, listOrganisations } from "../api.js";
 import { getAIProvider, isSimulated, removeAIKey, sampleDraft, saveAIProvider, testAIKey } from "../aiApi.js";
 import { holdSecret } from "../away.js";
-import { FAILURES, NOT_READY, notReady, redFlagsLine, took, usd } from "../draftWords.js";
+import { FAILURES, NOT_READY, modelName, notReady, redFlagsLine, took, usd } from "../draftWords.js";
 import { useLatest } from "../hooks.js";
 import { localDateTime } from "../time.js";
 import { refusalText } from "../twoStep.js";
@@ -184,7 +184,7 @@ export default function AIProvider() {
   const choices = orgs ? [...orgs, ...status.ticked.filter((t) => !orgs.some((o) => o.id === t.id))] : null;
   const ticked = choices ? choices.map((o) => o.id).filter((tid) => ticks.includes(tid)) : saved;
   const ticksChanged = !sameSet(ticked, saved);
-  const nameOf = (model) => status.models.find((x) => x.id === model)?.name || model;
+  const nameOf = (model) => status.models.find((x) => x.id === model)?.name || modelName(model);
   const wait = busy ? true : undefined;
   const edit = (name, value) => setForm((f) => ({ ...f, [name]: value }));
   const spent = (ex) => ex.code === "wrong_code" || ex.code === NOT_RESENT || ex.code === "locked";

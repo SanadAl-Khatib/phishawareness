@@ -3,9 +3,23 @@
 // flags joined as they came ("...change.; Urgency..." and a final ".."): a flag may end with a stop of its own or not,
 // and the line reads the same.
 import { describe, expect, test } from "vitest";
-import { FAILURES, NOT_READY, notReady, redFlagsLine, took, usd } from "./draftWords.js";
+import { FAILURES, NOT_READY, modelName, notReady, redFlagsLine, took, usd } from "./draftWords.js";
 import * as view from "./components/AIProvider.jsx";
 import { failureKinds } from "./test/aiProvider.js";
+
+// the key sitting's finding 3: "Written by claude-sonnet-5-5" - a model is called by its name
+describe("a model's name", () => {
+  test.each([["claude-sonnet-5-5", "Claude Sonnet 5.5"], ["claude-opus-4-8", "Claude Opus 4.8"],
+    ["claude-haiku-10-12", "Claude Haiku 10.12"]])("%s: %s", (id, name) => {
+    expect(modelName(id)).toBe(name);
+  });
+
+  test.each(["claude-opus-5", "claude-haiku-4-5-20251001", "claude-opus-4-20250514", "claude-sonnet-5-5-latest",
+    "my-claude-sonnet-5-5", "claude-Sonnet-5-5", "claude-5-5", "Claude", "<b>claude-sonnet-5-5</b>", ""])(
+    "any other id is shown as it is: %s", (id) => {
+      expect(modelName(id)).toBe(id);
+    });
+});
 
 describe("the red flags in one line", () => {
   const ELLIPSIS = String.fromCharCode(0x2026);

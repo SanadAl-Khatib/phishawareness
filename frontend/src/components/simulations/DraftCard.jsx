@@ -1,5 +1,5 @@
 import React from "react";
-import { redFlagsLine, took, usd } from "../../draftWords.js";
+import { modelName, redFlagsLine, took, usd } from "../../draftWords.js";
 import { localDate, localDateTime } from "../../time.js";
 import DraftFrame from "../DraftFrame.jsx";
 import Said from "./Said.jsx";
@@ -14,7 +14,7 @@ import { TIER2, names } from "./run.js";
 // who wrote it - a kept draft is a copy of one approved for an earlier run (decision 34)
 function wrote(d) {
   if (d.provider === "simulated") return "Written by the simulated provider - nothing was sent to Claude.";
-  const model = d.model_served || d.model_asked || "Claude";
+  const model = modelName(d.model_served || d.model_asked || "Claude");
   if (d.kept_from_at) {
     return `Copied from an approved draft of an earlier run, written by ${model} on ${localDate(d.kept_from_at)} - `
       + "nothing was sent to Claude for it.";
@@ -22,7 +22,7 @@ function wrote(d) {
   const cost = `${d.elapsed_ms === null || d.elapsed_ms === undefined ? "" : `${took(d.elapsed_ms)}, `}`
     + `an estimated ${usd(d.cost_micro_usd, 4)}`;
   const at = localDateTime(d.created_at);
-  return d.rescued ? `${d.model_asked || "The model asked"} declined, and ${model} wrote it, ${at} (${cost}).`
+  return d.rescued ? `${modelName(d.model_asked || "The model asked")} declined, and ${model} wrote it, ${at} (${cost}).`
     : `Written by ${model}, ${at} (${cost}).`;
 }
 

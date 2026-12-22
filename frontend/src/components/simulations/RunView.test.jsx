@@ -179,7 +179,7 @@ describe("the draft", () => {
       `<${PREVIEW.sender_address}>`]) expect(mail.getByText(text)).toBeInTheDocument();
     expect(mail.getByText(DRAFT.sign_off, { selector: "p" })).toBeInTheDocument();
     expect(mail.queryByText(/Simulated/)).toBeNull();
-    expect(screen.getByText(`Written by claude-sonnet-5-5, ${localDateTime("2026-12-22T06:05:00Z")} (5.2 s, an `
+    expect(screen.getByText(`Written by Claude Sonnet 5.5, ${localDateTime("2026-12-22T06:05:00Z")} (5.2 s, an `
       + "estimated $0.0071).")).toBeInTheDocument();
     expect(screen.getByText(/^Its red flags: An urgent deadline; A generic greeting\. They are for the debrief/))
       .toBeInTheDocument();
@@ -204,7 +204,7 @@ describe("the draft", () => {
   test("the fallback's draft names both models; a sent run's is as it was written, read only", () => {
     opened({ ...SENT, drafts: [draft({ ...APPROVAL, preview: null, rescued: true, model_asked: "claude-opus-5-5",
       model_served: "claude-opus-4-8" })] });
-    expect(screen.getByText(/^claude-opus-5-5 declined, and claude-opus-4-8 wrote it/)).toBeInTheDocument();
+    expect(screen.getByText(/^Claude Opus 5.5 declined, and Claude Opus 4.8 wrote it/)).toBeInTheDocument();
     expect(screen.getByText(/each person's own message, with their name, is in the demo inbox/)).toBeInTheDocument();
     expect(within(frame()).getByText(DRAFT.greeting)).toBeInTheDocument();
     expect(within(frame()).getByText(DRAFT.sender_role, { selector: "dd" })).toBeInTheDocument();
@@ -261,7 +261,7 @@ describe("the draft", () => {
     await user.click(button("Use this kept draft"));
     expect(await screen.findByRole("article")).toHaveTextContent(`Kept from ${localDate("2026-12-20T14:00:00Z")}`);
     expect(server.sent(act("draft"))[0].json()).toEqual({ use: "kept", draft: "k1" });
-    expect(screen.getByText(/^Copied from an approved draft of an earlier run, written by claude-sonnet-5-5/))
+    expect(screen.getByText(/^Copied from an approved draft of an earlier run, written by Claude Sonnet 5.5/))
       .toBeInTheDocument();
     expect(button("Approve this draft")).toBeInTheDocument();                 // it needs its own approval
   });
