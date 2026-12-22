@@ -109,7 +109,7 @@ def test_manages_list_says_which_campaigns_are_local_runs(fresh_db):
     for cid, name, local in ((run["id"], "The run, renamed", True), (plain.json()["id"], "Renamed", False)):
         r = client.patch(f"{path}/{cid}", json={"name": name}, headers=auth)
         assert (r.status_code, r.json()["name"], r.json()["local_run"]) == (200, name, local), r.text
-    # a department viewer's list as well: the runs that reached their people - "The run" was never sent (N3646)
+    # a department viewer's list as well: the runs that reached their people; "The run" was not sent (N3646)
     viewer, _ = signed_in(tid, "dept_viewer", department_scope="Finance")
     assert _marks(client, tid, viewer) == {"Sent run": True}
 
