@@ -135,9 +135,11 @@ def draft(run_id: str, kind: str = "main", *, status: str = "approved", provider
         return row.id
 
 
-def send(client, tenant_id: str, run_id: str, auth: dict, *, authorized=True):
-    """POST .../sim/runs/{id}/send with the authorised tick (or the value given)."""
-    return client.post(runs_path(tenant_id, f"/{run_id}/send"), headers=auth, json={"authorized": authorized})
+def send(client, tenant_id: str, run_id: str, auth: dict, *, authorized=True, **body):
+    """POST .../sim/runs/{id}/send with the authorised tick (or the value given) - and `drafts`, when given:
+    the approved drafts the sender's page showed (F-b)."""
+    return client.post(runs_path(tenant_id, f"/{run_id}/send"), headers=auth,
+                       json={"authorized": authorized, **body})
 
 
 def sent_run(client, tenant_id: str, auth: dict, people: list[str], **kw) -> dict:

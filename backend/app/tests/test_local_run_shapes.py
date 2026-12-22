@@ -27,7 +27,7 @@ PREVIEW = {"full_name", "sender_name", "sender_address", "subject", "body"}
 DRAFT = {"subject", "sender_role", "greeting", "paragraphs", "button_label", "sign_off", "red_flags"}
 KEPT = {"id", "kind", "approved_at"}
 ROW = {"id", "name", "tier", "vector", "status", "people", "created_at", "sent_at"}
-CONTEXT = {"ticked", "profile", "events"}
+CONTEXT = {"ticked", "profile", "events", "per_run_cap"}       # the last R10-a's found item (N3581)
 PROFILE = {"org_name", "industry", "locale", "sending_domain"}
 EVENT = {"id", "title", "event_date"}
 MESSAGE = {"id", "employee_id", "full_name", "sender_name", "sender_address", "subject", "body", "link",
@@ -102,6 +102,20 @@ def test_one_run_answers_the_same_run_as_the_create():
 @pytest.mark.parametrize("how", ["draft", "approve", "send", "halt", "complete"])
 def test_the_draft_approval_send_halt_and_complete_answer_the_same_run(how):
     assert _answer(f"/runs/{{run_id}}/{how}", "post", "200") == _answer("/runs", "post", "201")
+
+
+def test_the_context_says_the_people_a_run_may_have_as_a_whole_number():
+    assert CONTEXT_SCHEMA["properties"]["per_run_cap"]["type"] == "integer"
+    assert "per_run_cap" in CONTEXT_SCHEMA["required"]
+
+
+def test_the_send_takes_the_tick_and_the_drafts_shown_which_an_older_client_leaves_out():
+    body = _named(SPEC["paths"][BASE + "/runs/{run_id}/send"]["post"]["requestBody"]["content"]
+                  ["application/json"]["schema"])
+    assert (set(body["properties"]), body["required"], body["additionalProperties"]) == (
+        {"authorized", "drafts"}, ["authorized"], False)
+    [ids] = [s["items"] for s in body["properties"]["drafts"]["anyOf"] if s["type"] == "array"]
+    assert ids["type"] == "string"
 
 
 def test_the_messages_read_answers_a_list_of_messages():

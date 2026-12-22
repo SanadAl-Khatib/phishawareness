@@ -95,8 +95,14 @@ class ApproveIn(BaseModel):
 
 class SendIn(BaseModel):
     """POST .../sim/runs/{id}/send: the "authorised" tick, as a GoPhish launch asks it (decision 42 (1)) - a
-    strict true or false: "true", 1 and null are not a tick."""
+    strict true or false: "true", 1 and null are not a tick. `drafts` - the approved drafts the sender's
+    page showed, by id: the newest of each kind the run's people are sent now (those with a preview). A send
+    that would take any other is refused, so another manager's draft approved meanwhile is never sent unseen
+    (design call N3580); omitted - a client older than the field - it is not asked. Nothing else: a field
+    not named here is refused, so a misspelt `drafts` never means "not asked"."""
+    model_config = ConfigDict(extra="forbid")
     authorized: Annotated[bool, Field(strict=True)]
+    drafts: Optional[list[AN_ID]] = None
 
 
 class NothingIn(BaseModel):
@@ -291,7 +297,9 @@ class ContextEventOut(BaseModel):
 
 class ContextOut(BaseModel):
     """What the run's form needs (GET .../sim/context - BD-16, TR-02): whether the organisation is ticked,
-    its newest profile (null: none), its events."""
+    its newest profile (null: none), its events, and the people a run may have now (`per_run_cap`: what the
+    create holds it to - design call N3581)."""
     ticked: bool
     profile: Optional[ContextProfileOut] = None
     events: list[ContextEventOut]
+    per_run_cap: int

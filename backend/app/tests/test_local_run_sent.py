@@ -13,6 +13,9 @@ frame.
 * Each draft sent passes the output gate as it is now and is left as it is by it (F-b, R-e2's Q2; design call
   N3579): one approved under an earlier gate that today's refuses or would change is not sent (409, its kind
   named), and the run stays a draft.
+* The send names what it sends (F-b, R10-a's found item; design call N3580): `drafts` - the approved drafts
+  the sender's page showed, one of each kind the run's people are sent - and a send that would take any
+  other is refused (409, nothing sent). Omitted - an older client -, it is not asked.
 * Checked again at the send: the organisation still ticked and with a profile (409 - decision 42 (1)'s
   "in an organisation the super administrator ticked"; design call N3201), each person still active and on
   a reserved domain (422, named - SR-05).
@@ -567,6 +570,84 @@ def test_a_draft_nobody_is_sent_is_not_asked_of_the_gate(client, acme, operator)
     draft(run["id"])
     draft(run["id"], "tier2_fallback", content=EMPTIED)
     assert send(client, acme, run["id"], auth).status_code == 200
+
+
+# --- the send names what it sends (F-b; N3580) --------------------------------------------------------------
+def test_a_send_that_names_the_drafts_it_would_take_is_sent(client, acme, operator):
+    auth, _ = operator
+    ann, bob = person(acme, "Ann Lee", manager_email="boss@acme.example"), person(acme, "Bob Ray")
+    run = make_run(client, acme, auth, [ann, bob], tier=3)
+    main, fallback = draft(run["id"]), draft(run["id"], "tier2_fallback")
+    r = send(client, acme, run["id"], auth, drafts=[fallback, main])               # in any order
+    assert (r.status_code, r.json()["status"]) == (200, "running"), r.text
+    assert {who: row["draft_id"] for who, row in messages(run["id"]).items()} == {ann: main, bob: fallback}
+
+
+def test_a_draft_another_manager_approved_since_the_page_was_read_is_not_sent_unseen(client, acme, operator):
+    """Two managers: the first reads the run with its approved draft; the second writes and approves another;
+    the first's Send would send the second's draft, which their page never showed."""
+    auth, _ = operator
+    ann = person(acme, "Ann Lee")
+    run = make_run(client, acme, auth, [ann])
+    shown = draft(run["id"])
+    theirs = draft(run["id"], content=FALLBACK)
+    r = send(client, acme, run["id"], auth, drafts=[shown])
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.NOT_THE_DRAFTS_SHOWN})
+    assert _state(run["id"]) == NOT_SENT
+    assert send(client, acme, run["id"], auth, drafts=[theirs]).status_code == 200      # read again, sent
+    assert messages(run["id"])[ann]["draft_id"] == theirs
+
+
+@pytest.mark.parametrize("named", ["none", "one of the two", "one more", "another run's"])
+def test_the_drafts_named_are_exactly_the_ones_it_would_take(client, acme, operator, named):
+    auth, _ = operator
+    ann, bob = person(acme, "Ann Lee", manager_email="boss@acme.example"), person(acme, "Bob Ray")
+    run = make_run(client, acme, auth, [ann, bob], tier=3)
+    older = draft(run["id"])
+    both = [draft(run["id"]), draft(run["id"], "tier2_fallback")]
+    others = draft(make_run(client, acme, auth, [bob])["id"])
+    drafts = {"none": [], "one of the two": both[:1], "one more": [*both, older],
+              "another run's": [both[0], others]}[named]
+    r = send(client, acme, run["id"], auth, drafts=drafts)
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.NOT_THE_DRAFTS_SHOWN})
+    assert _state(run["id"]) == NOT_SENT
+
+
+def test_a_draft_shown_for_someone_sent_another_kind_now_is_not_what_is_sent(client, acme, operator):
+    """The kinds are the send's (each person's tier at the send): Bob's manager came on file since the page
+    was read, so the Tier 2 draft it named is sent to nobody."""
+    auth, _ = operator
+    ann, bob = person(acme, "Ann Lee", manager_email="boss@acme.example"), person(acme, "Bob Ray")
+    run = make_run(client, acme, auth, [ann, bob], tier=3)
+    main, fallback = draft(run["id"]), draft(run["id"], "tier2_fallback")
+    _set(m.Employee, bob, manager_email="boss@acme.example")
+    r = send(client, acme, run["id"], auth, drafts=[main, fallback])
+    assert (r.status_code, r.json()) == (409, {"detail": sim_runs.NOT_THE_DRAFTS_SHOWN})
+    # read again, the Tier 2 draft has no preview - nobody is sent it now -, which tells the page (N3463)
+    shown = client.get(runs_path(acme, f"/{run['id']}"), headers=auth).json()["drafts"]
+    assert {d["id"]: d["preview"] is not None for d in shown} == {main: True, fallback: False}
+    assert send(client, acme, run["id"], auth, drafts=[main]).status_code == 200
+
+
+def test_an_unapproved_newer_draft_is_told_as_such_whatever_is_named(client, acme, operator):
+    auth, _ = operator
+    run = make_run(client, acme, auth, [person(acme, "Ann Lee")])
+    shown = draft(run["id"])
+    draft(run["id"], status="ready")
+    r = send(client, acme, run["id"], auth, drafts=[shown])
+    assert (r.status_code, r.json()) == (409, _not_approved(("Ann Lee", MAIN)))
+
+
+@pytest.mark.parametrize("body", [{"drafts": "x"}, {"drafts": [""]}, {"drafts": ["x" * 37]}, {"drafts": [1]},
+                                  {"draft": "x"}])
+def test_the_drafts_are_a_list_of_ids_and_no_other_field_is_taken(client, acme, operator, body):
+    """A misspelt field is refused (FastAPI's 422), never a send that was not asked."""
+    auth, _ = operator
+    run = make_run(client, acme, auth, [person(acme)])
+    draft(run["id"])
+    r = send(client, acme, run["id"], auth, **body)
+    assert r.status_code == 422 and isinstance(r.json()["detail"], list), r.text
+    assert _state(run["id"]) == NOT_SENT
 
 
 # --- the authorised tick ----------------------------------------------------------------------------------

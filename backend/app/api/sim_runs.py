@@ -14,8 +14,9 @@ row, one target a person carrying our own rid, and an audit row. A refusal makes
 send take the organisation's lock - the roster writers' - before they read its people (lock_people; rf-1).
 GET /sim/runs lists the organisation's runs, GET /sim/runs/{id} answers one - found by its id and the
 organisation together (find_run) - and GET /sim/context answers what the run's form needs: the tick, the
-newest company profile and the events. No answer carries a rid. A write of the send or an end that finds the
-run gone - deleted in Manage meanwhile - answers the run's 404, never another cause (rf-2).
+newest company profile, the events and the people per run. No answer carries a rid. A write of the send or
+an end that finds the run gone - deleted in Manage meanwhile - answers the run's 404, never another cause
+(rf-2).
 
 R2 - the draft (decisions 4, 15, 34, 39; SR-04, SR-05, CP-08, CP-09, CP-24; N3118, N3120): POST
 /sim/runs/{id}/draft writes the run's draft - Claude's through K's code alone (drafting.write: the caps
@@ -42,7 +43,8 @@ Every person needs the approved draft of their kind - the run's own, or the Tier
 person with no manager on file at the send - each kind's NEWEST draft (of those with content - N3325),
 approved, for the run's vector and the kind's tier; the refusal names who. Each of them passes the output
 gate as it is now and is left as it is by it (N3579): one approved under an earlier gate is not sent as it
-was, nor changed after its approval. The organisation still ticked
+was, nor changed after its approval. And they are exactly the drafts the sender's page showed, when it names
+them (`drafts` - N3580). The organisation still ticked
 and with a profile, each person still active and on a reserved domain - checked again; a run with nobody
 left in it (a roster delete removes a person's targets) is not sent, nor one with more people than the
 people per run saved now (the super admin may have lowered it since the create - R7, N3422). A run is sent
@@ -166,6 +168,9 @@ ENDED_BEFORE_SENT = ("This run was halted or completed before it was sent, and a
 FAILS_THE_GATE_TO_SEND = ("The approved draft does not pass the output gate as it is now - the checks on a "
                           "draft's text have changed since it was approved: {which}. Write a new draft and "
                           "approve it. Nothing was sent.")
+NOT_THE_DRAFTS_SHOWN = ("What would be sent is not what this page showed: another draft was approved since, "
+                        "or someone is sent another draft now. Read the run again, then send what it shows. "
+                        "Nothing was sent.")
 NOT_APPROVED = ("Each person needs the approved draft of their kind - the newest draft of that kind, "
                 "approved, for this run's tier and vector - and these have none: {who}. Nothing was sent.")
 KIND_LABELS = {m.DraftKind.main: "the run's draft",
@@ -232,12 +237,13 @@ _SEND_REFUSALS = {
           "description": "The run cannot be sent: it is not a draft (a run is sent once, and an ended run "
                          "never runs), the super administrator no longer allows the organisation, it has no "
                          "company profile, it has nobody in it, it has more people than the people per run "
-                         "saved now, someone has no approved draft of their kind (named), or an approved "
-                         "draft does not pass the output gate as it is now. Nothing was sent."},
-    422: {"description": "A body of the wrong shape (FastAPI's list: `authorized` is true or false, nothing "
-                         "else) - or a sentence (`detail`): the authorised tick not given, someone who left "
-                         "since the run was made, an address off the reserved domains (named). Nothing was "
-                         "sent."},
+                         "saved now, someone has no approved draft of their kind (named), the drafts it "
+                         "would send are not the ones named in `drafts`, or an approved draft does not pass "
+                         "the output gate as it is now. Nothing was sent."},
+    422: {"description": "A body of the wrong shape (FastAPI's list: `authorized` is true or false, `drafts` "
+                         "a list of ids or left out, nothing else) - or a sentence (`detail`): the "
+                         "authorised tick not given, someone who left since the run was made, an address off "
+                         "the reserved domains (named). Nothing was sent."},
 }
 _END_REFUSALS = {
     **s.refusals(401, 403, 404),
@@ -984,7 +990,8 @@ def approve_draft(tenant_id: str, run_id: str, body: ss.ApproveIn, db: Session =
 def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends(get_db),
              user: CurrentUser = Depends(_MANAGERS)):
     """Send the run (R3): each person's message in our frame, from the newest approved draft of their kind,
-    into the demo inbox - nothing leaves this PC - and the run is running from now on."""
+    into the demo inbox - nothing leaves this PC - and the run is running from now on. `drafts`: the approved
+    drafts the sender's page showed - what would be sent is exactly those, or it is refused (N3580)."""
     enforce_tenant(user, tenant_id)
     lock_people(db, tenant_id)           # first: whatever it reads after, a roster delete waits for (rf-1)
     campaign, run = find_run(db, tenant_id, run_id)
@@ -1031,6 +1038,8 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
         raise HTTPException(409, NOT_APPROVED.format(who="; ".join(
             f"{_names(lacking[kind])} ({KIND_LABELS[kind]})" for kind in m.DraftKind if kind in lacking)))
     taken = {kind: newest[kind] for kind in m.DraftKind if kind in kinds.values()}      # the drafts it sends
+    if body.drafts is not None and set(body.drafts) != {d.id for d in taken.values()}:
+        raise HTTPException(409, NOT_THE_DRAFTS_SHOWN)
     stale = [KIND_LABELS[kind] for kind, d in taken.items() if not _passes_the_gate(d.content)]
     if stale:
         raise HTTPException(409, FAILS_THE_GATE_TO_SEND.format(which="; ".join(stale)))
@@ -1322,7 +1331,7 @@ def _newest_first(events) -> list:
 @router.get("/context", response_model=ss.ContextOut, responses=_READ_REFUSALS)
 def run_context(tenant_id: str, db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGERS)):
     """What the run's form needs (BD-16, TR-02): whether the super admin ticked the organisation, its newest
-    company profile and its events - nothing else of them."""
+    company profile and its events - nothing else of them - and how many people a run may have now."""
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
     profile = newest_profile(db, tenant_id)
@@ -1334,4 +1343,5 @@ def run_context(tenant_id: str, db: Session = Depends(get_db), user: CurrentUser
             org_name=profile.org_name, industry=profile.industry, locale=profile.locale,
             sending_domain=profile.sending_domain),
         events=[ss.ContextEventOut(id=e.id, title=e.title, event_date=e.event_date)
-                for e in _newest_first(events)])
+                for e in _newest_first(events)],
+        per_run_cap=people_cap(db))

@@ -2,10 +2,11 @@
 /api/v1/tenants/{tid}/sim/context - what the run's form needs, before a draft.
 
 {ticked: may the organisation draft with Claude (the super admin's tick, decision 5), profile: its newest
-company profile row as {org_name, industry, locale, sending_domain} - or null - and events: its events as
-{id, title, event_date}, the newest date first and the undated last} - this organisation's only, and nothing
-else of them (never the profile's key_contacts, never an event's description or tags). The managers only:
-a department viewer gets 403 (decision 42 (1)).
+company profile row as {org_name, industry, locale, sending_domain} - or null -, events: its events as {id,
+title, event_date}, the newest date first and the undated last, and per_run_cap: how many people a run may
+have now, what the create holds it to (F-b, R10-a's found item; design call N3581)} - this organisation's
+only, and nothing else of them (never the profile's key_contacts, never an event's description or tags). The
+managers only: a department viewer gets 403 (decision 42 (1)).
 """
 from datetime import datetime, timezone
 
@@ -13,11 +14,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.db.base as base
+from app.api import sim_runs
 from app.db import models as m
 from app.main import app
-from app.tests.local_runs import organisation, signed_in
+from app.tests.local_runs import organisation, per_run_cap, person, runs_path, signed_in
 
-FIELDS = {"ticked", "profile", "events"}
+FIELDS = {"ticked", "profile", "events", "per_run_cap"}
 PROFILE_FIELDS = {"org_name", "industry", "locale", "sending_domain"}
 
 
@@ -79,7 +81,27 @@ def test_an_untouched_organisation_is_not_ticked_and_has_no_profile_and_no_event
     bolt = organisation("Bolt", ticked=False, profile=False)
     auth, _ = signed_in(bolt, "org_admin")
     r = client.get(_path(bolt), headers=auth)
-    assert (r.status_code, r.json()) == (200, {"ticked": False, "profile": None, "events": []})
+    assert (r.status_code, r.json()) == (200, {"ticked": False, "profile": None, "events": [],
+                                               "per_run_cap": 10})
+
+
+@pytest.mark.parametrize("saved, cap", [(None, 10), (3, 3), (1, 1), (10, 10), (50, 10)])
+def test_the_people_per_run_is_what_the_create_holds_a_run_to(client, saved, cap):
+    """The cap saved on the AI provider screen (none saved: its default), never past the ceiling of 10: a
+    run of that many people is made, one of one more is refused naming the same number."""
+    acme = organisation("Acme")
+    if saved is not None:
+        per_run_cap(saved)
+    auth, _ = signed_in(acme, "operator")
+    assert client.get(_path(acme), headers=auth).json()["per_run_cap"] == cap
+    people = [person(acme) for _ in range(cap + 1)]
+
+    def make(who):
+        return client.post(runs_path(acme), headers=auth, json={
+            "name": "Spring check", "tier": 2, "vector": "link_only", "employee_ids": who})
+    r = make(people)
+    assert (r.status_code, r.json()) == (422, {"detail": sim_runs.TOO_MANY.format(cap=cap, n=cap + 1)})
+    assert make(people[:cap]).status_code == 201
 
 
 def test_nothing_else_of_the_profile_or_the_events_is_answered(client):
