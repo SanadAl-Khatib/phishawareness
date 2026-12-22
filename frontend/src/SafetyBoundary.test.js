@@ -132,8 +132,7 @@ test("... and its safety properties are true of the schema: secrets there are, a
   // SECURITY.md's own sentence promised more than the event path's columns and the refused names give
   const boundaries = part("SECURITY.md", "## 2. Trust boundaries");
   expect(boundaries).not.toMatch(/never stores credentials|credential-shaped/);
-  expect(boundaries).toContain("no password or secret column on the event path, and the ingestion endpoints refuse a field "
-    + 'with a credential\'s name (section 3, "Validation", says what a script\'s own data may still hold)');
+  expect(boundaries).toContain("no password or secret column on the event path");
   // ... nor do the two docstrings that say what `breached` is
   for (const file of ["backend/app/db/models.py", "backend/app/scoring/engine.py"]) {
     expect(flat(read(file)), file).not.toMatch(/in-browser HIBP/);
@@ -144,6 +143,56 @@ test("... and its safety properties are true of the schema: secrets there are, a
     expect(read(file), file).toMatch(/\n +breached(?:: Optional\[bool\] = None|=None,) +# [^\n]*leak/);
     expect(read(file), file).not.toMatch(/HIBP/);
   }
+});
+
+// I-a, the last check's critic-3: SECURITY.md said that the ingestion endpoints refuse a field with a credential's name, and
+// the README that a CSV column with one is refused. Beside an event's own fields, and in a CSV column that only holds such a
+// word, it is dropped and the answer is a 200: whoever wrote the script would never learn that it sends passwords. Each way in
+// is held here as the code has it; test_event_metadata_names.py sends each of them
+test("a field with a credential's name: which way in refuses it, and which drops it without a word", () => {
+  const boundaries = part("SECURITY.md", "## 2. Trust boundaries");
+  const scope = part(README, "## Scope & the safety boundary");
+  const guide = part("docs/GoPhish_Integration.md", "## 6. ");
+  expect(boundaries).not.toMatch(/ingestion endpoints refuse a field/);
+  expect(scope).not.toMatch(/A CSV column with a credential's name is refused/);
+  expect(bulletOf("SECURITY.md", "Inbound ingestion:")).not.toMatch(/reject credential-shaped fields/);
+  // the events API: the event and the list of events take any field and keep those they know, which the guide names
+  const fields = [...one(SCHEMAS, /\nclass EventIn\(BaseModel\):([\s\S]*?)\n\n/).matchAll(/^ {4}(\w+): /gm)].map((field) => field[1]);
+  const own = fields.filter((field) => field !== "event_metadata").map((field) => `\`${field}\``);
+  expect(guide).toContain(`a field that is none of the event's own (${own.join(", ")})`);
+  for (const model of ["EventIn", "EventBatchIn"]) {
+    expect(one(SCHEMAS, new RegExp(`\\nclass ${model}\\(BaseModel\\):([\\s\\S]*?)\\n\\n\\n`)), model).not.toMatch(/model_config|extra/);
+  }
+  expect(boundaries).toMatch(/beside an event's own fields[^;]* it is dropped[^;]*: the answer is a 200/);
+  for (const [text, where] of [[scope, README], [guide, "the guide"]]) {
+    expect(text, where).toMatch(/`password` too, is (?:dropped|not stored)[^.]*: the answer is (?:still )?a 200/);
+  }
+  // a CSV file: whole names alone
+  expect(read("backend/app/api/routes.py")).toContain("\n    bad = header_lower & _FORBIDDEN_KEYS\n    if bad:\n        raise HTTPException(400,");
+  for (const [text, where] of [[boundaries, "SECURITY.md"], [scope, README]]) {
+    expect(text, where).toMatch(/a column of exactly (?:such a|a credential's) name \(`password`, `token`, \.\.\.\)/);
+    expect(text, where).toMatch(/`user_password`[^.;]* is dropped/);
+  }
+  for (const name of ["password", "token"]) expect(words(SCHEMAS, "_FORBIDDEN_KEYS")).toContain(name);
+  expect(words(SCHEMAS, "_FORBIDDEN_KEYS")).not.toContain("user_password");
+  // the beacon: no field it does not know, on the post and on each event
+  expect(read("backend/app/integrations/beacon.py").match(/\n {4}model_config = \{"extra": "forbid"\}/g)).toHaveLength(2);
+  expect(boundaries).toMatch(/the landing beacon refuses a post with any field it does not know/);
+});
+
+// I-a, the last check's critic-2: "each event of the landing page" was on the audit log while each longer stay was a row of
+// its own; one that only raises the row there is has none
+test("the audit log of a local run: each event that is added, and no row for a longer stay in place of a shorter", () => {
+  const security = flat(read("SECURITY.md"));
+  expect(security).not.toMatch(/and each event of the landing page\./);
+  expect(security).toContain("and each event that the landing page adds. A longer stay that only replaces a shorter one has "
+    + "no row of its own.");
+  // the beacon's post: a row for what was added; a stay raised is none (recipients.record_landing_events)
+  expect(read("backend/app/integrations/beacon.py")).toMatch(/\n {8}if stored:\n {12}db\.add\(m\.AuditLog\(/);
+  expect(read("backend/app/integrations/recipients.py")).toMatch(/and _raise_longest\([^\n]*\):\n {12}continue\n {8}db\.add\(m\.InteractionEvent\([\s\S]*?\n {8}added \+= 1\n/);
+  // ... so what the beacon stores is on it: only what it cannot place is not
+  expect(security).not.toContain("The beacon path deliberately writes no audit row -");
+  expect(security).toContain("The beacon path deliberately writes no audit row for them -");
 });
 
 // H-c, the final review's CC-2: both said that a local run's draft is the only phishing email the platform writes. The AI

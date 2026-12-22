@@ -69,9 +69,22 @@ request that brings one all the same (the console was opened on
 recorded.
 
 The measurement core **has no place for a credential**: there is no password or
-secret column on the event path, and the ingestion endpoints refuse a field with
-a credential's name (section 3, "Validation", says what a script's own data may
-still hold).
+secret column on the event path. A field that arrives with a credential's name
+is not always refused, though:
+
+- in the data a script attaches to an event (`event_metadata`) it is refused,
+  with a 422 (section 3, "Validation", says which names, and what such data may
+  still hold);
+- beside an event's own fields, or beside the list of events, it is dropped, as
+  every field the API does not know is: the answer is a 200 and does not say so;
+- in a CSV file a column of exactly such a name (`password`, `token`, ...)
+  refuses the whole file, with a 400; one that only holds such a word, as
+  `user_password`, is dropped, as every column the import does not know is;
+- the landing beacon refuses a post with any field it does not know, with a 422;
+  GoPhish's webhook drops the form's content.
+
+What is dropped is never stored or logged, but it did reach the server: a script
+must send nothing a person typed, whatever the answer.
 
 ## 3. Controls already in place (verified)
 
@@ -583,7 +596,8 @@ still hold).
   events sent through the API or a CSV file. Each step is on the audit log:
   the run made, each draft with who asked for it and which model wrote it, the
   approval, the send with its people, the halt or completion, each open and
-  report pressed in the inbox, and each event of the landing page.
+  report pressed in the inbox, and each event that the landing page adds. A
+  longer stay that only replaces a shorter one has no row of its own.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
   session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
@@ -625,12 +639,13 @@ still hold).
 - **SQL injection:** all data access is through SQLAlchemy ORM / parameterized
   queries; no string-built SQL.
 - **Inbound ingestion:** the GoPhish webhook is HMAC-verified (timing-safe); the
-  landing beacon is token-gated. Both store **metadata only**, discard any
-  submitted form payload, and reject credential-shaped fields. Both are behind
-  the per-IP rate limiter. A local run's landing page (Phase 9c, above) records
-  a click and a sent form itself, on the server; the public beacon still
-  refuses "submitted", and records nothing for a local run that is not running;
-  for a Link only run, whose page has no form, it records the click alone.
+  landing beacon is token-gated. Both store **metadata only**: the webhook
+  drops the form's content, the beacon refuses a post with any field it does
+  not know. Both are behind the per-IP rate limiter. A local run's landing page
+  (Phase 9c, above) records a click and a sent form itself, on the server; the
+  public beacon still refuses "submitted", and records nothing for a local run
+  that is not running; for a Link only run, whose page has no form, it records
+  the click alone.
 - **Secrets:** integration secrets (webhook/beacon/GoPhish/Entra/LDAP/portal
   service token) are stored write-only - status is exposed as a boolean,
   values are shown once at most (on rotate), and never logged (audit records
@@ -660,7 +675,7 @@ still hold).
   where only legitimate access can read them: both paths log them
   (`app/logging_config.py`), and the **HMAC-verified** GoPhish webhook also
   writes an `AuditLog` row. The beacon path deliberately writes no audit
-  row - its token is embedded in a public landing page, so a row per
+  row for them - its token is embedded in a public landing page, so a row per
   request would let any reader of that page append unbounded rows to the
   tenant's audit trail. A rotated log absorbs that; the audit table cannot.
 - **Upgrade hygiene:** credentials superseded by a design change are

@@ -1,9 +1,11 @@
 """
 API request/response schemas.
 
-Safety boundary: the event schema accepts only behavioural *metadata*.
-A validator actively rejects any attempt to submit a password, secret,
-or raw credential - this endpoint must never become a capture sink.
+Safety boundary: the event schema accepts only behavioural *metadata* -
+this endpoint must never become a capture sink. It has no field for a
+password, a secret or a raw credential: one sent beside an event's own
+fields is dropped, never stored, and a name in `event_metadata` that is or
+holds a credential's word is refused.
 """
 
 from __future__ import annotations

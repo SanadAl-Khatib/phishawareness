@@ -189,6 +189,11 @@ the first), with more than 200 names and list entries, or with a name longer tha
 100 characters, is refused as well. A refusal is a 422 that says why, and none of
 the request's events is stored. A text under any other name is kept as sent.
 
+Outside `event_metadata`, a field that is none of the event's own (`campaign_id`,
+`employee_id`, `event_type`, `value`, `breached`, `occurred_at`), `password` too,
+is not stored, and nothing tells you: the answer is still a 200. So a 200 does not
+mean that your script sent nothing it should not.
+
 | `event_type`          | Meaning                                    | Points toward Compromise Depth |
 |------------------------|--------------------------------------------|:---:|
 | `download`             | opened/downloaded the lure attachment      | 15 (flat) |

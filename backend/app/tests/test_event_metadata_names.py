@@ -124,6 +124,37 @@ def test_a_name_at_any_depth_is_refused(client, acme, metadata):
     _refused(client, acme, metadata)
 
 
+# --- a field that is none of the event's own ----------------------------------------------------------------
+@pytest.mark.parametrize("name", ["password", "user_password", "metadata"])
+def test_a_field_beside_the_events_own_is_dropped_and_the_answer_does_not_say_so(client, acme, name):
+    """As SECURITY.md's section 2, the README and the guide say since the last check (critic-3): on the event
+    and beside the list of events it is never stored, and the answer is the 200 it would be without it."""
+    tid, auth, cid, eid = acme
+    ev = {"campaign_id": cid, "employee_id": eid, "event_type": "submitted"}
+    for body in ({"events": [{**ev, name: TYPED}]}, {"events": [ev], name: TYPED}):
+        r = client.post(f"/api/v1/tenants/{tid}/events", headers=auth, json=body)
+        assert (r.status_code, r.json()["ingested"]) == (200, 1) and TYPED not in r.text
+    assert _stored() == [None, None] and _kept_nowhere()
+
+
+@pytest.mark.parametrize("column, status", [("password", 400), (" Token ", 400), ("user_password", 200)])
+def test_a_csv_column_is_refused_when_it_is_such_a_word_and_dropped_when_it_holds_one(client, acme, column,
+                                                                                      status):
+    tid, auth, cid, eid = acme
+    file = f"campaign_id,employee_id,event_type,{column}\n{cid},{eid},submitted,{TYPED}\n"
+    r = client.post(f"/api/v1/tenants/{tid}/events/csv", headers=auth,
+                    files={"file": ("e.csv", file, "text/csv")})
+    assert r.status_code == status and TYPED not in r.text
+    assert _stored() == ([] if status == 400 else [None]) and _kept_nowhere()
+
+
+def _kept_nowhere() -> bool:
+    """No event and no audit row holds what was typed."""
+    with base.SessionLocal() as s:
+        rows = [*s.query(m.InteractionEvent), *s.query(m.AuditLog)]
+        return not any(TYPED in repr(vars(row)) for row in rows)
+
+
 # --- the bounds ---------------------------------------------------------------------------------------------
 def _nested(levels: int):
     """An object `levels` levels deep: {"a": {"a": ... 1}}."""

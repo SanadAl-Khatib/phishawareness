@@ -82,15 +82,19 @@ Three safety properties are enforced in code, not just policy:
   keep that, and where it came from. A sent form is recorded as sent, with at
   most one more yes or no, `breached`: whether the password is known from a
   leak. A script that sends events can say so; no page in this repository makes
-  that check. A CSV column with a credential's name is refused.
+  that check. A CSV file with a column of exactly a credential's name
+  (`password`, `token`, ...) is refused; a column it does not know,
+  `user_password` too, is dropped.
   **One part is yours, not the code's:** a script that sends events through the
   API may attach data to one (`event_metadata`). A field in it is refused when
   its name is or holds a credential's word (`password`, `otp`, `token`, `card`,
   ...), however deep it stands: `user_password`, `smsOTP`, and harmless names
   such as `token_count` and `card_id` too. Data more than 6 levels deep, with
   more than 200 names and list entries, or with a name longer than 100
-  characters, is refused as well. Fields under other names are kept as sent. Such
-  a script must never send anything a person typed.
+  characters, is refused as well. Fields under other names are kept as sent. A
+  field beside the event's own that the API does not know, `password` too, is
+  dropped without a word: the answer is a 200. Such a script must never send
+  anything a person typed.
 - **Tenant isolation + RBAC.** Every organisation's data carries its `tenant_id`;
   every endpoint that reads it is authenticated, role-scoped, and
   tenant-filtered. The two ingestion endpoints and a local run's landing page
