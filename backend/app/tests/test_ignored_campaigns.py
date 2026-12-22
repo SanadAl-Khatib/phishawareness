@@ -598,6 +598,52 @@ def test_a_campaign_with_no_end_on_record_counts_as_ever(client, monkeypatch, wh
     assert (ann[5], "and 1 ignored" in ann[6]) == (7.1, True)
 
 
+# what Ann was only sent, and the day it ended: a local run through its own route, GoPhish's by its status in
+# Manage's edit, which is no end on record; then the days its line in the drawer says "not yet", and those on
+# which it counts
+LINES = {"a run still running": ("run", None, None, range(0, 7), range(7, 10)),
+         "a run halted on day 3": ("run", "halt", 3, range(0, 3), ()),
+         "a run completed on day 6": ("run", "complete", 6, range(0, 6), ()),
+         "a run completed on day 8": ("run", "complete", 8, range(0, 7), range(7, 10)),
+         "GoPhish's, still running": ("GoPhish's", None, None, range(0, 7), range(7, 10)),
+         "GoPhish's, completed on day 3": ("GoPhish's", "complete", 3, range(0, 7), range(7, 10))}
+
+
+@pytest.mark.parametrize("whose, how, end, waits, counted", LINES.values(), ids=LINES)
+def test_the_drawers_line_of_a_campaign_only_sent_promises_no_count_that_never_comes(
+        client, monkeypatch, whose, how, end, waits, counted):
+    """The drawer draws a line for each of the explanation's `ignored`: "in the Susceptibility Index from 7
+    days after its send, 3 so far" - not yet -, then a 0 in it. Read on each day as it comes: while it says
+    "not yet", the campaign counts 30 days on, as things stand; from the day a run ends early on there is no
+    line, that day's nor one 30 days on (S-a; ScoreExplanation.jsx's OnlySent)."""
+    org = _organisation(client, "Acme", sent=whose == "run")
+    cid = org["run"]
+    if whose != "run":
+        with base.SessionLocal() as s:
+            linked = m.Campaign(tenant_id=org["tid"], name="GoPhish's", tier=1, external_ref="77",
+                                attack_vector=m.AttackVector.credential_harvest, created_at=S,
+                                status=m.CampaignStatus.running)
+            s.add(linked)
+            s.flush()
+            s.add(m.InteractionEvent(tenant_id=org["tid"], campaign_id=linked.id, employee_id=org["Ann"],
+                                     event_type=m.EventType.sent, occurred_at=S))
+            s.commit()
+            cid = linked.id
+    for day in range(10):
+        if day == end and whose == "run":
+            _end(client, org, monkeypatch, how, timedelta(days=day))
+        elif day == end:
+            r = client.patch(f"/api/v1/tenants/{org['tid']}/manage/campaigns/{cid}", headers=org["auth"],
+                             json={"status": "completed"})
+            assert r.status_code == 200, r.text
+        now, ahead = (_explained(client, org, "Ann", S + timedelta(days=day), days) for days in (0, 30))
+        assert now["ignored_after_days"] == 7
+        assert [(i["campaign_id"], i["days_since_sent"], i["counts"]) for i in now["ignored"]] == (
+            [(cid, day, day in counted)] if day in waits or day in counted else []), day
+        assert [(i["campaign_id"], i["counts"]) for i in ahead["ignored"]] == (
+            [(cid, True)] if now["ignored"] else []), day
+
+
 def test_the_ends_are_read_once_whatever_the_number_of_runs_and_people(client, monkeypatch):
     """One query of two columns for the organisation's runs that ended - never one a run or a person, and
     another organisation's are not read."""
