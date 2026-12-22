@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.api import schemas as s
 from app.api.manage.common import _ADMIN, _MANAGE, _audit, _require_tenant
 from app.api.security import CurrentUser, enforce_tenant
+from app.api.sim_guards import not_a_local_run
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
@@ -141,10 +142,10 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
     # Always surface the two integration sources, even at zero, so the UI can
     # render a "no traffic yet" state instead of an empty list. Every event
     # received counts, row by row, GoPhish's sends among them (Phase 9c, D2);
-    # anything else (seeded/synthetic and imported events, and a local run's
-    # own sends, landing page and inbox) came from no integration and is
-    # folded into a single "other" count - the panel is about live
-    # integration connectivity.
+    # anything else (the events API's and imported events, seeded/synthetic
+    # ones, and a local run's own sends, landing page and inbox) came from
+    # neither and is folded into a single "other" count - the panel is about
+    # these two connections.
     sources = []
     for src in ("gophish", "beacon"):
         b = buckets.get(src, {"total": 0, "h24": 0, "last": None, "types": {}})
@@ -154,7 +155,8 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
     other_events = sum(b["total"] for src, b in buckets.items()
                        if src not in ("gophish", "beacon"))
 
-    total_campaigns = db.query(m.Campaign).filter_by(tenant_id=tenant_id).count()
+    # a local run is never linked to GoPhish: not one of the campaigns that could be (N3609)
+    total_campaigns = db.query(m.Campaign).filter_by(tenant_id=tenant_id).filter(not_a_local_run()).count()
     linked = db.query(m.Campaign).filter(
         m.Campaign.tenant_id == tenant_id,
         m.Campaign.external_ref.isnot(None),

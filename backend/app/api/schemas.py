@@ -198,7 +198,9 @@ class CampaignOut(BaseModel):
     created_at: Optional[datetime] = None
     targets: int = 0
     events: int = 0                   # all but the sends; a person's dwell rows once (N3328)
-    sent: int = 0                     # how many people were sent it (Phase 9c, D3)
+    # how many people were sent it (Phase 9c, D3); None: no send on record of a campaign that has recipients
+    # or events - not known (N3608)
+    sent: Optional[int] = None
     local_run: bool = False           # a local run (Simulations): its status, tier and vector are its own
     notice: Optional[str] = None      # something an admin should correct
 
@@ -610,10 +612,10 @@ class IntegrationStatusOut(BaseModel):
     webhook_secret_set: bool
     ingest_token_set: bool
     linked_campaigns: int                     # campaigns with an external_ref
-    total_campaigns: int
+    total_campaigns: int                      # that could be: local runs left out (never linked)
     sources: list[SourceHealth]               # integration sources only (gophish, beacon)
-    # events that came from no integration: seeded/synthetic, imported, and a local run's own sends, landing
-    # page and inbox (Phase 9c, D3)
+    # events that came neither from GoPhish nor from the landing beacon: the events API's (a service token's),
+    # imported, seeded/synthetic, and a local run's own sends, landing page and inbox (Phase 9c, D3)
     other_events: int = 0
     last_event_at: Optional[datetime] = None
 

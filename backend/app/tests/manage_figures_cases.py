@@ -6,12 +6,14 @@ By hand, the organisation's events (Ann and Cy in Finance, Bo in Sales):
 * Winter - GoPhish's: Ann sent twice (a campaign sent again) and Bo once; Ann opened once, clicked twice,
   and her page's dwell came three times (40 s, 70 s, 95 s: a dwell is kept when it beats the longest one);
   Bo's dwell once. Sent 2 (people). Events: 1 open + 2 clicks + 2 people with a dwell = 5.
-* Spring - Ann again, a dwell twice; nobody's send. Sent 0, events 1.
+* Spring - Ann again, a dwell twice; nobody's send is on record, so nobody can say how many were sent it: sent
+  None (never a 0 for people who were plainly sent it - the tenth adversarial check's sends-2), events 1.
+* Launched - Ann and Bo are its recipients, and nothing was told of anyone: sent None, events 0.
 * Autumn - Cy sent, and nothing else of anyone's. Sent 1, events 0.
-* Summer - nothing. Sent 0, events 0.
+* Summer - nothing, and nobody is its recipient. Sent 0, events 0.
 
-For Finance's viewer (Ann and Cy): Winter sent 1, events 1 + 2 + 1 = 4; Spring and Autumn as above; Summer
-reached none of their people, so it is not listed."""
+For Finance's viewer (Ann and Cy): Winter sent 1, events 1 + 2 + 1 = 4; Spring, Launched and Autumn as above;
+Summer reached none of their people, so it is not listed."""
 from __future__ import annotations
 
 import uuid
@@ -29,10 +31,12 @@ PEOPLE = {"Ann": "Finance", "Bo": "Sales", "Cy": "Finance"}
 EVENTS = {"Winter": [("Ann", "sent"), ("Ann", "sent"), ("Bo", "sent"), ("Ann", "opened"),
                      ("Ann", "clicked"), ("Ann", "clicked"),
                      ("Ann", "dwell"), ("Ann", "dwell"), ("Ann", "dwell"), ("Bo", "dwell")],
-          "Spring": [("Ann", "dwell"), ("Ann", "dwell")], "Autumn": [("Cy", "sent")], "Summer": []}
+          "Spring": [("Ann", "dwell"), ("Ann", "dwell")], "Autumn": [("Cy", "sent")], "Summer": [],
+          "Launched": []}
+RECIPIENTS = {"Launched": ["Ann", "Bo"]}
 # {campaign: (events, sent)} - the module's docstring
-FIGURES = {"Winter": (5, 2), "Spring": (1, 0), "Autumn": (0, 1), "Summer": (0, 0)}
-FINANCES = {"Winter": (4, 1), "Spring": (1, 0), "Autumn": (0, 1)}
+FIGURES = {"Winter": (5, 2), "Spring": (1, None), "Launched": (0, None), "Autumn": (0, 1), "Summer": (0, 0)}
+FINANCES = {"Winter": (4, 1), "Spring": (1, None), "Launched": (0, None), "Autumn": (0, 1)}
 
 
 def organisation() -> dict:
@@ -56,6 +60,10 @@ def organisation() -> dict:
                                      occurred_at=T + timedelta(minutes=n),
                                      event_metadata={"source": "beacon" if kind == "dwell" else "gophish"})
                   for name, told in EVENTS.items() for n, (who, kind) in enumerate(told))
+        s.add_all(m.CampaignTarget(tenant_id=tenant.id, campaign_id=campaigns[name].id, effective_tier=1,
+                                   employee_id=people[who].id,
+                                   assigned_vector=m.AttackVector.credential_harvest)
+                  for name, theirs in RECIPIENTS.items() for who in theirs)
         s.commit()
         return {"tid": tenant.id, **{name: c.id for name, c in campaigns.items()},
                 **{name: e.id for name, e in people.items()}}

@@ -54,6 +54,36 @@ def test_a_local_runs_sends_are_its_sent_figure_and_no_integrations_traffic(fres
     assert _status(client, tid, auth) == {"other": 3, "gophish": (0, {}), "beacon": (2, {"dwell": 2})}
 
 
+def test_a_local_run_not_sent_yet_was_sent_to_nobody_and_says_so(fresh_db):
+    """Its own send writes who was sent it, so its 0 is known - never "not on record", as a campaign of
+    GoPhish's with recipients and no send is."""
+    client, tid = TestClient(app), organisation()
+    auth, _ = signed_in(tid, "operator")
+    run = make_run(client, tid, auth, [person(tid, "Ann")], name="Not sent")
+    assert cases.figures(client, tid, auth) == {"Not sent": (0, 0)}
+    r = client.patch(f"/api/v1/tenants/{tid}/manage/campaigns/{run['id']}", json={"name": "Not sent"},
+                     headers=auth)
+    assert (r.status_code, r.json()["targets"], r.json()["sent"]) == (200, 1, 0), r.text
+
+
+def test_the_campaigns_that_could_be_linked_leave_the_local_runs_out(fresh_db):
+    """Connection status says "N of M campaigns linked to a GoPhish id" and, when none is, to link one: a
+    local run never can be (sim_guards)."""
+    client, tid = TestClient(app), organisation()
+    auth, _ = signed_in(tid, "operator")
+    make_run(client, tid, auth, [person(tid, "Ann")], name="The run")
+
+    def linked():
+        r = client.get(f"/api/v1/tenants/{tid}/manage/integration/status", headers=auth)
+        return r.json()["linked_campaigns"], r.json()["total_campaigns"]
+    assert linked() == (0, 0)
+    with base.SessionLocal() as s:
+        s.add_all(m.Campaign(tenant_id=tid, name=f"GoPhish's {ref}", tier=1, external_ref=ref,
+                             attack_vector=m.AttackVector.link_only) for ref in ("41", None))
+        s.commit()
+    assert linked() == (1, 2)
+
+
 # --- a local run's mark -------------------------------------------------------------------------------------
 def _marks(client, tid: str, headers: dict) -> dict:
     """Manage's list: {campaign: is it a local run} - each a JSON true or false."""

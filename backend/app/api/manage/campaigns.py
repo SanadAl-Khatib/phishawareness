@@ -73,6 +73,11 @@ def _campaign_out(db, c, targets: int | None = None, figures: tuple | None = Non
     if local_run is None:
         local_run = is_local_run(db, c.id)
     events, sent = figures
+    if not sent and (targets or events) and not local_run:
+        # people it reached and no send on record - a campaign from before the sends were kept and not synced
+        # since, a webhook's without them, imported or sample data: not known, never "nobody" (N3608). A local
+        # run's own send writes its own, so its 0 is known
+        sent = None
     return s.CampaignOut(
         id=c.id, name=c.name, tier=c.tier, attack_vector=_vec(c.attack_vector),
         status=_vec(c.status), scheduled_at=c.scheduled_at,

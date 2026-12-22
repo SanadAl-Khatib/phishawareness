@@ -160,7 +160,7 @@ export default function Integration({ tenantId, role }) {
           <div className="panel-head"><h3>GoPhish webhook</h3></div>
           <div className="panel-body">
             <p className="faint int-intro">
-              Point your GoPhish webhook here to feed real campaign events (opened / clicked /
+              Point your GoPhish webhook here to feed real campaign events (sent / opened / clicked /
               submitted / reported) into the scoring pipeline. Set the secret below as the
               webhook's signing key.
             </p>

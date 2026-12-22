@@ -1,8 +1,11 @@
 // Phase 9c, D3 (decision 27 (1)): who was sent a campaign is a figure of its own - Manage -> Campaigns shows it in a
 // column beside the targets and the events, which leave it out (backend manage/campaigns.py); the Integration tab's
-// Connection status shows GoPhish's sends among its event kinds, and says what the events from no integration are:
-// a local run's own sends count there, and a send by itself scores nothing - "sample-data events ... are also
-// scored" was no longer true.
+// Connection status shows GoPhish's sends among its event kinds, and says what its other events are: a local run's
+// own, the events API's (a service token's - made on this same tab), an import's or sample data's - "sample-data
+// events ... are also scored" was not true of them. A campaign with no send on record shows "-", never a 0.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
 import React from "react";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
@@ -38,12 +41,27 @@ describe("Manage -> Campaigns", () => {
     expect(line.closest("td").colSpan).toBe(screen.getAllByRole("columnheader").length);
   });
 
+  test("a campaign with no send on record says so, never a 0", async () => {
+    fakeServer({ [`GET ${M}/campaigns`]: { body: [{ ...CAMPAIGN, sent: null },
+      { ...CAMPAIGN, id: "c2", name: "Not sent yet", sent: 0 }] } });
+    render(<ManageCampaigns tenantId="t1" />);
+    const sent = async (name) => within((await screen.findByRole("rowheader", { name })).closest("tr"))
+      .getAllByRole("cell")[4].textContent;
+    expect(await sent("Invoice lure")).toBe("-");
+    expect(await sent("Not sent yet")).toBe("0");
+  });
+
   test("a sent figure that is no number is an answer of another shape", async () => {
     fakeServer({ [`GET ${M}/campaigns`]: { body: [{ ...CAMPAIGN, sent: "9" }] } });
     render(<ManageCampaigns tenantId="t1" />);
     expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.queryByText("Invoice lure")).not.toBeInTheDocument();
   });
+});
+
+test("the webhook's own sentence names every kind of event it keeps, the sends among them", () => {
+  const words = readFileSync(join(process.cwd(), "src", "components", "Integration.jsx"), "utf-8").replace(/\s+/g, " ");
+  expect(words).toContain("real campaign events (sent / opened / clicked / submitted / reported)");
 });
 
 describe("Connection status", () => {
@@ -62,11 +80,11 @@ describe("Connection status", () => {
 
   test.each([
     [0, "1 of 2 campaigns linked to a GoPhish id."],
-    [1, "1 of 2 campaigns linked to a GoPhish id. 1 other event came from no integration (a local run, an import or "
-        + "sample data)."],
-    [6, "1 of 2 campaigns linked to a GoPhish id. 6 other events came from no integration (a local run, an import or "
-        + "sample data)."],
-  ])("%i events from no integration are said as what they are", async (other_events, said) => {
+    [1, "1 of 2 campaigns linked to a GoPhish id. 1 other event came neither from GoPhish nor from the landing beacon "
+        + "(a local run, the events API or a CSV import, or sample data)."],
+    [6, "1 of 2 campaigns linked to a GoPhish id. 6 other events came neither from GoPhish nor from the landing beacon "
+        + "(a local run, the events API or a CSV import, or sample data)."],
+  ])("%i other events are said as what they are", async (other_events, said) => {
     expect(await drawn({ ...STATUS, other_events })).toBe(said);
   });
 });

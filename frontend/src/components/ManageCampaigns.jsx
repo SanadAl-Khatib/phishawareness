@@ -141,7 +141,8 @@ export default function ManageCampaigns({ tenantId }) {
               <tr>
                 <th>Name</th><th>Tier</th><th>Vector</th><th>Status</th>
                 <th style={{ textAlign: "right" }}>Targets</th>
-                {/* the people sent it: a figure of its own, never among the events (Phase 9c, D3) */}
+                {/* the people sent it: a figure of its own, never among the events (Phase 9c, D3); "-" when no send
+                    is on record */}
                 <th style={{ textAlign: "right" }}>Sent</th>
                 <th style={{ textAlign: "right" }}>Events</th>
                 <th>GoPhish</th><th><span className="sr-only">Actions</span></th>
@@ -180,7 +181,7 @@ export default function ManageCampaigns({ tenantId }) {
                     )}
                   </td>
                   <td className="num dim">{c.targets}</td>
-                  <td className="num dim">{c.sent}</td>
+                  <td className="num dim">{c.sent ?? "-"}</td>
                   <td className="num dim">{c.events}</td>
                   <td className="dim mono" style={{ fontSize: 12 }}>{c.external_ref || "-"}</td>
                   <td className="actions">
