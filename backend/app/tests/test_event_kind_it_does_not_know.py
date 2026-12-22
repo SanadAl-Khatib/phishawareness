@@ -291,8 +291,8 @@ def _stamp(at: datetime) -> str:
 
 
 def _gophish(tenant) -> list:
-    """GoPhish's answer for Winter (its campaign 901): Ann was sent it (this version ignores "Email Sent"),
-    opened it - new - and clicked: the click stored already, at the same moment."""
+    """GoPhish's answer for Winter (its campaign 901): Ann was sent it and opened it - both new
+    (Phase 9c, D2: "Email Sent" is a send) - and clicked: the click stored already, at the same moment."""
     return [{"id": int(GOPHISH_ID), "name": "Winter", "status": "Completed",
              "results": [{"email": ANN, "first_name": "Ann", "last_name": "Kinds", "position": "Clerk"}],
              "timeline": [{"email": ANN, "message": "Email Sent", "time": _stamp(T - timedelta(minutes=2))},
@@ -301,9 +301,9 @@ def _gophish(tenant) -> list:
 
 
 def gophish_as_without(client, known: dict, newer: dict, monkeypatch) -> None:
-    """The GoPhish sync of Winter (its dedupe reads what the campaign holds): the open ingested, the click
-    found stored already; then the same click by the webhook - a duplicate (its dedupe asks for one known
-    kind). The newer version's rows stay as they are."""
+    """The GoPhish sync of Winter (its dedupe reads what the campaign holds): the send and the open ingested,
+    the click found stored already; then the same click by the webhook - a duplicate (its dedupe asks for one
+    known kind). The newer version's rows stay as they are."""
     monkeypatch.setattr("app.integrations.gophish_sync.list_campaigns", _gophish)
     answers = []
     for org in (known, newer):
@@ -319,7 +319,7 @@ def gophish_as_without(client, known: dict, newer: dict, monkeypatch) -> None:
         assert (r.status_code, r.json()["status"], r.json()["event_type"]) == (200, "duplicate", "clicked")
     assert answers[0] == answers[1]
     assert (answers[1]["campaigns_synced"], answers[1]["events_ingested"], answers[1]["skipped_existing"],
-            answers[1]["employees_created"]) == (1, 1, 1, 0)
+            answers[1]["employees_created"]) == (1, 2, 1, 0)
     assert _unknown_rows(newer) == UNKNOWN_COUNTS
 
 

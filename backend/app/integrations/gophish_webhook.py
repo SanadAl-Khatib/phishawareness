@@ -46,14 +46,18 @@ _MAX_BODY = 256 * 1024
 
 router = APIRouter(prefix="/api/v1/integrations/gophish", tags=["integrations"])
 
-# GoPhish event string -> our EventType value. Events with no scoring
-# meaning (send/error/proxy) map to None and are acknowledged but ignored.
+# GoPhish event string -> our EventType value. "Email Sent" says who was sent
+# the campaign (Phase 9c, D2 - decision 28): it scores nothing by itself, and a
+# campaign with nothing but sends of someone's counts as ignored in their
+# Susceptibility Index after 7 days (scoring.engine.ignored_campaign). An email
+# that was not sent and a proxied request carry no signal: they map to None and
+# are acknowledged but ignored.
 EVENT_MAP = {
+    "Email Sent": "sent",
     "Email Opened": "opened",
     "Clicked Link": "clicked",
     "Submitted Data": "submitted",
     "Email Reported": "reported",
-    "Email Sent": None,
     "Error Sending Email": None,
     "Proxied request": None,
 }

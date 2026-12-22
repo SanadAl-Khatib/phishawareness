@@ -33,8 +33,12 @@ CAMPAIGN_NOT_SYNCED = "Its id or its name in GoPhish holds a NUL character (0x00
 # what GoPhish says of a recipient that a NEW roster record is made from (_new_employee)
 _NEW_PERSON_FIELDS = ("first_name", "last_name", "department", "position")
 
-# GoPhish timeline/webhook message -> our EventType value
+# GoPhish timeline message -> our EventType value, as the webhook's map
+# (gophish_webhook.EVENT_MAP). "Email Sent" among them since Phase 9c (D2): the
+# first sync after the upgrade brings past campaigns' sends, each at its own
+# time (decision 28)
 _EVENT_MAP = {
+    "Email Sent": "sent",
     "Email Opened": "opened",
     "Clicked Link": "clicked",
     "Submitted Data": "submitted",
@@ -179,11 +183,9 @@ def _parse_time(s):
 def _stats(gc):
     c = {"sent": 0, "opened": 0, "clicked": 0, "submitted": 0, "reported": 0}
     for ev in gc.get("timeline", []) or []:
-        msg = ev.get("message")
-        if msg == "Email Sent":
-            c["sent"] += 1
-        elif msg in _EVENT_MAP:
-            c[_EVENT_MAP[msg]] += 1
+        kind = _EVENT_MAP.get(ev.get("message"))
+        if kind is not None:
+            c[kind] += 1
     return c
 
 

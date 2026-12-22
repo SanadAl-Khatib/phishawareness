@@ -122,9 +122,9 @@ def gophish_campaigns(tenant_id: str, db: Session = Depends(get_db),
 def gophish_sync_now(tenant_id: str, db: Session = Depends(get_db),
                      user: CurrentUser = Depends(_MANAGE)):
     """Pull GoPhish campaigns/results and reconcile into this tenant: link
-    campaigns by GoPhish id, create any missing employees, ingest opened/
+    campaigns by GoPhish id, create any missing employees, ingest sent/opened/
     clicked/submitted/reported events (metadata only). Recompute afterwards
-    to fold them into HRS."""
+    to fold them into the scores."""
     enforce_tenant(user, tenant_id)
     try:
         res = _gp.sync_tenant(db, tenant_id)
