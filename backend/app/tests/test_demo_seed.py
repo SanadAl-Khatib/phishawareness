@@ -1,6 +1,7 @@
 """The demo database's seed (Phase 9c, L2 - PLAN_PHASE9C_BUILD.md section 6; decisions 8 (1), 32 (2),
 39 (1), 41 (1); SR-07, SR-13, N3115; design calls N3180-N3183, N3188-N3189): backend/scripts/demo_seed.py,
-which Start-Demo.bat runs at every start.
+which Start-Demo.bat runs at every start. Its history's sends (L3) have their own tests,
+test_demo_seed_sends.py.
 
 Its command line writes only the demo database - the SQLite file phishawareness-demo.db in the demo
 folder (<repo>/demo, or DEMO_DIR), compared as resolved paths - in development, under the install's own
@@ -291,7 +292,9 @@ def test_the_seed_adds_the_demo_organisation_with_its_people_and_history(scratch
     assert {c.status for c in campaigns} == {m.CampaignStatus.completed}
     # backdated: the generator's 2 to 150 days before the seed
     assert all(now - timedelta(days=151) < c.created_at < now - timedelta(days=1) for c in campaigns)
-    events = scratch.query(m.InteractionEvent).filter_by(tenant_id=tid).count()
+    # what the people did - the sends the seed adds beside it (L3) are not among them
+    events = (scratch.query(m.InteractionEvent).filter_by(tenant_id=tid)
+              .filter(m.InteractionEvent.event_type != m.EventType.sent).count())
     assert events > 100 and (done.people, done.campaigns, done.interaction_events) == (60, 8, events)
     # the generator's history with the fixed seed: the same campaigns, targets and events
     made = generate_dataset(n_employees=60, n_campaigns=8, seed=ds.GENERATOR_SEED, now=now)
@@ -451,9 +454,9 @@ def test_the_seed_says_what_it_added_in_the_audit_log(scratch):
     assert len(rows) == 1
     row = rows[0]
     assert (row.actor, row.action) == ("demo-seed", "demo_seed")
-    assert row.detail == {"added": ["organisation", "profile", "beacon token", "company events"],
+    assert row.detail == {"added": ["organisation", "sends", "profile", "beacon token", "company events"],
                           "people": 60, "campaigns": 8, "interaction_events": done.interaction_events,
-                          "company_events": 4}
+                          "sends": 62, "company_events": 4}
     assert done.added == row.detail["added"]
     ds.seed(scratch)
     assert scratch.query(m.AuditLog).filter_by(tenant_id=ds.DEMO_TENANT_ID).count() == 1
@@ -470,7 +473,7 @@ def test_a_failed_seed_writes_nothing(scratch, monkeypatch, breaks):
         ds.seed(scratch)
     assert set(_counts(scratch).values()) == {0}
     monkeypatch.undo()
-    assert ds.seed(scratch).added == ["organisation", "profile", "beacon token", "company events"]
+    assert ds.seed(scratch).added == ["organisation", "sends", "profile", "beacon token", "company events"]
 
 
 # --- its profile, its own beacon token, its events: what Claude is given (decision 39 (1); SR-13) ------

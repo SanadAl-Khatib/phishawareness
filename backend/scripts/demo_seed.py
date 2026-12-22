@@ -1,5 +1,5 @@
 """
-The demo database's seed (Phase 9c, L2; decisions 8 (1), 32 (2), 39 (1), 41 (1)): what the judges'
+The demo database's seed (Phase 9c, L2-L3; decisions 8 (1), 32 (2), 39 (1), 41 (1)): what the judges'
 demo organisation needs, added to the demo database at every start of Start-Demo.bat - only what is
 missing.
 
@@ -19,17 +19,22 @@ and adds what is missing:
   campaigns and events, every Staff member with a manager on file (so Tier 3 is real) and departments
   of at most 10 active people for a department run - and its scores, computed and stored as Recompute
   does;
+- that history's sends (L3; decision 32 (2)): a "sent" event for each of its targets with no event at all,
+  at the campaign's own date - so that (d), an ignored campaign lowering the Susceptibility Index 7 days
+  after its send, shows on the day. A demo database seeded before this part gets them at its next start,
+  and its scores are worked out again, as Recompute does. A send changes no HRS. Never a send for a
+  local run, or for a campaign made since;
 - its profile (decision 39 (1): industry, language "en", a sending domain on a reserved domain), its own
   beacon token (SR-13: so that its landing page never embeds the server-wide BEACON_INGEST_TOKEN) and its
   events - made up, with no personal names: the context Claude is given for a draft - each added when the
   organisation lacks it (an event: by its title).
 
-All in one transaction, or nothing.
+All in one transaction, or nothing; two starts at once take turns.
 
 Never a console account, a two-step secret, the AI provider's row or a tick (N3115): the super
 administrator sets those up in the console, at the key sitting. The organisation is found by its fixed
 id, whatever it has been renamed to, and is never read whole (its secrets are not decrypted); nothing
-it already has is changed. One audit row says what was added.
+it already has is changed, but its scores when sends were added. One audit row says what was added.
 
 Exit status: 0 = done (or nothing was missing), 1 = refused or failed - the message says why; it never
 names a key's value.
@@ -49,7 +54,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from sqlalchemy import String, and_, create_engine, func, select, type_coerce, update  # noqa: E402
+from sqlalchemy import String, and_, create_engine, exists, func, select, type_coerce, update  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.exc import ArgumentError  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
@@ -143,10 +148,11 @@ def demo_database(url: str, folder: Path) -> Path:
 
 @dataclass
 class Seeded:
-    """What one run added - the parts' names, in order - and the organisation as it stands: its people,
-    campaigns, interaction events and events (CompanyEvent), and a department for a department run (name,
-    active people)."""
+    """What one run added - the parts' names, in order, and how many sends - and the organisation as it
+    stands: its people, campaigns, interaction events (what its people did: no send among them) and events
+    (CompanyEvent), and a department for a department run (name, active people)."""
     added: list[str] = field(default_factory=list)
+    sends: int = 0
     people: int = 0
     campaigns: int = 0
     interaction_events: int = 0
@@ -171,6 +177,15 @@ def manager_for_every_staff_member(people) -> None:
                                         senior).email
 
 
+def _one_start_at_a_time(db: Session) -> None:
+    """SQLite's write lock, taken before the first look at what is missing and held until the seed's
+    commit (as persist._lock takes it: a no-op UPDATE, by the id alone - it takes the lock with no such
+    organisation too). Two starts at once - Start-Demo.bat clicked twice - would otherwise both find the
+    sends missing and both add them: no rule of the database keeps two equal sends apart (N3532)."""
+    db.execute(update(m.Tenant).where(m.Tenant.id == DEMO_TENANT_ID).values(name=m.Tenant.name)
+               .execution_options(synchronize_session=False))
+
+
 def _organisation_there(db: Session) -> bool:
     """By its id alone: the row is never loaded, so none of its secrets is decrypted (F1)."""
     return db.execute(select(m.Tenant.id).where(m.Tenant.id == DEMO_TENANT_ID)).first() is not None
@@ -182,7 +197,8 @@ def _add_organisation(db: Session, now: datetime) -> dict:
     made = generate_dataset(n_employees=PEOPLE, n_campaigns=CAMPAIGNS, seed=GENERATOR_SEED,
                             tenant_name=DEMO_NAME, now=now)
     manager_for_every_staff_member(made.employees)
-    db.add(m.Tenant(id=DEMO_TENANT_ID, name=made.tenant_name))
+    # made now, after its backdated history: how _add_sends tells that history from what came since
+    db.add(m.Tenant(id=DEMO_TENANT_ID, name=made.tenant_name, created_at=now))
     db.flush()
     people = {}
     for e in made.employees:
@@ -207,6 +223,29 @@ def _add_organisation(db: Session, now: datetime) -> dict:
     db.flush()
     return {"people": len(made.employees), "campaigns": len(made.campaigns),
             "interaction_events": len(made.events)}
+
+
+def _add_sends(db: Session) -> int:
+    """A "sent" event for each target of the organisation's backdated history with no event at all - the
+    person did nothing with the campaign, so it is ignored (scoring.engine.ignored_campaign; (d), decision
+    32 (2)) -, at the campaign's own date; how many were added. Shaped as the history's other events: no
+    source. A target with any event gets none, a kind this version does not know included, so a later start
+    adds nothing twice (N3530).
+
+    The history is the campaigns dated before the organisation itself was made (the generator's are 15 to
+    149 days older): one made since, in Manage or as a local run, is never given a send here - a local run
+    not even when its date says otherwise (a clock moved back): its events come from the run alone (N3124)."""
+    c, t, e, run = m.Campaign, m.CampaignTarget, m.InteractionEvent, m.SimRun
+    made = select(m.Tenant.created_at).where(m.Tenant.id == DEMO_TENANT_ID).scalar_subquery()
+    ignored = db.execute(
+        select(t.campaign_id, t.employee_id, c.created_at).join(c, c.id == t.campaign_id)
+        .where(c.tenant_id == DEMO_TENANT_ID, c.created_at < made,
+               ~exists().where(run.campaign_id == c.id),
+               ~exists().where(e.campaign_id == t.campaign_id, e.employee_id == t.employee_id))).all()
+    db.add_all(e(tenant_id=DEMO_TENANT_ID, campaign_id=campaign_id, employee_id=employee_id,
+                 event_type=m.EventType.sent, occurred_at=dated)
+               for campaign_id, employee_id, dated in ignored)
+    return len(ignored)
 
 
 def _add_profile(db: Session) -> bool:
@@ -263,9 +302,9 @@ def _department_for_a_run(db: Session) -> tuple[str, int] | None:
     return best, sizes[best]
 
 
-def _count(db: Session, model) -> int:
+def _count(db: Session, model, *where) -> int:
     return db.execute(select(func.count()).select_from(model)
-                      .where(model.tenant_id == DEMO_TENANT_ID)).scalar()
+                      .where(model.tenant_id == DEMO_TENANT_ID, *where)).scalar()
 
 
 def seed(db: Session, *, now: datetime | None = None) -> Seeded:
@@ -277,9 +316,14 @@ def seed(db: Session, *, now: datetime | None = None) -> Seeded:
     now = now or datetime.now(timezone.utc)
     done, detail = Seeded(), {}
     try:
+        _one_start_at_a_time(db)
         if not _organisation_there(db):
             detail.update(_add_organisation(db, now))
             done.added.append("organisation")
+        done.sends = _add_sends(db)
+        if done.sends:
+            done.added.append("sends")
+            detail["sends"] = done.sends
         if _add_profile(db):
             done.added.append("profile")
         if _add_token(db):
@@ -292,8 +336,10 @@ def seed(db: Session, *, now: datetime | None = None) -> Seeded:
             db.add(m.AuditLog(tenant_id=DEMO_TENANT_ID, actor=ACTOR, action="demo_seed",
                               detail={"added": list(done.added), **detail}))
             db.flush()
-        if "organisation" in done.added:
-            # its scores, as Recompute stores them (N3182) - in the same transaction, which this commits
+        if "organisation" in done.added or done.sends:
+            # its scores, as Recompute stores them (N3182) - in the same transaction, which this commits.
+            # After a later start's sends too: the console shows the stored scores, and the demo runs no
+            # nightly recompute, so (d) would wait for someone to press Recompute (N3531)
             read_at = m._now()
             employees, campaigns = score_tenant_from_db(db, DEMO_TENANT_ID)
             persist_scores(db, DEMO_TENANT_ID, employees, campaigns, read_at=read_at)
@@ -303,7 +349,8 @@ def seed(db: Session, *, now: datetime | None = None) -> Seeded:
         db.rollback()
         raise
     done.people, done.campaigns = _count(db, m.Employee), _count(db, m.Campaign)
-    done.interaction_events = _count(db, m.InteractionEvent)
+    done.interaction_events = _count(db, m.InteractionEvent,
+                                     m.InteractionEvent.event_type != m.EventType.sent)
     done.company_events = _count(db, m.CompanyEvent)
     done.department = _department_for_a_run(db)
     db.commit()                                   # the reads' transaction
@@ -315,6 +362,10 @@ def _say(path: Path, done: Seeded) -> None:
     if "organisation" in done.added:
         print(f"demo seed: added the demo organisation {DEMO_NAME} - {done.people} people, "
               f"{done.campaigns} campaigns, {done.interaction_events} interaction events and their scores")
+    if done.sends:
+        again = "" if "organisation" in done.added else ", and worked its scores out again"
+        print(f"demo seed: added {done.sends} sends to its past campaigns - for the people who did nothing "
+              f"with one, which lowers their Susceptibility Index{again}")
     its = [said for part, said in (("profile", "its profile"), ("beacon token", "its own beacon token"),
                                    ("company events", "its events - the context Claude may be given"))
            if part in done.added]
