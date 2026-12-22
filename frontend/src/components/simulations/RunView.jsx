@@ -9,7 +9,7 @@ import RunLive from "./RunLive.jsx";
 import RunPeople from "./RunPeople.jsx";
 import { NOTHING } from "./Said.jsx";
 import SendStep from "./SendStep.jsx";
-import { EVENTS_MAX, progress } from "./run.js";
+import { EVENTS_MAX, progress, shownDrafts } from "./run.js";
 
 // One run, step by step (Phase 9c, R10-a - R10 (a)): draft -> approve -> send -> running -> halted or completed. The
 // run as the server last answered it decides what is shown (run.js `progress`): what a state does not allow is not
@@ -79,9 +79,7 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   const claude = (kind) => draft({ use: "claude", ...(context ? { events: chosen } : {}), ...(kind ? { kind } : {}) });
   const approve = (part) => act(`approve:${part.written.id}`, part.kind, "Approved.",
     () => approveDraft(tenantId, id, part.written.id), { stay: true });
-  // the send names the drafts it is pressed for: each kind's approved one, of the kinds somebody is sent now
-  const send = (authorised) => act("send", "send", "", () => sendRun(tenantId, id, authorised, progress(run).kinds
-    .filter((k) => k.people.length && k.written?.status === "approved").map((k) => k.written.id)));
+  const send = (authorised) => act("send", "send", "", () => sendRun(tenantId, id, authorised, shownDrafts(run)));
   const halt = () => !busy && window.confirm(HALT_ASK) && act("halt", "run", "", () => haltRun(tenantId, id));
   const complete = () => !busy && window.confirm(COMPLETE_ASK)
     && act("complete", "run", "", () => completeRun(tenantId, id));
@@ -127,7 +125,10 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
         <DraftCard key={k.kind} part={k} two={run.tier === 3 && kinds.length > 1} sent={Boolean(run.sent_at)}
                    busy={busy} note={line} onApprove={approve} onAgain={claude} />
       ))}
-      {sendable && <SendStep run={run} missing={missing} busy={busy} note={line} onSend={send} />}
+      {/* another draft to send, another tick (N3475) - one approved by someone else since, too */}
+      {sendable && (
+        <SendStep key={shownDrafts(run).join()} run={run} missing={missing} busy={busy} note={line} onSend={send} />
+      )}
       <RunPeople run={run} />
     </div>
   );

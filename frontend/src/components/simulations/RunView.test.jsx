@@ -9,7 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import Simulations from "../Simulations.jsx";
 import RunView from "./RunView.jsx";
-import { offeredKind, progress } from "./run.js";
+import { offeredKind, progress, shownDrafts } from "./run.js";
 import { APPROVE_UNREAD, DRAFT_UNREAD, SEND_UNREAD } from "../../simApi.js";
 import { FAILURES } from "../../draftWords.js";
 import { localDate, localDateTime } from "../../time.js";
@@ -387,22 +387,59 @@ describe("the send", () => {
       await waitFor(() => expect(server.sent(act("send", "r3"))).toHaveLength(1));
       expect(server.sent(act("send", "r3"))[0].json()).toEqual({ authorized: true, drafts: ["d-main", "d-two"] });
       unmount();
-      // nobody is sent the second now: a send does not take it, and it is not named
-      const alone = { ...run3(main3(APPROVAL), { ...second(APPROVAL), preview: null }), people: RUN3.people.slice(0, 2) };
-      const next = opened(alone, { [act("send", "r3")]: refusal(409, "SENT_ALREADY") });
-      await next.user.click(tick());
-      await next.user.click(button("Send to 2 people"));
-      await waitFor(() => expect(next.server.sent(act("send", "r3"))).toHaveLength(1));
-      expect(next.server.sent(act("send", "r3"))[0].json()).toEqual({ authorized: true, drafts: ["d-main"] });
     });
 
-  test("a draft nobody approved is never named, even where the server's answer gives it no preview", async () => {
-    const { server, user } = opened(run3(main3(APPROVAL), { ...second(), preview: null }),
+  // until the send a person's `effective_tier` is the create's; a draft's `preview` says who is sent it NOW (N3463) - and
+  // the send goes by now
+  test("a manager came on file since the run was made: the Tier 2 draft has no preview, and is not named", async () => {
+    const { server, user } = opened(run3(main3(APPROVAL), { ...second(APPROVAL), preview: null }),
       { [act("send", "r3")]: refusal(409, "SENT_ALREADY") });
+    expect(RUN3.people[2].effective_tier).toBe(2);
     await user.click(tick());
     await user.click(button("Send to 3 people"));
     await waitFor(() => expect(server.sent(act("send", "r3"))).toHaveLength(1));
     expect(server.sent(act("send", "r3"))[0].json()).toEqual({ authorized: true, drafts: ["d-main"] });
+  });
+
+  test("the drafts a send names (run.js): each kind's newest somebody is sent now, once it is approved", () => {
+    const all3 = { ...RUN3, people: RUN3.people.map((p) => ({ ...p, effective_tier: 3 })) };
+    // a manager taken off since: the Tier 2 draft has a preview, though every person's tier is still the create's
+    expect(shownDrafts({ ...all3, drafts: [main3(APPROVAL), second(APPROVAL)] })).toEqual(["d-main", "d-two"]);
+    expect(shownDrafts(run3(main3(APPROVAL), second()))).toEqual(["d-main"]);                      // not approved
+    expect(shownDrafts(run3(main3(APPROVAL), main3({ id: "newer" })))).toEqual([]);                // a newer one waits
+    expect(shownDrafts(run3(main3(APPROVAL), main3({ ...FAILED, id: "f", kind: "main" })))).toEqual(["d-main"]);
+    expect(shownDrafts(RUN)).toEqual([]);
+  });
+
+  // sim_runs.NOT_THE_DRAFTS_SHOWN (F-b)
+  const NOT_SHOWN = "What would be sent is not what this page showed: another draft was approved since, or someone is "
+    + "sent another draft now. Read the run again, then send what it shows. Nothing was sent.";
+  test("another draft was approved since: the server's sentence stays beside the send, the run read again shows that "
+    + "draft, and the tick is given anew for it", async () => {
+    const theirs = draft({ id: "d9", ...APPROVAL, preview: { ...PREVIEW, subject: "Somebody else's" } });
+    const { server, user } = opened(approved(), {
+      [act("send")]: [{ status: 409, body: { detail: NOT_SHOWN } }, { body: SENT }],
+      [RUN_READ()]: { body: withDrafts(draft(APPROVAL), theirs) } });
+    await user.click(tick());
+    await user.click(button("Send to 3 people"));
+    expect(await screen.findByText("Somebody else's")).toBeInTheDocument();
+    expect(within(tick().closest(".panel")).getByText(NOT_SHOWN)).toBeInTheDocument();
+    expect(tick()).not.toBeChecked();
+    await user.click(tick());
+    expect(screen.getByText(NOT_SHOWN)).toBeInTheDocument();
+    await user.click(button("Send to 3 people"));
+    expect(await screen.findByRole("button", { name: "Halt" })).toBeInTheDocument();
+    expect(server.sent(act("send")).map((r) => r.json().drafts)).toEqual([["d1"], ["d9"]]);
+    expect(alerts()).toEqual([]);
+  });
+
+  test("... and when the draft read again waits for its approval, the sentence is said in the run's head", async () => {
+    const { user } = opened(approved(), { [act("send")]: { status: 409, body: { detail: NOT_SHOWN } },
+      [RUN_READ()]: { body: withDrafts(draft(APPROVAL), draft({ id: "d9" })) } });
+    await user.click(tick());
+    await user.click(button("Send to 3 people"));
+    expect(await screen.findByRole("button", { name: "Approve this draft" })).toBeInTheDocument();
+    expect(alerts()).toEqual([NOT_SHOWN]);
   });
 
   test("an answer that cannot be read: said, read again", async () => {

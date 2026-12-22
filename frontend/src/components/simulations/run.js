@@ -44,6 +44,12 @@ export function progress(run) {
   return { kinds, missing, step };
 }
 
+// The ids of the drafts a send is pressed for: each kind's newest, once approved, of the kinds somebody is sent NOW - a
+// draft's `preview` says so (N3463). Not by the people's `effective_tier`: until the send it is the create's, and a
+// manager who came on file since moves their person to the run's own draft (the send's rule, F-b's N3580).
+export const shownDrafts = (run) => progress(run).kinds.map((k) => k.written)
+  .filter((d) => d && d.preview && d.status === "approved").map((d) => d.id);
+
 // The kind of draft a simulated or a kept one is offered for, once Claude's is not ready: the one asked for; else, with
 // one kind written, the one that has none, or whose newest attempt failed; else (undefined) every kind the run needs -
 // a Tier 3 run whose own draft failed has no second call made (N3464), so its two are offered at once.
