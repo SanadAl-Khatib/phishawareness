@@ -18,12 +18,12 @@ export function useLatest() {
   }, []);
 }
 
-// A field a password or a connection's secret is typed into (Phase 9c, F-a, N3536 - as the Claude key's, N3410): an
-// UNCONTROLLED input, `ref={field.ref}` and no `value`. React writes a controlled input's value into its value
-// ATTRIBUTE, so what was typed stood in the page's HTML - DevTools, a saved copy, a CSS attribute selector's reach;
-// here it is in the field's value property alone. `read()` - what the field holds now; `empty()` empties it. While
-// the field is not shown (the directory's other form) what was typed is kept in memory, as a state would keep it, and
-// is in the field again when it is.
+// A field a password, a connection's secret or a recovery code is typed into (Phase 9c, F-a, N3536 - as the Claude
+// key's, N3410 -, and F-c): an UNCONTROLLED input, `ref={field.ref}` and no `value`. React writes a controlled
+// input's value into its value ATTRIBUTE, so what was typed stood in the page's HTML - DevTools, a saved copy, a CSS
+// attribute selector's reach; here it is in the field's value property alone. `read()` - what the field holds now;
+// `empty()` empties it; `focus()` sends the focus to it. While the field is not shown (the directory's other form)
+// what was typed is kept in memory, as a state would keep it, and is in the field again when it is.
 export function useTypedSecret() {
   const node = useRef(null);
   const kept = useRef("");
@@ -38,6 +38,7 @@ export function useTypedSecret() {
       kept.current = "";
       if (node.current) node.current.value = "";
     },
+    focus: () => node.current?.focus(),
   }), []);
 }
 

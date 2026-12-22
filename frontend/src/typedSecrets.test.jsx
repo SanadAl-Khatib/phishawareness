@@ -3,6 +3,8 @@
 // DevTools' Elements, outerHTML, a saved copy of the page, a CSS attribute selector's reach. Each such field holds it
 // in its value property alone (hooks.js useTypedSecret): never in an attribute, never in the serialised page - while
 // it is typed, after a refusal (the field keeps what was typed, as before), and after a save (emptied, as before).
+// F-c: a recovery code too - it works once, but one typed and never sent stays good (CodeStep, and CodeForm where it
+// takes one) - and nowhere in React's own state either, where nothing on the page would show it (TS-1).
 // Only fetch is replaced.
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -11,11 +13,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import AccountLink from "./components/AccountLink.jsx";
+import CodeStep from "./components/CodeStep.jsx";
 import Login from "./components/Login.jsx";
 import DirectoryPanel from "./components/integration/DirectoryPanel.jsx";
 import GoPhishSyncPanel from "./components/integration/GoPhishSyncPanel.jsx";
 import { useTypedSecret } from "./hooks.js";
-import { LOGIN, fakeServer } from "./test/server.js";
+import TwoStepPanel from "./components/TwoStepPanel.jsx";
+import { CODE, LOGIN, fakeServer, inMinutes } from "./test/server.js";
 
 const I = "/api/v1/tenants/t1/manage/integration";
 const SECRET = "violet-harbor-ceramic-47";
@@ -26,12 +30,13 @@ const ENTRA = { source: "tenant", ok: false, configured: true, error: "", entra_
   client_id_set: true, client_secret_set: true };
 const LDAP = { source: "tenant", ok: false, configured: true, error: "", ldap_uri: "ldaps://dc.contoso.test",
   ldap_base_dn: "DC=contoso", ldap_bind_dn: "svc@contoso.test", ldap_user_filter: "", bind_password_set: true };
-const STATUSES = { [`GET ${I}/gophish/status`]: { body: GOPHISH }, [`GET ${I}/entra/status`]: { body: ENTRA },
+const STATUSES = { "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 8 } }, [`GET ${I}/gophish/status`]: { body: GOPHISH }, [`GET ${I}/entra/status`]: { body: ENTRA },
   [`GET ${I}/ldap/status`]: { body: LDAP } };
 const LINK = { purpose: "invite", email: "new.person@example.test", organisation: "Northwind",
   expires_at: "2026-12-31T09:30:00Z" };
 const INSPECT = "POST /api/v1/account/link/inspect";
 const COMPLETE = "POST /api/v1/account/link/complete";
+const REPLACE = "POST /api/v1/auth/two-step/replace/start";
 const press = (user, name) => user.click(screen.getByRole("button", { name }));
 
 // each field: its panel or screen, how it is reached, its label, the save's button and request, what of the request
@@ -51,6 +56,12 @@ const FIELDS = [
   ["a link's new password", { view: <AccountLink token={"t".repeat(43)} onDone={() => {}} onCancel={() => {}} />,
     label: "New password", ready: () => screen.findByLabelText("New password"), also: "Repeat the password",
     save: "Set password", request: COMPLETE, sent: "password" }],
+  ["the sign-in's recovery code", { view: <CodeStep step={{ email: "op@example.test", expires_at: inMinutes(10) }}
+    onSignedIn={() => {}} onStartAgain={() => {}} onCancel={() => {}} />, label: "Recovery code",
+    ready: (user) => press(user, "Use a recovery code"), save: "Sign in", request: CODE, sent: "code" }],
+  ["a recovery code for a new authenticator app", { view: <TwoStepPanel />, label: /or a recovery code$/,
+    ready: async (user) => user.click(await screen.findByRole("button", { name: "Change authenticator app" })),
+    save: "Continue", request: REPLACE, sent: "code" }],
 ];
 
 // nowhere in the page but in a field's value property
@@ -60,6 +71,25 @@ function nowhereInThePage() {
     .filter((a) => a.value.includes(SECRET));
   expect(held).toEqual([]);
   expect(document.querySelector('input[value^="violet"]')).toBeNull();
+}
+// ... and in nothing React keeps for the page: its fibers and their states, props and update queues (F-c, TS-1 - a state
+// that held what was typed would draw the same page), the elements themselves left out
+function nowhereInReact() {
+  const seen = new Set(), found = [];
+  const all = [document.querySelector("#root, body > div"), ...document.querySelectorAll("*")]
+    .flatMap((el) => Object.keys(el).filter((key) => key.startsWith("__react")).map((key) => [el[key], key]));
+  expect(all.length).toBeGreaterThan(1);
+  while (all.length) {
+    const [it, path] = all.pop();
+    if (typeof it === "string") {
+      if (it.includes(SECRET)) found.push(path);
+    } else if (it && ["object", "function"].includes(typeof it) && !(it instanceof Node) && it !== window
+               && !seen.has(it)) {
+      seen.add(it);
+      for (const key of Object.keys(it)) all.push([it[key], `${path.slice(-80)}.${key}`]);
+    }
+  }
+  expect(found).toEqual([]);
 }
 const bodyOf = (request) => (typeof request.body === "string" && request.body.startsWith("{") ? request.json()
   : Object.fromEntries(request.form()));
@@ -81,11 +111,13 @@ describe("a secret typed is in its field's value alone (N3536)", () => {
       const { server, user, field } = await typed(it, REFUSED);
       expect(field).toHaveValue(SECRET);
       nowhereInThePage();
+      nowhereInReact();
       await press(user, it.save);
       expect(await screen.findByText("Refused in this test.")).toBeInTheDocument();
       expect(bodyOf(server.sent(it.request)[0])[it.sent]).toBe(SECRET);
       expect(screen.getByLabelText(it.label)).toHaveValue(SECRET);        // typed again only where it was wrong
       nowhereInThePage();
+      nowhereInReact();
     });
 
   test.each(FIELDS.filter(([, it]) => it.saved))("%s: a save sends it and empties the field; the next sends none",
@@ -151,6 +183,37 @@ describe("a secret typed is in its field's value alone (N3536)", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
   });
 
+  // an app's code that was wrong is emptied for the next one, and so is the field when the other kind is chosen (as
+  // before F-c): nothing is there to send, and the button says so
+  const WRONG = { status: 403, body: { detail: "That code is not right.", code: "wrong_code" } };
+  test("a code form's button is off again over the field it emptied", async () => {
+    for (const it of [FIELDS[5][1], { ...FIELDS[6][1], label: /or a recovery code$/ }]) {
+      const step = it.request === CODE;
+      fakeServer({ ...STATUSES, [it.request]: WRONG });
+      const { unmount } = render(<main>{it.view}</main>);
+      const user = userEvent.setup();
+      if (!step) await it.ready(user);
+      const field = screen.getByLabelText(step ? "Code from your authenticator app" : it.label);
+      const button = screen.getByRole("button", { name: it.save });
+      expect(button).toBeDisabled();
+      await user.type(field, "123456");
+      expect(button).toBeEnabled();
+      await user.click(button);
+      expect(await screen.findByText("That code is not right.")).toBeInTheDocument();
+      expect(field).toHaveValue("");
+      expect(button).toBeDisabled();
+      unmount();
+    }
+  });
+
+  test("the other kind of code chosen: the field is empty and its button off", async () => {
+    const { user, field } = await typed(FIELDS[5][1], REFUSED);
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    await press(user, "Use your authenticator app");
+    expect(field).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+  });
+
   test("a link's button waits for both passwords", async () => {
     fakeServer({ [INSPECT]: { body: LINK } });
     render(<main>{FIELDS[4][1].view}</main>);
@@ -188,7 +251,7 @@ describe("a secret typed is in its field's value alone (N3536)", () => {
 describe("no password field is drawn with a value (N3536)", () => {
   const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory()
     ? walk(join(dir, e.name)) : [join(dir, e.name)]));
-  const tagsOf = (text) => text.split(/<input\b/).slice(1).map((rest) => {
+  const tagsOf = (text, kind = /type="password"/) => text.split(/<input\b/).slice(1).map((rest) => {
     let depth = 0;                                                  // to the tag's end: a ">" outside its braces
     const end = [...rest].findIndex((ch) => {
       if (ch === "{") depth += 1;
@@ -196,7 +259,7 @@ describe("no password field is drawn with a value (N3536)", () => {
       return ch === ">" && depth === 0;
     });
     return rest.slice(0, end);
-  }).filter((tag) => /type="password"/.test(tag));
+  }).filter((tag) => kind.test(tag));
 
   test("in the console", () => {
     const tags = walk(resolve("src")).filter((f) => /\.jsx$/.test(f) && !/\.test\.jsx$/.test(f))
@@ -210,6 +273,14 @@ describe("no password field is drawn with a value (N3536)", () => {
     const tags = readdirSync(dir).filter((f) => f.endsWith(".js"))
       .flatMap((f) => tagsOf(readFileSync(join(dir, f), "utf-8")));
     expect(tags).toHaveLength(6);       // two sign-ins', a link's two, the webhook's header value, the service token
+    expect(tags.filter((tag) => /\svalue=/.test(tag))).toEqual([]);
+  });
+
+  // ... nor a field that takes a recovery code (F-c): the console's two are read above, as they are drawn
+  test("a recovery code's fields of the portal's page either", () => {
+    const text = readFileSync(resolve("..", "portal", "app", "static", "js", "employee.js"), "utf-8");
+    const tags = [...tagsOf(text, /autocapitalize="characters"/), ...tagsOf(text, /\$\{kind\}/)];
+    expect(tags).toHaveLength(2);       // the sign-in's, and the form of a signed-in person's own changes
     expect(tags.filter((tag) => /\svalue=/.test(tag))).toEqual([]);
   });
 });
