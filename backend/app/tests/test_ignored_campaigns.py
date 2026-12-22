@@ -439,6 +439,41 @@ def test_a_send_moves_no_hrs_count_trend_or_portal_signal_and_lowers_the_si_only
     assert (ann[0][2]["susceptibility_index"], ann[1][2]["susceptibility_index"]) == (7.1, 10.5)
 
 
+def test_a_trend_point_between_a_send_and_the_first_reaction_counts_nothing_of_the_campaign(client):
+    """Two organisations alike but for the run's send. Ann opens the run's email and clicks 2 days after it
+    was sent: a point a day after the send - scored on what had happened by then, a send alone - has her HRS,
+    band, counts and index as if the run had not been sent, and the run among the ignored, waiting. Judged on
+    all of her events the run would be a campaign of depth 0 on that day: 2 campaigns, her average 15 x w /
+    (w + w_run) and her HRS lower (the final review's s5-scores-5). By hand, from the click on: 2 + 15 = 17,
+    Tier 1, r 17.0; at the point 3 days after the send Winter weighs 0.5 ** (176 / 180) = 0.5078 and the run
+    0.5 ** (3 / 180) = 0.9885: the worst 16.80, the average (7.62 + 16.80) / 1.4963 = 16.32, half of each
+    16.6."""
+    day = timedelta(days=1)
+    sent, unsent = _organisation(client, "Sent", sent=True), _organisation(client, "Unsent", sent=False)
+    with base.SessionLocal() as s:
+        s.add_all(m.InteractionEvent(tenant_id=sent["tid"], campaign_id=sent["run"], employee_id=sent["Ann"],
+                                     event_type=m.EventType(kind), occurred_at=S + 2 * day)
+                  for kind in ("opened", "clicked"))
+        s.commit()
+        apart = [service.load_tenant_inputs(s, org["tid"]) for org in (sent, unsent)]
+        between = [inputs.score(S + day, until=S + day)[0][org["Ann"]]
+                   for inputs, org in zip(apart, (sent, unsent), strict=True)]
+        told = [(es.hrs, es.hrs_band, es.susceptibility_index, es.campaigns_scored, es.campaigns_engaged,
+                 es.campaigns_ignored, es.summary) for es in between]
+        assert told[0] == told[1] and told[0][3:6] == (1, 1, 0)
+        ex = apart[0].explain(sent["Ann"], as_of=S + day, until=S + day)
+        assert [c.campaign_id for c in ex.campaigns] == [sent["Winter"]]
+        assert [(i.campaign_id, i.counts) for i in ex.ignored] == [(sent["run"], False)]
+        after = apart[0].score(S + 3 * day, until=S + 3 * day)[0][sent["Ann"]]
+        assert (after.campaigns_scored, after.hrs) == (2, 16.6)
+    # and through the trend's own route: points 2 days apart, the last 3 days after the send
+    _Clock.at = S + 3 * day
+    points = [client.get(f"/api/v1/tenants/{org['tid']}/dashboard/employees/{org['Ann']}/trend"
+                         "?weeks=2&step_days=2", headers=org["admin"]).json()["points"]
+              for org in (sent, unsent)]
+    assert points[0][0] == points[1][0] and points[0][1]["hrs"] == 16.6
+
+
 def test_the_explanation_of_a_person_on_the_trends_path_lists_the_run_as_ignored(client):
     org = _organisation(client, "Acme", sent=True)
     with base.SessionLocal() as s:
