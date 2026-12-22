@@ -178,20 +178,28 @@ def _hold_for_delete(db: Session, tenant_id: str, campaign_id: str) -> None:
     sync and the recompute take it first (tenancy.lock_roster - the id selected, never the row, N2984); the
     run's row, as the send's claim and the halt take it before the campaign's; its targets', as a landing hit
     (recipients.record_landing_events), a webhook and an edit of the link take theirs before the campaign's;
-    then the campaign's - from there on nothing new can refer to it.
+    then the campaign's - from there on nothing new can refer to it. Then the targets once more: one recorded
+    after the first look at them was not held, and its person's next event could be holding it while it waits
+    for the campaign's row (N3605). Any not to be had at once: all is let go, as below.
 
     But a draft's store or approval takes the campaign's row before the run's (sim_runs._hold_unsent, N3492),
     so this never WAITS for that row while it holds another: held by another request, everything is let go,
     the campaign's row waited for alone, and the whole asked again - HOLD_TRIES times, then 503 (N3528).
-    SQLite: only reads - its one writer has the database from its first DELETE on."""
+    SQLite: the organisation's lock is the database's write lock, held from the first statement: the rest are
+    reads, and a second delete finds the campaign gone (N3606)."""
+    from app.api.sim_runs import lock_people  # here: sim_runs imports this package (N3421)
+
     run, t = m.SimRun.campaign_id, m.CampaignTarget
     campaign = select(m.Campaign.id).where(m.Campaign.id == campaign_id)
+    targets = select(t.id).where(t.campaign_id == campaign_id)
     for _ in range(HOLD_TRIES):
-        db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True)).all()
+        lock_people(db, tenant_id)
         db.execute(select(run).where(run == campaign_id).with_for_update()).all()
-        db.execute(select(t.id).where(t.campaign_id == campaign_id).with_for_update()).all()
+        db.execute(targets.with_for_update()).all()
         if db.execute(campaign.with_for_update(skip_locked=True)).first() is not None:
-            return
+            held = db.execute(targets.with_for_update(skip_locked=True)).all()
+            if len(held) == len(db.execute(targets).all()):
+                return
         db.rollback()
         there = db.execute(campaign.with_for_update()).first() is not None       # held by nothing of ours
         db.rollback()

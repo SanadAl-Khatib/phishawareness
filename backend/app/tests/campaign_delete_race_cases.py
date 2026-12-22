@@ -341,6 +341,18 @@ def a_delete_right_after_an_edit_leaves_the_edit_its_answer():
     _holds((answer, said[-1]), ((200, "Renamed"), (200, told.cid)), told.cid)
 
 
+def a_second_delete_at_once_finds_the_campaign_gone():
+    """Two managers delete it at the same moment: the first one's delete is on the audit trail, and the second
+    is told there is none (on SQLite too - the tenth adversarial check's D10-5)."""
+    for statement in ("DELETE FROM interaction_events", DELETE_CAMPAIGN):
+        run = Run(sent=True)
+        _holds(at_once(run.delete, run.delete, statement),
+               ((200, run.id), (404, "campaign not found")), run.id)
+        with base.SessionLocal() as s:
+            rows = s.query(m.AuditLog).filter_by(tenant_id=run.tid, action="delete_campaign").count()
+        assert rows == 1, rows
+
+
 CASES = [a_delete_as_the_run_is_sent_waits_for_the_send, a_send_as_the_run_is_deleted_finds_it_gone,
          a_delete_as_the_run_ends_waits_for_its_end, an_end_as_the_run_is_deleted_finds_it_gone,
          a_delete_as_an_event_is_stored_takes_it_too, an_event_told_as_its_campaign_is_deleted_is_not_stored,
@@ -353,14 +365,46 @@ CASES = [a_delete_as_the_run_is_sent_waits_for_the_send, a_send_as_the_run_is_de
          a_delete_as_the_scores_are_computed_again_takes_them_too,
          a_delete_as_its_link_is_changed_waits_for_the_edit,
          an_edit_as_its_campaign_is_deleted_finds_it_gone,
-         a_delete_right_after_an_edit_leaves_the_edit_its_answer]
+         a_delete_right_after_an_edit_leaves_the_edit_its_answer,
+         a_second_delete_at_once_finds_the_campaign_gone]
 
 
-# --- Postgres's alone (SQLite holds nothing before the delete's first DELETE) -------------------------------
-def a_second_delete_at_once_finds_the_campaign_gone():
-    run = Run(sent=True)
-    _holds(at_once(run.delete, run.delete, DELETE_CAMPAIGN),
-           ((200, run.id), (404, "campaign not found")), run.id)
+# --- Postgres's alone (SQLite's one writer has the whole database from the delete's first statement) --------
+def a_recipient_recorded_between_the_deletes_holds_is_held_too():
+    """The delete has held every recipient it saw and is about to hold the campaign, when a delivery records a
+    new one and commits; that person's next event - a click, or their page's beacon - holds their row and is
+    about to store, which asks for the campaign's row: a delete that held the campaign alone would then wait
+    for theirs - a deadlock (the tenth adversarial check's D10-1)."""
+    for what in ("a click", "the beacon"):
+        told = Told()
+        late, (auth, _) = told.another(), signed_in(told.tid, "operator")
+        said: dict = {}
+        holding = threading.Event()
+        deleting = threading.Thread(target=lambda told=told, auth=auth, said=said: said.update(
+            delete=deleted(told.tid, told.cid, auth)))
+        following = threading.Thread(target=lambda late=late, what=what, said=said: said.update(
+            next=late.deliver() if what == "a click" else late.beacon()))
+
+        def between(conn, cursor, statement, parameters, context, executemany, *, said=said, late=late,
+                    following=following, holding=holding, deleting=deleting):
+            if "SKIP LOCKED" in statement and "FROM campaigns" in statement and "first" not in said:
+                said["first"] = late.deliver("Email Opened")
+                following.start()
+                holding.wait(WAIT)
+            elif said.get("first") and statement.startswith(STORE) and not holding.is_set():
+                holding.set()                    # their row held: until the delete waits for it, or has ended
+                _waits_or_ends(deleting)
+        event.listen(base.engine, "before_cursor_execute", between)
+        try:
+            deleting.start()
+            deleting.join(3 * WAIT)
+            assert holding.is_set(), "the second event never came to its store"
+            following.join(3 * WAIT)
+        finally:
+            event.remove(base.engine, "before_cursor_execute", between)
+        after = (200, "recorded") if what == "a click" else 202
+        _holds((said.get("first"), said.get("next"), said.get("delete")),
+               ((200, "recorded"), after, (200, told.cid)), told.cid)
 
 
 def a_campaign_held_every_time_is_busy_and_nothing_is_deleted():
@@ -389,5 +433,5 @@ def a_campaign_held_every_time_is_busy_and_nothing_is_deleted():
     assert left(run.id) == before, left(run.id)
 
 
-POSTGRES_CASES = [a_second_delete_at_once_finds_the_campaign_gone,
+POSTGRES_CASES = [a_recipient_recorded_between_the_deletes_holds_is_held_too,
                   a_campaign_held_every_time_is_busy_and_nothing_is_deleted]

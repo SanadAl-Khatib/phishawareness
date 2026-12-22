@@ -82,6 +82,20 @@ class Told:
             s.commit()
             self.tid, self.cid, self.eid = tenant.id, campaign.id, person.id
 
+    def another(self, name: str = "Bo Ray") -> Told:
+        """One more person of the same organisation, whom the campaign has no recipient's row of yet: what is
+        told of them."""
+        other = object.__new__(type(self))
+        tag = uuid.uuid4().hex[:10]
+        other.__dict__.update(self.__dict__, rid=f"rid-{tag}", email=f"bo.{tag}@race.example")
+        with base.SessionLocal() as s:
+            person = m.Employee(tenant_id=self.tid, full_name=name, email=other.email, department="Finance",
+                                job_title="Clerk")
+            s.add(person)
+            s.commit()
+            other.eid = person.id
+        return other
+
     def _event(self, message: str) -> dict:
         """As GoPhish words it: a send has no details, so no rid."""
         return {"email": self.email, "message": message, "time": AT.isoformat().replace("+00:00", "Z"),
