@@ -42,11 +42,14 @@ export function useTypedSecret() {
   }), []);
 }
 
-// What the field of a connection's stored secret says of itself (Phase 9c, SR-11; F-c, TS-4): it is no sign-in's
-// password - the browser does not fill this site's own saved one into it - and the password managers that read an
-// attribute of their own are asked to leave it alone; none of it guarantees that none offers to save what is typed.
-export const STORED_SECRET = { autoComplete: "new-password", spellCheck: false, autoCapitalize: "off",
-  "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "" };
+// The field of a connection's stored secret (Phase 9c, SR-11; F-c, TS-4): a text field drawn as dots (styles.css,
+// `data-secret`). As a password field it brought the browser's offer to keep the secret, in clear, in its password
+// store: Chromium takes a field that a script empties after the save for a changed password (the final security
+// review, screens-5). No saved password is filled into a text field either. "off" keeps what is typed out of the
+// browser's form history and out of the pages it restores; without a spell check or writing suggestions no service is
+// sent it. The password managers that read an attribute of their own are asked to leave it alone.
+export const STORED_SECRET = { type: "text", autoComplete: "off", spellCheck: false, autoCapitalize: "off",
+  writingsuggestions: "false", "data-secret": "", "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "" };
 
 // What a live region says. A region whose text does not change is not
 // announced - so the same sentence said twice would be heard once: the

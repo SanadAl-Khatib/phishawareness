@@ -238,22 +238,32 @@ describe("a secret typed is in its field's value alone (N3536)", () => {
     nowhereInThePage();
   });
 
-  // a connection's secret says what the Claude key's field says (SR-11; F-c, TS-4): "new-password", so that the browser
-  // does not fill this site's own saved password into it; and the password managers that read an attribute of their own
-  // are asked to leave it alone - no attribute guarantees that none offers to save it
+  // A connection's secret says what the Claude key's field says (SR-11; F-c, TS-4). It is no password field any more
+  // (the final security review, screens-5): Chromium takes a "new-password" field that a script empties after the save
+  // for a changed password and offered to keep the key, in clear, at every save - and a password field with
+  // autocomplete "off" once the view was left. A text field of dots is neither filled nor offered; "off" keeps what is
+  // typed out of the browser's form history and out of what it restores after a restart, and no service reads it as
+  // text to check or to go on with. The password managers that read an attribute of their own are asked as before.
   test.each(FIELDS.filter(([, it]) => it.saved))("%s is no sign-in's password to a password manager", async (_, it) => {
     const { field } = await typed(it, it.saved);
-    const says = { type: "password", autocomplete: "new-password", spellcheck: "false", autocapitalize: "off",
-                   "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "" };
+    const says = { type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "off",
+                   writingsuggestions: "false", "data-secret": "", "data-1p-ignore": "", "data-lpignore": "true",
+                   "data-bwignore": "" };
     expect(Object.fromEntries(Object.keys(says).map((name) => [name, field.getAttribute(name)]))).toEqual(says);
+  });
+
+  test("and it is drawn as dots, its hint in words", () => {
+    const sheet = readFileSync(resolve("src", "styles.css"), "utf-8");
+    expect(sheet).toMatch(/^input\[data-secret\] \{ -webkit-text-security: disc; \}$/m);
+    expect(sheet).toMatch(/^input\[data-secret\]::placeholder \{ -webkit-text-security: none; \}$/m);
   });
 });
 
-// The rule for every field to come: no password field of the console or the portal's page is drawn with its value
-describe("no password field is drawn with a value (N3536)", () => {
+// The rule for every field to come: no field of a password or a secret of the console or the portal's page is drawn with its value
+describe("no field of a secret is drawn with a value (N3536)", () => {
   const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory()
     ? walk(join(dir, e.name)) : [join(dir, e.name)]));
-  const tagsOf = (text, kind = /type="password"/) => text.split(/<input\b/).slice(1).map((rest) => {
+  const tagsOf = (text, kind = /type="password"|\.\.\.STORED_SECRET/) => text.split(/<input\b/).slice(1).map((rest) => {
     let depth = 0;                                                  // to the tag's end: a ">" outside its braces
     const end = [...rest].findIndex((ch) => {
       if (ch === "{") depth += 1;

@@ -220,12 +220,13 @@ describe("a status read again that answers late", () => {
 });
 
 describe("the key field (SR-11)", () => {
-  test("a password field the password managers leave alone, not inside a <form> - and the code field a one-time code",
+  test("a field of dots the password managers leave alone, not inside a <form> - and the code field a one-time code",
     async () => {
       await shown();
       const key = field(settings(), KEY_FIELD);
-      expect(key).toHaveAttribute("type", "password");
-      expect(key).toHaveAttribute("autocomplete", "new-password");
+      expect(key).toHaveAttribute("type", "text");                    // why: typedSecrets.test.jsx
+      expect(key).toHaveAttribute("data-secret");
+      expect(key).toHaveAttribute("autocomplete", "off");
       expect(key).toHaveAttribute("spellcheck", "false");
       expect(key).toHaveAttribute("autocapitalize", "off");
       expect(key).toHaveAttribute("data-1p-ignore");

@@ -58,7 +58,7 @@ describe("every Integration label is tied to its field", () => {
     render(<GoPhishSyncPanel tenantId="t1" role="org_admin" />);
     expect(await screen.findByRole("combobox", { name: "TLS certificate verification" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "GoPhish admin URL" })).toBeInTheDocument();
-    expect(screen.getByLabelText(/^API key/)).toHaveAttribute("type", "password");
+    expect(screen.getByLabelText(/^API key/)).toHaveAttribute("data-secret");
   });
 });
 

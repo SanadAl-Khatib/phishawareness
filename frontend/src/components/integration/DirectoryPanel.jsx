@@ -164,7 +164,7 @@ export default function DirectoryPanel({ tenantId, role }) {
             <input id={`${ids}-2`} className="input" value={clientId} onChange={(e) => setClientId(e.target.value)}
                    placeholder={ownSet("client_id_set") ? "---- (set - blank keeps)" : "app registration client id"} />
             <label className="int-label" htmlFor={`${ids}-3`}>Client secret {ownSet("client_secret_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input id={`${ids}-3`} className="input" type="password" ref={secret.ref} {...STORED_SECRET}
+            <input id={`${ids}-3`} className="input" ref={secret.ref} {...STORED_SECRET}
                    placeholder={ownSet("client_secret_set") ? "-------- (unchanged)" : "client secret value"} />
             <div style={{ marginTop: 8 }}>
               <button className="btn-primary btn-sm" onClick={save} aria-disabled={wait}>{busy === "save" ? "Saving..." : "Save & test"}</button>
@@ -182,7 +182,7 @@ export default function DirectoryPanel({ tenantId, role }) {
             <label className="int-label" htmlFor={`${ids}-5`}>Bind DN (read-only service account)</label>
             <input id={`${ids}-5`} className="input" value={bindDn} onChange={(e) => setBindDn(e.target.value)} placeholder="svc-directory@corp.local  or  CN=svc,OU=...,DC=corp,DC=local" />
             <label className="int-label" htmlFor={`${ids}-6`}>Bind password {ownSet("bind_password_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input id={`${ids}-6`} className="input" type="password" ref={bindPw.ref} {...STORED_SECRET}
+            <input id={`${ids}-6`} className="input" ref={bindPw.ref} {...STORED_SECRET}
                    placeholder={ownSet("bind_password_set") ? "-------- (unchanged)" : "service account password"} />
             <label className="int-label" htmlFor={`${ids}-7`}>Search base DN</label>
             <input id={`${ids}-7`} className="input" value={baseDn} onChange={(e) => setBaseDn(e.target.value)} placeholder="DC=corp,DC=local" />

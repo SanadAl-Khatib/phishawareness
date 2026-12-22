@@ -16,10 +16,9 @@ import { dayOf } from "./SignInCountries.jsx";
 // - The status: the provider; whether a key is set, when and by whom - never the key; the last Test; today's (UTC)
 //   drafts and estimated spend against the caps, with what calls in flight hold; the switch AI_DRAFTS and the breaker;
 //   who saved it last.
-// - The form (not a <form>: the key field sits in none, as GoPhish's - a browser's password manager offers to save a
-//   password field's value when its form is sent, and ignores autocomplete="off" on one - SR-11): the provider,
-//   fixed; the model; the key - a password field the password managers leave alone (new-password, their own ignore
-//   attributes, no spell check or capitals), write-only: empty whatever is saved, "(set - leave blank to keep)",
+// - The form (not a <form>: the key field sits in none, as GoPhish's - a browser's password manager offers to save
+//   what a form is sent with - SR-11): the provider,
+//   fixed; the model; the key - a field of dots the password managers leave alone (hooks.js STORED_SECRET), write-only: empty whatever is saved, "(set - leave blank to keep)",
 //   emptied after a save, and a key typed and not yet saved is dropped at a return from the browser's cache (away.js
 //   holdSecret - G1b). The field is UNCONTROLLED (N3410, the fourth adversarial check's K8-a-2): React writes a
 //   controlled input's value into its value attribute, so the key would be in the page's HTML - DevTools, a saved
@@ -341,8 +340,7 @@ export default function AIProvider() {
             <label htmlFor={`${id}-key`}>
               Claude API key{status.key_set && <> <span className="faint">(set - leave blank to keep)</span></>}
             </label>
-            <input id={`${id}-key`} ref={keyField} className="input mono" type="password"
-                   {...STORED_SECRET}
+            <input id={`${id}-key`} ref={keyField} className="input mono" {...STORED_SECRET}
                    placeholder={status.key_set ? "(unchanged)" : "Paste the key from the Claude Console"}
                    onChange={(e) => { setTyped(e.target.value !== ""); setKeyLine(""); }} />
             <div className="field-hint">

@@ -167,7 +167,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
             <label className="int-label" htmlFor={`${ids}-1`}>GoPhish admin URL</label>
             <input id={`${ids}-1`} className="input" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); setUrlEdited(true); }} placeholder="https://127.0.0.1:3333" />
             <label className="int-label" htmlFor={`${ids}-2`}>API key {st && st.api_key_set && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input id={`${ids}-2`} className="input" type="password" ref={apiKey.ref} {...STORED_SECRET}
+            <input id={`${ids}-2`} className="input" ref={apiKey.ref} {...STORED_SECRET}
                    placeholder={st && st.api_key_set ? "-------- (unchanged)" : "paste GoPhish API key"} />
             <label className="int-label" htmlFor={`${ids}-3`}>TLS certificate verification</label>
             <select id={`${ids}-3`} className="input" value={verifyTls === null ? "" : String(verifyTls)}
