@@ -218,6 +218,7 @@ people.
 | `docs/INTEGRATIONS_GUIDE.md` | directory sync (Entra/LDAP) + GoPhish control |
 | `SECURITY.md` | the secure-coding review and hardening |
 | `docs/Administration.md` | admin, migrations, calibration |
+| `docs/DEMO_RUN_GUIDE.md` | the demo of a local run, step by step: its preparation, the session, what to do if something fails |
 | `docs/Evaluation.md` | evaluation plan & results |
 | `docs/Capstone2_Spec.md` | the locked design spec |
 

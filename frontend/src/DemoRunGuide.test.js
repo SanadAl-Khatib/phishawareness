@@ -1,0 +1,357 @@
+// Phase 9c, Doc7 (the plan's section 11; decisions 9 and 36 (1); CP-16, CP-17, SR-15, N3129): docs/DEMO_RUN_GUIDE.md,
+// the page the person who shows the demo follows in front of the judges. A wrong word there is found in front of them,
+// so it is held to the code word by word: every word in bold and every quoted one is what the named file draws or
+// prints (both ways: a new one in the guide needs its file here), and every number is the code's. Who is in the demo
+// and what their scores come to is held by the backend's own test, test_demo_run_guide.py, on a database the demo's
+// seed made. The guide is read as a file, its lines joined.
+import { expect, test } from "vitest";
+import { offeredKind, progress } from "./components/simulations/run.js";
+import { flat, isThere, number, one, part, read, words } from "./test/documents.js";
+
+const GUIDE = "docs/DEMO_RUN_GUIDE.md";
+const APP = "frontend/src/App.jsx";
+const WORDS = "frontend/src/draftWords.js";
+const UI = "frontend/src/components";
+const RUN = `${UI}/simulations`;
+const RUNS = "backend/app/api/sim_runs.py";
+const CONSTANTS = "backend/app/scoring/constants.py";
+const LANDING = "backend/app/static/sim_landing.html";
+const KEPT = "backend/scripts/demo_kept.py";
+const READY = "backend/scripts/demo_ready.py";
+const guide = () => flat(read(GUIDE));
+const step = (n) => part(GUIDE, `### Step ${n}. `);
+
+// what a file draws or prints: its comments left out, a text written in pieces joined, an entity as its character
+const says = (path) => {
+  const text = read(path).replace(/^\s*(?:\/\/|#|REM\b).*$/gm, "");
+  const joined = path.endsWith(".py") ? text.replace(/"\s*\n\s*f?"/g, "") : text.replace(/(["'`])\s*\+\s*(["'`])/g, "");
+  return flat(joined).replaceAll("&apos;", "'");
+};
+// ... a short word as a text of its own there, never a part of a name in the code
+const draws = (text, word) => {
+  if (word.length > 14) return text.includes(word);
+  const plain = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:[>"'\`}|]\\s*|\\] )${plain}(?:\\s*[<"'\`{:]| [-(])`).test(text);
+};
+const listed = (byFile) => Object.values(byFile).flat();
+
+// the words the guide writes in bold, by the file that draws them
+const BOLD = {
+  [APP]: ["AI provider", "Overview", "People", "Simulations", "Manage", "Organisation", "Recompute", "Recomputing...",
+    "Sign out", "How this score is calculated"],
+  [`${UI}/ThemeSwitch.jsx`]: ["Dark mode"],
+  [`${UI}/AIProvider.jsx`]: ["Model", "People in a run", "Drafts a day", "Dollars a day", "Save", "Test",
+    "The organisations allowed to draft with Claude", "Remove the key"],
+  [`${UI}/StillThere.jsx`]: ["Stay signed in"],
+  [`${UI}/SignedOut.jsx`]: ["Sign in again"],
+  [`${UI}/ConfirmNetwork.jsx`]: ["Go on"],
+  [`${UI}/Login.jsx`]: ["Sign in"],
+  [`${UI}/CodeStep.jsx`]: ["Enter your code", "Sign in"],
+  [`${UI}/Entrance.jsx`]: ["Try again"],
+  [`${UI}/Organisations.jsx`]: ["All organisations", "Open"],
+  [`${UI}/Overview.jsx`]: ["Risk band distribution", "Department heatmap", "Campaigns"],
+  [`${UI}/Simulations.jsx`]: ["+ New run"],
+  [`${RUN}/RunForm.jsx`]: ["Name", "Tier", "Attack vector", "Who gets it", "A whole department", "Department",
+    "Make the run"],
+  [`${RUN}/run.js`]: ["Tier 1 - generic", "Tier 3 - manager impersonation", "Credential harvest", "Link only"],
+  [`${RUN}/RunList.jsx`]: ["Open"],
+  [`${RUN}/RunView.jsx`]: ["Back to the runs"],
+  [`${RUN}/RunHead.jsx`]: ["Drafted", "Approved", "Sent", "Running", "Completed", "Complete", "Halt"],
+  [`${RUN}/DraftStep.jsx`]: ["Draft with Claude", "Drafting...", "Draft the missing email with Claude",
+    "Use this kept draft", "Use the simulated draft"],
+  [`${RUN}/DraftCard.jsx`]: ["The draft from their manager", "The Tier 2 draft", "Approve this draft",
+    "Write this one again with Claude"],
+  [`${RUN}/SendStep.jsx`]: ["Send it to the demo inbox"],
+  [`${RUN}/DemoInbox.jsx`]: ["Demo inbox", "Open", "Report phishing"],
+  [`${RUN}/LiveTrace.jsx`]: ["Live trace"],
+  [`${RUN}/trace.js`]: ["Sent", "Opened", "Clicked the link", "Focused a field", "Typed without sending",
+    "Sent the form", "Reported"],
+  [LANDING]: ["Sign in to continue", "Work email", "Password", "Sign in"],
+  [`${RUN}/RunCalculation.jsx`]: ["The calculation", "Everyone in the run", "HRS before the run", "HRS now"],
+  [`${UI}/EmployeeDrawer.jsx`]: ["Compromise depth by campaign"],
+  [`${UI}/ScoreExplanation.jsx`]: ["How this score adds up", "How this score is calculated"],
+  [`${UI}/ScoreCalculation.jsx`]: ["The formula", "The half-life", "A worked example", "The bands",
+    "Today's weights beside the team's study"],
+  [`${UI}/Manage.jsx`]: ["Settings"],
+  [`${UI}/ManageSettings.jsx`]: ["Scoring model"],
+};
+// ... in bold too, and held apart: the address, a button that counts and the depth (below), two people of the demo (the
+// backend's test)
+const BOLD_APART = ["bold", "localhost", "Dana Barakat", "Farah Hamdan", "Send to 9 people", "57"];
+
+// the quoted words, by the file that draws or prints them
+const QUOTED = {
+  [`${UI}/AIProvider.jsx`]: ["Claude answered in"],
+  [APP]: ["Signed in until"],
+  [`${UI}/StillThere.jsx`]: ["Still there?"],
+  [`${UI}/People.jsx`]: ["Search by name or job title"],
+  [`${UI}/Entrance.jsx`]: ["Could not check the server"],
+  [`${UI}/SignedOut.jsx`]: ["Signed out after inactivity"],
+  [`${UI}/ConfirmNetwork.jsx`]: ["Type your code to go on"],
+  "Start-Demo.bat": ["PhishAwareness demo - API", "PhishAwareness demo - console"],
+  [READY]: ["Something already answers on port"],
+  [KEPT]: ["Something answers on port", "There is no kept copy to put back", "[OK] The kept copy was taken",
+    "[OK] The kept copy (taken"],
+  [`${UI}/Simulations.jsx`]: ["No new run yet: the super administrator has not allowed this organisation"],
+  [`${RUN}/RunForm.jsx`]: ["too many for a run"],
+  [`${RUN}/RunHead.jsx`]: ["Next: draft its email.", "It is completed: its links record nothing any more."],
+  [`${RUN}/RunView.jsx`]: ["Complete this run?", "Approved."],
+  [`${RUN}/DraftStep.jsx`]: ["or one approved for an earlier run"],
+  [`${RUN}/DraftCard.jsx`]: ["waits for approval", "approved"],
+  [WORDS]: ["Its red flags", "No Claude key is set",
+    "Claude could not be reached - check this PC's internet connection."],
+  [`${RUN}/SendStep.jsx`]: ["I confirm this phishing simulation is authorised for these people."],
+  [`${RUN}/DemoInbox.jsx`]: ["You stand in for", "reported"],
+  [`${RUN}/LiveTrace.jsx`]: ["live", "not up to date"],
+  [`${RUN}/trace.js`]: ["without engaging - protective credit"],
+  "backend/app/static/sim_teaching.html": ["This was a phishing simulation"],
+  [`${UI}/DraftFrame.jsx`]: ["Simulated - not written by Claude"],
+  "backend/app/ai/caps.py": ["Today's drafts are used up"],
+};
+// ... a part of a longer text, and a word the code holds as a name: what stands there
+const IN_CODE = {
+  "was put back": [KEPT, ") was put back: {demo}."],
+  "partial credit": [`${RUN}/trace.js`, '"also engaged - partial credit"'],
+  "a mild one can lower it": [`${RUN}/RunCalculation.jsx`, "older ones counting less, so a mild one can lower it."],
+  running: [`${RUN}/Status.jsx`, 'running: "band-Low"'],
+  halted: [`${RUN}/Status.jsx`, 'halted: "band-High"'],
+};
+// ... what the person types, two sections of another document, and what is worked out (held below)
+const QUOTED_APART = ["Kept drafts", "Judges", "Dana Barakat", "HR - 9 people",
+  "Claude is writing two emails - each can take up to about two minutes.", "57 of at most 57 points",
+  "Dana Barakat's score if nothing more happens", "AI provider: Claude for the local runs", "Simulations: local runs"];
+// what the person may say is theirs, no word of the screen
+const screen = () => guide().replace(/\*You can say:\* "[^"]*"/g, "");
+const found = (text, pattern) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]))].sort();
+const all = (...lists) => [...new Set(lists.flat())].sort();
+
+test("every word in bold is on the screen as written - and every file that draws it still does", () => {
+  expect(found(guide(), /\*\*(.+?)\*\*/g)).toEqual(all(listed(BOLD), BOLD_APART));
+  for (const [file, its] of Object.entries(BOLD)) {
+    for (const word of its) expect(draws(says(file), word), `${file}: ${word}`).toBe(true);
+  }
+});
+
+test("every quoted word is what the page or the program says", () => {
+  expect(found(screen(), /"([^"]+)"/g)).toEqual(all(listed(QUOTED), Object.keys(IN_CODE), QUOTED_APART));
+  // demo_kept.main writes a refusal's first letter as a capital
+  expect(read(KEPT)).toContain("{str(e)[:1].upper()}{str(e)[1:]}");
+  const refusals = (text) => text.replace(/(Refused\(f?")(\w)/g, (_, before, first) => before + first.toUpperCase());
+  for (const [file, its] of Object.entries(QUOTED)) {
+    const text = file === KEPT ? refusals(says(file)) : says(file);
+    for (const word of its) expect(draws(text, word), `${file}: ${word}`).toBe(true);
+  }
+  for (const [word, [file, code]] of Object.entries(IN_CODE)) expect(says(file), `${file}: ${word}`).toContain(code);
+  expect(says(`${RUN}/Status.jsx`)).toMatch(/<span className="dot" \/>\{status\}/);
+  // the two sections it sends the reader to
+  for (const heading of ["## AI provider: Claude for the local runs", "## Simulations: local runs"]) {
+    expect(read("docs/Administration.md")).toContain(`\n${heading}`);
+  }
+});
+
+test("the words that hold a number or a name, as the page builds them", () => {
+  expect(says(`${UI}/shared.jsx`)).toContain('people = (k) => `${k} ${k === 1 ? "person" : "people"}`');
+  expect(says(`${RUN}/RunForm.jsx`)).toContain(
+    '{name} - {people(n)}{n > cap ? ", too many for a run: pick people instead" : ""}');
+  expect(says(`${RUN}/SendStep.jsx`)).toContain("`Send to ${people(run.people.length)}`");
+  const writing = says(`${RUN}/DraftStep.jsx`);
+  expect(writing).toMatch(/Claude is writing\{" "\}/);
+  expect(writing).toContain('? "two emails - each" : "the email - it"} can take up to about two minutes.');
+  expect(says(`${UI}/WhatIf.jsx`)).toContain("`${found.name}'s score if nothing more happens`");
+  expect(says(`${RUN}/trace.js`)).toContain("`${p.compromise_depth} of at most ${most} points`");
+  expect(says(`${RUN}/DraftCard.jsx`))
+    .toContain("As ${part.people[0]?.full_name || framed.full_name} will receive it:");
+});
+
+test("the files, the addresses and the ports are the launcher's", () => {
+  const text = guide();
+  for (const file of ["Start-Demo.bat", "Keep-Demo.bat", "Reset-Demo.bat", "Start-PhishAwareness.bat", "setup.bat",
+    "SECURITY.md", "docs/Administration.md"]) {
+    expect(isThere(file), file).toBe(true);
+    expect(text, file).toContain(`\`${file}\``);
+  }
+  const start = read("Start-Demo.bat");
+  expect(start).toContain('start "" http://localhost:5173');
+  expect(step(1)).toContain("opens at `http://localhost:5173`. The address must say **localhost**.");
+  expect(one(READY, /^PORTS = \(([^)]*)\)/m)).toBe("8000, 5173");
+  expect(text).toContain("the same two ports, 8000 and 5173");
+  expect(text).toContain(`waits up to ${number(READY, "WAIT_S")} seconds for them`);
+  // it installs nothing and leaves the trusted countries off, so neither is a step here
+  expect(start).toContain('set "SIGN_IN_COUNTRIES=off"');
+  expect(start).toContain('set "NIGHTLY_RECOMPUTE=0"');
+  // both steps refuse while the demo runs; what is replaced is set aside
+  expect(one(KEPT, /\ndef keep\([\s\S]*?"""[\s\S]*?"""([\s\S]*?)\n\ndef reset/)).toContain("_stopped()");
+  expect(one(KEPT, /\ndef reset\([\s\S]*?"""([\s\S]*)/)).toContain("_stopped()");
+  expect(text).toContain("Both refuse while the demo runs");
+});
+
+test("the sign-in's times, and the question before it ends", () => {
+  const sessions = "backend/app/accounts/sessions.py";
+  const idle = one(sessions, /^IDLE = timedelta\(minutes=(\d+)\)/m);
+  const whole = one(sessions, /^ABSOLUTE = timedelta\(hours=(\d+)\)/m);
+  expect(guide()).toContain(`A sign-in lasts at most ${whole} hours, and it ends after ${idle} minutes without use.`);
+});
+
+test("the settings to check, against the page's own bounds and the demo's department", () => {
+  const settings = part(GUIDE, "## 1. Prepare the demo");
+  const PROVIDER = "backend/app/ai/provider.py";
+  expect(settings).toContain(`| **People in a run** | ${number(PROVIDER, "PER_RUN_CEILING")}. With fewer than 9`);
+  const [, low, high] = one(PROVIDER, /\nBOUNDS = (\{[\s\S]*?\})/).match(/"daily_draft_cap": \((\d+), (\d+)\)/);
+  const [, drafts] = settings.match(/\*\*Drafts a day\*\* \| (\d+) or more/);
+  expect(Number(drafts)).toBeGreaterThanOrEqual(Number(low));
+  expect(Number(drafts)).toBeLessThanOrEqual(Number(high));
+  // the model the user chose, which a new install starts with
+  const model = one("backend/app/db/models.py", /\nAI_DEFAULT_MODEL = "([^"]+)"/);
+  expect(settings).toContain(`| **Model** | ${one(PROVIDER, new RegExp(`"${model}", "([^"]+)"`))} |`);
+  // a new key or another tick needs the code, the rest does not (AIProvider's `coded`)
+  expect(says(`${UI}/AIProvider.jsx`)).toContain('const coded = key !== "" || ticksChanged;');
+  expect(settings).toContain("A new key or another tick also needs the code from your authenticator app");
+  // no <form>: Enter in a field saves nothing (SR-11)
+  expect(says(`${UI}/AIProvider.jsx`)).not.toMatch(/<form|onKeyDown|onSubmit/);
+  expect(settings).toContain("press **Save**: the Enter key does not save here.");
+});
+
+test("the points of steps 7 to 9 are the scoring model's", () => {
+  const points = Object.fromEntries([...one(CONSTANTS, /\nCD_POINTS = \{([\s\S]*?)\n\}/).matchAll(/"(\w+)": (\d+)/g)]
+    .map(([, name, n]) => [name, Number(n)]));
+  const parts = [points.opened, points.clicked, points.dwell_over_threshold, points.field_focus, points.submitted];
+  const depth = parts.reduce((sum, n) => sum + n, 0);
+  const weight = Number(one(CONSTANTS, /\nTIER_SEVERITY = \{1: [\d.]+, 2: [\d.]+, 3: ([\d.]+)\}/));
+  expect(step(9)).toContain(`${parts.join(" + ")} = ${depth}`);
+  const risk = Number((depth * weight).toFixed(2));
+  expect(step(9)).toContain(`${depth} x ${weight} = ${risk}: her depth, the weight of a Tier 3 email`);
+  expect(step(7)).toContain(`is **${depth}**, and under it stands "${depth} of at most ${depth} points"`);
+  expect(says(`${RUN}/trace.js`)).toContain(`const MOST = { form: ${depth},`);
+  // left too early: no stay
+  const stay = number(CONSTANTS, "DWELL_THRESHOLD_SECONDS");
+  expect(step(7)).toContain(`*If the number is ${depth - points.dwell_over_threshold},* the page was left before `
+    + `${stay} seconds were over.`);
+  expect(step(7)).toContain(`only when it is longer than ${stay} seconds`);
+  expect(guide()).toContain(`multiplied by ${one(CONSTANTS, /\nREPORTED_AFTER_CLICK_MULTIPLIER = ([\d.]+)/)}`);
+  expect(step(11)).toContain(`After ${number(CONSTANTS, "DECAY_HALF_LIFE_DAYS")} days it weighs half.`);
+});
+
+test("step 11's days are the page's, and its parts in the page's order", () => {
+  const days = one("frontend/src/explainApi.js", /WHAT_IF_DAYS = \[([^\]]*)\]/).split(",").map((n) => n.trim());
+  expect(days[0]).toBe("0");
+  expect(step(11)).toContain(`today, and in ${days.slice(1, -1).join(", ")} and ${days.at(-1)} days`);
+  const titles = [...step(11).matchAll(/\*\*([^*]+)\*\*/g)].map(([, title]) => title).slice(1);
+  const page = says(`${UI}/ScoreCalculation.jsx`);
+  const mounted = [...page.slice(page.lastIndexOf('className="fade-in stack"')).matchAll(/<([A-Z]\w+) /g)]
+    .map(([, name]) => name);
+  const body = (name) => (page.split(`function ${name}(`)[1] || "").split(" function ")[0];
+  const drawnBy = (title) => mounted.find((name) => body(name).includes(title));
+  expect(titles.map(drawnBy)).toEqual(["Formula", "HalfLife", "Example", "Bands", "Weights"]);
+});
+
+test("the landing page: a form the browser holds to an address with an @, and nothing typed in it is sent", () => {
+  const page = read(LANDING);
+  expect(page).toContain('<input id="email" type="email"');
+  expect(page).not.toMatch(/novalidate|required/);
+  expect(page).not.toMatch(/<input[^>]*\bname=/);
+  expect(step(7)).toContain("Without the @ the browser does not send the form.");
+  expect(part(GUIDE, "## 8. If they ask"))
+    .toContain("The fields of the landing page have no name, so the form is sent empty.");
+  // ... and what it answers is on the page itself, not only the tab's title
+  expect(read("backend/app/static/sim_teaching.html")).toContain("<h1>This was a phishing simulation</h1>");
+  // it is there on 127.0.0.1 alone, and a browser signed in there is only told
+  expect(one(RUNS, /\nLANDING_DEFAULT = "([^"]+)"/)).toBe("http://127.0.0.1:8000");
+  expect(says("backend/app/api/sim_landing.py"))
+    .toContain("found = None if _signed_in(request) else _target(db, request)");
+});
+
+test("without Claude: how long it is waited for, when the other emails are offered, and the five minutes", () => {
+  const text = part(GUIDE, "## 4. If Claude does not write the emails");
+  expect(one("backend/app/ai/claude.py", /\nDEADLINE_S = (\d+)/)).toBe("150");
+  expect(text).toContain("given up after two and a half minutes at the latest");
+  expect(says(`${RUN}/DraftStep.jsx`)).toContain("const offers = failed.length > 0 || refused;");
+  expect(text).toContain("Only after Claude has failed does the page offer other emails.");
+  // a kept draft is Claude's, approved, of another run, for the same tier and vector - sent or not; the newest first
+  const offered = one(RUNS, /\ndef _on_offer\(([\s\S]*?)\n\ndef /);
+  for (const rule of ["m.DraftStatus.approved", "m.DraftProvider.anthropic", "d.vector == campaign.attack_vector",
+    "m.DraftKind.main: campaign.tier", "d.campaign_id != campaign.id"]) expect(offered, rule).toContain(rule);
+  expect(offered).not.toContain("sent_at");
+  expect(text).toContain("the same tier and the same attack vector: Tier 3, Credential harvest");
+  expect(number("backend/app/ai/breaker.py", "AFTER")).toBe(3);
+  expect(one("backend/app/ai/breaker.py", /\nFOR = timedelta\(minutes=(\d+)\)/)).toBe("5");
+  expect(text).toContain("After three failures in a row the program calls Claude no more for five minutes.");
+});
+
+test("... and its presses: the Tier 2 email first, then the manager's; the other way round the buttons go", () => {
+  const people = [{ employee_id: "a", effective_tier: 3 }, { employee_id: "b", effective_tier: 2 }];
+  const run = (...drafts) => ({ tier: 3, status: "draft", people, drafts });
+  const failed = { kind: "main", status: "failed", id: "f" };
+  const kept = (kind) => ({ kind, status: "ready", preview: {}, id: kind });
+  // which kinds are offered: null - none; "both"; or the one (DraftStep: a failed attempt offers, offeredKind whose)
+  const offers = (now) => {
+    const { kinds } = progress(now);
+    return kinds.some((k) => k.failed) ? offeredKind(kinds, undefined) || "both" : null;
+  };
+  const [mine, second] = ["main", "tier2_fallback"];
+  // Claude's first email failed: no second call is made, and both are offered; approved last, the Tier 2 one is on top
+  expect(offers(run(failed))).toBe("both");
+  expect(offers(run(failed, kept(second)))).toBe(mine);
+  expect(offers(run(failed, kept(second), kept(mine)))).toBe(null);
+  // the manager's taken first: nothing is offered for the other, which can be asked for alone
+  const early = run(failed, kept(mine));
+  expect(offers(early)).toBe(null);
+  expect(progress(early).missing.map((p) => p.employee_id)).toEqual(["b"]);
+  const text = part(GUIDE, "## 4. If Claude does not write the emails");
+  expect(text).toContain("That brings the Tier 2 email. Press it once more: that brings the one from the manager.");
+  expect(text).toContain("If the buttons are gone before both emails are there, press **Draft the missing email with "
+    + "Claude** and wait for the red line.");
+  expect(part(GUIDE, "## 1. Prepare the demo")).toContain("Approve the upper email first, then the lower one");
+  // the upper one is the manager's (run.js lists it first), and the newest approval is the first on offer
+  expect(progress(run(kept(second), kept(mine))).kinds.map((k) => k.kind)).toEqual([mine, second]);
+  expect(says(RUNS)).toContain("order_by(d.approved_at.desc(), d.id.desc())");
+});
+
+test("the two addresses never to open are there, and why", () => {
+  const never = part(GUIDE, "## 6. What never to do on the day");
+  expect(read("backend/app/main.py")).toContain('_docs = None if settings.is_production() else "/docs"');
+  expect(read("backend/app/api/security_headers.py")).toMatch(/\(\/docs, \/redoc\) load their assets from a CDN/);
+  expect(never).toContain("`http://localhost:8000/docs`: it loads a script from the internet");
+  expect(read("backend/app/api/routes_dev.py")).toContain('@router.get("/dev/outbox", response_class=HTMLResponse)');
+  expect(read("Start-Demo.bat")).toContain('set "DEV_OUTBOX_VIEWER=1"');
+  expect(never).toContain("`http://localhost:8000/dev/outbox` in front of others");
+  expect(isThere("setup.bat")).toBe(true);
+});
+
+test("what it answers the judges: who a run may reach, what Claude is given, who may do it", () => {
+  const text = part(GUIDE, "## 8. If they ask");
+  expect(text).toContain(`at most ${number(RUNS, "MAX_PEOPLE")} people`);
+  expect(words(RUNS, "RESERVED_DOMAINS")).toHaveLength(4);
+  expect(text).toContain("no name, address, job title or score of anybody");
+  expect(flat(read("SECURITY.md")))
+    .toMatch(/The platform never sends it a person's name, email address,[^.]*job title or scores/);
+  expect(says(RUNS)).toContain('_MANAGERS = require_roles("org_admin", "operator")');
+  expect(text).toContain("The super administrator, the organisation's administrator and its operators.");
+  // the two halves of a score, as the server has them unless told otherwise
+  const config = read("backend/app/config.py");
+  expect(config).toContain('os.getenv("HRS_AGGREGATION", "blend")');
+  expect(config).toContain('os.getenv("HRS_BLEND_ALPHA", "0.5")');
+  expect(text).toContain("The score is made of two halves: the person's worst campaign, and the average of all their "
+    + "campaigns.");
+});
+
+test("each step has its place in the table, and the minutes add up", () => {
+  const session = part(GUIDE, "## 3. The session");
+  const rows = [...session.matchAll(/\| (\d+) \| ([^|]+) \| (?:(\d+) minutes?|before the session) \|/g)];
+  expect(rows).toHaveLength(12);
+  let minutes = 0;
+  for (const [, n, what, m] of rows) {
+    const about = m ? `${m} minute${m === "1" ? "" : "s"}` : "3 minutes, before the session";
+    expect(session, what).toContain(`### Step ${n}. ${what} (about ${about})`);
+    minutes += Number(m || 0);
+  }
+  expect(session).toContain(`## 3. The session (about ${minutes} minutes)`);
+  expect(guide()).toContain(`| 3. The session | about ${minutes} minutes |`);
+});
+
+test("the README and the administrators' guide lead to it; it holds no key and no long dash", () => {
+  expect(read("README.md")).toMatch(/\n\| `docs\/DEMO_RUN_GUIDE\.md` \| [^|\n]+ \|\n/);
+  expect(part("docs/Administration.md", "## Simulations: local runs (Phase 9c)")).toContain("`docs/DEMO_RUN_GUIDE.md`");
+  expect(read(GUIDE)).not.toMatch(/sk-ant|[\u2013\u2014]/);
+  // the date the key ends, said once - never anything of the key itself
+  expect(guide().match(/21 January 2027/g)).toHaveLength(1);
+});

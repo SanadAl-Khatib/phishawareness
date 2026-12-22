@@ -1,0 +1,474 @@
+# The demo, step by step
+
+This page is for the person who shows PhishAwareness to the instructor and the
+judges on 1 January 2027, on their own Windows PC. Keep it open beside you, or
+print it, and follow it from top to bottom.
+
+The demo is a made-up company, Northwind Trading Co., with 60 made-up people.
+You let Claude write a phishing email for one department, approve it, send it
+to an inbox inside the program, act as two of the people, and show how what
+they did becomes a score. No email leaves the PC, and nobody real is in it.
+
+Words in **bold** are on the screen exactly as written here. The times are
+estimates: write your own beside them when you rehearse. Every step says what
+to do if you do not see what it promises. For anything else, look in part 5.
+
+| Part | When |
+|---|---|
+| 1. Prepare the demo | once, some days before |
+| 2. Just before the session | 30 minutes before |
+| 3. The session | about 18 minutes |
+| 4. If Claude does not write the emails | only if needed |
+| 5. If something else goes wrong | only if needed |
+| 6. What never to do on the day | read it before |
+| 7. Put the demo back as it was | after each rehearsal |
+| 8. If they ask | read it before |
+| 9. When it is all over | afterwards |
+
+## 1. Prepare the demo (once, about 30 minutes)
+
+Do this after the last change to the program. You need the internet and the
+phone with your authenticator app.
+
+1. Close PhishAwareness itself, if it runs: the windows that
+   `Start-PhishAwareness.bat` opened. The demo needs the same two ports, 8000
+   and 5173.
+2. Start the demo and sign in, as in part 3, step 1. The first start after a
+   change also brings the demo's database up to date.
+3. Check the settings. In the menu at the left, press **AI provider**. Then
+   compare:
+
+   | On the page | It should say |
+   |---|---|
+   | The key | set, with a date. The key saved in the demo works until 21 January 2027 |
+   | **Model** | Claude Sonnet 5.5 |
+   | **People in a run** | 10. With fewer than 9 the HR department cannot be chosen |
+   | **Drafts a day** | 20 or more. Every test and every draft counts as one |
+   | **Dollars a day** | 5.00 or more. About one dollar is set aside for each draft while Claude writes. A call that gets no answer keeps it until midnight UTC, so with 2.00 one such call would stop the next draft |
+   | **The organisations allowed to draft with Claude** | Northwind Trading Co. is ticked, and nothing else |
+
+   If you change something, press **Save**: the Enter key does not save here. A
+   new key or another tick also needs the code from your authenticator app, in
+   the field above the button.
+4. Press **Test**. In a few seconds a green line says "Claude answered in", the
+   time and the model.
+5. Prepare a run for a day without internet. Do part 3, steps 3 to 5, with the
+   name "Kept drafts". Approve the upper email first, then the lower one, and
+   stop there: do not send them. If Claude cannot be reached on the day, you
+   send this run instead (part 4). A run that is not sent changes nobody's
+   score.
+6. Keep a copy of the demo. Close the demo's two windows, then double-click
+   `Keep-Demo.bat`. It says "[OK] The kept copy was taken" and where.
+7. Rehearse part 3 as often as you like, on this PC and from this folder; if
+   you can, on the network of the room where you will show it. Every rehearsal
+   leaves a run behind and changes scores, so do part 7 after the last one.
+
+Rehearse once more the day before. It also shows that the key works and that
+the account still has credit; a test alone may not show the credit. Read the
+credit in the Claude Console as well.
+
+If you change the key or a setting later, do number 6 again. Otherwise part 7
+brings the old one back.
+
+If you want less to do in front of the judges, do steps 3 to 5 of part 3 the
+evening before, after part 7, and begin with step 6 in the session. Then they
+do not see Claude write.
+
+## 2. Just before the session (30 minutes before)
+
+- The PC is on mains power, its lid stays open, and it does not go to sleep.
+- The internet works. The phone with the authenticator app is charged and
+  beside you.
+- Every other program is closed, above all anything that works in this folder:
+  a code editor, a coding assistant, a scheduled job. Windows has no update
+  waiting. Notifications are off.
+- You did part 7 after your last rehearsal.
+- Start the demo and sign in now (part 3, step 1), not in front of the judges.
+  A sign-in lasts at most 8 hours, and it ends after 30 minutes without use.
+  The time is at the top right: "Signed in until".
+- If the question "Still there?" comes up, press **Stay signed in**.
+- Press **AI provider**, then **Test**, once. If Claude does not answer, the
+  session still works: read part 4 again.
+- Make the browser fill the screen (the F11 key). **Dark mode**, at the bottom
+  of the menu, changes between dark and light: choose what reads better on the
+  projector.
+- Make the demo's two black windows small. Do not close them, and do not type
+  or click in them.
+
+## 3. The session (about 18 minutes)
+
+| Step | What | About |
+|---|---|---|
+| 1 | Start and sign in | before the session |
+| 2 | Show the company | 1 minute |
+| 3 | Make the run | 1 minute |
+| 4 | Claude writes the emails | 1 minute |
+| 5 | Approve them | 3 minutes |
+| 6 | Send it | 1 minute |
+| 7 | Dana falls for it | 3 minutes |
+| 8 | Farah reports it | 1 minute |
+| 9 | Show the calculation | 2 minutes |
+| 10 | Bring the scores along | 2 minutes |
+| 11 | Show how a score is calculated | 2 minutes |
+| 12 | End the run | 1 minute |
+
+### Step 1. Start and sign in (about 3 minutes, before the session)
+
+1. In the `phishawareness` folder, double-click `Start-Demo.bat`. A black
+   window checks the PC and prepares the demo, and two more open:
+   "PhishAwareness demo - API" and "PhishAwareness demo - console". It waits up
+   to 90 seconds for them.
+2. The browser opens at `http://localhost:5173`. The address must say
+   **localhost**. Never open the demo at 127.0.0.1.
+3. Under **Sign in**, type your email and your password and press **Sign in**.
+4. Under **Enter your code**, type the 6 digits your authenticator app shows
+   and press **Sign in**.
+5. At the top, **Organisation** must show Northwind Trading Co. If you see a
+   list called **All organisations** instead, press **Open** in the row of
+   Northwind Trading Co.
+
+*If the browser does not open:* type `http://localhost:5173` into it yourself.
+
+*If the black window shows* `[ERROR]`: read the line. "Something already
+answers on port" means that another program is still running: close it and
+start again.
+
+### Step 2. Show the company (about 1 minute)
+
+1. Press **Overview**.
+
+*You see* the company's average score, **Risk band distribution** and
+**Department heatmap**. Further down, **Campaigns** lists your kept drafts,
+where everything is still 0, and eight past campaigns.
+
+*You can say:* "Each person has a Human Risk Score from 0 to 100, in four
+bands: Low, Moderate, High and Critical. This is a made-up company with a
+history. Now we run a new exercise on its HR department."
+
+### Step 3. Make the run (about 1 minute)
+
+1. In the menu at the left, press **Simulations**, then **+ New run**.
+2. **Name**: type, for example, "Judges".
+3. **Tier**: choose **Tier 3 - manager impersonation**.
+4. **Attack vector**: leave **Credential harvest**.
+5. **Who gets it**: leave **A whole department**.
+6. **Department**: choose "HR - 9 people".
+7. Press **Make the run**.
+
+*You see* the run's own page: five steps in a row, **Drafted**, **Approved**,
+**Sent**, **Running** and **Completed**, and the line "Next: draft its email."
+
+*You can say:* "This is the hardest kind of phishing: an email that seems to
+come from your own manager."
+
+*If HR is grey* and says "too many for a run", the number of people in a run is
+set too low: see part 5.
+
+### Step 4. Claude writes the emails (about 1 minute)
+
+Claude writes two. Five people in HR have a manager on file and get an email in
+that manager's name. The other four have none and get an ordinary one, a Tier 2
+email.
+
+1. Leave the four events ticked. They are what Claude may write about.
+2. Press **Draft with Claude**, and wait.
+
+*You see* the button change to **Drafting...**, and under it "Claude is writing
+two emails - each can take up to about two minutes." Usually it is much
+quicker: a sample that Claude Sonnet 5.5 wrote on 20 December 2026 took 5
+seconds and cost less than one US cent. Then two panels appear, **The draft
+from their manager** and **The Tier 2 draft**, both marked "waits for
+approval". Under each email you can read who wrote it, how long it took, its
+estimated cost, and the warning signs it holds.
+
+*You can say:* "Claude knows the company's name, its industry and language, the
+department and these events. It is never given a person's name or address. The
+manager's name is put in by our program."
+
+*If a red line comes instead of the emails,* stay calm and go to part 4. An
+email is ready there.
+
+### Step 5. Approve them (about 3 minutes)
+
+1. Read the first email aloud. Its words are new each time. It is shown as Dana
+   Barakat will receive it, from her manager, Sami Khalil.
+2. Read its warning signs: the line that begins "Its red flags".
+3. Press **Approve this draft** under it.
+4. Scroll to **The Tier 2 draft**, read it, and press **Approve this draft**
+   there too.
+
+*You see* a green line, "Approved.", and the mark "approved" beside each title.
+
+*You can say:* "A person must approve each text. If Claude writes one again,
+the new one needs a new approval."
+
+*If you do not like one of them,* press **Write this one again with Claude**
+under it, and approve the new one.
+
+### Step 6. Send it (about 1 minute)
+
+1. Scroll down to **Send it to the demo inbox**. It is there once both emails
+   are approved.
+2. Tick "I confirm this phishing simulation is authorised for these people."
+3. Press **Send to 9 people**.
+
+*You see* the page move by itself to two panels side by side: **Demo inbox** at
+the left and **Live trace** at the right, with a green mark, "live".
+
+*You can say:* "Nothing was sent by email. Each person's copy is in this inbox,
+with a link of their own."
+
+*If the button is grey,* the tick is missing.
+
+### Step 7. Dana falls for it (about 3 minutes)
+
+1. **Dana Barakat** is chosen already: the page says "You stand in for" and her
+   name. Press **Open**. The email opens, and **Opened** lights up in the
+   trace.
+2. Press the button inside the email. Its words are Claude's. A new tab opens,
+   with **Sign in to continue**.
+3. Now count slowly to twelve. A stay on the page counts only when it is longer
+   than 10 seconds.
+4. In **Work email**, type a made-up address with an @ in it, such as
+   dana@northwind.example. Without the @ the browser does not send the form. In
+   **Password**, type any made-up word. Never type a real password.
+5. Press **Sign in** on that page. It answers "This was a phishing simulation".
+   If the browser offers to save the password, say no.
+6. Close that tab and go back to the console.
+
+*You see* in the trace, with their times: **Sent**, **Opened**, **Clicked the
+link**, how long she looked, **Focused a field** and **Sent the form**. The
+large number is **57**, and under it stands "57 of at most 57 points". **Typed
+without sending** stays grey, and that is right: it counts only when the form
+is not sent.
+
+*You can say:* "The page saw that she stayed, chose a field and sent the form.
+It never sees what she typed: the form arrives empty."
+
+*If the number is 52,* the page was left before 10 seconds were over. Nothing
+is wrong. Say so and go on.
+
+*If "This was a phishing simulation" comes at once,* without the sign-in page:
+see part 5.
+
+### Step 8. Farah reports it (about 1 minute)
+
+1. At the top of the demo inbox, press **Farah Hamdan**.
+2. Do not open her email. Press **Report phishing**.
+
+*You see* "reported" and the time where the button was. In the trace,
+**Reported** lights up with the words "without engaging - protective credit",
+and her number stays 0.
+
+*You can say:* "Reporting is what we want people to do, so it lowers her
+score."
+
+### Step 9. Show the calculation (about 2 minutes)
+
+1. Scroll down to **The calculation**.
+2. Under **Everyone in the run**, press **Dana Barakat**.
+
+*You see* at the left what each thing she did added: 2 + 15 + 5 + 5 + 30 = 57.
+At the right stands 57 x 1.6 = 91.2: her depth, the weight of a Tier 3 email,
+and the risk of this campaign. Below it, **HRS before the run** is about 17,
+Low, and **HRS now** about 60, High.
+
+3. Press **Farah Hamdan** in the same list. Her score went down, from about 25
+   to about 20.
+
+These scores are those of a demo in which nobody has played the two before.
+Yours may differ by a point. If you did not do part 7 after a rehearsal, they
+differ by much more.
+
+*You can say:* "Claude wrote the email. It does not judge anybody: the score is
+worked out from these numbers, and everyone can check it."
+
+### Step 10. Bring the scores along (about 2 minutes)
+
+1. At the top, press **Recompute**. The button says **Recomputing...** for a
+   moment.
+2. In the menu, press **People**.
+3. In the field "Search by name or job title", type "Dana Barakat". Two people
+   in the company have this name: press the one whose department is HR.
+
+*You see* her details open at the right, with the new score. Under **Compromise
+depth by campaign** your run comes first. Further down, **How this score adds
+up** goes through all her campaigns, one by one, to the same score.
+
+*If the score is still the old one,* close her details, press **Recompute**
+again and open her once more.
+
+### Step 11. Show how a score is calculated (about 2 minutes)
+
+1. Scroll to the end of her details and press **How this score is calculated**.
+
+*You see* first "Dana Barakat's score if nothing more happens": today, and in
+30, 90, 180 and 365 days. It falls with time, to about 24, Low, after a year.
+Below come **The formula**, **The half-life**, **A worked example**, **The
+bands** and **Today's weights beside the team's study**.
+
+*You can say:* "An old mistake counts less and less. After 180 days it weighs
+half. The weights on this page are read from the program as they are now."
+
+### Step 12. End the run (about 1 minute)
+
+1. Press **Simulations**. In the row of your run, press **Open**.
+2. The page opens at the inbox. Scroll up to the run's name and press
+   **Complete**.
+3. The browser asks "Complete this run?". Press OK.
+
+*You see* "It is completed: its links record nothing any more."
+
+*If they ask how to stop an exercise at once:* **Halt**, beside **Complete**,
+does it at any moment. It asks first too, and the run is then marked "halted".
+Neither can be undone.
+
+### If there is time left
+
+- *Someone who changes their mind.* While a run is running, open another
+  person's email, press its button, come back and press **Report phishing**.
+  The person's points are multiplied by 0.4: the trace calls it "partial
+  credit".
+- *A small mistake.* Make another run with **Tier 1 - generic** and **Link
+  only**. Its link has no form: it shows "This was a phishing simulation" at
+  once, so nothing more than the open and the click is recorded. The score of
+  the person who clicks may even go down. Part 8 says why.
+
+## 4. If Claude does not write the emails
+
+Everything but Claude works without the internet: the inbox, the landing page,
+the trace, the calculation and the scores all run on this PC.
+
+The quickest way is the run you prepared in part 1, number 5:
+
+1. At the top of the page, press **Back to the runs**. In the row of "Kept
+   drafts", press **Open**.
+2. Both emails are there, written by Claude and approved. Read one aloud and go
+   on with step 6.
+
+*You can say:* "Claude cannot be reached right now, so this is an email it
+wrote earlier. Everything after this point is live."
+
+If that run was sent already, take other emails into the new run:
+
+1. Press **Draft with Claude** once, even if you know that there is no
+   internet. Only after Claude has failed does the page offer other emails. A
+   call without an answer is given up after two and a half minutes at the
+   latest.
+2. A red line says why, for example "Claude could not be reached - check this
+   PC's internet connection."
+3. Choose one of these:
+   - Claude's earlier emails. Press **Use this kept draft**, beside "or one
+     approved for an earlier run". That brings the Tier 2 email. Press it once
+     more: that brings the one from the manager. They are offered only for a
+     run with the same tier and the same attack vector: Tier 3, Credential
+     harvest.
+   - Two fixed texts. Press **Use the simulated draft** once. The page marks
+     both "Simulated - not written by Claude". Say so to the judges.
+4. Go on with step 5. These emails too need your approval.
+
+If the buttons are gone before both emails are there, press **Draft the missing
+email with Claude** and wait for the red line. Then the buttons are back. If
+only one of the two emails is missing, one press brings it.
+
+After three failures in a row the program calls Claude no more for five
+minutes. The other emails are still offered.
+
+## 5. If something else goes wrong
+
+| What you see | What to do |
+|---|---|
+| "Could not check the server" | The demo is still starting. Wait ten seconds and press **Try again** |
+| The page does not load at all, or one of the two black windows is gone | Close the other one too. Double-click `Start-Demo.bat` again. Nothing is lost: the run goes on where it was. You may have to sign in again |
+| "Signed out after inactivity" | Press **Sign in again**: your password, then a new code |
+| "Type your code to go on" | Type the code from your authenticator app and press **Go on** |
+| "No new run yet: the super administrator has not allowed this organisation" | Press **AI provider**, tick Northwind Trading Co., type your code and press **Save**. Go back to **Simulations** |
+| HR is grey: "too many for a run" | Press **AI provider**, set **People in a run** to 10 and press **Save**. Go back to **Simulations** and press **+ New run** |
+| "No Claude key is set" | Go on with part 4: it needs no key. Afterwards save a key on **AI provider** |
+| "Today's drafts are used up", or the daily dollar cap | On **AI provider**, raise **Drafts a day** or **Dollars a day** and press **Save**. Or go on with part 4 |
+| The trace says "not up to date" | Wait: it is asked again by itself. If it stays, look whether the two black windows are still open |
+| "This was a phishing simulation" comes at once, without the sign-in page | Look at three things. The run must be marked "running". Its attack vector must be Credential harvest: a Link only run has no form. The console's address must begin with `http://localhost:5173` |
+| You reloaded the page, or the run is gone from the screen | Nothing is lost. Press **Simulations**, then **Open** in the row of your run |
+| The email's button is below the edge of the screen | Scroll down a little, or make the browser fill the screen (F11) |
+
+## 6. What never to do on the day
+
+- Do not start anything else that uses ports 8000 and 5173, above all
+  `Start-PhishAwareness.bat`: that is the real installation, with its own data.
+- Do not install or update anything: no `setup.bat`, no `npm ci`, no `pip`, no
+  `git` command, no Windows update. Do not change a file in the folder.
+- Do not let a coding assistant or a scheduled job run on this PC.
+- Do not open the demo at 127.0.0.1. The landing page lives there. A browser
+  that is signed in there gets the "This was a phishing simulation" page, and
+  nothing is recorded.
+- Do not run `Reset-Demo.bat` or `Keep-Demo.bat` in the middle. Both refuse
+  while the demo runs, and a reset takes away what you did since the copy.
+- Do not change the scoring model (**Manage**, **Settings**, **Scoring
+  model**). It moves everybody's score at the next Recompute.
+- Do not press **Remove the key** on the AI provider page.
+- Do not open `http://localhost:8000/docs`: it loads a script from the internet
+  beside your signed-in console.
+- Do not open `http://localhost:8000/dev/outbox` in front of others: it holds
+  links that give access to accounts.
+- Do not type a real password into the landing page, or anything you would not
+  show.
+
+## 7. Put the demo back as it was (about 5 minutes)
+
+Do this after your last rehearsal, never during the session.
+
+1. Close the demo's two windows.
+2. Double-click `Reset-Demo.bat`. It says "[OK] The kept copy (taken", the
+   date, and "was put back". The database it replaces is set aside, not
+   deleted.
+3. Start the demo and sign in again (part 3, step 1).
+4. Press **Simulations**. Your rehearsals are gone from the list, and "Kept
+   drafts" is there.
+
+*If it says* "There is no kept copy to put back", part 1, number 6 was not
+done.
+
+*If it says* "Something answers on port", the demo is still running: close its
+two windows first.
+
+## 8. If they ask
+
+- *Does Claude see the employees?* No. It gets no name, address, job title or
+  score of anybody. `SECURITY.md`, section 5, lists what it gets.
+- *Is a password stored?* No. The fields of the landing page have no name, so
+  the form is sent empty. The program learns only that a field was chosen, that
+  something was typed, that the form was sent, and how long the page was shown.
+- *Can this reach a real person?* Not a run like this one. It takes at most 10
+  people, all with addresses on domains that exist for examples only. No email
+  is sent, and the link works on this PC only.
+- *Can we open it on our phone?* No, for the same reason.
+- *What if Claude writes something harmful?* The program looks for web
+  addresses, email addresses and phone numbers in every draft and takes them
+  out. The one link is ours. And a person must read and approve the text before
+  it can be sent.
+- *What does it cost?* The estimate is under each draft. The program stops at a
+  daily limit in dollars, set on the AI provider page.
+- *Does the AI decide the score?* No. Claude writes the email and nothing else.
+  The score is the formula on the page **How this score is calculated**.
+- *Why did a click lower a score?* The score is made of two halves: the
+  person's worst campaign, and the average of all their campaigns. One click on
+  an easy email is a small mistake. When it is milder than what the person did
+  before, it pulls the average down, and the worst campaign stays what it was.
+  In our own run of 22 December 2026 a click took one person from 25.3 to 24.9.
+  The page says it too, under the calculation: "a mild one can lower it".
+- *Who may do this in a company?* The super administrator, the organisation's
+  administrator and its operators. Someone who may only see one department
+  never sees a run's drafts or inbox.
+
+## 9. When it is all over
+
+1. Press **Sign out** and close the demo's two windows.
+2. When you no longer need the demo, revoke its Claude key in the Claude
+   Console. Only this makes the key useless in every copy.
+3. Then delete the `demo` folder. It holds your password (as a hash), your
+   two-step secret and the key (encrypted), and so does every copy in it. Never
+   share it.
+
+The administrators' guide says more about the two pages used here:
+`docs/Administration.md`, "AI provider: Claude for the local runs" and
+"Simulations: local runs".
