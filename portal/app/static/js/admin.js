@@ -1156,10 +1156,11 @@ const Adm = (() => {
   // (RP3; a read that failed puts it on its own card).
   // Its sign-in left while the page was read again (C-3): said on the screen that follows, never under the next
   // account (N1805) - nothing of the page's own is done there.
-  async function done(here, words, draw){
+  // `left`: something is left to do - the words stay in the status line, as the sync's do (RP4)
+  async function done(here, words, draw, left=false){
     const still=mine(), drawn=here() ? await draw(words) : null;
     if(!still()){ App.toastLeft(words); return; }
-    if(drawn!==false || !here()) App.toast(words);
+    if(drawn!==false || !here()){ if(left) App.say(words); else App.toast(words); }
     if(!here()) return;
     if(here() && App.focusLost()) App.regain();         // with the phone's drawer open: into it (N1014)
   }
@@ -1344,6 +1345,13 @@ const Adm = (() => {
   // managers that read their own attribute alone, as on the console's Claude key.
   const NO_SIGN_IN='spellcheck="false" autocapitalize="off" data-1p-ignore="" data-lpignore="true" data-bwignore=""';
 
+  // A stored secret this server cannot read any more: said at its field, as the server's logs say it (chat 75, N3834)
+  const KEY_CHANGED='cannot be read (PORTAL_ENCRYPTION_KEY may have changed since it was saved), so ';
+  const HEADER_UNREADABLE='The stored value '+KEY_CHANGED+'no ticket can carry it - type it again and press Save, or have '
+    +'the old key put back.';
+  const TOKEN_UNREADABLE='The stored token '+KEY_CHANGED+'the sync can ask about nobody - paste it again with your code '
+    +'and press Save connection, or have the old key put back.';
+
   async function ticketing(lead=''){
     const here=onPage();
     let cfg, logs; try{ [cfg,logs]=await Promise.all([api('/api/portal/admin/ticket-config'),api('/api/portal/admin/tickets')]); }
@@ -1359,7 +1367,8 @@ const Adm = (() => {
         <label for="tUrl">Webhook URL</label><input id="tUrl" value="${App.esc(cfg.webhook_url||'')}" placeholder="https://your-org.atlassian.net/.../hooks/...">
         <div class="formgrid">
           <div><label for="tHName">Auth header name (optional)</label><input id="tHName" autocomplete="off" ${NO_SIGN_IN} value="${App.esc(cfg.auth_header_name||'')}" placeholder="Authorization"></div>
-          <div><label for="tHVal">Auth header value ${cfg.auth_header_set?'(set - leave blank to keep)':''}</label><input id="tHVal" type="password" autocomplete="new-password" ${NO_SIGN_IN} placeholder="${cfg.auth_header_set?'------':'Bearer ...'}"></div>
+          <div><label for="tHVal">Auth header value ${cfg.auth_header_set?'(set - leave blank to keep)':''}</label><input id="tHVal" type="password" autocomplete="new-password" ${NO_SIGN_IN} aria-describedby="tHVal-error" placeholder="${cfg.auth_header_set?'------':'Bearer ...'}">
+            <p class="small field-error" id="tHVal-error">${cfg.auth_header_unreadable===true?HEADER_UNREADABLE:''}</p></div>
         </div>
         <label for="tLabel">System label</label><input id="tLabel" value="${App.esc(cfg.system_label||'Jira')}">
         <div class="spacer"></div>
@@ -1378,14 +1387,18 @@ const Adm = (() => {
     }catch(e){ return unread('The ticketing settings', App.UNREADABLE, 'Adm.tab', '["ticketing"]', lead); }     // an answer it cannot draw (L1)
   }
 
+  const HEADER_DROPPED='Ticketing saved, but the auth header value was deleted, because the address is another server - '
+    +'type the value again and press Save.';
   async function saveTicketConfig(){
     const body={ enabled:$id('tEnabled').checked, webhook_url:$id('tUrl').value.trim(),
       auth_header_name:$id('tHName').value.trim(), system_label:$id('tLabel').value.trim()||'Jira' };
     const v=$id('tHVal').value; if(v) body.auth_header_value=v;
     const here=onPage();
-    try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); }
+    let r; try{ r=await api('/api/portal/admin/ticket-config',{method:'PUT',body}); }
     catch(e){ App.failNamed(e, here, NOT_SAVED); return; }
-    await done(here, 'Ticketing saved.', ticketing);
+    // the header's value is the server's it was saved for (po-app-5): gone with a change of server, and left to type
+    const dropped=r.auth_header_dropped===true;
+    await done(here, dropped ? HEADER_DROPPED : 'Ticketing saved.', ticketing, dropped);
   }
   async function testTicket(){
     const here=onPage(), still=mine();
@@ -1418,7 +1431,8 @@ const Adm = (() => {
         <div class="formgrid">
           <div><label for="sUrl">PhishAwareness URL</label><input id="sUrl" value="${App.esc(s.pa_base_url||'')}"></div>
           <div><label for="sTid">Tenant ID</label><input id="sTid" autocomplete="off" ${NO_SIGN_IN} value="${App.esc(s.pa_tenant_id||'')}"></div>
-          <div><label for="sToken">Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" autocomplete="new-password" ${NO_SIGN_IN} placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
+          <div><label for="sToken">Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" autocomplete="new-password" ${NO_SIGN_IN} aria-describedby="sToken-error" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}">
+            <p class="small field-error" id="sToken-error">${s.pa_service_token_unreadable===true?TOKEN_UNREADABLE:''}</p></div>
           <div><label for="sCode">Your code</label><input id="sCode" autocomplete="one-time-code" aria-describedby="sCode-hint sCode-error">
             <p class="small field-error" id="sCode-error"></p></div>
         </div>
