@@ -504,10 +504,10 @@ describe("the caps (N3106, N3371)", () => {
     expect(BOUNDS).toEqual({ per_run_cap: [1, 10], daily_draft_cap: [1, 200], daily_cost_cap_cents: [200, 2000] });
   });
 
-  test("the form says why the dollar cap starts at $2.00", async () => {
+  test("the form says what a draft sets aside, beside the dollar cap's bounds", async () => {
     await shown();
-    expect(settings()).toHaveTextContent("From $2.00 to $20.00. One draft's worst case is about $1.10, so a lower cap "
-      + "would refuse every draft.");
+    expect(settings()).toHaveTextContent("From $2.00 to $20.00. The most a draft can cost is set aside before it is "
+      + "sent: about $1.00, and more when the events' texts are long.");
   });
 
   test.each([

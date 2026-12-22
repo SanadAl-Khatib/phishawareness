@@ -92,9 +92,10 @@ class Event:
     `value` carries the scalar for events that need one:
       - dwell            -> seconds on the landing page
       - chatbot_turn     -> (unused; each turn is one Event)
-    `breached` is only meaningful on a `submitted` event and reflects the
-    result of the in-browser HIBP k-anonymity check. The password itself
-    is never present here - only this boolean.
+    `breached` is only meaningful on a `submitted` event: whether the
+    password is known from a leak, as the script that sent the event says -
+    no page of this repository makes that check. The password itself is
+    never present here - only this boolean.
     """
     event_type: str
     value: Optional[float] = None

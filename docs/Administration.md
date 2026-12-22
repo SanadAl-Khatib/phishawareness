@@ -599,7 +599,10 @@ Console.
 **The model** is Claude Sonnet 5.5 on a new install. Claude Sonnet 5.6, Claude
 Opus 5.5 and Claude Opus 5.6 can be chosen instead. When the chosen model
 declines a draft, Anthropic may have another Claude model write it; the draft
-says which one did.
+says which one did. An Anthropic account with zero data retention may be
+refused Claude Opus 5.6: Anthropic keeps this model's data for 30 days, with
+exceptions it names (its privacy centre, article 15425996, read on 22 December
+2026). An ordinary account is not affected.
 
 **The caps** bound the use and the spend. Each Test and each sample draft
 counts as a draft. The day is the UTC day: the counts start again at midnight

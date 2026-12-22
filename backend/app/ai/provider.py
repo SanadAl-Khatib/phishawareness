@@ -9,7 +9,10 @@ stands before any save - read from the model's own column defaults, so the two n
 `BOUNDS`: each cap's lowest and highest value (N3106) - people per run 1 to PER_RUN_CEILING (10, a ceiling
 in code: a run never reaches more, whatever is stored), drafts a day 1-200, US cents a day 200-2000: the
 dollar cap's floor is $2.00 (K-f-2, N3371 - N3106 said $0.10), as one draft's worst case (caps.py, N3107) is
-about $0.92-$1.10 - a lower cap refused every draft for ever while the Test call still passed.
+about $1.00 with no event, $1.02 with the demo's four and $1.38 with ten at their longest in Latin letters
+(cost.worst_case; N3598) - a cap under it refused every draft for ever while the Test call still passed. Ten
+at their longest in Chinese ones come to about $2.03: a cap at the floor refuses that one draft, and says to
+raise it.
 
 `key_problem(value)`: what is wrong with a key typed in (SR-11), or None - accepted only in an API key's
 form: `sk-ant-api`, two digits, `-`, or `sk-ant-usr-`, then 80-300 characters of [A-Za-z0-9_-]. The second

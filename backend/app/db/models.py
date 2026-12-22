@@ -355,9 +355,11 @@ class InteractionEvent(Base):
     """One behavioural signal. Carries only metadata - never a credential.
 
     `value`   : dwell seconds (for `dwell`); otherwise null.
-    `breached`: only meaningful on `submitted`; result of the in-browser
-                HIBP k-anonymity check. The password itself never reaches
-                the server.
+    `breached`: only meaningful on `submitted`: whether the password is
+                known from a leak, as the script that sent the event says -
+                no page of this repository makes that check, and GoPhish's
+                events, the beacon's and a local run's leave it empty. The
+                password itself never reaches the server.
     """
     __tablename__ = "interaction_events"
     # the "stored already?" lookup every ingestion path makes (audit M4)

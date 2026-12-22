@@ -56,6 +56,11 @@ test("... and its safety properties are true of the schema: secrets there are, w
     expect(read(page), page).not.toMatch(/pwnedpasswords|crypto\.subtle/);
   }
   expect(scope).toContain("no page in this repository makes that check");
+  // ... nor do the two docstrings that say what `breached` is
+  for (const file of ["backend/app/db/models.py", "backend/app/scoring/engine.py"]) {
+    expect(flat(read(file)), file).not.toMatch(/in-browser HIBP/);
+    expect(flat(read(file)), file).toMatch(/no page (?:of|in) this repository (?:makes|asks)/);
+  }
 });
 
 test("the tier definitions and the prompt name each other", () => {

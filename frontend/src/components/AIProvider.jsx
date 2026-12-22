@@ -24,8 +24,8 @@ import { dayOf } from "./SignInCountries.jsx";
 //   controlled input's value into its value attribute, so the key would be in the page's HTML - DevTools, a saved
 //   copy, a CSS attribute selector -; the key lives in the field's value property alone, read through its ref at the
 //   save and emptied by setting that property, and the view keeps only whether one is typed; the three caps
-//   (provider.py's bounds, N3106 with N3371: the dollar cap from $2.00, as one draft's worst case is about $1.10 -
-//   caps.py); the organisations allowed, a tick each from the super
+//   (provider.py's bounds, N3106 with N3371: the dollar cap from $2.00, as one draft's worst case is about $1.00, and
+//   more with long events - cost.worst_case); the organisations allowed, a tick each from the super
 //   administrator's own list (api.listOrganisations - it may fail where an organisation's secrets cannot be read:
 //   then those allowed now are said and kept as they are, K-c's found item); the authenticator code
 //   (one-time-code), asked when the save holds a new key or a change of the ticks, and for the removal (N3105) - a
@@ -57,7 +57,8 @@ const DRAFTS_OFF = "Calls to Claude are turned off on this server (AI_DRAFTS): n
   + "to Claude. Its operator turns AI_DRAFTS on.";
 const BREAKER_SHUT = "The breaker is closed: calls go through.";
 const BREAKER_OPEN = "Claude failed three times in a row, so the breaker stops every call for five minutes.";
-const WORST = "From $2.00 to $20.00. One draft's worst case is about $1.10, so a lower cap would refuse every draft.";
+const WORST = "From $2.00 to $20.00. The most a draft can cost is set aside before it is sent: about $1.00, and more "
+  + "when the events' texts are long.";
 const CAP_WORDS = {
   per_run_cap: "People in a run: a whole number from 1 to 10.",
   daily_draft_cap: "Drafts a day: a whole number from 1 to 200.",
