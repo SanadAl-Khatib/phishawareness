@@ -202,7 +202,10 @@ test("the two places an email is written: a local run's draft, and the sample th
   expect(routes).toContain('@router.post("/sample", response_model=a.AISampleOut');
   // kept nowhere: the route adds no draft and no message, and its audit row holds no text of it
   const sample = one("backend/app/api/routes_ai_provider.py", /\ndef sample_draft\(([\s\S]*)/);
-  expect(sample).not.toMatch(/SimDraft|SimMessage|db\.add/);
+  expect(sample).not.toMatch(/AIDraft|SimMessage|db\.add|insert\(/);
+  for (const model of ["AIDraft", "SimMessage"]) {                 // ... by the models' own names (the last check's critic-4)
+    expect(read("backend/app/db/models.py")).toContain(`\nclass ${model}(Base):`);
+  }
   expect(one("backend/app/api/routes_ai_provider.py", /"ai_sample_drafted", (\{[^}]*\})/)).not.toMatch(/content|subject|body/);
   expect(read("backend/app/ai/smoke.py")).toContain('org_name="Example Training Organisation"');
   expect(read("frontend/src/components/AIProvider.jsx")).toContain('"Sample draft"');
