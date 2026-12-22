@@ -248,11 +248,12 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
     form, a shorter stay - takes no lock and never waits for another writer
     (the fifth adversarial check's rd-2; design call N3440). `source` - where
     they came from, kept in each row's metadata: the beacon (its events, and
-    those that waited for their rid), or "landing", the local runs' landing
-    route (N3112, TR-01). `once` - kinds also stored at most once, beside the
-    flags: the landing route's "submitted", which is otherwise added at every
-    call (TR-01). Returns how many rows were added - none when nothing is new
-    or the recipient's row is gone."""
+    those that waited for their rid), "landing", the local runs' landing
+    route (N3112, TR-01), or "inbox", a manager's Open or Report in the demo
+    inbox (R8). `once` - kinds also stored at most once, beside the flags: the
+    landing route's "submitted" (TR-01), the inbox's "opened" and "reported" -
+    each otherwise added at every call. Returns how many rows were added -
+    none when nothing is new or the recipient's row is gone."""
     if not any(_new(db, target, ev, once) for ev in events):
         return 0
     if not hold_target(db, target):
