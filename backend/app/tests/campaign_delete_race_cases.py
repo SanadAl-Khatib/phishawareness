@@ -175,7 +175,7 @@ def a_delete_as_an_event_is_stored_takes_it_too():
 def _landing(run: Run) -> dict:
     """What a sent run's person does on its landing page, by name: a request to be called, which answers its
     status code - the link opened, the form sent, a flag of the page's beacon. Each stores its event through
-    recipients.record_landing_events, as the demo inbox's Open and Report do."""
+    recipients.record_landing_events, as the demo inbox's Open and Report do (_inbox)."""
     with base.SessionLocal() as s:
         s.get(m.Tenant, run.tid).ingest_token = TOKEN
         rid = s.scalars(select(m.CampaignTarget.gophish_rid)
@@ -203,6 +203,44 @@ def a_landing_event_as_its_run_is_deleted_is_not_stored():
     for what, code in LANDING.items():
         run = Run(sent=True)
         _holds(at_once(run.delete, _landing(run)[what], DELETE_CAMPAIGN), ((200, run.id), code), run.id)
+
+
+INBOX = ("open", "report")          # the demo inbox's two (R8): each audited as <it>_sim_message
+
+
+def _inbox(run: Run, how: str) -> tuple:
+    """The demo inbox's Open or Report of the run's first message, by the operator: its answer, and the
+    message's id in it."""
+    with base.SessionLocal() as s:
+        message = s.scalars(select(m.SimMessage.id).where(m.SimMessage.campaign_id == run.id)).first()
+    return lambda: _said(_client().post(runs_path(run.tid, f"/{run.id}/messages/{message}/{how}"),
+                                        headers=run.auth, json={}), "id"), message
+
+
+def _inbox_audits(run: Run, how: str) -> int:
+    with base.SessionLocal() as s:
+        return s.query(m.AuditLog).filter_by(tenant_id=run.tid, action=f"{how}_sim_message").count()
+
+
+def a_delete_as_an_inbox_event_is_stored_takes_it_too():
+    """An Open or a Report holds the person's target row and is about to store; the delete waits for its
+    commit and takes the event with the rest. Its audit row says it was stored; it reads its message for the
+    answer after that commit - 200, or the run's 404 when the delete was the quicker."""
+    for how in INBOX:
+        run = Run(sent=True)
+        ask, message = _inbox(run, how)
+        answer, gone = at_once(ask, run.delete, STORE)
+        assert answer in ((200, message), GONE) and gone == (200, run.id), (answer, gone)
+        assert left(run.id) == {}, left(run.id)
+        assert _inbox_audits(run, how) == 1, how
+
+
+def an_inbox_event_as_its_run_is_deleted_finds_it_gone():
+    for how in INBOX:
+        run = Run(sent=True)
+        ask, _ = _inbox(run, how)
+        _holds(at_once(run.delete, ask, DELETE_CAMPAIGN), ((200, run.id), GONE), run.id)
+        assert _inbox_audits(run, how) == 0, how
 
 
 def an_event_told_as_its_campaign_is_deleted_is_not_stored():
@@ -397,6 +435,8 @@ CASES = [a_delete_as_the_run_is_sent_waits_for_the_send, a_send_as_the_run_is_de
          a_rid_bound_as_its_campaign_or_person_is_deleted_is_ignored,
          a_delete_as_a_landing_event_is_stored_takes_it_too,
          a_landing_event_as_its_run_is_deleted_is_not_stored,
+         a_delete_as_an_inbox_event_is_stored_takes_it_too,
+         an_inbox_event_as_its_run_is_deleted_finds_it_gone,
          a_delete_as_the_events_api_stores_takes_it_too,
          a_delete_as_the_scores_are_computed_again_takes_them_too,
          a_delete_as_its_link_is_changed_waits_for_the_edit,
