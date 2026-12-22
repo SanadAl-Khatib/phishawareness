@@ -67,16 +67,27 @@ export const CAMPAIGNS = [
   { campaign_id: "c4", campaign_name: "Parcel notice", effective_tier: 1, vector: "link_only",
     steps: [step("opened", 2, "opened the email")], cap: null, caps: [], report_rule: "protective", cd: 0,
     tier_weight_hrs: 1.0, tier_weight_si: 1.4, r: -10, age_days: 30, w: W30, rw: RW.c4, share: RW.c4 / SUM_W },
-];
+  // the Susceptibility Index's r - CD x its own tier weight, 0 for a protective report - and its residual (N3562)
+].map((c, i) => ({ ...c, r_si: [100, 66, 24.8, 0][i], rw_si: [100 * W90, 33, 24.8, 0][i] }));
 // the person: the average 44.30, the peak 70.71 (c3), the blend 0.5 x 70.71 + 0.5 x 44.30 = 57.50 - HRS 57.5, High
 // (50 up to 75); the Susceptibility Index (100 x 0.7071 + 66 x 0.5 + 24.8 + 0) / 3.098 = 41.5; Staff: org-risk 57.5
 export const EXPLAINED = {
   employee_id: "e1", live_at: "2026-12-20T09:30:00Z", scores_as_of: "2026-12-19T22:00:00Z", campaigns: CAMPAIGNS,
   sum_w: SUM_W, evidence_floor: 1.0, average: AVERAGE, peak: RW.c3, peak_campaign_id: "c3", mode: "blend",
   alpha: 0.5, blend: 0.5 * RW.c3 + 0.5 * AVERAGE, risk_floor: null, hrs: 57.5, band: "High", band_low: 50,
-  band_high: 75, si: 41.5, org_risk: 57.5,
+  band_high: 75, si: 41.5, org_risk: 57.5, ignored: [], ignored_after_days: 7, sum_w_si: SUM_W,
 };
 export const explained = (extra = {}) => ({ ...EXPLAINED, ...extra });
+// The same person with two campaigns they were only sent (D1), the latest sent first: "Rota change", 3 days ago, waits;
+// "Parcel pickup", 12 days ago, counts as a 0 of weight 0.5^(12/180) = 0.9548 in the index's own weights: 128.51 /
+// (3.098 + 0.9548) = 31.71 - the index 31.7, the HRS as before.
+const W12 = 0.9548416039104165;
+export const IGNORED = [
+  { campaign_id: "c6", campaign_name: "Rota change", sent_at: "2026-12-17T09:30:00Z", days_since_sent: 3, counts: false,
+    age_days: 3, w: 0.9885140203528962 },
+  { campaign_id: "c5", campaign_name: "Parcel pickup", sent_at: "2026-12-08T09:30:00Z", days_since_sent: 12,
+    counts: true, age_days: 12, w: W12 }];
+export const onlySent = (extra = {}) => explained({ ignored: IGNORED, sum_w_si: SUM_W + W12, si: 31.7, ...extra });
 
 // the scoring model as GET .../scoring/model serves it today (routes_explain.constants_now; learned.py); the page's
 // own tests read constants.py and learned.py instead (ScoreCalculation.test.jsx)
@@ -86,7 +97,7 @@ export const MODEL = {
       download: 15, chatbot_turn: 8, chatbot_disclosure: 15 },
     DWELL_THRESHOLD_SECONDS: 10, CHATBOT_TURN_CAP: 30, CD_CAP: 100, REPORTED_AFTER_CLICK_MULTIPLIER: 0.4,
     PROTECTIVE_CREDIT_R: -10.0, TIER_SEVERITY: { 1: 1.0, 2: 1.3, 3: 1.6 }, TIER_SUSCEPTIBILITY: { 1: 1.4, 2: 1.2, 3: 1.0 },
-    DECAY_HALF_LIFE_DAYS: 180, CAMPAIGN_RISK_CAP: 100.0, EVIDENCE_FLOOR: 1.0,
+    DECAY_HALF_LIFE_DAYS: 180, IGNORED_AFTER_DAYS: 7, CAMPAIGN_RISK_CAP: 100.0, EVIDENCE_FLOOR: 1.0,
     BANDS: { Low: 0, Moderate: 25, High: 50, Critical: 75 },
     ROLE_SENSITIVITY: { Exec: 2.0, Director: 1.6, Manager: 1.3, Staff: 1.0 }, DEFAULT_ROLE_SENSITIVITY: 1.0,
   },

@@ -1,12 +1,13 @@
 """How a score is calculated - the answers of C2's three reads (Phase 9c, area C - PLAN_PHASE9C_BUILD.md
 section 8; BD-03).
 
-Area C's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it, so
-the console's shape checks (explainApi.js, CC-a) code against the plan: a person's explanation
+Area C's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it,
+so the console's shape checks (explainApi.js, CC-a) code against the plan: a person's explanation
 (PersonExplanationOut, each campaign's CampaignExplanationOut with its steps), a run's (RunExplanationOut)
 and the scoring model (ScoringModelOut, Saad's learned values in LearnedOut). Where the plan's shape could
 not hold what is served, the difference is a design call: a campaign's `caps` beside the plan's `cap`
-(N3253), and the learned values by column (N3351). A refusal is ErrorOut ({detail: a sentence}).
+(N3253), the learned values by column (N3351), and the Susceptibility Index's side (N3562). A refusal is
+ErrorOut ({detail: a sentence}).
 """
 from __future__ import annotations
 
@@ -42,7 +43,8 @@ class CampaignExplanationOut(BaseModel):
     concrete vector it was scored on, its steps, the depth's cap (`cap`: its limit when the steps' sum went
     over it) and every cap (`caps`), the report rule ("protective", "partial_credit" or none), the depth,
     both tier weights, r, its age in days, its decay weight w, its residual today r x w (r as added up: at
-    most 100) and its share of the average (rw over the person's denominator)."""
+    most 100) and its share of the average (rw over the person's denominator); and the Susceptibility Index's
+    r and residual (`r_si`, `rw_si` - N3562)."""
     campaign_id: str
     campaign_name: str
     effective_tier: int
@@ -59,6 +61,21 @@ class CampaignExplanationOut(BaseModel):
     w: float
     rw: float
     share: float
+    r_si: float
+    rw_si: float
+
+
+class IgnoredOut(BaseModel):
+    """A campaign the person was only sent (explanation.IgnoredExplanation; Phase 9c, D1; N3562): no part of
+    the HRS. Once `ignored_after_days` have passed since its last send (`sent_at`) it `counts`: a 0 of weight
+    `w` - its age's, as any campaign's - in the Susceptibility Index's own total; before that in neither."""
+    campaign_id: str
+    campaign_name: str
+    sent_at: dt.datetime
+    days_since_sent: float
+    counts: bool
+    age_days: float
+    w: float
 
 
 class PersonExplanationOut(BaseModel):
@@ -67,7 +84,10 @@ class PersonExplanationOut(BaseModel):
     none before a first Recompute), their campaigns, and layer 3: the sum of the weights and the evidence
     floor, the average, the peak and its campaign, the organisation's mode and alpha, the blend, the portal's
     baseline floor when it lifts the score, the HRS, its band and the band's bounds, the Susceptibility Index
-    and the organisation risk - the figures a Recompute at `live_at` would store."""
+    and the organisation risk - the figures a Recompute at `live_at` would store. The index's side (N3562):
+    the campaigns they were only sent (`ignored`, the latest sent first), the days after its send from which
+    one counts, and the index's own sum of weights (`sum_w_si`: `sum_w` and each that counts) - the index is
+    the sum of the campaigns' `rw_si` over it, the evidence floor at least."""
     employee_id: str
     live_at: dt.datetime
     scores_as_of: Optional[dt.datetime]
@@ -87,6 +107,9 @@ class PersonExplanationOut(BaseModel):
     band_high: float
     si: float
     org_risk: float
+    ignored: list[IgnoredOut]
+    ignored_after_days: int
+    sum_w_si: float
 
 
 class RunPersonScoreOut(BaseModel):

@@ -8,7 +8,8 @@ An organisation's: `/api/v1/tenants/{tenant_id}/...`, each with enforce_tenant:
   now, every event counted, as a Recompute now would count and store them (N3253). Scoped like the person API
   (routes_dashboard.employee_detail): everyone who sees People; a person who left, or who is not the
   organisation's, 404; one outside a department viewer's department 403. With "live now" (`live_at`), the
-  stored scores' "as of" (`scores_as_of`: when their events were read).
+  stored scores' "as of" (`scores_as_of`: when their events were read), and the Susceptibility Index's side:
+  the campaigns they were only sent (D1; N3562).
 - `GET /sim/runs/{run_id}/explanation` - each person of a local run: the HRS before the run, now, and now
   without it (N3254), and the run's own score of them as a Recompute stores it (N3332). The managers
   only, as every local run's route (decision 42); polled by the run's view (C6), so it authenticates with
@@ -63,7 +64,7 @@ def _campaign_out(c, names: dict) -> xs.CampaignExplanationOut:
         steps=[xs.StepOut(**step._asdict()) for step in c.steps], cap=c.cap,
         caps=[xs.CapOut(**cap._asdict()) for cap in c.caps], report_rule=c.report_rule, cd=c.cd,
         tier_weight_hrs=c.tier_weight_hrs, tier_weight_si=c.tier_weight_si, r=c.r, age_days=c.age_days, w=c.w,
-        rw=c.rw, share=c.share)
+        rw=c.rw, share=c.share, r_si=c.r_si, rw_si=c.rw_si)
 
 
 @router.get("/dashboard/employees/{employee_id}/explanation", response_model=xs.PersonExplanationOut,
@@ -86,7 +87,7 @@ def person_explanation(tenant_id: str, employee_id: str, db: Session = Depends(g
     ex = load_tenant_inputs(db, tenant_id, [employee_id]).explain(employee_id, as_of=live_at)
     if ex is None:                       # left between the two reads
         raise HTTPException(404, NOT_FOUND)
-    ids = [c.campaign_id for c in ex.campaigns]
+    ids = [c.campaign_id for c in (*ex.campaigns, *ex.ignored)]
     names = dict(db.execute(select(m.Campaign.id, m.Campaign.name)
                             .where(m.Campaign.tenant_id == tenant_id, m.Campaign.id.in_(ids))).all())
     stored = db.execute(select(func.max(m.EmployeeScoreRow.computed_at))
@@ -95,13 +96,19 @@ def person_explanation(tenant_id: str, employee_id: str, db: Session = Depends(g
     # as the person API lists them: the highest risk first, then the newest, then by id (N3253)
     campaigns = sorted(ex.campaigns, key=lambda c: c.campaign_id)
     campaigns.sort(key=lambda c: (c.r, c.campaign_date), reverse=True)
+    ignored = sorted(ex.ignored, key=lambda i: i.campaign_id)
+    ignored.sort(key=lambda i: i.sent_at, reverse=True)                  # the latest sent first
     return xs.PersonExplanationOut(
         employee_id=employee_id, live_at=live_at, scores_as_of=stored,
         campaigns=[_campaign_out(c, names) for c in campaigns], sum_w=ex.sum_w,
         evidence_floor=ex.evidence_floor, average=ex.average, peak=ex.peak,
         peak_campaign_id=ex.peak_campaign_id, mode=ex.mode, alpha=ex.alpha, blend=ex.blend,
         risk_floor=ex.risk_floor, hrs=ex.hrs, band=ex.band, band_low=ex.band_low, band_high=ex.band_high,
-        si=ex.si, org_risk=ex.org_risk)
+        si=ex.si, org_risk=ex.org_risk,
+        ignored=[xs.IgnoredOut(campaign_id=i.campaign_id, campaign_name=names.get(i.campaign_id, ""),
+                               sent_at=i.sent_at, days_since_sent=i.days_since_sent, counts=i.counts,
+                               age_days=i.age_days, w=i.w) for i in ignored],
+        ignored_after_days=C.IGNORED_AFTER_DAYS, sum_w_si=ex.sum_w_si)
 
 
 # --- a local run's people -----------------------------------------------------------------------------------

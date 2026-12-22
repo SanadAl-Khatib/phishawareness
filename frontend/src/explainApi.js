@@ -7,7 +7,8 @@
 // (N3255).
 // - A person's explanation (the drawer, C4): live now, step by step - each campaign's steps, caps (N3253: every cap in
 //   the order applied - "chatbot_turn", "depth", then "risk" / "risk_si"), report rule, tier and decay; the person's
-//   average, peak, blend, floor and band. Held to the person asked for (N3256).
+//   average, peak, blend, floor and band; and the Susceptibility Index's side - each campaign's residual in it and the
+//   campaigns they were only sent (N3562). Held to the person asked for (N3256).
 // - A run's explanation (the run's view, C6): each of its people who has not left - the HRS and band before the run,
 //   the same now, and now without it; and the run's own score of them, as a Recompute stores it (N3332): the tier they
 //   are scored on now, the depth, r and the report rule. Held to the run asked for. Polled with the live trace
@@ -15,7 +16,7 @@
 // - The scoring model (the page, C5; the run's view, C6): today's constants by their names in constants.py (BANDS as
 //   each band's lower bound - N3350), the organisation's mode and alpha, and the study's learned values by column
 //   (N3351).
-import { aNumber, aRecord, aText, aTime, asShaped, listOf, noneOr, numbers, req } from "./api.js";
+import { aBool, aNumber, aRecord, aText, aTime, asShaped, listOf, noneOr, numbers, req } from "./api.js";
 
 const t = (tid) => `/api/v1/tenants/${tid}`;
 const BANDS = ["Low", "Moderate", "High", "Critical"];
@@ -30,12 +31,14 @@ const capShaped = (c) => aText(c.what) && numbers(c, ["limit", "before"]);
 const campaignShaped = (c) => ["campaign_id", "campaign_name", "vector"].every((k) => aText(c[k]))
   && Number.isInteger(c.effective_tier) && listOf(stepShaped)(c.steps) && noneOr(c.cap, aNumber)
   && listOf(capShaped)(c.caps) && noneOr(c.report_rule, (r) => RULES.includes(r))
-  && numbers(c, ["cd", "tier_weight_hrs", "tier_weight_si", "r", "age_days", "w", "rw", "share"]);
+  && numbers(c, ["cd", "tier_weight_hrs", "tier_weight_si", "r", "age_days", "w", "rw", "share", "rw_si"]);
+const ignoredShaped = (i) => aText(i.campaign_id) && aText(i.campaign_name) && aBool(i.counts)
+  && numbers(i, ["days_since_sent", "age_days", "w"]);
 // (its `employee_id` is held to the person asked for, below - a text of itself)
 const explanationShaped = (x) => aRecord(x) && aTime(x.live_at)
-  && noneOr(x.scores_as_of, aTime) && listOf(campaignShaped)(x.campaigns)
+  && noneOr(x.scores_as_of, aTime) && listOf(campaignShaped)(x.campaigns) && listOf(ignoredShaped)(x.ignored)
   && numbers(x, ["sum_w", "evidence_floor", "average", "peak", "alpha", "blend", "hrs", "band_low", "band_high", "si",
-                 "org_risk"])
+                 "org_risk", "ignored_after_days", "sum_w_si"])
   // the peak's campaign is one of them: the drawer names it
   && noneOr(x.peak_campaign_id, (id) => aText(id) && x.campaigns.some((c) => c.campaign_id === id))
   && MODES.includes(x.mode) && noneOr(x.risk_floor, aNumber) && BANDS.includes(x.band);
@@ -59,7 +62,8 @@ const aWeight = (v) => aNumber(v) || aTable(v);
 const aDay = (v) => aText(v) && /^\d{4}-\d{2}-\d{2}$/.test(v);
 // what the page draws: these numbers, these tables with these keys
 const SCALARS = ["DWELL_THRESHOLD_SECONDS", "CHATBOT_TURN_CAP", "CD_CAP", "REPORTED_AFTER_CLICK_MULTIPLIER",
-  "PROTECTIVE_CREDIT_R", "DECAY_HALF_LIFE_DAYS", "CAMPAIGN_RISK_CAP", "EVIDENCE_FLOOR", "DEFAULT_ROLE_SENSITIVITY"];
+  "PROTECTIVE_CREDIT_R", "DECAY_HALF_LIFE_DAYS", "IGNORED_AFTER_DAYS", "CAMPAIGN_RISK_CAP", "EVIDENCE_FLOOR",
+  "DEFAULT_ROLE_SENSITIVITY"];
 export const STAGES = ["opened", "clicked", "dwell_over_threshold", "field_focus", "typed_no_submit", "submitted",
   "download", "chatbot_turn", "chatbot_disclosure"];
 const TIERS = ["1", "2", "3"];

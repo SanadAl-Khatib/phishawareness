@@ -14,7 +14,7 @@ import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
 import { localDateTime } from "../time.js";
 import { deferred, fakeServer, sections, signIn } from "../test/server.js";
-import { CAMPAIGNS, EXPLANATION_READ, MODEL, MODEL_READ, explained } from "../test/explanation.js";
+import { CAMPAIGNS, EXPLANATION_READ, IGNORED, MODEL, MODEL_READ, explained, onlySent } from "../test/explanation.js";
 
 const D = "/api/v1/tenants/t1/dashboard";
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
@@ -140,7 +140,7 @@ describe("the person's lines", () => {
       ["the blend: 0.5 x 70.71 + 0.5 x 44.3", "= 57.5"],
       ["scored by the blend", "HRS 57.5"],
       ["HRS 57.5 High", "from 50 up to 75"],
-      ["the Susceptibility Index 41.5", "org-risk 57.5"],
+      ["the Susceptibility Index: 128.51 / max(3.098, 1)", "= 41.5"], ["the organisation risk", "57.5"],
     ]);
     expect(within(person).getByText("High")).toHaveClass("chip", "band-High");
   });
@@ -153,7 +153,7 @@ describe("the person's lines", () => {
         ["scored by the average", "HRS 44.3"],
         ["the remediation portal's baseline floor holds it at", "HRS 60"],
         ["HRS 60 High", "from 50 up to 75"],
-        ["the Susceptibility Index 41.5", "org-risk 60"],
+        ["the Susceptibility Index: 128.51 / max(3.098, 1)", "= 41.5"], ["the organisation risk", "60"],
       ]);
     });
 
@@ -189,8 +189,56 @@ describe("the person's lines", () => {
     expect(campaignBlocks(part)).toHaveLength(1);
     expect(lines(campaignBlocks(part)[0])).toEqual([
       ["no campaign scored yet", "0"], ["scored by the blend", "HRS 0"], ["HRS 0 Low", "from 0 up to 25"],
-      ["the Susceptibility Index 0", "org-risk 0"],
+      ["the Susceptibility Index", "0"], ["the organisation risk", "0"],
     ]);
+  });
+});
+
+// D1's explanation shape (Phase 9c, CC-c; design call N3562): a campaign the person was only sent is no part of the HRS;
+// from 7 days after its send it is a 0 in the Susceptibility Index's own weights
+describe("a campaign only sent: on the Susceptibility Index's side", () => {
+  test("under the campaigns that scored, by its name: what it weighs in the index, or that it does not yet", async () => {
+    const { dialog } = await drawer({ [EXPLAIN]: { body: onlySent() } });
+    const blocks = campaignBlocks(await addsUp(dialog));
+    expect(blocks).toHaveLength(7);
+    expect(blocks.slice(4, 6).map((b) => [...b.querySelector(".row1").children].map((p) => p.textContent)))
+      .toEqual([["Rota change", "only sent"], ["Parcel pickup", "only sent"]]);
+    expect(blocks.slice(4, 6).map(lines)).toEqual([
+      [["sent, and nothing done with it", "not in the HRS"],
+        ["in the Susceptibility Index from 7 days after its send, 3 so far", "not yet"]],
+      [["sent, and nothing done with it", "not in the HRS"],
+        ["in the Susceptibility Index: a 0 of weight 0.955 (12 days old)", "= 0"]]]);
+  });
+
+  test("the index adds up over its own weights, and says whose they count; the HRS's lines are as without them",
+    async () => {
+      const { dialog } = await drawer({ [EXPLAIN]: { body: onlySent() } });
+      const person = lines(campaignBlocks(await addsUp(dialog)).at(-1));
+      expect(person.slice(0, 5)).toEqual([["the average: 137.23 / max(3.098, 1)", "= 44.3"],
+        ["the peak: Year-end bonus", "= 70.71"], ["the blend: 0.5 x 70.71 + 0.5 x 44.3", "= 57.5"],
+        ["scored by the blend", "HRS 57.5"], ["HRS 57.5 High", "from 50 up to 75"]]);
+      expect(person.slice(5)).toEqual([
+        ["the Susceptibility Index: 128.51 / max(4.053, 1), 1 campaign only sent among the weights", "= 31.7"],
+        ["the organisation risk", "57.5"]]);
+    });
+
+  test("a wait that is nearly over is not called over", async () => {
+    const { dialog } = await drawer({ [EXPLAIN]: { body: onlySent({ sum_w_si: 3.098, si: 41.5,
+      ignored: [{ ...IGNORED[0], campaign_name: "", days_since_sent: 6.9 }] }) } });
+    const [, , , , one, person] = campaignBlocks(await addsUp(dialog));
+    expect(one.querySelector(".t")).toHaveTextContent(/^a campaign with no name$/);
+    expect(lines(one)[1]).toEqual(["in the Susceptibility Index from 7 days after its send, 6 so far", "not yet"]);
+    expect(lines(person)[5][0]).toBe("the Susceptibility Index: 128.51 / max(3.098, 1)");
+  });
+
+  test("only ever sent campaigns: none scored, and each is there; two of them count", async () => {
+    const both = IGNORED.map((c) => ({ ...c, counts: true }));
+    const { dialog } = await drawer({ [EXPLAIN]: { body: onlySent({ campaigns: [], ignored: both, sum_w: 0, average: 0,
+      peak: 0, peak_campaign_id: null, blend: 0, hrs: 0, band: "Low", band_low: 0, band_high: 25, si: 0, org_risk: 0 }) } });
+    const blocks = campaignBlocks(await addsUp(dialog));
+    expect(blocks).toHaveLength(3);
+    expect(lines(blocks.at(-1))).toEqual([["no campaign scored yet", "0"], ["scored by the blend", "HRS 0"],
+      ["HRS 0 Low", "from 0 up to 25"], ["the Susceptibility Index", "0"], ["the organisation risk", "0"]]);
   });
 });
 

@@ -13,10 +13,13 @@ SPEC = app.openapi()
 
 PERSON = {"employee_id", "live_at", "scores_as_of", "campaigns", "sum_w", "evidence_floor", "average", "peak",
           "peak_campaign_id", "mode", "alpha", "blend", "risk_floor", "hrs", "band", "band_low", "band_high",
-          "si", "org_risk"}
+          "si", "org_risk",
+          "ignored", "sum_w_si", "ignored_after_days"}                # N3562: the Susceptibility Index's side
 CAMPAIGN = {"campaign_id", "campaign_name", "effective_tier", "vector", "steps", "cap", "report_rule", "cd",
             "tier_weight_hrs", "tier_weight_si", "r", "age_days", "w", "rw", "share",
-            "caps"}                                                   # N3253: beside the plan's fields
+            "caps",                                                   # N3253: beside the plan's fields
+            "r_si", "rw_si"}                                          # N3562
+IGNORED = {"campaign_id", "campaign_name", "sent_at", "days_since_sent", "counts", "age_days", "w"}
 STEP = {"stage", "points", "words"}
 CAP = {"what", "limit", "before"}
 RUN = {"run_id", "started_at", "people"}
@@ -64,6 +67,7 @@ LEARNED_SCHEMA = _named(_ref_in(MODEL_SCHEMA["properties"]["learned"]))
 @pytest.mark.parametrize("schema, fields, times, nullable", [
     (PERSON_SCHEMA, PERSON, {"live_at", "scores_as_of"}, {"scores_as_of", "peak_campaign_id", "risk_floor"}),
     (CAMPAIGN_SCHEMA, CAMPAIGN, set(), {"cap", "report_rule"}),
+    (_named(_ref_in(PERSON_SCHEMA["properties"]["ignored"])), IGNORED, {"sent_at"}, set()),
     (_named(_ref_in(CAMPAIGN_SCHEMA["properties"]["steps"])), STEP, set(), set()),
     (_named(_ref_in(CAMPAIGN_SCHEMA["properties"]["caps"])), CAP, set(), set()),
     (RUN_SCHEMA, RUN, {"started_at"}, {"started_at"}),
@@ -71,7 +75,7 @@ LEARNED_SCHEMA = _named(_ref_in(MODEL_SCHEMA["properties"]["learned"]))
      {"hrs_before", "band_before", "report_rule"}),
     (MODEL_SCHEMA, MODEL, set(), set()),
     (LEARNED_SCHEMA, LEARNED, set(), set()),
-], ids=["person", "campaign", "step", "cap", "run", "run's person", "model", "learned"])
+], ids=["person", "campaign", "ignored", "step", "cap", "run", "run's person", "model", "learned"])
 def test_each_answer_has_the_plans_fields(schema, fields, times, nullable):
     assert set(schema["properties"]) == fields
     assert _formats(schema, "date-time") == times

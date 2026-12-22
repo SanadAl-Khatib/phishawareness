@@ -2,16 +2,18 @@ import React from "react";
 import { localDateTime } from "../time.js";
 import { BandChip } from "./shared.jsx";
 
-// How a person's score adds up, live now (Phase 9c, C4 - PLAN_PHASE9C_BUILD.md section 8; decisions 29 (1), 31 (1)):
-// the person's explanation as the server worked it out with the engine's own functions (explainApi.getExplanation),
-// drawn as it is - the drawer adds up only what it shows (the steps' points, the residuals) and computes no part of
-// the formula (N3257). For each campaign, in the person API's order: its steps with their points - the chatbot's
-// turns' cap after their step -, the steps' sum and the depth's cap, the report rule, CD x the tier's weight = r and
-// r's caps as it is added up, x its decay weight = today's residual, and its part of the average; with the effective
-// tier and the concrete vector it was scored on. Then the person's average, peak and blend, the mode the organisation
-// scores by, the portal's floor when it lifts the score, the HRS in its band, the Susceptibility Index and the
-// organisation risk; "live now" beside the stored scores' "as of"; and the link to "How this score is calculated"
-// (`onCalculation`, when given). Built from the drawer's own parts (A1: its accessibility is Phase 10's).
+// How a person's score adds up, live now (Phase 9c, C4 - PLAN_PHASE9C_BUILD.md section 8; decisions 29 (1), 31
+// (1)): the person's explanation as the server worked it out with the engine's own functions
+// (explainApi.getExplanation), drawn as it is - the drawer adds up only what it shows (the steps' points, the
+// residuals) and computes no part of the formula (N3257). For each campaign, in the person API's order: its steps
+// with their points - the chatbot's turns' cap after their step -, the steps' sum and the depth's cap, the report
+// rule, CD x the tier's weight = r and r's caps as it is added up, x its decay weight = today's residual, and its
+// part of the average; with the effective tier and the concrete vector it was scored on. Then each campaign the
+// person was only sent: no part of the HRS, and from some days after its send a 0 in the Susceptibility Index's own
+// weights (D1; N3562). Then the person's average, peak and blend, the mode the organisation scores by, the portal's
+// floor when it lifts the score, the HRS in its band, the Susceptibility Index and the organisation risk; "live
+// now" beside the stored scores' "as of"; and the link to "How this score is calculated" (`onCalculation`, when
+// given). Built from the drawer's own parts (A1: its accessibility is Phase 10's).
 
 // a figure as the explanation gives it, to at most `places` decimals and no trailing zero: 35.75, 0.5, 160, -10 (and
 // never "-0": String(-0) is "0")
@@ -71,6 +73,34 @@ function Campaign({ c }) {
   );
 }
 
+// A campaign the person was only sent (its wait in whole days gone by: 6.9 is 6, not yet 7)
+function OnlySent({ c, after }) {
+  return (
+    <div className="camp-item">
+      <div className="row1">
+        <span className="t">{c.campaign_name || "a campaign with no name"}</span>
+        <span className="risk-num">only sent</span>
+      </div>
+      <Line words="sent, and nothing done with it" value="not in the HRS" />
+      {c.counts ? (
+        <Line words={`in the Susceptibility Index: a 0 of weight ${figure(c.w, 3)} (${days(c.age_days)} old)`} value="= 0" />
+      ) : (
+        <Line words={`in the Susceptibility Index from ${days(after)} after its send, ${Math.floor(c.days_since_sent)} so far`}
+              value="not yet" />
+      )}
+    </div>
+  );
+}
+
+// how the Susceptibility Index adds up: the campaigns' residuals in it over its own weights, those only sent among them
+function indexWords(x) {
+  if (!x.campaigns.length) return "the Susceptibility Index";
+  const counted = x.ignored.filter((c) => c.counts).length;
+  return `the Susceptibility Index: ${figure(x.campaigns.reduce((total, c) => total + c.rw_si, 0))} / max(`
+    + `${figure(x.sum_w_si, 3)}, ${figure(x.evidence_floor)})`
+    + (counted ? `, ${counted} ${counted === 1 ? "campaign" : "campaigns"} only sent among the weights` : "");
+}
+
 export default function ScoreExplanation({ explanation: x, onCalculation }) {
   const residuals = x.campaigns.reduce((total, c) => total + c.rw, 0);
   const peak = x.campaigns.find((c) => c.campaign_id === x.peak_campaign_id);
@@ -83,6 +113,7 @@ export default function ScoreExplanation({ explanation: x, onCalculation }) {
           : "no Recompute has stored the scores above yet."}
       </p>
       {x.campaigns.map((c) => <Campaign key={c.campaign_id} c={c} />)}
+      {x.ignored.map((c) => <OnlySent key={c.campaign_id} c={c} after={x.ignored_after_days} />)}
       <div className="camp-item">
         {x.campaigns.length ? (
           <>
@@ -102,7 +133,8 @@ export default function ScoreExplanation({ explanation: x, onCalculation }) {
           <span>HRS {figure(x.hrs, 1)} <BandChip band={x.band} /></span>
           <span className="mono dim">from {figure(x.band_low)} up to {figure(x.band_high)}</span>
         </div>
-        <Line words={`the Susceptibility Index ${figure(x.si, 1)}`} value={`org-risk ${figure(x.org_risk, 1)}`} />
+        <Line words={indexWords(x)} value={`${x.campaigns.length ? "= " : ""}${figure(x.si, 1)}`} />
+        <Line words="the organisation risk" value={figure(x.org_risk, 1)} />
       </div>
       {onCalculation && (
         <button type="button" className="link-btn" onClick={onCalculation}>How this score is calculated</button>

@@ -8,7 +8,8 @@ import { describe, expect, test } from "vitest";
 import { getExplanation, getRunExplanation, getScoringModel } from "./explainApi.js";
 import { fakeServer, signIn } from "./test/server.js";
 import {
-  CAMPAIGNS, EXPLAINED, EXPLANATION_READ, MODEL, MODEL_READ, RUN_EXPLANATION_READ, RUN_SCORES, explained, explainedRun,
+  CAMPAIGNS, EXPLAINED, EXPLANATION_READ, IGNORED, MODEL, MODEL_READ, RUN_EXPLANATION_READ, RUN_SCORES, explained, explainedRun,
+  onlySent,
 } from "./test/explanation.js";
 import { RUN, SENT } from "./test/simRuns.js";
 
@@ -48,7 +49,7 @@ describe("a person's explanation", () => {
       explained({ risk_floor: 60, hrs: 60, org_risk: 60 }),
       explained({ mode: "average" }), explained({ mode: "peak" }),
       withCampaign({ report_rule: "protective" }), withCampaign({ report_rule: "partial_credit" }),
-      withCampaign({ campaign_name: "" }),
+      withCampaign({ campaign_name: "" }), onlySent(),
     ]) {
       const { read } = await explanationRead(body);
       expect(await read).toEqual(body);
@@ -79,7 +80,7 @@ describe("a person's explanation", () => {
     ["a cap's figure before missing", withCampaign({ caps: [{ what: "depth", limit: 100 }] })],
     ["the depth's cap no number", withCampaign({ cap: "100" })],
     ["a report rule unknown", withCampaign({ report_rule: "reported" })],
-    ...["cd", "tier_weight_hrs", "tier_weight_si", "r", "age_days", "w", "rw", "share"].map((k) => [
+    ...["cd", "tier_weight_hrs", "tier_weight_si", "r", "age_days", "w", "rw", "share", "rw_si"].map((k) => [
       `a campaign's ${k} no number`, withCampaign({ [k]: String(CAMPAIGNS[1][k]) })]),
     ...["sum_w", "evidence_floor", "average", "peak", "alpha", "blend", "hrs", "band_low", "band_high", "si",
       "org_risk"].map((k) => [`the person's ${k} no number`, explained({ [k]: null })]),
@@ -88,6 +89,12 @@ describe("a person's explanation", () => {
     ["a mode unknown", explained({ mode: "median" })],
     ["the floor no number", explained({ risk_floor: "60" })],
     ["a band unknown", explained({ band: "Severe" })],
+    ["the only sent no list", explained({ ignored: null })],
+    ...[["id no text", "campaign_id", 5], ["name no text", "campaign_name", null], ["wait no number", "days_since_sent", "3"],
+      ["count no yes or no", "counts", 1], ["age no number", "age_days", null], ["weight no number", "w", "1"]].map(
+      ([what, key, value]) => [`one only sent: its ${what}`, onlySent({ ignored: [{ ...IGNORED[0], [key]: value }] })]),
+    ["the wait no number", explained({ ignored_after_days: null })],
+    ["the index's weights no number", explained({ sum_w_si: "3" })],
   ])("%s: no proper answer", async (_, body) => {
     const { read } = await explanationRead(body);
     await expect(read).rejects.toThrow(NOT_PROPER);
@@ -158,7 +165,7 @@ describe("the scoring model", () => {
     ["a table holding a text", constants({ NEW: { a: "1" } })],
     ...["DWELL_THRESHOLD_SECONDS", "CHATBOT_TURN_CAP", "CD_CAP", "REPORTED_AFTER_CLICK_MULTIPLIER",
       "PROTECTIVE_CREDIT_R", "DECAY_HALF_LIFE_DAYS", "CAMPAIGN_RISK_CAP", "EVIDENCE_FLOOR",
-      "DEFAULT_ROLE_SENSITIVITY"].map((k) => [`${k} missing`, model({ constants: without(MODEL.constants, k) })]),
+      "DEFAULT_ROLE_SENSITIVITY", "IGNORED_AFTER_DAYS"].map((k) => [`${k} missing`, model({ constants: without(MODEL.constants, k) })]),
     ["the half-life a table", constants({ DECAY_HALF_LIFE_DAYS: { days: 180 } })],
     ...["CD_POINTS", "TIER_SEVERITY", "TIER_SUSCEPTIBILITY", "BANDS", "ROLE_SENSITIVITY"].map((k) => [
       `${k} missing`, model({ constants: without(MODEL.constants, k) })]),

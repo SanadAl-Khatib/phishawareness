@@ -18,6 +18,10 @@ By hand (scoring/constants.py; the organisation's own blend, alpha 0.5), "now" f
   30 (5 x 8 = 40, held at 30) + 15 = 117, held at 100; r 100 x 1.3 = 130, added up at most 100 (SI 120 too); w
   1: everything 100.0, Critical (75 to 100); organisation risk 100.0 x 1.3 = 130.0.
 * Cy (Staff) clicked a Tier 1 "Notice" made at NOW: 15.0, under the portal's floor of 35: 35.0 Moderate.
+The Susceptibility Index's side (Phase 9c, D1 - design call N3562): what Ann was only sent. "Parcel", made and
+sent 12 days before NOW, counts as a 0 of weight 0.5 ** (12 / 180) = 0.9548 in the index's own total; "Rota",
+3 days before NOW, waits (7 days) and weighs in neither. So her index is 33.0 / max(0.5 + 0.9548, 1) = 22.68,
+shown 22.7, and her HRS stays 35.8.
 """
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ import app.db.base as base
 from app.api import routes_explain
 from app.db import models as m
 from app.main import app
+from app.scoring import constants as C
 from app.tests.accounts import headers_for
 
 NOW = datetime(2026, 12, 19, 9, 0, tzinfo=timezone.utc)
@@ -135,6 +140,57 @@ def test_the_effective_tier_every_cap_and_the_seniority(client):
         100, 100, 130, 0.0, 1.0, 100, 100)
     assert (got["hrs"], got["band"], got["band_low"], got["band_high"], got["si"], got["org_risk"]) == (
         100.0, "Critical", 75, 100, 100.0, 130.0)
+
+
+def _only_sent(tid, who, name, days, *, tier=1):
+    """A campaign made and sent to `who` `days` before NOW, and nothing done with it: its id."""
+    at = NOW - timedelta(days=days)
+    with base.SessionLocal() as s:
+        camp = m.Campaign(tenant_id=tid, name=name, tier=tier, attack_vector=m.AttackVector.link_only,
+                          created_at=at)
+        s.add(camp)
+        s.flush()
+        s.add(m.InteractionEvent(tenant_id=tid, campaign_id=camp.id, employee_id=who,
+                                 event_type=m.EventType.sent, occurred_at=at))
+        s.commit()
+        return camp.id
+
+
+def test_the_susceptibility_index_side_with_nothing_ignored(client):
+    tid, people, _ = _organisation()
+    got = client.get(_path(tid, people["Ann"]), headers=headers_for(client, tid, "operator")).json()
+    (c,) = got["campaigns"]
+    assert (c["r_si"], c["rw_si"]) == (66.0, 33.0)
+    assert (got["ignored"], got["sum_w_si"], got["ignored_after_days"]) == ([], 0.5, C.IGNORED_AFTER_DAYS)
+    bo = client.get(_path(tid, people["Bo"]), headers=headers_for(client, tid, "operator")).json()
+    assert (bo["campaigns"][0]["r_si"], bo["campaigns"][0]["rw_si"]) == (120, 100)      # added up at most 100
+
+
+def test_a_campaign_only_sent_is_on_the_susceptibility_index_side_alone(client):
+    tid, people, camps = _organisation()
+    rota, parcel = _only_sent(tid, people["Ann"], "Rota", 3), _only_sent(tid, people["Ann"], "Parcel", 12)
+    got = client.get(_path(tid, people["Ann"]), headers=headers_for(client, tid, "operator")).json()
+    assert [c["campaign_id"] for c in got["campaigns"]] == [camps["Payroll"]]
+    # the latest sent first
+    assert [(i["campaign_id"], i["campaign_name"], i["counts"]) for i in got["ignored"]] == [
+        (rota, "Rota", False), (parcel, "Parcel", True)]
+    assert [(i["days_since_sent"], i["age_days"], round(i["w"], 4)) for i in got["ignored"]] == [
+        (3.0, 3.0, 0.9885), (12.0, 12.0, 0.9548)]
+    assert [datetime.fromisoformat(i["sent_at"]) for i in got["ignored"]] == [
+        NOW - timedelta(days=3), NOW - timedelta(days=12)]
+    assert (got["sum_w"], round(got["sum_w_si"], 4)) == (0.5, 1.4548)
+    assert (got["hrs"], got["average"], got["si"]) == (35.8, 35.75, 22.7)
+
+
+def test_a_person_only_ever_sent_campaigns_has_none_scored_and_they_are_shown(client):
+    tid, people, _ = _organisation()
+    with base.SessionLocal() as s:
+        s.query(m.InteractionEvent).filter_by(employee_id=people["Sal"]).delete()
+        s.commit()
+    parcel = _only_sent(tid, people["Sal"], "Parcel", 12)
+    got = client.get(_path(tid, people["Sal"]), headers=headers_for(client, tid, "operator")).json()
+    assert (got["campaigns"], got["hrs"], got["si"]) == ([], 0.0, 0.0)
+    assert [(i["campaign_id"], i["counts"]) for i in got["ignored"]] == [(parcel, True)]
 
 
 def test_the_portals_floor_when_it_lifts_the_score(client):
