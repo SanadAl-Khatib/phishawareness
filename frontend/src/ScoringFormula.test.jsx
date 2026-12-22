@@ -48,13 +48,13 @@ describe("the specification's Layer 3", () => {
     expect(spec()).toContain("Each campaign's decayed residual is `r x w`, `w = 0.5^(age_days / 180)`");
     expect(spec()).toContain("`HRS_average = sum(r x w) / max(sumw, 1)` (the evidence floor makes a lone stale "
       + "failure fade in absolute terms) and `HRS_peak = max(r x w)` (worst residual today). Default headline: "
-      + "`HRS = 0.5 x peak + 0.5 x average` (**blend**;");
+      + "`HRS = 0.5 x peak + 0.5 x average` (blend;");
     for (const sign of MINUS_FOR_TIMES) expect(spec()).not.toMatch(sign);
   });
 
   test("names the half-life of 180 days, and why it is no longer 90", () => {
-    expect(spec()).toContain("(180-day half-life; 90 days until Phase 9b tuned it on the team's study of the weights, "
-      + "which `docs/Evaluation.md` records)");
+    expect(spec()).toContain("(180-day half-life; it was 90 days until December 2026, when the team's study of the "
+      + "weights changed it, which `docs/Evaluation.md` records)");
     expect(spec()).not.toMatch(/90-day half-life|age_days \/ 90\b/);
   });
 
@@ -87,7 +87,7 @@ describe("the specification's Layer 3", () => {
     // the default headline: the server's default aggregation and alpha, as the specification writes them
     const { mode, alpha } = defaults();
     expect(mode).toBe("blend");
-    expect(spec()).toContain(`Default headline: \`HRS = ${alpha} x peak + ${1 - alpha} x average\` (**${mode}**;`);
+    expect(spec()).toContain(`Default headline: \`HRS = ${alpha} x peak + ${1 - alpha} x average\` (${mode};`);
   });
 });
 

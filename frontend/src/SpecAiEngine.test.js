@@ -2,7 +2,8 @@
 // landing-page cloner and real SMTP, and described a review gate for thousands of emails. Its sections 4, 6, 10 and 12
 // and its adapters line (section 15) now say what the prototype is, and section 4 lists where it differs from sections
 // 1, 3, 5, 7, 8 and 9. Held here to the code: the models, the numbers, the label, the vectors, the domains, the
-// files named. The sentences themselves are not held, but for the adapters line and the chatbot's deferral.
+// files named. The sentences themselves are not held, but for the adapters line and the chatbot's deferral. Since Phase
+// 11a the seniority that the organisation risk reads is held too (section 11).
 import { expect, test } from "vitest";
 import { flat, isThere, number, one, part, read, words } from "./test/documents.js";
 
@@ -23,7 +24,7 @@ test("section 4 is Claude through one package, in Gemini's place, and names the 
   expect(isThere("backend/app/ai/claude.py") && isThere("backend/app/ai/simulated.py")).toBe(true);
   // the design's model and fallback are named as what they are now: replaced, and future work
   expect(text).toContain("The design named Google Gemini as the POC model.");
-  expect(text).not.toMatch(/\*\*POC model:\*\* Google Gemini/);
+  expect(text).not.toMatch(/The (?:POC )?model is (?!Claude )/);
   expect(text).toContain("A local open model (Ollama) is future work.");
   expect(text).toMatch(/A key for each organisation[^.]*is future work\./);
 });
@@ -94,7 +95,7 @@ test("section 6 is the gate as built: one draft approved, the tick, the fixed pa
 
 test("section 10 is marked deferred, in the decision's words; the engine still scores a chatbot's two signals", () => {
   const text = part(SPEC, "## 10. ");
-  expect(text).toMatch(/^## 10\. The IT-support chatbot vector \(deferred - not built\) /);
+  expect(text).toMatch(/^## 10\. The IT-support chatbot vector \(deferred, not built\) /);
   expect(text).toContain('"only the email generation is done by Claude api"');
   const points = one("backend/app/scoring/constants.py", /\nCD_POINTS = \{([\s\S]*?)\n\}/);
   for (const signal of ["chatbot_turn", "chatbot_disclosure"]) {
@@ -107,7 +108,7 @@ test("section 12 says of each guardrail whether it is built", () => {
   const lines = read(SPEC).split("\n");
   const at = lines.findIndex((line) => line.startsWith("## 12. "));
   const items = lines.slice(at).filter((line) => /^\d\. /.test(line)).slice(0, 7);
-  expect(items.map((line) => line.match(/^\d\. \*\*[^*]+\*\* \((built|partly built|not built)\)/)?.[1])).toEqual([
+  expect(items.map((line) => line.match(/^\d\. [^().]+ \((built|partly built|not built)\)[.,]/)?.[1])).toEqual([
     "not built", "not built", "built", "built", "built", "partly built", "built"]);
   // what is encrypted, and what is not: a person's columns are plain ones
   const person = one("backend/app/db/models.py", /\nclass Employee\(Base\):([\s\S]*?)\nclass /);
@@ -116,9 +117,22 @@ test("section 12 says of each guardrail whether it is built", () => {
 });
 
 test("the adapters line of section 15 names what there is", () => {
-  expect(read(SPEC)).toContain("\n- **Adapters:** the LLM provider adapter is built (`backend/app/ai/`: Anthropic's "
+  expect(read(SPEC)).toContain("\n- Adapters: the LLM provider adapter is built (`backend/app/ai/`: Anthropic's "
     + "Claude and the labelled simulated provider). The email/SMTP adapter for simulations and the landing-page cloner "
     + "(Playwright) are not: the prototype uses the console's demo inbox and one fixed page.\n");
+});
+
+test("section 11: the organisation risk reads the seniority level, with the engine's own factors", () => {
+  const factors = one("backend/app/scoring/constants.py", /\nROLE_SENSITIVITY = \{([\s\S]*?)\n\}/);
+  const said = [...factors.matchAll(/"(\w+)": ([\d.]+),/g)].map(([, level, factor]) => `${level} ${factor}`).reverse();
+  expect(said).toHaveLength(4);
+  expect(part(SPEC, "### Dashboard overlay: Org Risk"))
+    .toContain(`\`role_sensitivity\` reads the seniority level alone: ${said.join(", ")}.`);
+  // ... and what a report does: with any step past opening the email it only dampens (the engine's ENGAGEMENT_EVENTS)
+  expect(read("backend/app/scoring/engine.py")).toContain("engaged = any(t in C.ENGAGEMENT_EVENTS for t in types)");
+  expect(part(SPEC, "### Layer 1: per-campaign Compromise Depth")).toContain("Reported with no step past opening the email "
+    + "-> CD = 0 + protective credit. Reported, but also clicked or went further -> CD x 0.4");
+  expect(read("backend/app/scoring/constants.py")).toContain("\nREPORTED_AFTER_CLICK_MULTIPLIER = 0.4\n");
 });
 
 test("what is not built is on the list of future work, and the sections rewritten hold no long dash", () => {

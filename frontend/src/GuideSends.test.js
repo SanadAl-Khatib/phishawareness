@@ -69,7 +69,7 @@ test("a local run ended before the wait is over is not counted, wherever the rul
     [GUIDE]: part(GUIDE, "## 5. Event mapping"),
     [`${ADMIN}, the calculation`]: flat(read(ADMIN)).match(/The Susceptibility Index always uses the weighted mean\.[\s\S]*?\. Change the mode/)?.[0],
     [`${ADMIN}, the sends`]: part(ADMIN, "### Sent emails in the Susceptibility Index (Phase 9c)"),
-    "docs/Capstone2_Spec.md": part("docs/Capstone2_Spec.md", "### Secondary metric B - Susceptibility Index"),
+    "docs/Capstone2_Spec.md": part("docs/Capstone2_Spec.md", "### Secondary metric B: Susceptibility Index"),
     "docs/Evaluation.md": part("docs/Evaluation.md", "#### Ignored campaigns"),
   };
   for (const [where, text] of Object.entries(places)) expect(text, where).toContain(early);

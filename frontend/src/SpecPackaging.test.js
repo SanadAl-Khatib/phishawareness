@@ -11,7 +11,7 @@ import { expect, test } from "vitest";
 
 const repo = join(process.cwd(), "..");                                    // run from frontend/
 const read = (...path) => readFileSync(join(repo, ...path), "utf-8");
-const PACKAGING = "- **Packaging:** Docker - `docker compose up` starts PostgreSQL and the backend API only "
+const PACKAGING = "- Packaging: Docker. `docker compose up` starts PostgreSQL and the backend API only "
   + "(`docker-compose.yml`), and the same containers run on our domain or a cloud VM. The console (`npm run dev` in "
   + "`frontend/`, or `run_web.bat`) and the Awareness & Remediation Portal (`uvicorn app.main:app --port 8100` in "
   + "`portal/`, or `run_portal.bat`) run outside Docker; on Windows, `Start-PhishAwareness.bat` starts the backend, "
