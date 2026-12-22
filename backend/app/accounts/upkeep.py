@@ -104,7 +104,7 @@ from app.mail import mailer, templates
 from app.scoring.persist import NEWER_STORED, persist_scores
 from app.scoring.service import load_tenant_inputs
 from app.tenancy import lock_roster
-from app.timeutil import as_utc
+from app.timeutil import AHEAD, as_utc
 
 log = get_logger(__name__)
 
@@ -200,6 +200,13 @@ def cleanup(now: datetime) -> dict[str, int]:
     return done
 
 
+def _latest(now: datetime) -> datetime:
+    """The latest time that a row of something done by now can bear - a later one was written while the
+    server's clock was ahead, and counts as none (N3784). By the clock itself where it is past `now`: that is
+    when the run began, and another process may have done its part since."""
+    return max(now, _now()) + AHEAD
+
+
 # --- the delayed emails ------------------------------------------------------------------
 def deliver(now: datetime) -> int:
     """Tell what came due by `now`; how many emails went."""
@@ -237,7 +244,7 @@ def _deliver_to(user_id: str, ids: list[str], now: datetime) -> int:
     with base.SessionLocal() as db:
         last = db.execute(select(func.max(e.notified_at)).where(
             e.user_id == user_id, e.kind.in_(sign_in_watch.DELAYED_KINDS),
-            e.notified_at > now - sign_in_watch.DELAYED_EVERY)).scalar()
+            e.notified_at > now - sign_in_watch.DELAYED_EVERY, e.notified_at <= _latest(now))).scalar()
         if last is not None:                 # told lately: these wait, and go with the next email
             db.execute(update(e).where(e.id.in_(ids), e.notify_after.is_not(None), e.notified_at.is_(None))
                        .values(notify_after=as_utc(last) + sign_in_watch.DELAYED_EVERY)
@@ -375,7 +382,8 @@ def _claim_lines(db, tenant_id: str, lines: list[str], now: datetime) -> str | N
     lock_roster(db, tenant_id)
     a = m.AuditLog
     if db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == COUNTRY_CLAIM,
-                                     a.created_at > now - COUNTRY_EVERY).limit(1)).first() is not None:
+                                     a.created_at > now - COUNTRY_EVERY,
+                                     a.created_at <= _latest(now)).limit(1)).first() is not None:
         return None
     claim = str(uuid.uuid4())
     db.add(m.AuditLog(id=claim, tenant_id=tenant_id, actor="upkeep", action=COUNTRY_CLAIM, created_at=now,
@@ -584,7 +592,7 @@ def _failed(what: str, now: datetime, name: str, error: Exception | None = None,
     key = key or what
     with _log_lock:
         seen = _failures.get(key)
-        if seen is not None and now - seen[0] < FAILURE_LOG_EVERY:
+        if seen is not None and now - seen[0] < FAILURE_LOG_EVERY and seen[0] <= now + AHEAD:
             seen[1] += 1
             return
         left_out = seen[1] if seen is not None else 0
@@ -744,12 +752,14 @@ def _organisations() -> list[str]:
         return list(db.execute(select(m.Tenant.id).order_by(m.Tenant.id)).scalars())
 
 
-def _recomputed(db, tenant_id: str, night: datetime) -> bool:
+def _recomputed(db, tenant_id: str, night: datetime, now: datetime) -> bool:
     """Are the organisation's scores of the night stored - its audit row of
-    a nightly recompute written at or after the night's boundary?"""
+    a nightly recompute written at or after the night's boundary, and not in
+    the future?"""
     a = m.AuditLog
     return db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == NIGHTLY,
-                                         a.created_at >= night).limit(1)).first() is not None
+                                         a.created_at >= night,
+                                         a.created_at <= _latest(now)).limit(1)).first() is not None
 
 
 def recompute_organisation(tenant_id: str, night: datetime, now: datetime) -> bool:
@@ -777,7 +787,7 @@ def recompute_organisation(tenant_id: str, night: datetime, now: datetime) -> bo
     store counts by that host's clock."""
     began = monotonic()
     with base.SessionLocal() as db:
-        if _recomputed(db, tenant_id, night):        # another process's - or this one's before a restart
+        if _recomputed(db, tenant_id, night, now):   # another process's - or this one's before a restart
             return False
         read = m._now()                              # just before the read: its rows' stamp (N3080)
         inputs = load_tenant_inputs(db, tenant_id)
@@ -794,7 +804,7 @@ def recompute_organisation(tenant_id: str, night: datetime, now: datetime) -> bo
 
     with base.SessionLocal() as db:
         lock_roster(db, tenant_id)
-        if _recomputed(db, tenant_id, night):        # stored meanwhile: the session's close rolls back
+        if _recomputed(db, tenant_id, night, now):   # stored meanwhile: the session's close rolls back
             return False
         newer = persist_scores(db, tenant_id, employee_scores, campaign_scores, read_at=read,
                                record=night_row)
@@ -852,8 +862,21 @@ class Job:
     def _due(self, last: datetime | None, every: timedelta) -> datetime:
         return self.started + FIRST_DAILY if last is None else last + every
 
+    def _clock_put_back(self, now: datetime) -> None:
+        """A time this job remembers that lies in the future was kept while the
+        server's clock was ahead: it is forgotten (N3784) - else its daily steps
+        and its lines wait until the clock is there again. A job started then
+        starts now: its first minute is counted anew."""
+        if self.started > now + AHEAD:
+            self.started = now
+        for name in ("cleaned", "summarised", "wal_emptied", "wal_said"):
+            kept = getattr(self, name)
+            if kept is not None and kept > now + AHEAD:
+                setattr(self, name, None)
+
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
+        self._clock_put_back(now)
         _step("the wrong passwords' write", "the wrong passwords noted wait for the next run - the database "
               "was busy (%s)", wrong_passwords.write, now)
         _step("the delayed sign-in emails", "the delayed sign-in emails wait for the next run - the database "

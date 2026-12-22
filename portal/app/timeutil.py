@@ -7,7 +7,12 @@ aware one is converted to UTC. Database timestamps already arrive this way
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+# A stored time this far ahead of now is still "now": another process's, whose clock or run began a little
+# later. One later than that was stored while the server's clock was ahead, and is no "done lately" (N3784,
+# as in PhishAwareness).
+AHEAD = timedelta(minutes=1)
 
 
 def as_utc(dt: datetime | None) -> datetime | None:

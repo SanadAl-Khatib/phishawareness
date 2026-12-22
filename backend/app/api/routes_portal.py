@@ -63,7 +63,7 @@ from app.mail import mailer, templates
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
 from app.tenancy import lock_roster
-from app.timeutil import as_utc
+from app.timeutil import AHEAD, as_utc
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
 
@@ -389,7 +389,8 @@ def _throttled(db, tenant_id: str, email: str, kind: str, now: datetime, where: 
     log."""
     a = m.AuditLog
     sent = db.execute(select(a.detail, a.created_at).where(
-        a.tenant_id == tenant_id, a.action == ALERT_ACTION, a.created_at > now - timedelta(days=1))
+        a.tenant_id == tenant_id, a.action == ALERT_ACTION, a.created_at > now - timedelta(days=1),
+        a.created_at <= now + AHEAD)              # one of a clock that was ahead holds nothing back (N3784)
         .order_by(a.created_at.desc()).limit(ALERTS_A_DAY + COUNTRY_ALERTS_A_DAY)).all()
     for detail, at in sent:
         d = detail or {}
@@ -565,7 +566,8 @@ def _said_today(db, tenant_id: str, now: datetime) -> bool:
     its lock: of two at once the second waits, then finds the first.)"""
     a = m.AuditLog
     return db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == SUMMARY_ACTION,
-                                         a.created_at > now - SUMMARY_EVERY).limit(1)).first() is not None
+                                         a.created_at > now - SUMMARY_EVERY,
+                                         a.created_at <= now + AHEAD).limit(1)).first() is not None
 
 
 @router.post("/review-summary", response_model=PortalSummaryOut, responses={
