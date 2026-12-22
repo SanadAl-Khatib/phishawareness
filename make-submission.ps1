@@ -7,10 +7,22 @@
 #
 #   .\make-submission.ps1              -> phishawareness-submission-<sha>.zip
 #   .\make-submission.ps1 -Ref v1.0    -> export a tag/branch instead of HEAD
+#
+# One list, below, names the few tracked files that stay out of the archive.
 
 param(
     [string]$Ref = 'HEAD',
     [string]$OutDir = '..'
+)
+
+# Left out of the archive, and kept in the project: the presenter's own page for the
+# judges' day, which is nobody else's to follow, and the two tests that read it - they
+# would fail without it. (The user's decision of 22 December 2026.) No other file may
+# name one of these: frontend/src/SubmissionArchive.test.js reads this list and holds it.
+$LeftOut = @(
+    'docs/DEMO_RUN_GUIDE.md'
+    'backend/app/tests/test_demo_run_guide.py'
+    'frontend/src/DemoRunGuide.test.js'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,14 +47,23 @@ if ($dirty) {
 $sha = (git rev-parse --short $Ref).Trim()
 $out = Join-Path $OutDir "phishawareness-submission-$sha.zip"
 
-git archive --format=zip --output=$out $Ref
+$pathspecs = @('.') + @($LeftOut | ForEach-Object { ":(exclude)$_" })
+git archive --format=zip --output=$out $Ref '--' $pathspecs
 if ($LASTEXITCODE -ne 0) { Write-Host "git archive failed." -ForegroundColor Red; exit 1 }
 
 $resolved = (Resolve-Path $out).Path
 $sizeMb = [math]::Round((Get-Item $resolved).Length / 1MB, 2)
-$files = (git ls-tree -r --name-only $Ref | Measure-Object).Count
+# what the archive itself holds, not what git tracks
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::OpenRead($resolved)
+try { $files = @($zip.Entries | Where-Object { -not $_.FullName.EndsWith('/') }).Count } finally { $zip.Dispose() }
+$missing = @(git ls-tree -r --name-only $Ref $LeftOut)      # those of the list that $Ref has
 
 Write-Host ""
 Write-Host "Submission archive written." -ForegroundColor Green
 Write-Host "   $resolved" -ForegroundColor White
-Write-Host "   $files tracked files, $sizeMb MB, from $Ref ($sha)" -ForegroundColor DarkGray
+Write-Host "   $files files in it, $sizeMb MB, from $Ref ($sha)" -ForegroundColor DarkGray
+if ($missing) {
+    Write-Host "   Left out, by this script's own list (they stay in the project):" -ForegroundColor DarkGray
+    $missing | ForEach-Object { Write-Host "      $_" -ForegroundColor DarkGray }
+}

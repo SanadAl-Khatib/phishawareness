@@ -41,8 +41,8 @@ ready-made account. The first time:
 That is the whole loop with no external parts.
 
 **To show a local run (Phase 9c):** double-click **`Start-Demo.bat`**. It starts
-the API and the console alone, on a demo database of their own;
-`docs/DEMO_RUN_GUIDE.md` leads through it, step by step.
+the API and the console alone, on a demo database of their own.
+`docs/Administration.md`, "Simulations: local runs", has the steps of a run.
 
 ## Scope & the safety boundary (read this first)
 
@@ -156,7 +156,7 @@ Prefer Postgres over SQLite? Copy `.env.example` to `.env`, fill in the required
 
 **Packaging a submission.** Zipping the project folder sweeps up `.venv`,
 `node_modules`, `.git` and the local databases (~111 MB). Export the tracked
-tree instead:
+tree instead (a list in the script names the few files it leaves out):
 
 ```powershell
 .\make-submission.ps1
@@ -240,7 +240,6 @@ people.
 | `docs/INTEGRATIONS_GUIDE.md` | directory sync (Entra/LDAP) + GoPhish control |
 | `SECURITY.md` | the secure-coding review and hardening |
 | `docs/Administration.md` | admin, migrations, calibration |
-| `docs/DEMO_RUN_GUIDE.md` | the demo of a local run, step by step: its preparation, the session, what to do if something fails |
 | `docs/Evaluation.md` | evaluation plan & results |
 | `docs/Capstone2_Spec.md` | the locked design spec |
 

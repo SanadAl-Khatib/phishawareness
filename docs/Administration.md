@@ -715,7 +715,7 @@ database is not touched. It refuses to start while something else uses port
 8000 or 5173. `Keep-Demo.bat` keeps a copy of that database, and
 `Reset-Demo.bat` puts it back. The `demo` folder holds what was set up in it,
 the password hash, the two-step secret and the Claude key among them: never
-share it. `docs/DEMO_RUN_GUIDE.md` leads through a demonstration, step by step.
+share it.
 
 **If you change `ENCRYPTION_KEY`,** the key change's script re-encrypts the
 install's own database, not the demo's: it only names the demo's files. Do the

@@ -405,9 +405,8 @@ test("each step has its place in the table, and the minutes add up", () => {
   expect(guide()).toContain(`| 3. The session | about ${minutes} minutes |`);
 });
 
-test("the README and the administrators' guide lead to it; it holds no key and no long dash", () => {
-  expect(read("README.md")).toMatch(/\n\| `docs\/DEMO_RUN_GUIDE\.md` \| [^|\n]+ \|\n/);
-  expect(part("docs/Administration.md", "## Simulations: local runs (Phase 9c)")).toContain("`docs/DEMO_RUN_GUIDE.md`");
+// it stays in the project and out of the submission archive, with this test: SubmissionArchive.test.js
+test("it holds no key and no long dash", () => {
   expect(read(GUIDE)).not.toMatch(/sk-ant|[\u2013\u2014]/);
   // the date the key ends, said once - never anything of the key itself
   expect(guide().match(/21 January 2027/g)).toHaveLength(1);

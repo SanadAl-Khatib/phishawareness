@@ -47,11 +47,12 @@ test("the sample data: the button, the page it is on, how much it makes - and no
   expect(flat(read("backend/app/api/routes.py"))).toContain("and NO logins");
 });
 
-test("the demo of a local run: its launcher and its guide", () => {
+test("the demo of a local run: its launcher, and where its steps are", () => {
   const text = start();
   expect(text).toContain("`Start-Demo.bat`");
-  expect(text).toContain("`docs/DEMO_RUN_GUIDE.md`");
-  for (const file of ["Start-Demo.bat", "docs/DEMO_RUN_GUIDE.md", "setup.bat", "Start-PhishAwareness.bat"]) {
+  expect(text).toContain('`docs/Administration.md`, "Simulations: local runs", has the steps of a run.');
+  expect(read("docs/Administration.md")).toMatch(/\n## Simulations: local runs \(Phase 9c\)\n/);
+  for (const file of ["Start-Demo.bat", "docs/Administration.md", "setup.bat", "Start-PhishAwareness.bat"]) {
     expect(isThere(file), file).toBe(true);
   }
   // "the API and the console alone, on a demo database of their own" (test_demo_launcher.py holds the launcher itself)
