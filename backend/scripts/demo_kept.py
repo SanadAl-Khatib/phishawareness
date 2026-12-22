@@ -144,10 +144,11 @@ def _copy(source: Path, tmp: Path) -> None:
         raise
 
 
-def _swap(tmp: Path, target: Path, kind: str, now: datetime) -> list[Path]:
+def swap(tmp: Path | None, target: Path, kind: str, now: datetime) -> list[Path]:
     """Set aside `target` and its SQLite files (renamed to <name>.pre-<kind>-<UTC time>.bak and the same with
-    each side's suffix, so that SQLite still reads it whole), then move `tmp` into its place. On any failure
-    what was set aside goes back: all or nothing. The names set aside, the database's first."""
+    each side's suffix, so that SQLite still reads it whole), then move `tmp` into its place - with no `tmp`,
+    only set aside. On any failure what was set aside goes back: all or nothing. The names set aside, the
+    database's first. The seed's start uses it too, for a new demo database (demo_seed.py; N3696)."""
     aside = target.with_name(f"{target.name}.pre-{kind}-{now.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}.bak")
     moved: list[tuple[Path, Path]] = []
     try:
@@ -157,13 +158,14 @@ def _swap(tmp: Path, target: Path, kind: str, now: datetime) -> list[Path]:
                 raise Refused(f"{to.name} is already there - wait a second and run it again")
             os.rename(p, to)                      # the database first: held open, it refuses - nothing moved
             moved.append((p, to))
-        os.replace(tmp, target)
+        if tmp is not None:
+            os.replace(tmp, target)
     except BaseException as e:
         for p, to in reversed(moved):
             os.rename(to, p)
         if isinstance(e, OSError):
-            raise Refused(f"{target} could not be replaced ({e.strerror or e}) - is a program holding it "
-                          "open?") from None
+            raise Refused(f"{target} could not be {'set aside' if tmp is None else 'replaced'} "
+                          f"({e.strerror or e}) - is a program holding it open?") from None
         raise
     return [to for _, to in moved]
 
@@ -200,7 +202,7 @@ def keep(folder: Path, now: datetime | None = None) -> list[str]:
     tmp = _beside(kept, ".tmp")
     _copy(demo, tmp)
     try:
-        aside = _swap(tmp, kept, "keep", now or datetime.now(timezone.utc))
+        aside = swap(tmp, kept, "keep", now or datetime.now(timezone.utc))
     finally:
         _clear(tmp)
     return [
@@ -225,7 +227,7 @@ def reset(folder: Path, now: datetime | None = None) -> list[str]:
     tmp = _beside(demo, ".tmp")
     _copy(kept, tmp)
     try:
-        aside = _swap(tmp, demo, "reset", now or datetime.now(timezone.utc))
+        aside = swap(tmp, demo, "reset", now or datetime.now(timezone.utc))
     finally:
         _clear(tmp)
     return [

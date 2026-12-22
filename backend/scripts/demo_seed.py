@@ -11,8 +11,16 @@ is fixed, so neither the real install's backend/phishawareness.db nor a preview 
 whatever DATABASE_URL says, and a link in its place (another name for another file) is refused; the
 command takes no option that names a database. Development only, and under this install's own keys
 (settings.key_problems() empty, as every start outside development requires). Every check comes before
-anything is opened. It then brings the demo database to the newest migration, as the API's start does,
-and adds what is missing:
+anything is opened. Then one start at a time prepares the demo database - its migration and its seed under
+one lock (N3695): the operating system's own, on a small file of the demo folder (LOCK_NAME), which it lets go
+when the process that took it ends, however it ends - a start that was killed leaves the file, never the lock.
+A second start meanwhile says that another is preparing the demo, and ends.
+
+It brings the demo database to the newest migration, as the API's start does, and adds what is missing. When
+there is none yet, it makes one beside it (NEW_DB_NAME), migrated and seeded, and moves it into the demo's
+place only when it is whole (N3696): a first start cut short leaves nothing half-made under the demo's name,
+and is simply started again - what it had made is set aside with its date, never deleted. A database at the
+demo's own name is never set aside or replaced here, whatever it holds. What is added:
 
 - the demo organisation, once, with its people and their history - the generator's made-up
   organisation (app/synthetic, a fixed seed) on the reserved domain northwind.example, its backdated
@@ -29,7 +37,7 @@ and adds what is missing:
   events - made up, with no personal names: the context Claude is given for a draft - each added when the
   organisation lacks it (an event: by its title).
 
-All in one transaction, or nothing; two starts at once take turns.
+All in one transaction, or nothing.
 
 Never a console account, a two-step secret, the AI provider's row or a tick (N3115): the super
 administrator sets those up in the console, at the key sitting. The organisation is found by its fixed
@@ -46,14 +54,18 @@ import argparse
 import os
 import secrets
 import sys
+import traceback
 import uuid
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.append(str(Path(__file__).resolve().parent))      # the kept copy's step, beside this file
 
+import demo_kept  # noqa: E402  - how it sets a database aside
 from sqlalchemy import String, and_, create_engine, exists, func, select, type_coerce, update  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.exc import ArgumentError  # noqa: E402
@@ -70,7 +82,9 @@ from app.synthetic import generate_dataset  # noqa: E402
 from app.synthetic.generator import S_DIRECTOR, S_EXEC, S_MANAGER, S_STAFF  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
-DEMO_DB_NAME = "phishawareness-demo.db"          # fixed: the only file the seed ever writes (SR-07)
+DEMO_DB_NAME = "phishawareness-demo.db"          # fixed: the only database the seed ever writes (SR-07)
+NEW_DB_NAME = "phishawareness-demo.new.db"       # ... made under this name when there is none, then moved
+LOCK_NAME = "demo-start.lock"                    # held by the start that prepares it; always empty
 # the demo organisation's id, the same in every demo database: a later start finds it by it (N3180)
 DEMO_TENANT_ID = str(uuid.uuid5(uuid.NAMESPACE_DNS, "demo.northwind.example"))
 DEMO_NAME = "Northwind Trading Co."               # the generator's made-up organisation (northwind.example)
@@ -103,6 +117,10 @@ _SENIOR_FIRST = (S_EXEC, S_DIRECTOR, S_MANAGER)   # the manager-level people, th
 
 class Refused(Exception):
     """Why the seed will not run. It names settings and paths - never a key's value."""
+
+
+class Unfinished(Exception):
+    """A new demo database was not finished, so it did not take the demo's place - and what to do."""
 
 
 def demo_folder(environ=None) -> Path:
@@ -180,8 +198,9 @@ def manager_for_every_staff_member(people) -> None:
 def _one_start_at_a_time(db: Session) -> None:
     """SQLite's write lock, taken before the first look at what is missing and held until the seed's
     commit (as persist._lock takes it: a no-op UPDATE, by the id alone - it takes the lock with no such
-    organisation too). Two starts at once - Start-Demo.bat clicked twice - would otherwise both find the
-    sends missing and both add them: no rule of the database keeps two equal sends apart (N3532)."""
+    organisation too). Two seeds at once would otherwise both find the sends missing and both add them: no
+    rule of the database keeps two equal sends apart (N3532). Two starts never get here together
+    (_this_start_alone)."""
     db.execute(update(m.Tenant).where(m.Tenant.id == DEMO_TENANT_ID).values(name=m.Tenant.name)
                .execution_options(synchronize_session=False))
 
@@ -395,6 +414,75 @@ def _engine(path: Path):
     return create_engine(url, **{**engine_options(url), "hide_parameters": True})
 
 
+def _take(fd: int) -> bool:
+    """The operating system's lock on the open file `fd`, asked once: is it this process's now?"""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)      # its first byte, which an empty file may have locked
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+@contextmanager
+def _this_start_alone(folder: Path):
+    """One start at a time prepares the demo database, its migration and its seed (N3695; the module's text).
+    A second one is refused, not made to wait: it would then go on to open a second API and a second console,
+    on ports the first start's have taken. Closing the file lets the lock go; so does the end of the
+    process."""
+    fd = os.open(folder / LOCK_NAME, os.O_RDWR | os.O_CREAT)
+    try:
+        if not _take(fd):
+            raise Refused("another start of the demo is preparing its database right now, and goes on; close "
+                          "this window")
+        yield
+    finally:
+        os.close(fd)
+
+
+def _prepared(path: Path) -> Seeded:
+    """The database at `path`, brought to the newest migration and seeded; closed again."""
+    engine = _engine(path)
+    try:
+        migrate_to_head(engine)
+        with sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)() as db:
+            return seed(db)
+    finally:
+        engine.dispose()
+
+
+def _made_new(path: Path) -> Seeded:
+    """A new demo database, made beside `path` and moved there once it is whole (N3696). Whatever an earlier
+    start left under the new one's name is set aside first - it never was the demo's: no API ran on it, so it
+    holds the made-up organisation at most. Moved with demo_kept.swap: a -wal left at the demo's name without
+    its database is set aside too, or SQLite would replay it onto the new one."""
+    new, now = path.with_name(NEW_DB_NAME), datetime.now(timezone.utc)
+    left = demo_kept.swap(None, new, "start", now)
+    if left:
+        print(f"demo seed: an earlier start was cut short while it made the demo database - what it left is "
+              f"set aside as {left[0].name} and holds nothing of yours")
+    try:
+        done = _prepared(new)
+        wal = new.with_name(new.name + "-wal")
+        if wal.exists() and wal.stat().st_size:         # SQLite empties it at the last close
+            raise demo_kept.Refused(f"another program has {new.name} open")
+        for p in demo_kept.swap(new, path, "start", now):
+            print(f"demo seed: SQLite's file left without its database is set aside as {p.name}")
+    except Exception as e:
+        known = isinstance(e, (CryptoError, demo_kept.Refused))       # their words name no key's value
+        if not known:
+            traceback.print_exc()
+        why = f" ({e})" if known else ""
+        raise Unfinished(f"the new demo database was not finished{why}, so nothing has the demo's name yet. "
+                         f"Double-click Start-Demo.bat again: it sets {new.name}, what was made of it, aside "
+                         "and makes a new one") from None
+    return done
+
+
 def main(argv: list[str] | None = None) -> int:
     argparse.ArgumentParser(description=_DESCRIPTION).parse_args(argv)
     try:
@@ -409,16 +497,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"demo seed: refused - {e}. Nothing was written.", file=sys.stderr)
         return 1
     path.parent.mkdir(exist_ok=True)
-    engine = _engine(path)
     try:
-        migrate_to_head(engine)
-        with sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)() as db:
-            done = seed(db)
-    except CryptoError as e:                      # its words name the setting, never a key
+        with _this_start_alone(path.parent):
+            done = _prepared(path) if path.exists() else _made_new(path)
+    except (Refused, demo_kept.Refused) as e:
+        print(f"demo seed: refused - {e}. Nothing was written.", file=sys.stderr)
+        return 1
+    except (CryptoError, Unfinished) as e:        # a CryptoError's words name the setting, never a key
         print(f"demo seed: {e}", file=sys.stderr)
         return 1
-    finally:
-        engine.dispose()
     _say(path, done)
     return 0
 

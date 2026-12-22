@@ -132,10 +132,12 @@ not see Claude write.
 *If the first black window says* "The demo is running" *and no browser opens:*
 type `http://localhost:5173` into it yourself.
 
-*If that window shows* `[ERROR]`, the demo does not run: read the line.
+*If that window shows* `[ERROR]`, read that line and the one above it.
 "Something already answers on port" means that another program is still
-running: close it and start again. "The demo did not start" means that one of
-the two other windows does not answer: read its last lines, close both and
+running: close it and start again. "another start of the demo is preparing its
+database" means that the file was double-clicked twice: close this window
+only, the other one starts the demo. "The demo did not start" means that one
+of the two other windows does not answer: read its last lines, close both and
 start again.
 
 ### Step 2. Show the company (about 1 minute)

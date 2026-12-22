@@ -99,6 +99,7 @@ const QUOTED = {
   "Start-Demo.bat": ["PhishAwareness demo - API", "PhishAwareness demo - console", "The demo is running",
     "The demo did not start"],
   [READY]: ["Something already answers on port"],
+  "backend/scripts/demo_seed.py": ["another start of the demo is preparing its database"],
   [KEPT]: ["Something answers on port", "There is no kept copy to put back", "[OK] The kept copy was taken",
     "[OK] The kept copy (taken"],
   [`${UI}/Simulations.jsx`]: ["No new run yet: the super administrator has not allowed this organisation"],
@@ -185,6 +186,9 @@ test("the files, the addresses and the ports are the launcher's", () => {
   expect(one(READY, /^PORTS = \(([^)]*)\)/m)).toBe("8000, 5173");
   expect(text).toContain("the same two ports, 8000 and 5173");
   expect(text).toContain(`waits up to ${number(READY, "WAIT_S")} seconds for them`);
+  // two starts at once: the second is refused, the first goes on (test_demo_start.py)
+  expect(step(1)).toContain('"another start of the demo is preparing its database" means that the file was double-clicked '
+    + "twice: close this window only, the other one starts the demo.");
   // it installs nothing and leaves the trusted countries off, so neither is a step here
   expect(start).toContain('set "SIGN_IN_COUNTRIES=off"');
   expect(start).toContain('set "NIGHTLY_RECOMPUTE=0"');
