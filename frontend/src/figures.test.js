@@ -36,6 +36,16 @@ describe("a weight", () => {
       ["0.99999", "0.9996", "0.999", "1", "2"]);
     expect(weightFor(91.2, 1, 91.2)).toBe("1");
     expect(overWeights(91.17, 0.99968, 1, 91.17, 2)).toEqual(["91.17", "0.9997"]);
+    // the sum as the campaign's own line has it, 91.17 - only the weights' sum gets more; reported alone: 0, not -10
+    expect(overWeights(91.170816, 0.99968, 1, 91.170816, 2)).toEqual(["91.17", "0.9997"]);
+    expect(overWeights(-9.9968, 0.99968, 1, 0, 2)).toEqual(["-10", "0.9997"]);
+  });
+
+  test("the blend, the peak as the line above has it where that does", () => {
+    // 0.5 x 70.71 + 0.5 x 44.3 is 57.505, 57.51 by hand; the blend is 57.5037
+    expect(blendOf(0.5, 70.71068, 44.29679, 57.503735, 2)).toEqual(["70.71", "44.297"]);
+    expect(blendOf(0.5, 70.7061, 44.296, 57.50105, 2)).toEqual(["70.71", "44.296"]);       // 70.706 and 44.3 would do too
+    expect(blendOf(0.5, 35.75, 35.75, 35.75, 2)).toEqual(["35.75", "35.75"]);
   });
 
   test("where five decimals miss it, the fifth is rounded the other way", () => {
@@ -43,6 +53,9 @@ describe("a weight", () => {
     // 10.23, where 0.2047 - what it is to four decimals and to five - says 10.24
     expect(weightFor(50, 0.2047001, 10.235005)).toBe("0.2047");
     expect(weightFor(50, 0.2046999, 10.234995)).toBe("0.20469");
+    // 0.868752 / 1.3681144 is 0.6349995: 0.63 - and 0.86875 / 1.36811, each to its nearest, 0.635000: 0.64. So the weights'
+    // sum goes up, never the sum with it
+    expect(overWeights(0.868752, 1.3681144, 1, 0.868752 / 1.3681144, 2)).toEqual(["0.86875", "1.36812"]);
   });
 
   test("an answer that does not add up is written as it is", () => {

@@ -90,6 +90,11 @@ describe("a person's score ahead", () => {
       expect(paragraphs(await panel())[2]).toMatch(new RegExp(`less than 1\\. ${words.replaceAll(".", "\\.")}$`));
     });
 
+  test("an alpha of more decimals, set through the API: said whole", async () => {
+    page({ [READ]: ahead(() => ({ alpha: 0.375 })) });
+    expect(paragraphs(await panel())[2]).toMatch(/This organisation's HRS is the blend, alpha 0\.375\.$/);
+  });
+
   test("the portal's floor holds it: said, with the first day it does", async () => {
     page({ [READ]: ahead((i) => (i < 2 ? {} : { hrs: 16, risk_floor: 16 })) });
     const p = await panel();

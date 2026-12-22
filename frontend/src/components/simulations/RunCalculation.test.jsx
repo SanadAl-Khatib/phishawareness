@@ -273,14 +273,17 @@ test("the portal's floor holds the HRS: said, in the drawer's words, in place of
   async () => {
     const floored = { ...RUN_SCORES[0], hrs_before: 25, band_before: "Moderate", hrs_now: 25, band_now: "Moderate",
       hrs_without_run: 25, run_share: 0, tier: 1, cd: 22.8, r: 22.8, risk_floor: 25.04 };
-    const { user } = drawn(SENT, calculated(SENT, [floored, ...RUN_SCORES.slice(1)]));
+    const { risk_floor: _none, ...cy } = RUN_SCORES[2];                   // a server that does not say it yet
+    const { user } = drawn(SENT, calculated(SENT, [floored, RUN_SCORES[1], cy]));
     await ready();
     const how = () => panel().querySelector(".calc-how").textContent;
     expect(scores()[1]).toEqual(["HRS now", "25.0", "Moderate"]);
     expect(how()).toBe("The remediation portal's baseline floor holds it at 25.0.");
     expect(panel().querySelectorAll(".calc-how")).toHaveLength(1);
-    await user.click(calc().getByRole("button", { name: "Cy Tran" }));
-    expect(how()).toMatch(/^The HRS blends the worst and the average/);
+    for (const name of ["Ben Okoro", "Cy Tran"]) {
+      await user.click(calc().getByRole("button", { name }));
+      expect(how()).toMatch(/^The HRS blends the worst and the average/);
+    }
     const { container } = render(<ScoreExplanation explanation={explained({ risk_floor: 60, hrs: 60 })} />);
     expect(container).toHaveTextContent("the remediation portal's baseline floor holds it atHRS 60");
   });

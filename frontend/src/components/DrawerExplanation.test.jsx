@@ -139,7 +139,7 @@ describe("the person's lines", () => {
     expect(lines(person)).toEqual([
       ["the average: 137.23 / max(3.098, 1)", "= 44.3"],
       ["the peak: Year-end bonus", "= 70.71"],
-      ["the blend: 0.5 x 70.711 + 0.5 x 44.297", "= 57.5"],
+      ["the blend: 0.5 x 70.71 + 0.5 x 44.297", "= 57.5"],
       ["scored by the blend", "HRS 57.5"],
       ["HRS 57.5 High", "from 50 up to 75"],
       ["the Susceptibility Index: 128.51 / max(3.098, 1)", "= 41.5"], ["the organisation risk", "57.5"],
@@ -222,7 +222,7 @@ describe("a campaign only sent: on the Susceptibility Index's side", () => {
       const { dialog } = await drawer({ [EXPLAIN]: { body: onlySent() } });
       const person = lines(campaignBlocks(await addsUp(dialog)).at(-1));
       expect(person.slice(0, 5)).toEqual([["the average: 137.23 / max(3.098, 1)", "= 44.3"],
-        ["the peak: Year-end bonus", "= 70.71"], ["the blend: 0.5 x 70.711 + 0.5 x 44.297", "= 57.5"],
+        ["the peak: Year-end bonus", "= 70.71"], ["the blend: 0.5 x 70.71 + 0.5 x 44.297", "= 57.5"],
         ["scored by the blend", "HRS 57.5"], ["HRS 57.5 High", "from 50 up to 75"]]);
       expect(person.slice(5)).toEqual([
         ["the Susceptibility Index: 128.51 / max(4.053, 1) - with 1 only sent", "= 31.7"],

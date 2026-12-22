@@ -1,5 +1,5 @@
 import React from "react";
-import { asWeight, blendOf, figure, overWeights, partsOf, weightFor, withoutRounding } from "../figures.js";
+import { blendOf, figure, overWeights, partsOf, weightFor, withoutRounding } from "../figures.js";
 import { localDateTime } from "../time.js";
 import { BandChip } from "./shared.jsx";
 
@@ -87,7 +87,7 @@ function OnlySent({ c, after }) {
       </div>
       <Line words="sent, and nothing done with it" value="not in the HRS" />
       {c.counts ? (
-        <Line words={`in the Susceptibility Index: a 0 of weight ${asWeight(c.w)} (${days(c.age_days)} old)`} value="= 0" />
+        <Line words={`in the Susceptibility Index: a 0 of weight ${figure(c.w, 3)} (${days(c.age_days)} old)`} value="= 0" />
       ) : (
         <Line words={`in the Susceptibility Index from ${days(after)} after its send, ${Math.floor(c.days_since_sent)} so far`}
               value="not yet" />

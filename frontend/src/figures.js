@@ -16,19 +16,22 @@ export function rounded(value, places) {
 }
 
 // the `parts` of a line as it is written, each [its value, its usual decimals, whether the result falls as it grows]:
-// the fewest decimals with which the line is `right(...)` - worked out from the parts as written. None is, when the
-// answer itself does not add up: the usual ones then.
+// the fewest decimals with which the line is `right(...)` - worked out from the parts as written; of two parts the second
+// gets more first, so that a sum of today's figures stays as they are. None is right when the answer itself does not add
+// up: the usual ones then.
+const MORE = [0, 1, 2, 3];
+const PAIRS = MORE.flatMap((a) => MORE.map((b) => [a, b])).sort((p, q) => p[0] + p[1] - q[0] - q[1]);
 function written(parts, right) {
-  const at = (more) => parts.map(([value, places]) => Number(value.toFixed(Math.min(places + more, MOST))));
+  const tries = (parts.length === 2 ? PAIRS : MORE.map((n) => parts.map(() => n))).map((more) => parts.map(
+    ([value, places], i) => Number(value.toFixed(Math.min(places + more[i], MOST)))));
   // each part's two neighbours to five decimals, first the one that makes the result smaller: from all of those to all
   // of the others, one part at a time, the result goes from below its true value to above it, so one of them is right
   const sides = parts.map(([value, , falls]) => {
-    const low = Number((Math.floor(value * 10 ** MOST) / 10 ** MOST).toFixed(MOST));
-    const both = [low, low === value ? low : Number((low + 10 ** -MOST).toFixed(MOST))];
+    const low = Math.floor(value * 10 ** MOST);
+    const both = [low / 10 ** MOST, (low + 1) / 10 ** MOST];
     return falls ? both.reverse() : both;
   });
   const between = [...parts.keys(), parts.length].map((k) => sides.map(([less, more], i) => (i < k ? more : less)));
-  const tries = [0, 1, 2, 3].map(at);
   return ([...tries, ...between].find((shown) => right(...shown)) || tries[0]).map(String);
 }
 const same = (worked, result, places) => rounded(worked, places) === Number(result.toFixed(places));
@@ -45,8 +48,8 @@ export const overWeights = (sum, weights, floor, result, places) => written([[su
 // alpha x the peak + (1 - alpha) x the average: [the peak, the average]
 export const blendOf = (alpha, peak, average, result, places) => written([[peak, 2], [average, 2]],
   (p, a) => same(alpha * p + (1 - alpha) * a, result, places));
-// what adds up to the average, each written alike
+// what adds up to the average (below 0, where the average is 0: as usual)
 export const partsOf = (parts, average) => written(parts.map((part) => [part, 2]),
-  (...shown) => same(Math.max(0, shown.reduce((sum, n) => sum + n, 0)), average, 2));
+  (...shown) => same(shown.reduce((sum, n) => sum + n, 0), average, 2));
 // a score before it is rounded to one decimal
 export const withoutRounding = (value) => written([[value, 2]], (shown) => same(shown, value, 1))[0];

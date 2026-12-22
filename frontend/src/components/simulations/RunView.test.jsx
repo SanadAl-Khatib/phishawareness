@@ -812,6 +812,15 @@ describe("a Tier 3 run with someone who has no manager on file: two drafts (deci
         noButton("Use this kept draft");
       });
 
+    test("... and when the kept one then fails, both emails' stay offered", async () => {
+      const { user } = opened({ ...RUN3, kept: KEPT }, { [act("draft", "r3")]: [NO, DOWN],
+        [RUN_READ("r3")]: { body: { ...RUN3, kept: KEPT } } });
+      await user.click(button("Draft with Claude"));
+      await user.click(await screen.findByRole("button", { name: "Use this kept draft" }));
+      await waitFor(() => expect(alerts()).toEqual([DOWN.body.detail]));
+      expect(options()).toHaveLength(2);
+    });
+
     test("after Claude's draft failed: the same - and the approval of the one used takes nothing either", async () => {
       const { user } = opened({ ...run3(failedMain), kept: KEPT }, {
         [act("draft", "r3")]: { body: { ...run3(failedMain, copy), kept: KEPT } },

@@ -14,11 +14,9 @@ import { BandChip, Meter } from "./shared.jsx";
 // address has the id, never a name), so their name is the person API's.
 const MODE = { average: () => "the average", peak: () => "the peak", blend: (x) => `the blend, alpha ${figure(x.alpha, 5)}` };
 // the peak and the average as written: that day's HRS, to one decimal, comes from them by the organisation's mode (the
-// peak alone is a blend of alpha 1, the average of alpha 0) - but where the portal's floor holds it
+// peak alone is a blend of alpha 1, the average of alpha 0). Where the portal's floor holds it they do not give it
 const ALPHA = { average: () => 0, peak: () => 1, blend: (x) => x.alpha };
-const isHeld = (x) => x.risk_floor !== null && x.risk_floor !== undefined;
-const madeOf = (x) => (isHeld(x) ? [figure(x.peak), figure(x.average)]
-  : blendOf(ALPHA[x.mode](x), x.peak, x.average, x.hrs, 1));
+const madeOf = (x) => blendOf(ALPHA[x.mode](x), x.peak, x.average, x.hrs, 1);
 const dayOf = (x) => localDate(new Date(Date.parse(x.live_at) + x.as_of_days * 86_400_000).toISOString());
 const counted = (x) => x.ignored.filter((c) => c.counts).length;
 const P = ({ children }) => <p className="int-intro">{children}</p>;
@@ -34,7 +32,7 @@ function Row({ name, columns, value }) {
 
 function Ahead({ columns, c }) {
   const [today] = columns;
-  const held = columns.find(isHeld);
+  const held = columns.find((x) => x.risk_floor !== null && x.risk_floor !== undefined);
   const floor = figure(c.EVIDENCE_FLOOR);
   return (
     <>
