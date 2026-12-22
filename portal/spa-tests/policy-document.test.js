@@ -83,6 +83,13 @@ describe("an uploaded policy's document", () => {
     expect(button(AGREE)).toBeUndefined();
   });
 
+  test("gone after it was agreed to: said without the agreement, which stands", async () => {
+    await policies([policy({ file_available: false, acknowledged: true, acknowledged_at: "2026-12-01T09:00:00+00:00" })]);
+    expect($("view").textContent).toContain("This document cannot be opened - tell your administrator.");
+    expect($("view").textContent).toContain("Acknowledged");
+    expect(button(DOWNLOAD)).toBeUndefined();
+  });
+
   test("a refused download: the server's sentence under the button, nothing saved", async () => {
     await policies([policy()], { [FILE]: { status: 404,
       body: { detail: "The document of this policy is not on the server." } } });
@@ -127,6 +134,25 @@ describe("an uploaded policy's document", () => {
     $("cc").value = "123456";
     $("cc").form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
     await wait(200);
+    expect(saved).toEqual([{ blob: DOCUMENT, name: NAME, from: "blob:file" }]);
+  });
+
+  test("... and when that code was typed for another request while this one was on its way", async () => {
+    const AGAIN = { status: 401, body: { code: "confirm_again", detail: "A network this sign-in has not used." } };
+    const held = deferred();
+    await policies([policy()], { [FILE]: [() => held.promise, { file: DOCUMENT }],
+      "GET /api/portal/history": [AGAIN, { body: [] }],
+      "POST /api/portal/auth/session/confirm": { body: { status: "ok" } } });
+    await press(button(DOWNLOAD));
+    $("sideNav").querySelector(`[data-args='["history"]']`).click();
+    await wait(200);
+    $("cc").value = "123456";
+    $("cc").form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    await wait(200);
+    expect(saved).toEqual([]);
+    held.resolve(AGAIN);
+    await wait(200);
+    expect($("confirm-dlg").open).toBe(false);                    // the code covers it: nothing more is asked
     expect(saved).toEqual([{ blob: DOCUMENT, name: NAME, from: "blob:file" }]);
   });
 });

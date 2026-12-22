@@ -1063,7 +1063,9 @@ def policy_document(policy_id: str, user=Depends(current_employee), db: Session 
     path = policy_files.path_of(p)
     if path is None:
         raise HTTPException(404, NO_DOCUMENT)
-    return FileResponse(path, media_type="application/octet-stream", filename=p.file_name)
+    name = p.file_name
+    give_back(db)                # sent before the session closes: a slow line must not hold a connection
+    return FileResponse(path, media_type="application/octet-stream", filename=name)
 
 
 @router.post("/policies/{policy_id}/ack")

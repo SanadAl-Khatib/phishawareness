@@ -12,6 +12,7 @@ import pytest
 
 import app.db as dbm
 from app import models as m
+from app import routes_employee
 from app.tests.accounts import admin_sign_in, employee
 from app.tests.conftest import auth
 
@@ -85,6 +86,20 @@ def test_an_employee_downloads_the_document_as_it_was_uploaded(client, admin, an
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["cache-control"] == "no-store"
     assert _ack(client, pid, ann).status_code == 200
+
+
+def test_a_slow_download_holds_no_database_connection(file_db, client, admin, ann, monkeypatch):
+    """The answer is sent before the request's session closes: 15 MB on a slow
+    line would hold one of the few connections everybody shares."""
+    pid, held = _upload(client, admin)["id"], []
+    real = routes_employee.FileResponse
+
+    def answered(*args, **kwargs):
+        held.append(file_db.pool.checkedout())
+        return real(*args, **kwargs)
+    monkeypatch.setattr(routes_employee, "FileResponse", answered)
+    assert _file(client, pid, ann).content == DOCUMENT
+    assert held == [0]
 
 
 def test_an_uploaded_page_is_handed_out_as_a_file(client, admin, ann):

@@ -36,6 +36,14 @@ def _text(unit, tail="", n=MAX_HTML):
     return (unit * n)[:n - len(tail)] + tail
 
 
+@pytest.mark.parametrize("unit", ["<a ", "</a ", "<!--", "<?", "<!a", "<![cdata["])
+def test_each_construct_that_never_ends_is_counted(unit, monkeypatch):
+    monkeypatch.setattr(sanitize, "_IN_VAIN_MOST", 0)
+    assert sanitize_html("<p>all of it ends</p><!-- so --><br>") == "<p>all of it ends</p><br>"
+    with pytest.raises(UnreadableMarkup):
+        sanitize_html("<p>one does not</p>" + unit)
+
+
 @pytest.mark.parametrize("unit, tail", HOSTILE, ids=[repr(unit) for unit, _ in HOSTILE])
 def test_a_text_of_unended_tags_is_refused_or_read_at_once(unit, tail):
     began = time.perf_counter()
