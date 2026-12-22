@@ -316,7 +316,10 @@ networks of the sign-ins before it count as new again (a sign-in used from
 one asks for the code) - in the portal's admin pages too: PhishAwareness tells
 the portal when it was said. The authenticator app keeps working; replace it in the Account view if its key
 may be known. Without the app, an administrator resets two-step sign-in
-(see above). A portal administrator's sign-ins to the portal are listed here
+(see above). Accounts the reported account invited, roles it changed, service
+tokens and new secrets are not taken back. The emails to the owner and to the
+administrators list the ones made in the last 7 days that are still there:
+look at each of them. A portal administrator's sign-ins to the portal are listed here
 too. A portal sign-in ended here (End, **This wasn't me**, an account
 disabled or its role changed) can change nothing on the portal from that
 moment - every change there asks PhishAwareness first; its admin pages

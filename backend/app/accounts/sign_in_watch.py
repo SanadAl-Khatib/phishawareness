@@ -143,6 +143,20 @@ _WASNT_ME_DONE = ("What happened", "every sign-in of the account ended, its pass
 _WASNT_ME_APP = ("The authenticator app", "it still works - if someone may know its key, replace it in "
                  "the Account view after signing in; without it, an administrator must reset two-step "
                  "sign-in")
+# what the reported account made lately and that no "This wasn't me" takes back (N3765): the audit log's
+# actions, by the sign-ins that wrote them
+MADE_SINCE = timedelta(days=7)
+MADE_READ = 200                          # rows read at most: past LINES_MAX only their number is said
+_MADE = ("invite_user", "create_service_token", "rotate_secret", "update_user", "create_organisation")
+_SECRETS = {"webhook_secret": "GoPhish webhook secret", "ingest_token": "beacon ingest token",
+            "portal_service_token": "portal service token"}
+_SCOPES = {"events:write": "send events", "campaigns:link": "link campaigns",          # the console's words
+           "scores:recompute": "recompute scores"}
+_ROLES = {"org_admin": "organisation administrator", "operator": "operator",
+          "dept_viewer": "department viewer"}
+_MADE_FACT = ("What it made", "in its sign-ins of the last 7 days the account made what follows. None of it "
+              "was taken back: look under Manage, in Users and Integration, and remove what its owner did "
+              "not make")
 NETWORK_CODES = "Wrong codes were typed for your sign-in from a new network - it was ended"
 NETWORK_CODES_ADMIN = "Wrong codes were typed for a sign-in from a new network - it was ended"
 _NETWORK_CODES_FACT = ("What it means", "your sign-in was used from a network it had not used, and the "
@@ -651,13 +665,66 @@ def wasnt_me(db: Session, user, session: m.AuthSession) -> list[mailer.Mail]:
     """The person said a sign-in wasn't them, from `session` (N9, Q3) - the
     caller has ended every sign-in, locked the password and forgotten the
     devices. High risk: on the "To review" list, the person and their
-    administrators told."""
-    app, family, network = m.SessionApp(session.app), session.ua_family, session.ip_prefix
+    administrators told - and with it what the account made lately
+    (_made_lately): an invitation, a token or a role given with its sign-in
+    outlives the sign-in."""
+    app, family, network, now = m.SessionApp(session.app), session.ua_family, session.ip_prefix, _now()
     row = _event(db, user.id, app, K.wasnt_me, session_id=session.id, family=family, network=network,
-                 now=_now(), mailed=True, listed=True)
+                 now=now, mailed=True, listed=True)
     facts = [("Said in", _APP_WORDS[app]), ("Browser", family or "unknown"),
-             ("Network", network or "unknown"), _WASNT_ME_DONE, _WASNT_ME_APP]
+             ("Network", network or "unknown"), _WASNT_ME_DONE, _WASNT_ME_APP,
+             *_made_lately(db, user.id, now)]
     return [_notice(row, user.email, WASNT_ME, facts), *_alert_admins(db, user, WASNT_ME_ADMIN, facts)]
+
+
+def _made_lately(db: Session, user_id: str, now: datetime) -> list[tuple[str, str]]:
+    """What the account's sign-ins of the last MADE_SINCE made that gives
+    someone a way in and still stands (N3765): accounts invited, roles
+    changed, service tokens, secrets made new, organisations - one fact each,
+    newest first, LINES_MAX at most and how many more; [] when there is none.
+    From the audit log, by the sign-ins' ids (its index) - so whatever
+    organisation it was in, and whatever address the account had then. What
+    was taken back since - an account removed, a token revoked - is left out."""
+    a, s, u, t = m.AuditLog, m.AuthSession, m.User, m.ServiceToken
+    since = now - MADE_SINCE
+    own = select(s.id).where(s.user_id == user_id, s.created_at > since - sessions.ABSOLUTE)
+    rows = db.execute(select(a.action, a.detail, a.created_at).where(
+        a.session_id.in_(own), a.action.in_(_MADE), a.created_at >= since)
+        .order_by(a.created_at.desc()).limit(MADE_READ)).all()
+    details = [row.detail or {} for row in rows]
+    people = set(db.execute(select(u.email).where(u.email.in_(
+        {d.get("email") or d.get("admin_email") for d in details} - {None}))).scalars()) if rows else set()
+    tokens = set(db.execute(select(t.id).where(t.id.in_({d.get("id") for d in details} - {None}),
+                                               t.revoked_at.is_(None), t.expires_at > now)).scalars())
+    made = [(f"{as_utc(row.created_at):%Y-%m-%d %H:%M} UTC", said)
+            for row, detail in zip(rows, details, strict=True)
+            if (said := _made_words(row.action, detail, people, tokens)) is not None]
+    if not made:
+        return []
+    more = [("And", f"{len(made) - LINES_MAX} more")] if len(made) > LINES_MAX else []
+    return [_MADE_FACT, *made[:LINES_MAX], *more]
+
+
+def _made_words(action: str, detail: dict, people: set[str], tokens: set[str]) -> str | None:
+    """One of _MADE's rows in words; None when it stands no more, or gave nobody anything."""
+    if action == "create_service_token":
+        if detail.get("id") not in tokens:
+            return None
+        may = ", ".join(_SCOPES.get(scope, scope) for scope in detail.get("scopes") or ())
+        return f"a service token, \"{detail.get('name')}\", that may {may}"
+    if action == "rotate_secret":
+        field = detail.get("field")
+        return f"a new {_SECRETS.get(field, field)} - its value was shown once"
+    who = detail.get("email") or detail.get("admin_email")
+    if who not in people:
+        return None
+    if action == "create_organisation":
+        return f"the organisation {detail.get('name')}, with {who} as its administrator"
+    if action == "invite_user":
+        return f"an invitation as {_ROLES.get(detail.get('role'), detail.get('role'))}: {who}"
+    role = detail.get("role")                            # update_user: [from, to] when the role changed
+    return (f"another role, {_ROLES.get(role[1], role[1])}: {who}"
+            if isinstance(role, list) and len(role) == 2 else None)
 
 
 def wasnt_me_mail_failed(db: Session, user_id: str, app: m.SessionApp, *, session_id: str,

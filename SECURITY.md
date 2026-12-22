@@ -390,6 +390,10 @@ must send nothing a person typed, whatever the answer.
   the portal's admin sign-in and session checks carry the account's latest
   report (`reported_at`) and its clock (`now`), and the portal reads the
   report by its own clock (N129); the authenticator app stays (Gate 1 Q3).
+  What the account made with a sign-in stays too, because colleagues and
+  scripts may depend on it: an account it invited, a role it changed, a
+  service token, a new secret, an organisation. So both emails list what its
+  sign-ins of the last 7 days made and nobody has removed since (N3765).
   End, Forget and "This wasn't me" ask for no code of their own: they only
   take access away (on a network the session has not used they wait for the
   code like every request - see above). *The upkeep job*

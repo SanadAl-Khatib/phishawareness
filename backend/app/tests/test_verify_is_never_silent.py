@@ -1,5 +1,5 @@
-"""The portal's one-call sign-in tells the owner of a right password too (the final security review, be-auth-1;
-design call N3763).
+"""The portal's one-call sign-in tells the owner of a right password too (the final security review,
+be-auth-1; design call N3763).
 
 /auth/verify refuses three kinds of account right after their password, before the code is looked at: one
 the portal could never admit, one without two-step sign-in, and - since N3760 - one whose authenticator key
