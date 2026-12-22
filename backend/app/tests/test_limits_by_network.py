@@ -66,6 +66,18 @@ def test_a_refused_try_uses_up_nothing_of_the_wider_network(monkeypatch):
     assert tries(f"2001:db8:1:{n:x}::1" for n in range(2, 11)) == [401] * 9
 
 
+def test_a_try_the_wider_network_refuses_uses_up_nothing_of_its_own(monkeypatch):
+    """The /48 is full: a /64 that tried meanwhile, in vain, still has its whole budget once there is room."""
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
+    now = [1_000.0]
+    monkeypatch.setattr(ratelimit.time, "time", lambda: now[0])
+    assert tries(f"2001:db8:1:{n:x}::1" for n in range(1, 11)) == [401] * 10
+    now[0] += 30
+    assert tries(["2001:db8:1:ff::1"]) == [429]
+    now[0] += 31                                          # the first ten are a minute old; that one is not
+    assert tries(["2001:db8:1:ff::1"]) == [401]
+
+
 def test_an_ipv4_address_pays_as_before(monkeypatch):
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 2)
     assert tries(["192.0.2.1"] * 3) == [401, 401, 429]
