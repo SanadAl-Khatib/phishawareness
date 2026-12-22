@@ -80,8 +80,11 @@ def asked(monkeypatch):
     def gophish(req, timeout, verify):
         path = req.full_url.removeprefix("https://gp.corp.test")
         noted(f"{req.get_method()} {path}")
-        a_list = path.endswith("/") and req.get_method() == "GET"
-        return io.BytesIO(json.dumps([] if a_list else {"id": 99, "status": "In progress"}).encode())
+        answer = {"id": 99, "status": "In progress"}
+        if path.endswith("/") and req.get_method() == "GET":        # a list; the launch's group has Ann in it
+            group = {"id": 1, "name": "G", "targets": [{"email": "ann@acme.test"}]}
+            answer = [group] if "groups" in path else []
+        return io.BytesIO(json.dumps(answer).encode())
 
     def names(host):
         noted(f"name {host}")
@@ -108,7 +111,8 @@ def test_no_database_connection_is_held_while_a_service_is_asked(org, one_connec
 
 
 def test_the_launchs_every_question_is_among_them(org, one_connection_pool, asked):
-    """The launch reads the database between its questions to GoPhish: each is asked with none held."""
+    """The launch asks the database who of the group has left, between its questions to GoPhish: each of
+    those is asked with no connection held."""
     tid, _ = org
     client = TestClient(app)
     auth = headers_for(client, tid)
