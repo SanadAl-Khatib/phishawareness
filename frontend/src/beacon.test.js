@@ -13,7 +13,9 @@
 // Chat 71 (R-g - the sixth adversarial check's rd2-1): the time shown is read on performance.now(), which only goes
 // forward, never on Date.now(): the computer's clock set forward or back while the page is open - a time sync, by hand -
 // adds nothing to the stay and takes nothing away. A browser without performance.now() keeps Date.now() and R-d2's rule
-// for a clock set back, whose pins now open such a page (clock: "wall") (design calls N3515, N3516).
+// for a clock set back, whose pins now open such a page (clock: "wall") (design calls N3515, N3516). F-b (the ninth
+// check's bj-1): a performance.now() that reads a little less than the timers' clock when the 10 s timer fires - Firefox
+// rounds it so in about one timer of twenty - is played by the page's `behind`.
 //
 // Each test opens a landing page of its own: a new jsdom window at the page's address, the beacon's settings in
 // window.PHISH_BEACON, then the file's text run in that window, as a browser runs a page's script - not in the console
@@ -121,10 +123,11 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
   // and holds the timers back, as a hidden tab's throttled timers run late - they run at the next wait.
   let now = T0;
   let mono = 0;
+  let behind = 0;                         // ms that performance.now reads less than the timers' clock, from now on
   w.Date.now = () => { page.wallReads += 1; return now; };
   const steady = { now() {
     if (this !== steady) throw new w.TypeError("Illegal invocation");       // as a browser's, called on its own
-    return OPENED + mono;
+    return OPENED + mono - behind;
   } };
   Object.defineProperty(w, "performance",
                         { configurable: true, value: { steady, wall: {}, bare: undefined }[clock] });
@@ -239,6 +242,7 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
     wait(ms) { runUntil(mono + ms); },
     late(ms) { pass(ms); },
     setClock(ms) { now += ms; },          // the wall clock alone is set forward, or back (ms below 0)
+    behind(ms) { behind = ms; },          // performance.now alone reads this much less than the timers' clock
     timersLeft: () => timers.length,
     focus(selector) {
       const field = find(selector);
@@ -560,6 +564,21 @@ describe("the stay: when it first passes 10 s, then at every hide (with the typi
     expect(await page.events()).toEqual([CLICKED, stay(10)]);
     page.wait(1);
     expect(await page.events()).toEqual([CLICKED, stay(10), stay(11)]);
+  });
+
+  test("performance.now() rounded below the timer's own clock as it fires: nothing sent yet - a stay of 10 would not "
+       + "score -, the timer waits the millisecond left, then sends 11, once", async () => {
+    const page = await landing();
+    page.wait(5_000);
+    page.behind(0.4);
+    page.wait(PASSES - 5_000);                  // the timer's own 10.5 s: the stay reads 10,499.6 ms
+    expect(await page.events()).toEqual([CLICKED]);
+    expect(page.armed).toEqual([PASSES, 1]);
+    page.wait(1);
+    expect(await page.events()).toEqual([CLICKED, stay(11)]);
+    page.wait(600_000);
+    expect(await page.events()).toEqual([CLICKED, stay(11)]);
+    expect(page.timersLeft()).toBe(0);
   });
 
   test("without performance.now, the clock set back: the timer waits until the stay as sent passes 10 s", async () => {
