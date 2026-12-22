@@ -608,8 +608,9 @@ UTC.
 
 The dollars are an estimate made from the answer's token counts; the Claude
 Console shows what is really billed. Before each call the server sets aside
-the most it could cost (up to about $1.10 for a draft), so a draft can be
-refused while the day's spend is still below the cap.
+the most it could cost (about one dollar for a draft, and more when the
+events' texts are long), so a draft can be refused while the day's spend is
+still below the cap.
 
 **What stops the calls.** Three failures in a row stop every call for five
 minutes. `AI_DRAFTS=off` (or `0`, `false`, `no`) in `backend/.env`, with a

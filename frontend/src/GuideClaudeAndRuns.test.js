@@ -19,7 +19,7 @@ const back = () => part(GUIDE, "### Going back to an earlier version");
 
 test("the AI provider's section names the page's own buttons and fields", () => {
   const text = ai();
-  const view = flat(read(VIEW));
+  const view = flat(read(VIEW).replace(/^\s*\/\/.*$/gm, ""));          // what is drawn, not the comments
   for (const label of ["Claude API key", "Save", "Test", "Sample draft", "Remove the key", "People in a run",
     "Drafts a day", "Dollars a day"]) {
     expect(view, label).toContain(label);

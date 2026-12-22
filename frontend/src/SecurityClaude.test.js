@@ -43,7 +43,7 @@ test("the call: one fixed address, no redirect, the environment ignored, its dea
   const address = one("backend/app/ai/client.py", /\nBASE_URL = "([^"]+)"/);
   expect(address).toBe("https://api.anthropic.com");
   expect(text).toContain(`\`${address}\``);
-  expect(read("backend/app/ai/client.py")).toContain("DefaultHttpxClient(follow_redirects=False)");
+  expect(read("backend/app/ai/client.py")).toContain("\n    return anthropic.DefaultHttpxClient(follow_redirects=False)\n");
   expect(text).toContain("`ANTHROPIC_CUSTOM_HEADERS`");
   expect(text).toContain(`${number("backend/app/ai/claude.py", "DEADLINE_S")} seconds`);
 });
