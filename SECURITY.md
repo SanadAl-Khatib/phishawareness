@@ -1219,13 +1219,14 @@ endpoints actively reject credential-shaped fields.
   7996868, read the same day). The operator checks their own data-protection
   duties and reads Anthropic's usage policy
   (`https://www.anthropic.com/legal/aup`) before setting a key; removing the
-  key, unticking the organisation or `AI_DRAFTS=off` stops it from the next
-  call on. (2) The platform does not search an event's text for names:
-  addresses and phone numbers are taken out of it before it is sent, but a
-  person's name written in an event's title or description would go to
-  Anthropic. Today only the demo seed writes events, all made up; whoever adds
-  others must keep people out of them. (3) Every copy of the database holds
-  the Claude key, encrypted under this install's `ENCRYPTION_KEY`: a backup,
+  key or unticking the organisation stops it from the next call on,
+  `AI_DRAFTS=off` from the backend's next start. (2) The platform does not
+  search an event's text for names: addresses and phone numbers are taken out
+  of it before it is sent, but a person's name written in an event's title or
+  description would go to Anthropic. Today only the demo seed writes events,
+  all made up; whoever adds others must keep people out of them. (3) Every copy
+  of the database holds the Claude key, encrypted under this install's
+  `ENCRYPTION_KEY`: a backup,
   the `.pre-<revision>-<time>.bak` a migration keeps, the demo's kept copy
   (`demo/phishawareness-demo.kept.db`) and the copies set aside beside it.
   Protect each as you protect `backend/.env`, which holds the key that opens

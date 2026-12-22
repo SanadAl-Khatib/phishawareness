@@ -87,7 +87,13 @@ test("the processor note says every field that is sent, and the ones that never 
 
 test("... what stops it, where the policy is, the date its facts were read, and what an event's text may hold", () => {
   const note = remains();
-  expect(note).toMatch(/removing the key, unticking the organisation or `AI_DRAFTS=off` stops it/);
+  // the key and the tick are read again for each call; the switch once, when the backend starts (a class's own line)
+  expect(note).toContain("removing the key or unticking the organisation stops it from the next call on, "
+    + "`AI_DRAFTS=off` from the backend's next start.");
+  expect(read("backend/app/config.py")).toMatch(/\n {4}AI_DRAFTS: bool = os\.getenv\(/);
+  expect(one(PROVIDER, /\ndef drafts_on\([\s\S]*?\n {4}return (\S+)\n/)).toBe("settings.AI_DRAFTS");
+  // ... as the administrators' guide has it
+  expect(/`AI_DRAFTS=off` \(or [^*]*? stops every call from the next start/.test(flat(read("docs/Administration.md")))).toBe(true);
   expect(note).toContain("`https://www.anthropic.com/legal/aup`");
   expect(note).toContain("22 December 2026");
   expect(note).toMatch(/does not search an event's text for names/);
