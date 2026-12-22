@@ -145,16 +145,20 @@ describe("the administrators' guide's score calibration", () => {
 });
 
 // H-c (the manager's, 22 December 2026): both said that a full compromise is Critical on any tier. What everything done on a
-// sign-in page comes to is worked out here from constants.py: typing and sending are alternatives, so the form sent is the
-// deepest
+// sign-in page comes to is worked out here from constants.py, as its vector_max_depth does: of two steps that exclude each
+// other (SCORES_ONLY_WITHOUT: typing and sending) the larger - the form sent is the deepest
 test("everything done on a sign-in page: High on Tiers 1 and 2, Critical on Tier 3 - the specification and constants.py", () => {
   const constants = read("backend", "app", "scoring", "constants.py");
   const found = (pattern) => pattern.exec(constants)[1];
   const points = Object.fromEntries([...found(/\nCD_POINTS = \{([\s\S]*?)\n\}/).matchAll(/"(\w+)": (\d+)/g)]
     .map(([, name, n]) => [name, Number(n)]));
-  expect(points.submitted).toBeGreaterThan(points.typed_no_submit);
-  const depth = ["opened", "clicked", "dwell_over_threshold", "field_focus", "submitted"]
-    .reduce((sum, name) => sum + points[name], 0);
+  const steps = [...found(/\n {4}"credential_harvest": \[([^\]]*)\]/).matchAll(/"(\w+)"/g)].map(([, name]) => name);
+  const smaller = [...found(/\nSCORES_ONLY_WITHOUT = \{([^}]*)\}/).matchAll(/"(\w+)": "(\w+)"/g)]
+    .filter(([, ...pair]) => pair.every((name) => steps.includes(name)))
+    .map(([, kind, other]) => (points[kind] <= points[other] ? kind : other));
+  expect(read("backend", "app", "scoring", "engine.py")).toContain('\n    if "typed_no_submit" in types and '
+    + 'C.SCORES_ONLY_WITHOUT.get("typed_no_submit") not in types:\n        add("typed_no_submit", ');
+  const depth = steps.filter((name) => !smaller.includes(name)).reduce((sum, name) => sum + points[name], 0);
   const cap = Number(found(/\nCAMPAIGN_RISK_CAP = ([\d.]+)\n/));
   const tiers = [...found(/\nTIER_SEVERITY = \{([^}]*)\}/).matchAll(/(\d): ([\d.]+)/g)].map(([, , weight]) => Number(weight));
   const bands = [...found(/\nBANDS = \[([\s\S]*?)\n\]/).matchAll(/\((\d+), \d+, "(\w+)"\)/g)];

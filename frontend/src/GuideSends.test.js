@@ -61,8 +61,8 @@ test("the upgrade's note is in both guides: the first sync back-fills, the index
 });
 
 // The user's decision of 22 December 2026 ("Stop counting them"): a local run completed or halted before the wait was over
-// is no ignored email for who only got it. The documents are held to each other and to the wait's own number; the rule
-// itself is scoring/service.py's (H-b, the same day), held by the backend's tests
+// is no ignored email for who only got it. The documents are held to each other, to the wait's own number and to the rule
+// (engine.cut_short, and what service.load_tenant_inputs asks it of); what it does is held by the backend's tests
 test("a local run ended before the wait is over is not counted, wherever the rule is told - and why", () => {
   const early = `A local run that was completed or halted before those ${WAIT()} days had passed is not counted`;
   const places = {
@@ -73,12 +73,22 @@ test("a local run ended before the wait is over is not counted, wherever the rul
     "docs/Evaluation.md": flat(one("docs/Evaluation.md", /\n(\*\*Added in Phase 9c:\*\*[\s\S]*?)\n\n/)),
   };
   for (const [where, text] of Object.entries(places)) expect(text, where).toContain(early);
+  // "before": one that ended at the 7 days counts. "completed or halted": either is a run's one end. "not counted": left
+  // out of all that is scored, for who was only sent it
+  const [, sign, wait] = one("backend/app/scoring/engine.py", /\ndef (cut_short\([\s\S]*?)\n\n\n/)
+    .match(/\n {4}return _as_utc\(ended_at\) - ignored\.sent_at (\S+) timedelta\(days=C\.(\w+)\)$/) ?? [];
+  expect([sign, wait]).toEqual(["<", "IGNORED_AFTER_DAYS"]);
+  const load = one("backend/app/scoring/service.py", /\ndef load_tenant_inputs\(([\s\S]*?)\n\n\n/);
+  expect(load).toMatch(/\n {4}ended_at = func\.coalesce\(SimRun\.halted_at, SimRun\.completed_at\) /);
+  expect(load).toContain("\n        if cid in ends:\n            only_sent = ignored_campaign(events, ctx)\n"
+    + "            if only_sent is not None and cut_short(only_sent, ends[cid]):\n                continue\n");
   // why: in the guides, in the same words
   const why = `An ignored email makes a person look safer in the index, so it counts only when they had the full ${WAIT()} days `
     + "to react.";
   for (const where of [GUIDE, `${ADMIN}, the sends`]) expect(places[where], where).toContain(why);
-  // a GoPhish campaign ended early counts as before
+  // a GoPhish campaign ended early counts as before: the ends are the local runs' own rows' alone
   expect(places[GUIDE]).toContain("A GoPhish campaign counts whenever it was completed");
+  expect(load.match(/\n +ends = .*/g)).toEqual(["\n    ends = dict(session.execute(select(SimRun.campaign_id, ended_at)"]);
   // and where a manager is told to press Complete
   const steps = part(ADMIN, "## Simulations: local runs (Phase 9c)");
   const end = steps.slice(steps.indexOf("7. **End it:**"), steps.indexOf("**What is recorded:**"));
