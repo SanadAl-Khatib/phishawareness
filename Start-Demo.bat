@@ -45,10 +45,12 @@ REM --- 3. the demo's API on 127.0.0.1:8000; its console, Vite's dev server on l
 start "PhishAwareness demo - API" /d "%~dp0backend" cmd /k ".venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000"
 start "PhishAwareness demo - console" /d "%~dp0frontend" cmd /k "npm run dev -- --strictPort"
 
-REM --- 4. the console opened once both answer: on localhost, never 127.0.0.1 (decision 18) ---
+REM --- 4. the console opened once both answer: on localhost, never 127.0.0.1 (decision 18);
+REM     one that does not answer is said, with what to do - never that the demo runs ---
 echo [i] Waiting for the demo's API and console to answer...
 "%PYEXE%" scripts\demo_ready.py --wait
-if not errorlevel 1 start "" http://localhost:5173
+if errorlevel 1 goto NOTSTARTED
+start "" http://localhost:5173
 cd /d "%~dp0"
 
 echo.
@@ -84,6 +86,16 @@ pause & exit /b 1
 
 :NOTREADY
 echo [ERROR] The demo was not started - read the lines above.
+pause & exit /b 1
+
+:NOTSTARTED
+echo.
+echo [ERROR] The demo did not start: the port named above does not answer.
+echo         8000: the window "PhishAwareness demo - API"
+echo         5173: the window "PhishAwareness demo - console"
+echo         1. Read the last lines of that window: they say why.
+echo         2. Close both of these windows.
+echo         3. Double-click Start-Demo.bat again.
 pause & exit /b 1
 
 :SEEDFAIL

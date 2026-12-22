@@ -127,10 +127,13 @@ do not see Claude write.
    list called **All organisations** instead, press **Open** in the row of
    Northwind Trading Co.
 
-*If the browser does not open:* type `http://localhost:5173` into it yourself.
+*If the first black window says* "The demo is running" *and no browser opens:*
+type `http://localhost:5173` into it yourself.
 
-*If the black window shows* `[ERROR]`: read the line. "Something already
-answers on port" means that another program is still running: close it and
+*If that window shows* `[ERROR]`, the demo does not run: read the line.
+"Something already answers on port" means that another program is still
+running: close it and start again. "The demo did not start" means that one of
+the two other windows does not answer: read its last lines, close both and
 start again.
 
 ### Step 2. Show the company (about 1 minute)
@@ -378,6 +381,7 @@ minutes. The other emails are still offered.
 
 | What you see | What to do |
 |---|---|
+| "The demo did not start", in the first black window | Read the last lines of the window it names. Close both windows and double-click `Start-Demo.bat` again |
 | "Could not check the server" | The demo is still starting. Wait ten seconds and press **Try again** |
 | The page does not load at all, or one of the two black windows is gone | Close the other one too. Double-click `Start-Demo.bat` again. Nothing is lost: the run goes on where it was. You may have to sign in again |
 | "Signed out after inactivity" | Press **Sign in again**: your password, then a new code |

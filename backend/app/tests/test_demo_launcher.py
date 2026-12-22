@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from itertools import takewhile
 from pathlib import Path
 
 import pytest
@@ -246,13 +247,14 @@ def test_the_environment_block_gives_the_seed_its_demo_database(tmp_path, demo_d
 
 
 def _failure_labels(lines, upto):
-    """Every `goto` before line `upto`: its label's block ends the launcher (exit /b 1) and starts nothing."""
+    """Every `goto` before line `upto`: its label's block - to the next label - ends the launcher (exit /b 1)
+    and starts nothing."""
     for jump in lines[:upto]:
         if " goto " in f" {jump.strip()} ":
             label = jump.strip().rsplit(" ", 1)[1]
             at = lines.index(f":{label}")
-            block = [line.strip() for line in lines[at + 1:at + 5]]
-            assert any(line.endswith("exit /b 1") for line in block), label
+            block = [line.strip() for line in takewhile(lambda text: text[:1] != ":", lines[at + 1:])]
+            assert [line for line in block if line][-1] == "pause & exit /b 1", label
             assert not any(line.lower().startswith("start ") for line in block), label
             yield label
 
@@ -278,20 +280,62 @@ def test_the_launcher_starts_the_api_and_the_console_and_nothing_else():
     run_web.bat (its npm ci); no GoPhish, no portal; the console opened on http://localhost:5173, never
     127.0.0.1 (decision 18)."""
     lines = _lines()
-    starts = [line.strip() for line in lines
-              if line.strip().lower().startswith(("start ", "if not errorlevel 1 start"))]
+    starts = [line.strip() for line in lines if re.search(r"(^| )start ", line.strip().lower())
+              and line in _commands(lines)]
     assert starts == [
         'start "PhishAwareness demo - API" /d "%~dp0backend" cmd /k ".venv\\Scripts\\python.exe -m uvicorn '
         'app.main:app --host 127.0.0.1 --port 8000"',
         'start "PhishAwareness demo - console" /d "%~dp0frontend" cmd /k "npm run dev -- --strictPort"',
-        'if not errorlevel 1 start "" http://localhost:5173',
+        'start "" http://localhost:5173',
     ]
     wait = _index(lines, "demo_ready.py --wait")
     assert _index(lines, 'start "PhishAwareness demo - console"') < wait < _index(lines, 'start "" http://')
+    assert lines[wait + 1].strip() == "if errorlevel 1 goto NOTSTARTED"
+    assert "NOTSTARTED" in set(_failure_labels(lines, wait + 2))     # it starts nothing, and ends with 1
     commands = " ".join(_commands(lines)).lower()
     for never in ("gophish", "portal", "8100", "3333", "run_web", "run_api", "0.0.0.0", "127.0.0.1:5173"):
         assert never not in commands, never
     assert "--host" not in starts[1]
+
+
+def _after_the_windows(tmp_path, *, answered: bool) -> subprocess.CompletedProcess:
+    """The launcher from its wait to its end, run by cmd in a scratch folder with nothing of the demo's: the
+    wait replaced by its exit status, the browser by a line that says it."""
+    lines = _lines()
+    tail = lines[_index(lines, "REM --- 4. "):]
+    stands_for = {'"%PYEXE%" scripts\\demo_ready.py --wait': f"cmd /d /c exit {0 if answered else 1}",
+                  'start "" http://localhost:5173': "echo [the browser opened]"}
+    assert [line for line in _commands(tail) if line in stands_for] == list(stands_for)
+    run = [stands_for.get(line, line) for line in tail]
+    assert not [c for c in _commands(run) if "start" in c.lower().split() or "%PYEXE%" in c]
+    bat = tmp_path / "after the windows.bat"
+    bat.write_bytes("\r\n".join(["@echo off", "setlocal", *run]).encode("ascii"))
+    return subprocess.run(["cmd", "/d", "/c", str(bat)], stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, timeout=60)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe")
+def test_the_launcher_says_the_demo_runs_once_both_answer(tmp_path):
+    run = _after_the_windows(tmp_path, answered=True)
+    assert run.returncode == 0 and run.stderr == "", run.stdout + run.stderr
+    assert "[the browser opened]" in run.stdout and "The demo is running" in run.stdout
+    assert "[ERROR]" not in run.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe")
+def test_the_launcher_never_says_the_demo_runs_when_it_does_not_answer(tmp_path):
+    """Phase 9c, F-d: the wait for the API or the console failed - and the window still ended with "The demo
+    is running". It says what failed and what to do, opens no browser and ends with 1."""
+    run = _after_the_windows(tmp_path, answered=False)
+    assert run.returncode == 1 and run.stderr == "", run.stdout + run.stderr
+    said = " ".join(run.stdout.split())
+    assert "[the browser opened]" not in said and "is running" not in said and "SETUP CODE" not in said
+    assert "[ERROR] The demo did not start" in said
+    # the port of the line above it (demo_ready.py --wait), and the window it belongs to - by its title
+    assert "8000: the window \"PhishAwareness demo - API\"" in said
+    assert "5173: the window \"PhishAwareness demo - console\"" in said
+    steps = [said.index(part) for part in ("Read the last lines", "Close both", "Start-Demo.bat again")]
+    assert steps == sorted(steps)
 
 
 def test_the_launcher_installs_nothing_and_names_no_real_database():
