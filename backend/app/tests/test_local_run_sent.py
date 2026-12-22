@@ -640,8 +640,8 @@ def test_a_draft_shown_for_someone_removed_since_is_not_what_is_sent(client, acm
     r = send(client, acme, run["id"], auth, drafts=[main, fallback])
     assert (r.status_code, r.json()) == (409, {"detail": (
         "What would be sent is not what this page showed: another draft was approved since, someone is sent "
-        "another draft now, or someone was removed from the run. Read the run again, then send what it shows. "
-        "Nothing was sent.")})
+        "another draft now, or someone was removed from the run. Read the run again, then send what it "
+        "shows. Nothing was sent.")})
     assert _state(run["id"]) == NOT_SENT
     assert send(client, acme, run["id"], auth, drafts=[main]).status_code == 200
 
