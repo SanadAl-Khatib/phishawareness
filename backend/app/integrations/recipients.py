@@ -116,7 +116,7 @@ def record_recipients(db, campaign: m.Campaign,
     existing = {t.employee_id: t for t in
                 db.query(m.CampaignTarget).filter_by(campaign_id=campaign.id)}
     owners = _rid_owners(db, campaign.tenant_id, {rid for _, rid in recipients if rid})
-    new_rows, bound = [], set()
+    new_rows, bound, named = [], set(), {}      # named: the rid each new row carries, by person
     for employee, rid in recipients:
         target = existing.get(employee.id)
         owner = owners.get(rid) if rid else None
@@ -126,6 +126,8 @@ def record_recipients(db, campaign: m.Campaign,
             rid = None
         if target is None:
             new_rows.append(_target_row(campaign, employee, rid))
+            if rid:
+                named.setdefault(employee.id, rid)
         elif rid and target.gophish_rid != rid:
             _replace_rid(target, rid)
         if rid:
@@ -134,9 +136,12 @@ def record_recipients(db, campaign: m.Campaign,
         _insert_targets(db, new_rows)
     db.flush()
     if bound:
-        waiting = [t for t in db.query(m.CampaignTarget).filter_by(campaign_id=campaign.id)
-                   if t.gophish_rid in bound]
-        _apply_pending_for(db, campaign.tenant_id, waiting)
+        on_record = db.query(m.CampaignTarget).filter_by(campaign_id=campaign.id).all()
+        for t in on_record:     # a webhook that names no rid made this row meanwhile (N3603)
+            if named.get(t.employee_id, t.gophish_rid) != t.gophish_rid:
+                _replace_rid(t, named[t.employee_id])
+        db.flush()
+        _apply_pending_for(db, campaign.tenant_id, [t for t in on_record if t.gophish_rid in bound])
 
 
 def _replace_rid(target: m.CampaignTarget, rid: str) -> None:
@@ -164,10 +169,13 @@ def upsert_recipient(db, campaign: m.Campaign, employee: m.Employee,
         target = (db.query(m.CampaignTarget).populate_existing()
                   .filter_by(campaign_id=campaign.id, employee_id=employee.id).first())
         if target is None:      # lost a race for the rid itself: record without it
+            rid = None
             _insert_targets(db, [_target_row(campaign, employee, None)])
             target = (db.query(m.CampaignTarget)
                       .filter_by(campaign_id=campaign.id, employee_id=employee.id).first())
-    elif rid and target.gophish_rid != rid:
+    # on the insert's path too: the row found may be another request's, made at the same moment without a
+    # rid - GoPhish's "Email Sent" names none, the first click beside it does (N3603)
+    if rid and target.gophish_rid != rid:
         _replace_rid(target, rid)
     db.flush()
     if target.gophish_rid:
