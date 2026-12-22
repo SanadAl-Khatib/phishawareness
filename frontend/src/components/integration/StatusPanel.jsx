@@ -74,8 +74,10 @@ export default function StatusPanel({ tenantId }) {
               {st.linked_campaigns} of {st.total_campaigns} campaigns linked to a GoPhish id.
               {st.total_campaigns > 0 && st.linked_campaigns === 0 &&
                 " Link a campaign under Campaigns so inbound events can be matched."}
+              {/* a local run's own sends, landing page and inbox count here too (Phase 9c, D3) */}
               {st.other_events > 0 &&
-                ` - ${st.other_events} sample-data events (not from an integration) are also scored.`}
+                ` ${st.other_events} other event${st.other_events === 1 ? "" : "s"} came from no integration (a `
+                + "local run, an import or sample data)."}
             </div>
           </>
         )}

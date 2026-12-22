@@ -139,10 +139,12 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
                 overall_last = last
 
     # Always surface the two integration sources, even at zero, so the UI can
-    # render a "no traffic yet" state instead of an empty list. Anything else
-    # (seeded/synthetic events, which carry no integration source) is folded
-    # into a single "other" count - the panel is about live integration
-    # connectivity, not the demo data.
+    # render a "no traffic yet" state instead of an empty list. Every event
+    # received counts, row by row, GoPhish's sends among them (Phase 9c, D2);
+    # anything else (seeded/synthetic and imported events, and a local run's
+    # own sends, landing page and inbox) came from no integration and is
+    # folded into a single "other" count - the panel is about live
+    # integration connectivity.
     sources = []
     for src in ("gophish", "beacon"):
         b = buckets.get(src, {"total": 0, "h24": 0, "last": None, "types": {}})

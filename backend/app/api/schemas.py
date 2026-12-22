@@ -197,7 +197,8 @@ class CampaignOut(BaseModel):
     external_ref: Optional[str] = None
     created_at: Optional[datetime] = None
     targets: int = 0
-    events: int = 0
+    events: int = 0                   # all but the sends; a person's dwell rows once (N3328)
+    sent: int = 0                     # how many people were sent it (Phase 9c, D3)
     notice: Optional[str] = None      # something an admin should correct
 
 
@@ -610,7 +611,9 @@ class IntegrationStatusOut(BaseModel):
     linked_campaigns: int                     # campaigns with an external_ref
     total_campaigns: int
     sources: list[SourceHealth]               # integration sources only (gophish, beacon)
-    other_events: int = 0                     # seeded/synthetic events (no integration source)
+    # events that came from no integration: seeded/synthetic, imported, and a local run's own sends, landing
+    # page and inbox (Phase 9c, D3)
+    other_events: int = 0
     last_event_at: Optional[datetime] = None
 
 

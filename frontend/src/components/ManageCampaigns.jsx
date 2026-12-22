@@ -139,6 +139,8 @@ export default function ManageCampaigns({ tenantId }) {
               <tr>
                 <th>Name</th><th>Tier</th><th>Vector</th><th>Status</th>
                 <th style={{ textAlign: "right" }}>Targets</th>
+                {/* the people sent it: a figure of its own, never among the events (Phase 9c, D3) */}
+                <th style={{ textAlign: "right" }}>Sent</th>
                 <th style={{ textAlign: "right" }}>Events</th>
                 <th>GoPhish</th><th><span className="sr-only">Actions</span></th>
               </tr>
@@ -165,6 +167,7 @@ export default function ManageCampaigns({ tenantId }) {
                     </select>
                   </td>
                   <td className="num dim">{c.targets}</td>
+                  <td className="num dim">{c.sent}</td>
                   <td className="num dim">{c.events}</td>
                   <td className="dim mono" style={{ fontSize: 12 }}>{c.external_ref || "-"}</td>
                   <td className="actions">
@@ -175,7 +178,7 @@ export default function ManageCampaigns({ tenantId }) {
                 </tr>
               ))}
               {!rows.length && (
-                <tr><td colSpan={8} className="faint" style={{ textAlign: "center", padding: 28 }}>
+                <tr><td colSpan={9} className="faint" style={{ textAlign: "center", padding: 28 }}>
                   No campaigns yet. Create one, then link it to a GoPhish campaign to receive events.
                 </td></tr>
               )}

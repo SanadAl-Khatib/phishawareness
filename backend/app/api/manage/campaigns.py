@@ -3,10 +3,8 @@ GoPhish campaign via `external_ref`)."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import ColumnElement, func
+from sqlalchemy import case, distinct, func
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
@@ -32,28 +30,49 @@ from app.integrations.recipients import (
 router = APIRouter()
 
 
-def _counts_by_campaign(db, model, tenant_id: str, people=None, *,
-                        where: Sequence[ColumnElement[bool]] = ()) -> dict[str, int]:
-    """The organisation's rows of `model` per campaign: {campaign id: how many} - of `people` only when
-    given, and only the rows that meet every condition of `where`. The conditions are keyword-only (the
-    second review's R4): after the optional `people`, one given on its own was taken for the people."""
-    q = db.query(model.campaign_id, func.count()).filter(model.tenant_id == tenant_id, *where)
+def _targets_by_campaign(db, tenant_id: str, *, people=None) -> dict[str, int]:
+    """The organisation's targets per campaign: {campaign id: how many} - of `people` only when given."""
+    t = m.CampaignTarget
+    q = db.query(t.campaign_id, func.count()).filter(t.tenant_id == tenant_id)
     if people is not None:
-        q = q.filter(model.employee_id.in_(people))
-    return dict(q.group_by(model.campaign_id))
+        q = q.filter(t.employee_id.in_(people))
+    return dict(q.group_by(t.campaign_id))
 
 
-def _campaign_out(db, c, targets: int | None = None, events: int | None = None) -> s.CampaignOut:
+def _event_figures(db, tenant_id: str, *, people=None, campaign_id: str | None = None) -> dict[str, tuple]:
+    """What each campaign's events say, in one query: {campaign id: (events, sent)} - of `people` only when
+    given, of the one campaign when named, and of the kinds this version knows (M3, N3010: another kind's row
+    counts nowhere). A campaign with none is not in it.
+
+    * sent (Phase 9c, D3 - decision 27): how many people were sent it - a figure of its own, never among the
+      events; people, as the targets beside it are, however often each was sent it (N3523).
+    * events: every other row, except that a person's dwell rows count once (N3328): the landing beacon
+      stores a stay longer than the last as one row more (recipients.record_landing_events)."""
+    e, kind = m.InteractionEvent, m.InteractionEvent.event_type
+    counted_by_person = (m.EventType.sent, m.EventType.dwell)
+    q = (db.query(e.campaign_id,
+                  func.count(case((kind.not_in(counted_by_person), e.id)))
+                  + func.count(distinct(case((kind == m.EventType.dwell, e.employee_id)))),
+                  func.count(distinct(case((kind == m.EventType.sent, e.employee_id)))))
+         .filter(e.tenant_id == tenant_id, m.known_event_kinds()))
+    if people is not None:
+        q = q.filter(e.employee_id.in_(people))
+    if campaign_id is not None:
+        q = q.filter(e.campaign_id == campaign_id)
+    return {cid: (events, sent) for cid, events, sent in q.group_by(e.campaign_id)}
+
+
+def _campaign_out(db, c, targets: int | None = None, figures: tuple | None = None) -> s.CampaignOut:
     if targets is None:
         targets = db.query(m.CampaignTarget).filter_by(campaign_id=c.id).count()
-    if events is None:      # of the kinds this version knows (M3, N3010), as the list counts them
-        events = (db.query(m.InteractionEvent).filter_by(campaign_id=c.id)
-                  .filter(m.known_event_kinds()).count())
+    if figures is None:                 # one campaign's, as the list counts them
+        figures = _event_figures(db, c.tenant_id, campaign_id=c.id).get(c.id, (0, 0))
+    events, sent = figures
     return s.CampaignOut(
         id=c.id, name=c.name, tier=c.tier, attack_vector=_vec(c.attack_vector),
         status=_vec(c.status), scheduled_at=c.scheduled_at,
         external_ref=c.external_ref, created_at=c.created_at,
-        targets=targets, events=events,
+        targets=targets, events=events, sent=sent,
         # linked to GoPhish before "mixed" was refused for real campaigns
         notice=MIXED_GOPHISH_NOTICE if c.external_ref and is_mixed(c.attack_vector) else None,
     )
@@ -70,10 +89,9 @@ def list_campaigns(tenant_id: str, db: Session = Depends(get_db),
     # two grouped counts for the whole list, not two per campaign (audit M7);
     # a departmental viewer's cover only the people they may see
     people = visible_employee_ids(tenant_id, user) if dept_filter_for(user) else None
-    targets = _counts_by_campaign(db, m.CampaignTarget, tenant_id, people)
-    # the events of the kinds this version knows (M3, N3010): another kind's row counts nowhere
-    events = _counts_by_campaign(db, m.InteractionEvent, tenant_id, people, where=(m.known_event_kinds(),))
-    return [_campaign_out(db, c, targets.get(c.id, 0), events.get(c.id, 0)) for c in camps]
+    targets = _targets_by_campaign(db, tenant_id, people=people)
+    figures = _event_figures(db, tenant_id, people=people)
+    return [_campaign_out(db, c, targets.get(c.id, 0), figures.get(c.id, (0, 0))) for c in camps]
 
 
 @router.post("/campaigns", response_model=s.CampaignOut, status_code=201)

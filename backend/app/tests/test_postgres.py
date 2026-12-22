@@ -2102,3 +2102,13 @@ def test_one_gophish_event_told_twice_is_stored_once_on_postgres(case):
     before the question that decides - the second waits for the first's commit, and READ COMMITTED's next
     statement reads its row (gophish_race_cases)."""
     case()
+
+
+from app.tests import manage_figures_cases as figures_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", figures_cases.CASES, ids=lambda case: case.__name__)
+def test_manages_campaign_figures_on_postgres(client, case):
+    """Phase 9c, D3: a campaign's sends apart from its events and a person's dwell counted once, as Postgres
+    counts them."""
+    case()

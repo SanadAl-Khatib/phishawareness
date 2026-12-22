@@ -1139,7 +1139,7 @@ const mg = (tid) => `/api/v1/tenants/${tid}/manage`;
 // shape is a failed read - the list's own error line and "Try again" - never a list that cannot be drawn.
 const listOf = (shaped) => (list) => Array.isArray(list) && list.every((x) => aRecord(x) && shaped(x));
 const manageCampaignsShaped = listOf((c) => ["id", "name", "attack_vector", "status"].every((k) => aText(c[k]))
-  && aNumber(c.tier) && noneOr(c.targets, aNumber) && noneOr(c.events, aNumber)
+  && aNumber(c.tier) && noneOr(c.targets, aNumber) && noneOr(c.events, aNumber) && noneOr(c.sent, aNumber)
   && noneOr(c.notice, aText) && noneOr(c.external_ref, aText));
 const rosterShaped = listOf((e) => ["id", "full_name", "email", "department"].every((k) => aText(e[k]))
   && noneOr(e.job_title, aText) && noneOr(e.seniority_level, aText) && noneOr(e.active, aBool));
