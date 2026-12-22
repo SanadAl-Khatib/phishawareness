@@ -184,6 +184,22 @@ describe("a status read again that answers late", () => {
     expect(panel("Status")).toHaveTextContent("The key: none is set");
   });
 
+  // k8a-1 (the fifth adversarial check): the removal's answer IS the fresh status - the line that said the one shown
+  // was older goes with it, as after a save
+  test("after one that failed, a removal's fresh status clears the line that said so", async () => {
+    const down = { status: 500, body: { detail: "The database is down." } };
+    const { user } = await shown({ [GET]: [{ body: STATUS }, down],
+      [TEST]: { body: { ok: true, ms: 800, model: "claude-opus-5-5", status: "ok" } }, [REMOVE]: { body: FRESH } });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await click(user, tryIt(), "Test");
+    await waitFor(() => expect(panel("Status")).toHaveTextContent("The status could not be read again: The database is "
+      + "down."));
+    await user.type(field(settings(), CODE), "123456");
+    await click(user, settings(), "Remove the key");
+    await waitFor(() => expect(panel("Status")).toHaveTextContent("The key: none is set"));
+    expect(panel("Status")).not.toHaveTextContent("could not be read again");
+  });
+
   test("a refused save reads the status again - the one it overtook is not lost", async () => {
     const held = deferred();
     const counted = { ...STATUS, today: { ...STATUS.today, drafts: 4 } };
@@ -625,6 +641,16 @@ describe("Sample draft (decision 38's smoke call, N3104)", () => {
     await waitFor(() => expect(tryIt().querySelector(".draft-frame")).toHaveTextContent(SIMULATED));
     expect(tryIt()).toHaveTextContent("Written by the simulated provider - nothing was sent to Claude.");
     expect(tryIt()).not.toHaveTextContent("Its red flags");
+  });
+
+  // the key sitting of 20 December: each of Claude's flags came as a sentence with its stop
+  test("red flags that end with a stop: no \".;\" between them, no \"..\" at the end", async () => {
+    const flags = ["Pressure to act before a change.", "Urgency.", "A sender nobody knows"];
+    const { user } = await shown({ [SAMPLE]: { body: { ...SAMPLED, draft: { ...DRAFT, red_flags: flags } } } });
+    await click(user, tryIt(), "Sample draft");
+    await waitFor(() => expect(tryIt()).toHaveTextContent("Its red flags: Pressure to act before a change; Urgency; "
+      + "A sender nobody knows."));
+    expect(tryIt().textContent).not.toMatch(/\.;|\.\./);
   });
 
   test("labelled by the server alone: labelled", async () => {

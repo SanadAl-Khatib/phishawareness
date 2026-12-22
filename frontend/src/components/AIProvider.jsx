@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { NOT_RESENT, UNREAD_CHANGE, listOrganisations } from "../api.js";
 import { getAIProvider, isSimulated, removeAIKey, sampleDraft, saveAIProvider, testAIKey } from "../aiApi.js";
 import { holdSecret } from "../away.js";
+import { FAILURES, NOT_READY, notReady, redFlagsLine, took, usd } from "../draftWords.js";
 import { useLatest } from "../hooks.js";
 import { localDateTime } from "../time.js";
 import { refusalText } from "../twoStep.js";
@@ -41,36 +42,7 @@ import { dayOf } from "./SignInCountries.jsx";
 
 // provider.py BOUNDS (N3106; the dollar cap's floor N3371) - pinned by the view's test
 export const BOUNDS = { per_run_cap: [1, 10], daily_draft_cap: [1, 200], daily_cost_cap_cents: [200, 2000] };
-// errors.py KINDS: what each kind of failure means, as the console shows it - pinned by the view's test
-export const FAILURES = {
-  no_key: "No Claude key is set - a super administrator enters one on the AI provider screen.",
-  key_unreadable: "The saved Claude key cannot be read with this server's key - enter it again.",
-  environment: "This server's environment sets ANTHROPIC_CUSTOM_HEADERS, which would add headers to every request to "
-    + "Claude - unset it and start the server again.",
-  busy: "Every worker that calls Claude is busy - try again in a few minutes.",
-  bad_request: "Claude refused the request (an invalid request, or a spend limit set in the Console).",
-  authentication: "Claude refused the key - check it in the Console and enter it again.",
-  billing: "Claude refused the request for billing - check the account's credit in the Console.",
-  permission: "The key may not make this request - check its workspace and its models in the Console.",
-  not_found: "Claude does not offer this model to the key's organisation.",
-  rate_limited: "Claude's rate limit is reached - try again in a minute.",
-  spend_limit: "The account's spend limit is reached - raise it in the Console, or wait until it resets.",
-  redirect: "Claude's address answered with a redirect, which is never followed - nothing was sent anywhere else.",
-  http: "Claude answered with an error.",
-  server: "Claude's service had an error - try again later.",
-  overloaded: "Claude is overloaded - try again in a few minutes.",
-  timeout: "Claude did not answer in time.",
-  network: "Claude could not be reached - check this PC's internet connection.",
-  answer: "Claude's answer could not be read.",
-};
-// claude.py's reasons a draft that came back is not ready (MAX_TOKENS, OTHER_STOP, NO_TEXT, NOT_JSON) - pinned
-export const NOT_READY = {
-  max_tokens: "Claude stopped at its token limit before the draft was finished.",
-  stop_reason: "Claude stopped before the draft was finished.",
-  no_text: "Claude's answer held no text.",
-  not_json: "Claude's answer was not a draft in the form asked for.",
-};
-const GATE = "gate_";                       // gate.GateFailed.kind: gate_<rule>[:<field>]
+export { FAILURES, NOT_READY };
 
 const CODE_FIRST = "A new key, or a change of the organisations allowed, needs the code your authenticator app shows "
   + "now - type it below.";
@@ -92,9 +64,6 @@ const CAP_WORDS = {
   daily_cost_cap_cents: "Dollars a day: an amount from $2.00 to $20.00, in dollars and cents.",
 };
 
-// money in millionths of a US dollar (the API's), in dollars - the day's to the cent, one call's to a hundredth of one
-const usd = (micro, places = 2) => `$${(micro / 1_000_000).toFixed(places)}`;
-const took = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 const cents = (n) => (n / 100).toFixed(2);
 const failure = (kind) => FAILURES[kind] || "Claude's call failed.";
 // the form's caps as typed: whole numbers in their bounds; the dollars with at most two decimals, sent in cents
@@ -119,20 +88,6 @@ const formOf = (s) => ({ model: s.model, per_run_cap: String(s.per_run_cap), dai
 const modelsOf = (s) => (s.models.some((x) => x.id === s.model) ? s.models : [{ id: s.model, name: s.model },
   ...s.models]);
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
-// why a sample's draft is not ready: a refusal (its category), the output gate (its rule), a stop, a failed call - or
-// the simulated provider's own draft refused by the gate (never seen: its drafts are fixed and pass it), said as its
-function notReady(s) {
-  if (isSimulated(s)) return `The simulated draft could not be made${s.error_kind ? ` (${s.error_kind})` : ""}.`;
-  if (s.stop_reason === "refusal") {
-    return `Claude declined to write this draft${s.refusal_category ? ` (its category: ${s.refusal_category})` : ""}.`;
-  }
-  const kind = s.error_kind;
-  if (kind && kind.startsWith(GATE)) {
-    return `The output gate refused Claude's draft (${kind.slice(GATE.length)}) - a draft it refuses is never shown or `
-      + "sent.";
-  }
-  return NOT_READY[kind] || FAILURES[kind] || "Claude's draft was not ready.";
-}
 
 export default function AIProvider() {
   const id = useId();
@@ -279,7 +234,10 @@ export default function AIProvider() {
     const current = latest();                            // the status's newest writer now (N3411)
     try {
       const s = await removeAIKey(code.trim());
-      if (current()) setStatus(s);
+      if (current()) {
+        setStatus(s);
+        setStatusErr("");                                  // the fresh status: no older one is shown (k8a-1)
+      }
       setCode("");
       setSaid(REMOVED);
     } catch (ex) {
@@ -506,11 +464,11 @@ export default function AIProvider() {
                               greeting={sample.draft.greeting} paragraphs={sample.draft.paragraphs}
                               buttonLabel={sample.draft.button_label} signOff={sample.draft.sign_off}
                               simulated={isSimulated(sample)} />
-                  {sample.draft.red_flags.length > 0 && (
-                    <p style={{ marginTop: 10 }}>Its red flags: {sample.draft.red_flags.join("; ")}.</p>
+                  {redFlagsLine(sample.draft.red_flags) && (
+                    <p style={{ marginTop: 10 }}>{redFlagsLine(sample.draft.red_flags)}</p>
                   )}
                 </>
-              ) : <p className="banner banner-error flush">{notReady(sample)}</p>}
+              ) : <p className="banner banner-error flush">{notReady(sample, isSimulated(sample))}</p>}
             </div>
           )}
           {offer && (
