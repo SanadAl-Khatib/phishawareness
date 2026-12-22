@@ -271,7 +271,10 @@ must send nothing a person typed, whatever the answer.
   portal holds no copy of an administrator's key, and a portal admin session
   left open or stolen resets nobody. PhishAwareness not answering: nothing is
   reset (503). A reset removes the employee's authenticator and recovery
-  codes and ends every sign-in of theirs. Using a recovery code, a change, a
+  codes and ends every sign-in of theirs. The sync does the same, and sets the
+  password aside, when a closed account opens again and when an address has
+  another roster record, because the address may be a new person's by then;
+  only there is the mailbox alone the way in. Using a recovery code, a change, a
   reset (the administrator as the actor) and the guessing traces
   (`sign_in_tries_used_up`, `two_step_locked`, `step_up_refused`,
   `new_app_tries_used_up`) are written to the portal's own `portal_audit_log`

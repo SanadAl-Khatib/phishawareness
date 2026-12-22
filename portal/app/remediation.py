@@ -19,7 +19,10 @@ import math
 import threading
 from datetime import datetime, timedelta, timezone
 
-from app import leavers, ticket
+from sqlalchemy import select
+from sqlalchemy.orm import object_session
+
+from app import leavers, sessions, ticket
 from app import models as m
 from app import pa_client as pa
 from app.config import settings
@@ -198,9 +201,83 @@ def on_confirmed(user, person: dict) -> None:
     link it to the roster record the confirmation was checked against - its
     training history stays as it is (audit M1: such accounts were often never
     mapped). Only the link: the score fields stay for the sync to compare, or a
-    failure scored meanwhile would never be remediated (review CR M1)."""
-    if person.get("employee_id"):
-        user.pa_employee_id = person["employee_id"]
+    failure scored meanwhile would never be remediated (review CR M1).
+
+    The address has another record than the account knew: it is another
+    person's now, and they were faster than the sync (_changes_hands). The
+    password they have just chosen stays; everything else of the old person's
+    goes, or their authenticator would stand in the new one's way."""
+    if not person.get("employee_id"):
+        return
+    if _another_record(user, person):
+        db = object_session(user)
+        was_closed = user.status == m.STATUS_DEPARTED
+        done = leavers.take_ways_in_away(db, user, _now(), by_link=True)
+        done.update(_start_as_new(db, user, person), was_closed=was_closed)
+        leavers.on_record(db, user, "account_reset_new_record", actor=user, **done)
+    user.pa_employee_id = person["employee_id"]
+
+
+def _another_record(user, sig: dict) -> bool:
+    """Has the address another roster record than the one this account is
+    linked to? An account never linked has none to compare: its first link is
+    no change."""
+    return bool(user.pa_employee_id) and sig["employee_id"] != user.pa_employee_id
+
+
+def _start_as_new(db, user, sig: dict) -> dict:
+    """The account is another person's from now on: they start as after an
+    activation - the onboarding again, no policy read yet, the score as
+    PhishAwareness has theirs now with nothing before it to compare, none of
+    the old person's weeks at High or marks. The training done stays in the
+    list. What it took, for the record."""
+    withdrawn = db.execute(select(m.PolicyAck, m.Policy.title)
+                           .join(m.Policy, m.Policy.id == m.PolicyAck.policy_id)
+                           .where(m.PolicyAck.user_id == user.id)
+                           .order_by(m.PolicyAck.acknowledged_at, m.PolicyAck.id)).all()
+    done = {"name_before": user.full_name, "record_before": user.pa_employee_id,
+            "record": sig["employee_id"],
+            "acknowledgements_withdrawn": [{"policy": title, "at": ack.acknowledged_at.isoformat()}
+                                           for ack, title in withdrawn]}
+    for ack, _ in withdrawn:
+        db.delete(ack)
+    user.onboarded_at = user.elevated_since = user.escalation_attempted_at = None
+    user.inperson_escalated = False
+    _apply_snapshot(user, sig)
+    for mod in _onboarding_modules(db):
+        assign(db, user, mod, m.REASON_ONBOARDING)
+    user.status = m.STATUS_ONBOARDING
+    return done
+
+
+def _changes_hands(db, user, sig: dict, now: datetime, res: dict) -> None:
+    """A closed account opens again, or its address has another roster record:
+    the person there now may not be the one who set the account up - a
+    directory gives a new hire with the same address the old record - and the
+    portal cannot tell them from the same person coming back. So nothing of
+    before opens it (leavers.take_ways_in_away). With another record it starts
+    anew (_start_as_new); without, what was finished stays. One transaction,
+    the name with it: a record that cannot be kept (N1816) opens nothing. Then
+    the mailbox is told. Judged on the account as it is under the person's
+    lock: a link used while PhishAwareness answered (on_confirmed) has made it
+    the new person's already, with the password they chose."""
+    sessions.lock_subject(db, sessions.EMPLOYEE, user.id)
+    db.refresh(user)
+    back, another = user.status == m.STATUS_DEPARTED, _another_record(user, sig)
+    if not (back or another):
+        db.commit()
+        return
+    done = leavers.take_ways_in_away(db, user, now)
+    if another:
+        done.update(_start_as_new(db, user, sig), was_closed=back)
+        res["actions"].append("new_record")
+    if back:
+        _return(db, user)
+        res["actions"].append("returned")
+    _follow_roster(user, sig)
+    leavers.on_record(db, user, "account_reset_new_record" if another else "account_reset_returned", **done)
+    db.commit()
+    leavers.tell_the_mailbox(user.email, new_record=another)
 
 
 def _all_onboarding_done(db, user) -> bool:
@@ -494,9 +571,8 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
         db.commit()
         res.update(status=user.status)
         return res
-    if user.status == m.STATUS_DEPARTED:
-        _return(db, user)
-        res["actions"].append("returned")
+    if user.status == m.STATUS_DEPARTED or _another_record(user, sig):
+        _changes_hands(db, user, sig, now, res)
 
     before = _snapshot(user)
     _apply_snapshot(user, sig)           # also (re)maps pa_employee_id (audit M1)
@@ -649,6 +725,7 @@ def _sync_all(db, now: datetime | None = None) -> dict:
         log.warning("sync: %d of %d accounts are on no roster record - is the portal bound "
                     "to the right PhishAwareness organisation (its tenant id)?",
                     out["not_on_roster"], out["synced"])
+    out["reset"] = sum(1 for r in results if {"returned", "new_record"}.intersection(r["actions"]))
     leavers.close_removed(db, out, ids, now)
     if out["not_closed"]:
         log.warning("sync: %d accounts on no roster record stay open: %s", out["not_closed"],

@@ -3,7 +3,7 @@ End-to-end portal flow tests against a fake PhishAwareness:
 register -> onboarding -> Moderate floor pushed; failure -> remediation;
 new policy -> remediation + ack; stuck elevated -> in-person flag + ticket.
 """
-from app.tests.accounts import PASSWORD, admin_sign_in, employee, sign_in
+from app.tests.accounts import PASSWORD, admin_sign_in, choose_password, employee, sign_in
 from app.tests.conftest import (
     auth,
     complete_assignment,
@@ -266,8 +266,9 @@ def test_a_departed_person_is_closed_in_the_portal(client, fake_pa, monkeypatch)
     assert r.status_code == 403
     fake_pa.emps["alice@acme.test"]["active"] = True          # rehired
     client.post("/api/portal/admin/sync", headers=auth(atok))
-    # leaving ended her session (N9): she signs in again
+    # leaving ended her session (N9): she signs in again - with a password chosen by the mailbox
     assert client.get("/api/portal/me", headers=auth(tok)).json()["code"] == "removed"
+    choose_password(client, "alice@acme.test")
     tok = sign_in(client, "alice@acme.test")["session"]
     assert client.get("/api/portal/me", headers=auth(tok)).json()["status"] != "departed"
 
@@ -337,6 +338,7 @@ def test_a_returning_person_resumes_open_work(client, fake_pa, monkeypatch):
     assert r.status_code == 200, r.text
     fake_pa.emps["alice@acme.test"]["active"] = True
     client.post("/api/portal/admin/sync", headers=auth(atok))
+    choose_password(client, "alice@acme.test")
     tok = sign_in(client, "alice@acme.test")["session"]     # leaving ended the old one (N9)
     me = client.get("/api/portal/me", headers=auth(tok)).json()
     assert me["status"] == "remediation"

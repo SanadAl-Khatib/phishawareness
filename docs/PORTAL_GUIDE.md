@@ -207,6 +207,14 @@ none of them, because that is what the wrong tenant ID looks like. The same rule
 that a portal with one account never closes it by itself. If those people did leave,
 add them to the staff list again and mark them as departed.
 
+When a closed account opens again, its old password and authenticator no longer work,
+because the address may belong to a new colleague by then. The mailbox gets a notice
+that says what to do: choose **Forgot password?** on the sign-in page, then set two-step
+sign-in up again. Finished training stays. If the address has a new staff record in
+PhishAwareness, the account counts as a new person's, and the onboarding and the policy
+acknowledgements start again as well. Deleting a roster and importing it afresh gives
+everybody a new record, so everybody would have to do this once.
+
 
 ---
 
@@ -522,7 +530,8 @@ Employees list and page) but cannot reset it; nobody resets an account with
 their own address. The reset removes the employee's authenticator and
 recovery codes and signs them out everywhere; they are told by email, and at
 their next sign-in they set it up again. A **password reset does not touch
-two-step sign-in**.
+two-step sign-in**, except on an account that has gone to a new staff record
+(section 3).
 
 **Activity.** Organisation administrators have an **Activity** page: the
 newest 200 things that happened to employees' accounts - two-step sign-in set
