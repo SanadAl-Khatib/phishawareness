@@ -631,8 +631,8 @@ full disk, a broken constraint - is logged by SQLite's name for it, without
 the SQL or a traceback (a driver error SQLite did not name keeps its
 traceback, the bound values hidden); a step that fails does not stop the others. The device cookie `portal_device` (`__Host-` in production)
 serves both kinds of sign-in and stays at sign-out. Behind a reverse proxy,
-set `FORWARDED_ALLOW_IPS` to the proxy's address, or every employee comes
-from the proxy's network. A request with no usable address goes on as from a
+set `FORWARDED_ALLOW_IPS` to the proxy's address (where: `SECURITY.md`,
+section 6), or every employee comes from the proxy's network. A request with no usable address goes on as from a
 known network (nothing to compare) - the log says so once.
 
 ## 9c. Trusted countries (Phase 7b)
@@ -762,6 +762,7 @@ other failure does.
   start and on the Settings card); `PORTAL_DEV_LOOPBACK_COUNTRY` is for development
   only. Behind a reverse proxy set `FORWARDED_ALLOW_IPS` to the proxy's
   address - **never `*`** (any client could then choose its own address).
+  `SECURITY.md`, section 6, says where to set it.
 
 ## 10. Data model (portal database)
 

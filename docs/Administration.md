@@ -377,8 +377,8 @@ links - open the console).
   year and stays at sign-out; clearing it makes the next sign-in a new
   device (one email).
 - *The client's address* decides "a new network": behind a reverse proxy set
-  `FORWARDED_ALLOW_IPS` to the proxy's address, or every request comes from
-  the proxy's network. A request with no usable address goes on as from a
+  `FORWARDED_ALLOW_IPS` to the proxy's address (where: `SECURITY.md`, section
+  6), or every request comes from the proxy's network. A request with no usable address goes on as from a
   known network (nothing to compare) - the log says so once. In development, `127.0.0.1` and `::1` are different
   networks, and the browser's device emulation is a different browser.
 - *Mail* must work: the alerts, the "This wasn't me" link and the summary are
@@ -546,7 +546,8 @@ organisation may tick "Also check with IPinfo Lite".
 - *The client's address* decides the country: behind a reverse proxy, set
   `FORWARDED_ALLOW_IPS` to the proxy's address - **never `*`**: then any
   client can choose its own address with an X-Forwarded-For header (a private
-  one counts as inside), and Block checks nothing.
+  one counts as inside), and Block checks nothing. `SECURITY.md`, section 6,
+  says where to set it.
 - *The daily summary* says when there is no country data while a check is on,
   when the lookup service is ticked but this server has none set up
   (`COUNTRY_LOOKUP` or its key unset), and how often the lookup service could

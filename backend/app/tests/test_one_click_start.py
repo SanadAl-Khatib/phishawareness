@@ -5,7 +5,8 @@ four .bat files it opens in windows of their own, and what they run from backend
   and holds a lock while it runs: a second API ends before the app's start, which would put a new setup code
   in the place of the one the first API's window shows.
 - Its windows start whatever the project's folder is called (scripts-9), and so does setup.bat.
-- What portal/.env says counts for the portal it opens (scripts-4).
+- What portal/.env says counts for the portal it opens (scripts-4), and FORWARDED_ALLOW_IPS in either app's
+  .env counts for uvicorn (docs-2).
 
 The launcher itself is never run here: it installs software and opens windows. Its text is read, as
 test_install_scripts.py reads it, and single lines of it are run in cmd in scratch folders, on stand-ins."""
@@ -278,3 +279,64 @@ def test_the_portal_it_opens_has_what_its_env_file_says(tmp_path, monkeypatch, e
     assert run.stderr == "" and said in run.stdout.splitlines(), run.stdout
     monkeypatch.setenv("PORTAL_USE_DOTENV", "0")                 # nothing of the launcher's own then
     assert "given: []" in _run_bat(tmp_path, "run_portal.bat").stdout.splitlines()
+
+
+# --- FORWARDED_ALLOW_IPS ------------------------------------------------------------------------------------
+# uvicorn as it is, but that it says which proxies it trusts in place of serving
+_TRUSTS = """
+import sys
+import uvicorn
+
+def says(server, sockets=None):
+    print("trusts", server.config.forwarded_allow_ips)
+    server.started = True
+uvicorn.Config.load_app = lambda config: None          # the app itself is not needed
+uvicorn.Server.run = says
+"""
+_NAMED = "FORWARDED_ALLOW_IPS=10.0.0.5\n"
+PROXY = [
+    (_NAMED, {}, "10.0.0.5"),
+    (_NAMED, {"FORWARDED_ALLOW_IPS": "10.0.0.9"}, "10.0.0.9"),       # the shell wins, as over every setting
+    (_NAMED, {"DOTENV": "0"}, "127.0.0.1"),                          # told not to read the file
+    ("# nothing\n", {}, "127.0.0.1"),
+    (None, {}, "127.0.0.1"),                                         # uvicorn ends at a file not there
+]
+
+
+@pytest.fixture
+def no_proxy_named(monkeypatch):
+    for name in ("FORWARDED_ALLOW_IPS", "USE_DOTENV", "PORTAL_USE_DOTENV"):
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+@pytest.mark.parametrize(("env_file", "shell", "trusted"), PROXY)
+def test_the_api_trusts_the_proxy_its_env_file_names(tmp_path, no_proxy_named, env_file, shell, trusted):
+    """docs-2: uvicorn takes FORWARDED_ALLOW_IPS before it loads the app, and the app read backend/.env
+    only then: the value did nothing, without a word. Every client had the proxy's own address, a private one,
+    which counts as inside, so an organisation on Block let a sign-in from any country through."""
+    if env_file is not None:
+        (tmp_path / ".env").write_text(env_file, encoding="utf-8")
+    for name, value in shell.items():
+        no_proxy_named.setenv("USE_DOTENV" if name == "DOTENV" else name, value)
+    start = _TRUSTS + _API_START.replace("api_start.LOCK_WAIT_S = 0.5\n",
+                                         "api_start.ENV_FILE = api_start.LOCK.with_name('.env')\n")
+    run = _run([sys.executable, "-c", start, str(tmp_path / "api.lock"), "--port", str(_free_port())])
+    assert run.returncode == 0 and run.stdout.split() == ["trusts", trusted], run.stdout + run.stderr
+
+
+@windows
+@pytest.mark.parametrize(("env_file", "shell", "trusted"), PROXY)
+def test_the_portal_trusts_the_proxy_its_env_file_names(tmp_path, no_proxy_named, env_file, shell, trusted):
+    (tmp_path / "portal").mkdir()
+    if env_file is not None:
+        (tmp_path / "portal" / ".env").write_text(env_file, encoding="utf-8")
+    for name, value in shell.items():
+        no_proxy_named.setenv("PORTAL_USE_DOTENV" if name == "DOTENV" else name, value)
+    (tmp_path / "portal" / "trusts.py").write_text(_TRUSTS + "uvicorn.main(sys.argv[1:])\n", encoding="utf-8")
+    lines = [line.replace('"%PYEXE%" -m uvicorn', '"%PYEXE%" trusts.py') for line in _lines("run_portal.bat")]
+    [python] = [i for i, line in enumerate(lines) if line.startswith('set "PYEXE=')]
+    lines[python] = f'set "PYEXE={sys.executable}"'
+    _bat(tmp_path / "run_portal.bat", [line for line in lines[1:-2] if " -m pip " not in line])
+    run = _run_bat(tmp_path, "run_portal.bat")
+    assert run.returncode == 0 and f"trusts {trusted}" in run.stdout.splitlines(), run.stdout + run.stderr

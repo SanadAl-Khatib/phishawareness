@@ -4,7 +4,9 @@ app.main:app` runs it, once this process has made sure that it is the only one.
 
     Run by run_api.bat, from backend/:   .venv\\Scripts\\python.exe scripts\\api_start.py --port 8000
 
-What is given goes to uvicorn as it is. An API that finds its port taken ends - but only after the app's
+What is given goes to uvicorn as it is, and backend/.env with it: uvicorn takes FORWARDED_ALLOW_IPS (the
+proxies whose X-Forwarded-For it believes) before it loads the app, and the app reads that file only then. An
+API that finds its port taken ends - but only after the app's
 whole start, which brings the database to the newest migration and, while there is no super administrator,
 puts a new setup code in the place of the one the running API's window shows: that one was then refused. So
 the port is asked before the app is loaded. An API that is still starting does not answer yet: this process
@@ -26,13 +28,21 @@ sys.path.append(str(Path(__file__).resolve().parent))      # beside this file, w
 import demo_lock  # noqa: E402  - the lock itself, and
 import demo_ready  # noqa: E402  - the question whether a port answers; neither reads a setting
 
-LOCK = Path(__file__).resolve().parents[1] / ".api.lock"      # an empty file, always
+BACKEND = Path(__file__).resolve().parents[1]
+LOCK = BACKEND / ".api.lock"      # an empty file, always
+ENV_FILE = BACKEND / ".env"
 LOCK_WAIT_S = 3         # the window before this one just closed: Windows may take a moment to give it back
 
 
 def _refuse(why: str) -> int:
     print(f"[ERROR] The API was not started: {why}", file=sys.stderr)
     return 1
+
+
+def _env_file() -> list[str]:
+    """uvicorn's option for backend/.env, by the app's own rule: not when USE_DOTENV switches the file off."""
+    off = os.environ.get("USE_DOTENV", "").strip().lower() in ("0", "false", "no", "off")
+    return [] if off or not ENV_FILE.is_file() else ["--env-file", str(ENV_FILE)]
 
 
 def main(argv: list[str]) -> int:
@@ -50,7 +60,7 @@ def main(argv: list[str]) -> int:
                        "first. Nothing was changed.")
     import uvicorn  # after both: it and the app take seconds
 
-    uvicorn.main(["app.main:app", *argv], prog_name="uvicorn")
+    uvicorn.main(["app.main:app", *_env_file(), *argv], prog_name="uvicorn")
     return 0
 
 

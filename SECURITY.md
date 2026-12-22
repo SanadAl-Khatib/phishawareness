@@ -1357,7 +1357,11 @@ must send nothing a person typed, whatever the answer.
 - [ ] Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy's
       address for both apps, so the sign-in watch sees the client's network -
       never `*` (any client could then choose its address: the network and
-      country checks would check nothing).
+      country checks would check nothing). `run_api.bat` and `run_portal.bat`
+      take it from `backend/.env` and `portal/.env`. A start command of your
+      own needs `--env-file .env`, or the variable in the environment it
+      starts in: uvicorn takes the value before the app reads its `.env`, so
+      without either the line in the file does nothing and nobody is told.
 - [ ] Trusted countries (Phase 7b): outbound HTTPS from both apps to
       `ftp.ripe.net` for the daily country file (or a drop-in with `python -m
       app.countries import`), its folder (`COUNTRY_DATA_DIR`,

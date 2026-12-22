@@ -18,5 +18,8 @@ echo [i] Checking portal dependencies...
 REM no setting is given here: one set in this window would win over portal\.env
 echo [i] Portal running on http://localhost:8100
 echo     Background sync: every 300 s, or as PORTAL_AUTO_SYNC_SECONDS in portal\.env says (0 = off)
-"%PYEXE%" -m uvicorn app.main:app --port 8100
+REM uvicorn takes FORWARDED_ALLOW_IPS before it loads the portal: portal\.env is given to it too
+set "ENVFILE="
+if exist .env if not defined PORTAL_USE_DOTENV set "ENVFILE=--env-file .env"
+"%PYEXE%" -m uvicorn app.main:app --port 8100 %ENVFILE%
 pause

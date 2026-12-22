@@ -47,7 +47,7 @@ test("as the README and the launchers run them: the console by npm run dev, the 
   expect(web).toMatch(/\r\ncall npm run dev -- --strictPort\r\n/);
   const portal = read("run_portal.bat");
   expect(portal).toMatch(/\r\ncd \/d "%~dp0portal"\r\n/);
-  expect(portal).toMatch(/\r\n"%PYEXE%" -m uvicorn app\.main:app --port 8100\r\n/);
+  expect(portal).toMatch(/\r\n"%PYEXE%" -m uvicorn app\.main:app --port 8100 %ENVFILE%\r\n/);
   // the one-click launcher starts the backend, the console and the portal, each in a window of its own
   const all = read("Start-PhishAwareness.bat");
   for (const launcher of ["run_api.bat", "run_web.bat", "run_portal.bat"]) {
