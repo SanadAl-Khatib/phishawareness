@@ -2103,6 +2103,15 @@ def test_a_sync_dates_campaigns_by_their_launch_on_postgres(case):
     case()
 
 
+from app.tests import length_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", length_cases.CASES, ids=lambda case: case.__name__)
+def test_a_text_longer_than_its_column_on_postgres(case):
+    """The final security review, be-data-7 (N3779) - test_texts_longer_than_their_column.py on SQLite."""
+    case()
+
+
 from app.tests import gophish_race_cases  # noqa: E402
 
 

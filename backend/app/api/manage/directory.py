@@ -4,7 +4,7 @@ ID or on-prem Active Directory (LDAP)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.manage.common import _ADMIN, _MANAGE, _allowed_host, _audit, _secrets_set
@@ -25,8 +25,8 @@ router = APIRouter()
 # roster. No user credentials are ever read or stored. Config is admin-only;
 # status/preview/sync are operator+admin. All writes are audit-logged.
 class EntraConfigIn(BaseModel):
-    tenant_id: str | None = None
-    client_id: str | None = None
+    tenant_id: str | None = Field(default=None, max_length=100)
+    client_id: str | None = Field(default=None, max_length=100)
     client_secret: str | None = None
 
 
@@ -121,11 +121,11 @@ def entra_sync(tenant_id: str, db: Session = Depends(get_db),
 # service account and searches for users. Metadata only; bind password is
 # write-only. Config is admin-only; status/preview/sync are operator+admin.
 class LdapConfigIn(BaseModel):
-    uri: str | None = None
-    bind_dn: str | None = None
+    uri: str | None = Field(default=None, max_length=200)
+    bind_dn: str | None = Field(default=None, max_length=300)
     bind_password: str | None = None
-    base_dn: str | None = None
-    user_filter: str | None = None
+    base_dn: str | None = Field(default=None, max_length=300)
+    user_filter: str | None = Field(default=None, max_length=400)
 
 
 def _ldap_status_dict(db, t) -> dict:

@@ -7,7 +7,7 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -246,7 +246,7 @@ def gophish_group_from_roster(tenant_id: str, body: GroupFromRosterIn,
 
 
 class LaunchCampaignIn(BaseModel):
-    name: str
+    name: str = Field(max_length=200)       # refused here, not once GoPhish has launched it (N3779)
     template: str            # existing GoPhish email template (by name)
     page: str                # existing GoPhish landing page (by name)
     smtp: str                # existing GoPhish sending profile (by name)

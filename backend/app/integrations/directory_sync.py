@@ -16,11 +16,15 @@ from datetime import datetime, timezone
 from app.db import models as m
 from app.db.base import _holds_nul
 from app.db.maintenance import normalise_email
+from app.integrations.lengths import cut, too_long
 from app.logging_config import get_logger
 from app.mail.mailer import mask
 from app.tenancy import lock_roster
 
 log = get_logger(__name__)      # the backend's log stream (review S56c-5) - not Python's last-resort handler
+
+# what a record only shows of a person: cut to its column. Their address and directory id never are (N3779)
+_SHOWN = ("full_name", "department", "job_title", "office_location")
 
 
 def no_longer_used(directory) -> bool:
@@ -58,8 +62,9 @@ def upsert_roster_from_directory(
     # employee row, so the two can't deadlock on Postgres
     lock_roster(db, tenant_id)
     # "skipped": a record left out by design (no address; a new one whose account is disabled);
-    # "not_synced": one passed over because a text of it holds a NUL - its own count, by the
-    # name the portal's sync gives its own (N1827)
+    # "not_synced": one passed over because a text of it holds a NUL, or because its address or its
+    # directory id is longer than its column (N3779) - its own count, by the name the portal's sync gives
+    # its own (N1827)
     counts = dict.fromkeys(("created", "updated", "skipped", "not_synced", "renamed", "reactivated",
                             "deactivated", "conflicts"), 0)
     now = datetime.now(timezone.utc)
@@ -92,6 +97,16 @@ def upsert_roster_from_directory(
                         "which cannot be stored", mask(email), tenant_id, held)
             counts["not_synced"] += 1
             continue
+        # ... and so is one that names its person with a text longer than its column (N3779)
+        long = {"email": too_long(email, m.Employee.email),
+                "directory_id": too_long(did, m.Employee.directory_id)}
+        held = next((field for field, why in long.items() if why), None)
+        if held:
+            log.warning("directory record %s not synced in tenant %s: its %s %s, which cannot be stored",
+                        mask(email), tenant_id, held, long[held])
+            counts["not_synced"] += 1
+            continue
+        d.update({field: cut(d[field], getattr(m.Employee, field)) for field in _SHOWN})
         emp = by_dir.get(did) if did else None
         if emp is not None and emp.email != email:
             if email in by_email:

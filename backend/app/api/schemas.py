@@ -153,7 +153,7 @@ class SeedRequest(BaseModel):
 
 
 class LinkGoPhishRequest(BaseModel):
-    external_ref: str  # the GoPhish campaign_id to associate with this campaign
+    external_ref: str = Field(max_length=120)  # the GoPhish campaign_id to associate with this campaign
 
 
 class SeedResult(BaseModel):
@@ -181,7 +181,7 @@ class CampaignCreate(BaseModel):
     attack_vector: str
     status: str = "draft"
     scheduled_at: Optional[datetime] = None
-    external_ref: Optional[str] = None
+    external_ref: Optional[str] = Field(default=None, max_length=120)
 
     @field_validator("tier")
     @classmethod
@@ -211,7 +211,7 @@ class CampaignUpdate(BaseModel):
     attack_vector: Optional[str] = None
     status: Optional[str] = None
     scheduled_at: Optional[datetime] = None
-    external_ref: Optional[str] = None
+    external_ref: Optional[str] = Field(default=None, max_length=120)
 
     @field_validator("tier")
     @classmethod
@@ -289,10 +289,10 @@ class EmployeeCreate(BaseModel):
     email: str = Field(min_length=3, max_length=200)
     department: str = Field(min_length=1, max_length=120)
     job_title: str = Field(min_length=1, max_length=160)
-    manager_email: Optional[str] = None
+    manager_email: Optional[str] = Field(default=None, max_length=200)
     seniority_level: Optional[str] = None
-    office_location: Optional[str] = None
-    primary_tools: Optional[str] = None
+    office_location: Optional[str] = Field(default=None, max_length=160)
+    primary_tools: Optional[str] = Field(default=None, max_length=300)
 
     @field_validator("seniority_level")
     @classmethod
@@ -320,10 +320,10 @@ class EmployeeUpdate(BaseModel):
     email: Optional[str] = Field(default=None, max_length=200)
     department: Optional[str] = Field(default=None, max_length=120)
     job_title: Optional[str] = Field(default=None, max_length=160)
-    manager_email: Optional[str] = None
+    manager_email: Optional[str] = Field(default=None, max_length=200)
     seniority_level: Optional[str] = None
-    office_location: Optional[str] = None
-    primary_tools: Optional[str] = None
+    office_location: Optional[str] = Field(default=None, max_length=160)
+    primary_tools: Optional[str] = Field(default=None, max_length=300)
     active: Optional[bool] = None       # False = departed (audit M6)
 
     @field_validator("seniority_level")
@@ -678,7 +678,7 @@ class GoPhishConfigIn(BaseModel):
     verify_tls is the exception (a bool has no natural "empty" state): omit
     it to leave unchanged, send it explicitly as `null` to clear back to the
     server-wide default, or true/false to set this tenant's own override."""
-    base_url: Optional[str] = None
+    base_url: Optional[str] = Field(default=None, max_length=300)
     api_key: Optional[str] = None
     verify_tls: Optional[bool] = None
 

@@ -39,6 +39,7 @@ from app.crypto import CryptoError
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
+from app.integrations.lengths import too_long
 from app.integrations.recipients import hold_target, linked_campaign, upsert_recipient
 from app.logging_config import get_logger, one_line
 from app.tenancy import shared_credential_allowed
@@ -110,7 +111,9 @@ def verify_signature(secret: str, body: bytes, header: str | None) -> bool:
 
 def _safe_rid(details_raw) -> str | None:
     """Extract ONLY the recipient id from `details`, discarding everything
-    else (browser info and, crucially, any submitted form payload)."""
+    else (browser info and, crucially, any submitted form payload). One that
+    is no text, or longer than its column, names nobody (N3779): None, and the
+    event is its address's."""
     if not details_raw:
         return None
     try:
@@ -118,8 +121,8 @@ def _safe_rid(details_raw) -> str | None:
         payload = details.get("payload") or {}
         rid = payload.get("rid")
         if isinstance(rid, list):
-            return rid[0] if rid else None
-        return rid
+            rid = rid[0] if rid else None
+        return rid if isinstance(rid, str) and not too_long(rid, m.CampaignTarget.gophish_rid) else None
     except (ValueError, AttributeError, TypeError):
         return None
 

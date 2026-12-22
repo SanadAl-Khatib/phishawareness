@@ -23,6 +23,7 @@ from app.db import models as m
 from app.db.base import NUL, _holds_nul
 from app.db.maintenance import normalise_email
 from app.integrations import outbound
+from app.integrations.lengths import cut, too_long
 from app.integrations.recipients import linked_campaign, record_recipients
 from app.logging_config import get_logger, one_line
 from app.mail.mailer import mask
@@ -31,8 +32,10 @@ from app.timeutil import as_utc
 
 log = get_logger(__name__)      # the backend's log stream (review S56c-5) - not Python's last-resort handler
 
-# a campaign GoPhish listed that the sync could not store (N1816): said in its details
+# a campaign GoPhish listed that the sync could not store (N1816, N3779): said in its details
 CAMPAIGN_NOT_SYNCED = "Its id or its name in GoPhish holds a NUL character (0x00), which cannot be stored."
+CAMPAIGN_ID_TOO_LONG = "Its id in GoPhish {why}, which cannot be stored."
+HOLDS_NUL = "holds a NUL character (0x00)"
 # what GoPhish says of a recipient that a NEW roster record is made from (_new_employee)
 _NEW_PERSON_FIELDS = ("first_name", "last_name", "department", "position")
 
@@ -262,9 +265,10 @@ def _new_employee(tenant_id, email, details):
     built from GoPhish's own recipient details."""
     fn = ((details.get("first_name") or "") + " "
           + (details.get("last_name") or "")).strip() or email
-    return m.Employee(tenant_id=tenant_id, full_name=fn, email=email,
-                      department=details.get("department") or "Imported",
-                      job_title=details.get("position") or "Unknown")
+    shown = {"full_name": fn, "department": details.get("department") or "Imported",
+             "job_title": details.get("position") or "Unknown"}
+    return m.Employee(tenant_id=tenant_id, email=email,
+                      **{field: cut(text, getattr(m.Employee, field)) for field, text in shown.items()})
 
 
 _IN_CHUNK = 500     # values per IN (...) - well inside SQLite's variable limit
@@ -295,6 +299,13 @@ def _stored_events(db, campaign_id: str) -> set[tuple]:
             .filter(m.known_event_kinds())}
 
 
+def _wrong(what: str, text: str | None, column) -> str | None:
+    """Why a text that names somebody cannot be stored - it holds a NUL, or is longer than its column -, said
+    of `what` it is; None when it can."""
+    why = HOLDS_NUL if _holds_nul(text) else too_long(text, column)
+    return f"{what} {why}" if why else None
+
+
 def _hold_targets(db, campaign_id: str) -> None:
     """The campaign's target rows held until its commit, before the sync asks
     again what is stored (the fifth adversarial check's rd-4): a webhook's
@@ -308,15 +319,17 @@ def _hold_targets(db, campaign_id: str) -> None:
     db.query(t.id).filter(t.campaign_id == campaign_id).with_for_update(key_share=True).all()
 
 
-def _campaign_not_synced(out: dict, tenant_id: str, ext: str, held: str) -> None:
-    """A campaign GoPhish listed whose id, or name for a new link, holds a NUL:
-    not synced, said in the answer's details and named in the log (N1816) -
-    on one line, whatever else the id holds (N2108)."""
-    log.warning("gophish sync: campaign %s not synced in tenant %s: its %s holds a NUL character (0x00), "
-                "which cannot be stored", one_line(ext), tenant_id, held)
+def _campaign_not_synced(out: dict, tenant_id: str, ext: str, held: str, why: str = HOLDS_NUL) -> None:
+    """A campaign GoPhish listed whose id, or name for a new link, holds a NUL,
+    or whose id is longer than its column (N3779): not synced, said in the
+    answer's details and named in the log (N1816) - on one line, whatever else
+    the id holds (N2108)."""
+    log.warning("gophish sync: campaign %s not synced in tenant %s: its %s %s, which cannot be stored",
+                one_line(ext), tenant_id, held, why)
     out["campaigns_not_synced"] += 1
     out["details"].append({"gophish_id": ext.replace(NUL, "?"), "name": None,
-                           "not_synced": CAMPAIGN_NOT_SYNCED})
+                           "not_synced": CAMPAIGN_NOT_SYNCED if why == HOLDS_NUL
+                           else CAMPAIGN_ID_TOO_LONG.format(why=why)})
 
 
 def sync_tenant(db, tenant_id):
@@ -339,19 +352,25 @@ def sync_tenant(db, tenant_id):
     # A text GoPhish sent that would be stored or looked up holds a NUL (N1816,
     # review C56b-3): no database is given one - that ONE recipient is left out of
     # its campaign (no roster record, no target, no event), or that ONE campaign
-    # is not synced, each named in the log; the rest is synced.
+    # is not synced, each named in the log; the rest is synced. The same for a text
+    # that names somebody or something and is longer than its column; one that only
+    # shows is cut (N3779).
     for gc in campaigns:
         ext = str(gc.get("id"))
         if _holds_nul(ext):
             _campaign_not_synced(out, tenant_id, ext, "id")
             continue
-        left = {}            # an address left out of this campaign -> what of theirs held the NUL
+        if long := too_long(ext, m.Campaign.external_ref):
+            _campaign_not_synced(out, tenant_id, ext, "id", long)
+            continue
+        left = {}            # an address left out of this campaign -> what is wrong with a text of theirs
         names = {}
         for res in gc.get("results", []) or []:
             em = normalise_email(res.get("email") or "")
             if em:
-                held = ("address" if _holds_nul(em) else
-                        "rid" if res.get("id") and _holds_nul(str(res["id"])) else None)
+                rid = str(res["id"]) if res.get("id") else None
+                held = (_wrong("address", em, m.Employee.email)
+                        or _wrong("rid", rid, m.CampaignTarget.gophish_rid))
                 if held:
                     left.setdefault(em, held)
                 else:
@@ -361,8 +380,8 @@ def sync_tenant(db, tenant_id):
             et = _EVENT_MAP.get(ev.get("message"))
             em = normalise_email(ev.get("email") or "")
             if et is not None and em:
-                if _holds_nul(em):
-                    left.setdefault(em, "address")
+                if held := _wrong("address", em, m.Employee.email):
+                    left.setdefault(em, held)
                 elif em not in left:
                     timeline.append((m.EventType(et), em, ev))
 
@@ -382,7 +401,8 @@ def sync_tenant(db, tenant_id):
         if camp is None:
             # New link: default tier/vector; the operator can refine in Manage. Dated by its launch, or
             # else by its first event: dated today, a failure of long ago would count as today's.
-            camp = m.Campaign(tenant_id=tenant_id, name=gc.get("name") or f"GoPhish {ext}",
+            camp = m.Campaign(tenant_id=tenant_id,
+                              name=cut(gc.get("name"), m.Campaign.name) or f"GoPhish {ext}",
                               tier=2, attack_vector=m.AttackVector.credential_harvest,
                               status=m.CampaignStatus.running, external_ref=ext,
                               created_at=launched or _first_event(gc) or datetime.now(timezone.utc))
@@ -409,7 +429,7 @@ def sync_tenant(db, tenant_id):
                     details = names.get(em, {})
                     held = next((f for f in _NEW_PERSON_FIELDS if _holds_nul(details.get(f))), None)
                     if held:
-                        left.setdefault(em, held)
+                        left.setdefault(em, f"{held} {HOLDS_NUL}")
                         continue
                     roster[em] = _new_employee(tenant_id, em, details)
                     db.add(roster[em])
@@ -459,9 +479,8 @@ def sync_tenant(db, tenant_id):
         db.commit()      # release the write lock between campaigns
         out["recipients_not_synced"] += len(left)
         for em, held in left.items():
-            log.warning("gophish sync: recipient %s left out of campaign %s in tenant %s: their %s holds a "
-                        "NUL character (0x00), which cannot be stored",
-                        mask(em), one_line(ext), tenant_id, held)
+            log.warning("gophish sync: recipient %s left out of campaign %s in tenant %s: their %s, which "
+                        "cannot be stored", mask(em), one_line(ext), tenant_id, held)
 
     db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action="sync_gophish",
                       detail={"campaigns": out["campaigns_synced"],

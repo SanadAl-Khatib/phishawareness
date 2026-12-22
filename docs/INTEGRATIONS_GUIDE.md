@@ -72,6 +72,12 @@ In **Manage -> Integration -> Directory sync**:
    stored. The server log says which." Then run a **Recompute** so any new hires
    are scored.
 
+A name, department, job title or office that is longer than the roster holds
+(200, 120, 160 and 160 characters) is cut to that length. An address above 200
+characters or a directory id above 94 is never cut, because it would name
+somebody else. That record is passed over and counted under "Not synced" too, and
+the server log gives the reason.
+
 Server env fallback (optional): `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`,
 `ENTRA_CLIENT_SECRET`.
 
@@ -164,7 +170,9 @@ character (0x00), which cannot be stored, is passed over and named in the
 server log - the rest is synced -, and the line after **Sync now** says how
 many: "Not synced: <n> recipient(s) and <m> campaign(s) - a text of theirs in
 GoPhish holds a NUL character (0x00), which cannot be stored. The server log
-says which." (one count alone when the other is 0).
+says which." (one count alone when the other is 0). A recipient whose address is
+longer than 200 characters is left out and counted in the same way; the server
+log gives the reason.
 
 ---
 
