@@ -355,10 +355,11 @@ def test_the_portal_guide_says_the_count_is_the_scores():
     guide follows."""
     guide = " ".join((BACKEND.parent / "docs" / "PORTAL_GUIDE.md").read_text(encoding="utf-8").split())
     rule = guide[guide.index("## 4. The remediation / escalation policy"):
-                 guide.index("**The remediation ladder.**")]
+                 guide.index("## 5. Training content")]
     assert "PhishAwareness's `campaigns_engaged`, counted at its last recompute with the scores, rose" in rule
-    assert ("PhishAwareness counts the campaigns engaged with when it recomputes the scores - Recompute, the "
-            "portal's floor write, or its own step once a night - together with the HRS, the band and the "
-            "campaigns scored: a click shows at the first sync after that recompute") in rule
+    assert ("PhishAwareness counts the campaigns engaged with when it recomputes the scores: at "
+            "**Recompute**, at the portal's floor write, or in its own step once a night. The count comes "
+            "with the HRS, the band and the campaigns scored, so a click shows at the first sync after "
+            "that recompute") in rule
     assert ("for a person whose scores PhishAwareness stored before its own upgrade (it sends no count for "
             "them until its next recompute)") in rule

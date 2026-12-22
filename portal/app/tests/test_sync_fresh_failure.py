@@ -18,6 +18,7 @@ the scores the last recompute stored. It is compared before it is kept, at the e
 sync that pushes a floor that did not arrive; the band the floor itself sets is no failure.
 """
 import ast
+import inspect
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -662,10 +663,10 @@ def test_the_floor_writes_answer_can_be_where_the_count_first_arrives(fake_pa):
 
 # --- the portal guide says the rule (docs/PORTAL_GUIDE.md section 4) ----------------------------------
 def _guide_rule() -> str:
-    """The guide's section 4 up to its ladder, its lines joined."""
+    """The guide's section 4, its lines joined."""
     guide = " ".join((REPO / "docs" / "PORTAL_GUIDE.md").read_text(encoding="utf-8").split())
     start = guide.index("## 4. The remediation / escalation policy")
-    return guide[start:guide.index("**The remediation ladder.**")]
+    return guide[start:guide.index("## 5. Training content")]
 
 
 def _band_of(hrs: float) -> str:
@@ -706,20 +707,22 @@ def test_the_portal_guide_says_the_floor_writes_answer_is_judged_too():
     rule = _guide_rule()
     floor = settings.ONBOARDING_FLOOR
     assert (_band_of(floor), _band_of(49.9), _band_of(50.0)) == ("Moderate", "Moderate", "High")
-    assert "On sync, and in the answer of a floor write, band is High/Critical AND (a new campaign" in rule
-    assert ("**The floor write's answer is judged too.** When the portal writes a floor - at the end of "
-            "onboarding, or at a sync that pushes a floor that did not arrive - PhishAwareness recomputes "
+    assert ("On sync, and in the answer of a floor write, the band is High or Critical AND either a new "
+            "campaign was engaged with") in rule
+    assert ("### The floor write's answer is judged too When the portal writes a floor (at the end of "
+            "onboarding, or at a sync that pushes a floor that did not arrive), PhishAwareness recomputes "
             "the whole organisation and answers with the person's new scores, which can hold a click no sync "
-            "has seen yet. The portal judges that answer by the same rule before it keeps it; the band the "
-            "floor itself sets (a score held at the floor) is no failure - the default floor, "
+            "has seen yet. The portal judges that answer by the same rule before it keeps it. The band the "
+            "floor itself sets (a score held at the floor) is no failure: the default floor, "
             f"{floor:g}, is Moderate; an administrator's floor of 50 or more is High.") in rule
     # the Python review's S2: the same at a sync - the floor PhishAwareness holds (remediation._floor_held),
     # and the log's words for a write whose answer was lost (remediation._floor_failed)
-    assert ("A sync judges by the floor PhishAwareness says it holds, the same way. PhishAwareness stores a "
-            "floor before it recomputes, so when a write's answer is lost - a large organisation's recompute "
-            "can outlast the portal's wait - the floor may be there all the same (the server log says the "
-            "floor \"may have been stored - the next sync looks\"), and the next sync, the first to see it, "
-            "takes the band it sets for no failure either.") in rule
+    assert ("A sync judges by the floor PhishAwareness says it holds, the same way. PhishAwareness stores "
+            "a floor before it recomputes. When a write's answer is lost, because a large organisation's "
+            "recompute can outlast the portal's wait, the floor may be there all the same, and the server "
+            "log says that it \"may have been stored\". The next sync, the first to see it, takes the band "
+            "it sets for no failure either.") in rule
+    assert "may have been stored (%s) - the next sync looks" in inspect.getsource(rem._floor_failed)
 
 
 def test_the_portal_guides_onboarding_row_says_both_ends():
@@ -731,13 +734,14 @@ def test_the_portal_guides_onboarding_row_says_both_ends():
     (test_onboarding_ends_in_remediation_while_a_remediation_module_is_open). The row says all of it, with
     the portal's default floor as the code has it."""
     rule = _guide_rule()
-    assert ("| **Onboarding complete** | All onboarding assignments passed | Push **Moderate floor** "
-            f"(default HRS {settings.ONBOARDING_FLOOR:g}) to PhishAwareness; status -> ACTIVE - or, when the "
-            "floor write's answer shows a phishing failure (the next row's rule), the next remediation "
-            "module and status -> REMEDIATION; REMEDIATION too while a module given during onboarding (after "
-            "a phishing failure, for a new policy, or as an escalation) is still open |") in rule
-    assert "PhishAwareness; status -> ACTIVE |" not in rule
-    assert "the next remediation module and status -> REMEDIATION |" not in rule     # N3059's row, before S4
+    assert ("| Onboarding complete | All onboarding assignments passed | Pushes the Moderate floor "
+            f"(default HRS {settings.ONBOARDING_FLOOR:g}) to PhishAwareness; status ACTIVE. When the floor "
+            "write's answer shows a phishing failure (the next row's rule), it gives the next remediation "
+            "module and the status is REMEDIATION. The status is REMEDIATION too while a module given "
+            "during onboarding (after a phishing failure, for a new policy, or as an escalation) is still "
+            "open |") in rule
+    assert "PhishAwareness; status ACTIVE |" not in rule
+    assert "module and the status is REMEDIATION |" not in rule                      # N3059's row, before S4
 
 
 def test_the_portal_guides_lifecycle_has_onboarding_end_in_remediation():
@@ -752,10 +756,11 @@ def test_the_portal_guides_lifecycle_has_onboarding_end_in_remediation():
     assert (f"\n ONBOARDING {line}(all onboarding modules passed){line}{arrow} ACTIVE\n"
             f"     {bar}  (all passed, a remediation module open)    {bar}  push Moderate floor to PA\n"
             f"     {tee}") in section
-    assert ("* **REMEDIATION** - has outstanding remediation (from a failure or a new policy). It can come "
-            "straight after onboarding (the floor is pushed either way): when onboarding ends with a "
-            "remediation module open - one given while onboarding, or the next on the ladder when the floor "
-            "write's answer shows a phishing failure (section 4).") in " ".join(section.split())
+    assert ("| REMEDIATION | Remediation training is open: after a phishing failure, for a new policy, or "
+            "because an administrator gave a module by hand. It can come straight after onboarding (the "
+            "floor is pushed either way), when onboarding ends with a remediation module open: one given "
+            "while onboarding, or the next on the ladder when the floor write's answer shows a phishing "
+            "failure (section 4) |") in section
 
 
 def test_the_portal_guide_says_where_the_count_first_arrives_and_the_upgrade_order():
@@ -773,34 +778,36 @@ def test_the_portal_guide_says_where_the_count_first_arrives_and_the_upgrade_ord
     assert [_lone_hrs(tier, 60, 90) for tier in (3, 2, 1)] == [45.4, 36.9, 28.3]
     assert [_lone_hrs(tier, 60, 180) for tier in (3, 2, 1)] == [57.1, 46.4, 35.7]
     assert [_band_of(_lone_hrs(tier, 60, 180)) for tier in (3, 2, 1)] == ["High", "Moderate", "Moderate"]
-    assert ("**The look where the count first arrives - or stops.** At the one sync - or floor write's "
-            "answer - where an account's count of campaigns engaged with first becomes known (none kept, a "
-            "count sent), a band that climbed is no failure. That look always comes after PhishAwareness's "
-            "first recompute under the version that stores the count, and that recompute also applies the "
-            "180-day half-life, which alone lifts some people a band with nothing new done (a lone Tier-3 "
-            "click and submission 60 days old: 45.4, Moderate, at 90 days; 57.1, High, at 180). The same "
-            "holds the other way, at the look where a count kept stops arriving (none sent): PhishAwareness "
-            "restored to the copy its upgrade kept, or on its old version again, puts the 90-day scores "
-            "back, which lift others a band - keep the new portal then; one rolled back with PhishAwareness "
-            "takes those bands for fresh failures. A new campaign scored is still a failure at either look, "
-            "as above; the in-person clock starts as for anyone High or Critical; from the next look on, a "
-            "band that climbs is a failure again.") in rule
+    assert ("At the one sync, or floor write's answer, where an account's count first becomes known, a "
+            "band that climbed is no failure. That look always comes after PhishAwareness's first "
+            "recompute under the version that stores the count. The same recompute applies the 180-day "
+            "half-life, which alone lifts some people a band with nothing new done (a lone Tier-3 click "
+            "and submission 60 days old: 45.4, Moderate, at 90 days; 57.1, High, at 180). It is the same "
+            "at the look where a count kept stops arriving: PhishAwareness restored to the copy its "
+            "upgrade kept, or on its old version again, puts the 90-day scores back, which lift others a "
+            "band. Keep the new portal then; one rolled back with PhishAwareness takes those bands for "
+            "fresh failures. A new campaign scored is still a failure at either look, the in-person clock "
+            "starts as for anyone High or Critical, and from the next look on a band that climbs is a "
+            "failure again.") in rule
     # the cost of that look, and the order of the upgrade that leaves it only the half-life's change (the
     # Python review's S3 = the MLE review's T6)
-    assert ("What the first look passes over is lost, not put off: a deeper step on a campaign already "
-            "scored - a click on a simulation only opened or reported, a password given after a click - "
-            "made between the last recompute under the old version and the first under this one raises the "
-            "band but adds no campaign scored, and the count kept from that look on already holds it, so no "
-            "later look gives it a module either (the in-person clock still runs).") in rule
-    assert ("**Upgrade the portal first** - and let it see one recompute of the old PhishAwareness before "
-            "PhishAwareness is upgraded: upgrade the portal; press **Recompute** on the old PhishAwareness "
-            "and let the portal sync once; then upgrade PhishAwareness. The portal's first look at the new "
-            "version's scores then holds only the half-life's change and what was done in the minutes of "
-            "the upgrade. A portal still on its old version when PhishAwareness first recomputes after its "
-            "upgrade - its nightly step catches up soon after it starts - takes every band the new "
-            "half-life raised for a fresh failure, and gives each such person a module \"after a phishing "
-            "failure\". Upgrading both together, the old portal stopped before the new PhishAwareness "
-            "starts, avoids that wave but not the loss above.") in rule
+    assert ("What the first look passes over is lost, not put off. A deeper step on a campaign already "
+            "scored (a click on a simulation only opened or reported, a password given after a click), "
+            "made between the last recompute under the old version and the first under the new one, raises "
+            "the band but adds no campaign scored. The count kept from that look on already holds it, so "
+            "no later look gives it a module either. The in-person clock still runs.") in rule
+    assert ("Upgrade the portal first, and let it see one recompute of the old PhishAwareness before "
+            "PhishAwareness is upgraded: 1. Upgrade the portal. 2. Press **Recompute** on the old "
+            "PhishAwareness and let the portal sync once. 3. Upgrade PhishAwareness. The portal's first "
+            "look at the new version's scores then holds only what the longer half-life changes and what "
+            "was done in the minutes of the upgrade. A portal still on its old version when PhishAwareness "
+            "first recomputes after its upgrade (its nightly step catches up soon after it starts) takes "
+            "every band the new half-life raised for a fresh failure, and gives each such person a module "
+            "\"after a phishing failure\". Upgrading both together, the old portal stopped before the new "
+            "PhishAwareness starts, avoids that wave but not the loss below.") in rule
     assert "Upgrade the portal together with PhishAwareness." not in rule
     assert "before PhishAwareness, or with it," not in rule                     # the order before the cure
     assert "**The look where the count first arrives.**" not in rule           # the first look alone (T1)
+    # ... and what the sync goes by while the count is not known (N2921)
+    assert ("While the count is not known, the sync takes a new campaign *scored* (one with any event, a "
+            "report or an open too) as a failure, as the portal did before.") in rule

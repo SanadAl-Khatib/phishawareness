@@ -15,7 +15,7 @@ import process from "node:process";
 const STATIC = join(process.cwd(), "..", "portal", "app", "static");     // run from frontend/
 const read = (...path) => readFileSync(join(STATIC, ...path), "utf-8");
 const guide = readFileSync(join(process.cwd(), "..", "docs", "PORTAL_GUIDE.md"), "utf-8").replace(/\s+/g, " ");
-const START = "## 2a. The page in a browser (Phase 8)";
+const START = "## 2a. The page in a browser";
 const page = guide.slice(guide.indexOf(START), guide.indexOf(" ## 3. "));
 // the one value a pattern finds in a file - none is a failure, named by the pattern
 const one = (text, pattern) => {
@@ -41,8 +41,8 @@ test("its widths, heights and stored keys are the page's", () => {
   expect(page).toContain(`a window ${one(theme, /matchMedia\('\(max-width: (\d+)px\)'\)/)} px wide or narrower starts `
     + "folded");
   expect(page).toContain(`kept in that browser (\`${one(theme, /const NAV = '([^']+)'/)}\`)`);
-  expect(page).toContain(`a window ${one(core, /matchMedia\('\(max-width: (\d+)px\)'\)/)} px wide or narrower - the `
-    + "rail is a drawer");
+  expect(page).toContain(`In a window ${one(core, /matchMedia\('\(max-width: (\d+)px\)'\)/)} px wide or narrower `
+    + "the rail is a drawer");
   expect(page).toContain(`In a window at least ${one(css, /@media\(max-width:760px\) and \(min-height:(\d+)px\)/)} px `
     + "tall the bar stays at the top");
   expect(page).toContain(`kept in that browser (\`${one(theme, /const THEME = '([^']+)'/)}\`;`);
@@ -73,13 +73,14 @@ test("its notes: a change's words, the end screen's note, a Dismiss by pointer, 
   // that is held, as the change's words above are (DOC3, the review's S57-3: `drawn` can be null - so `drawn ||` again
   // would be C56b-2 reverted)
   holds(employee, /if\s*\(\s*drawn\s*!==\s*false\s*\|\|\s*!here\(\)\s*\)\s*App\.toast\(\s*ACKNOWLEDGED\s*\)/);
-  expect(page).toContain("on their page (\"Settings saved.\", \"Policy acknowledged.\";");
+  expect(page).toContain("say what a change did (\"Settings saved.\", \"Policy acknowledged.\"), on its own page or "
+    + "wherever the person is when the answer comes.");
   // said once its account left: only on the end screen, gone when a sign-in begins there (N1805 with N1817)
   holds(core, /state\.admin\s*\|\|\s*state\.empUser\s*\|\|\s*!view\(\)\.querySelector\(\s*'#'\s*\+\s*END_SCREEN\s*\)\s*\?\s*0\s*:\s*toast\(\s*msg\s*\)/);
   holds(core, /<h1>You are signed out<\/h1>/);
   holds(core, /function signInAgain\([^)]*\)\s*\{\s*entered\s*\+=\s*1;\s*toastsGo\(\)/);
-  expect(page).toContain("comes as a note on the \"You are signed out\" screen and goes when **Sign in again** or "
-    + "**Forgot password?** is pressed; it is shown nowhere else");
+  expect(page).toContain("comes as a note on the \"You are signed out\" screen. It goes when **Sign in again** or "
+    + "**Forgot password?** is pressed and is shown nowhere else");
   // a Dismiss by a pointer moves no page (N1750). Changed on purpose (DOC3, the baseline of 6 Dec 06:09): it read
   // `toastOut(x.closest('.toast'), ev.detail>0)` - since D12's N1969 a press is a pointer's only when a pointer went
   // down on that very button before its click (a key pressed meanwhile undoes it); a screen reader's press, a count
@@ -109,8 +110,8 @@ test("its caching is the server's: the page's own text files checked at every us
   holds(server, /return\s+path\s*==\s*"\/"\s+or\s+path\.endswith\(\s*_REVALIDATE\s*\)/);
   holds(server, /headers\.setdefault\(\s*"Cache-Control",\s*"no-store"\s*\)/);
   expect(page).toContain("to check the page, its scripts, its style sheet and its manifest with it before each use "
-    + "(`Cache-Control: no-cache`) - its fonts and icons carry no such header and are kept as the browser chooses - "
-    + "and never to keep its answers (`no-store`)");
+    + "(`Cache-Control: no-cache`) and never to keep its answers (`no-store`). The fonts and icons carry no such header "
+    + "and are kept as the browser chooses.");
 });
 
 // DOC2's part A - F8 (A56-2, N1959) and the text fields' focus look (N1804), each held to the file that sets it
@@ -123,12 +124,13 @@ test("its F8 and its focus ring: F8 to the newest Dismiss, said once a sign-in; 
   // words (below)
   holds(core, /f8Reaches\s*=\s*\(\)\s*=>\s*!\$\(\s*'toasts'\s*\)\.closest\(\s*'\[inert\]'\s*\)\s*&&\s*!document\.querySelector\(\s*'dialog\[open\]'\s*\)/);
   holds(core, /if\s*\(\s*!x\s*\|\|\s*!f8Reaches\(\)\s*\)\s*return;/);
-  expect(page).toContain("F8 takes the focus to the newest note's Dismiss - not while the phone's menu or a dialog is "
-    + "open");
+  expect(page).toContain("F8 takes the focus to the newest note's Dismiss, but not while the phone's menu or a dialog "
+    + "is open.");
   // the words said once: with the first note after the tab moved on - an account entering or leaving (toastsGo)
   const said = one(core, /\bF8_SAID\s*=\s*'([^']+)'/);
   holds(core, /function toastsGo\(\)\s*\{[^}]*\bf8Said\s*=\s*false/);
-  expect(page).toContain(`a screen reader hears "${said}" after the first note of each sign-in`);
+  expect(page).toContain(`After the first note of each sign-in that comes while F8 can reach it, a screen reader also `
+    + `hears "${said}"`);
   // one ring, in the accent colour, for every control the keyboard reaches - a text field too, its border as well
   const css = read("css", "portal.css");
   holds(css, /(^|\})\s*:focus-visible\s*\{\s*outline:\s*2px solid var\(--accent\)/m);
@@ -152,23 +154,23 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   holds(admin, /if\s*\(\s*also\s*\)\s*App\.say\(\s*words\s*\);\s*else\s*App\.toast\(\s*words\s*\)/);
   const rem = readFileSync(join(process.cwd(), "..", "portal", "app", "remediation.py"), "utf-8");
   holds(rem, /NOT_SYNCED\s*=\s*\(\s*"A text for them holds a NUL character \(0x00\), which cannot be stored or used - the server log "\s*"says where\."\s*\)/);
-  expect(guide).toContain("After **Run sync & escalation now** the portal says what the sync did - as a note when "
-    + "all was done; when something is left to do, in the line at the top of the page, which stays: how many are not "
-    + "on the staff list, how many PhishAwareness could not be asked about, and how many could not be synced.");
-  expect(guide).toContain("the line then says why, in the server's own words (\"A text for them holds a NUL character "
+  expect(guide).toContain("After **Run sync & escalation now** the portal says what the sync did. When all was done, "
+    + "that is a note. When something is left to do, it is the line at the top of the page, which stays: how many are "
+    + "not on the staff list, how many PhishAwareness could not be asked about, and how many could not be synced.");
+  expect(guide).toContain("The line then says why, in the server's own words (\"A text for them holds a NUL character "
     + "(0x00), which cannot be stored or used - the server log says where.\")");
   // F8's words go only with a note said where F8 can reach its Dismiss - not under a dialog or the phone's open menu
   holds(core, /f8Reaches\s*=\s*\(\)\s*=>\s*!\$\('toasts'\)\.closest\('\[inert\]'\)\s*&&\s*!document\.querySelector\('dialog\[open\]'\)/);
   holds(core, /function sentenceOf\(msg\)\s*\{\s*if\s*\(\s*f8Said\s*\|\|\s*!f8Reaches\(\)\s*\)\s*return msg;/);
-  expect(page).toContain("after the first note of each sign-in said where F8 can reach it - not one said while a "
-    + "dialog or the phone's menu is open.");
+  expect(page).toContain("but not while the phone's menu or a dialog is open. After the first note of each sign-in that "
+    + "comes while F8 can reach it");
   // the line under a control: brought into view only when that control was in the window as the refusal came
   holds(core, /inWindow\s*=\s*\(el\)\s*=>\s*\{\s*const r\s*=\s*el\.getBoundingClientRect\(\);\s*return r\.top\s*<\s*window\.innerHeight\s*&&\s*r\.bottom\s*>\s*0;/);
   holds(core, /line\._near\s*=\s*inWindow\(\s*at\s*\)/);
   holds(core, /if\s*\(\s*line\s*&&\s*line\._near\s*&&/);
-  expect(page).toContain("what a button started and was refused is said under that button too, with the focus left "
-    + "where it is - brought into sight when the button is in the window as the refusal comes; a person who has "
-    + "scrolled away is not pulled back.");
+  expect(page).toContain("When a button's action is refused, the reason stands under that button too and the focus "
+    + "stays where it is. That line is brought into sight if the button is in the window as the refusal comes; a person "
+    + "who has scrolled away is not pulled back.");
   // a page of an account left (Gate 2's G1, D14): covered at every pagehide in the handler itself; back from the
   // back-forward cache covered again and asked at once; shown again only by the server's 200 to a question asked since
   // (no `unload` listener keeps the page out of that cache); a reload shows the browser's own error page
@@ -182,11 +184,10 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   }
   // ... and the server's yes shows it only while the page is in sight (chat 59, N2405)
   holds(core, /if\s*\(\s*back\s*&&\s*document\.visibilityState\s*!==\s*'visible'\s*\)\s*return;/);
-  expect(page).toContain("A page of an account that the browser keeps in its back-forward cache - left for another "
-    + "site, then come back to with Back - comes back covered: \"Checking your sign-in\" hides it, all but the code to "
-    + "go on when the server asks for it, until the server confirms that the person is still signed in; only then - "
-    + "and only while the page is in sight - is it shown as it was, and a sign-in that ended meanwhile shows \"You are "
-    + "signed out\".");
+  expect(page).toContain("A browser can keep a page that was left for another site and show it again with Back. An "
+    + "account's page then comes back covered: \"Checking your sign-in\" hides it, all but the code to go on when the "
+    + "server asks for it, until the server confirms that the person is still signed in. Only then, and only while the "
+    + "page is in sight, is it shown as it was. A sign-in that ended meanwhile shows \"You are signed out\".");
   // G1b: the values shown once go at the return; a sign-in's set-up and a link's page are never shown again
   holds(core, /Emp\.dropOnce\(\)[^;]*;\s*if\s*\(\s*awayLeft\s*\)\s*\{\s*leftShown\(\);/);
   holds(read("js", "employee.js"), /const GONE='This was shown once and is not shown again after the page was left\.';/);
@@ -207,14 +208,14 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   holds(read("js", "employee.js"), /const setUp=r\.away\s*&&\s*Array\.isArray\(d\.recovery_codes\);\s*const codes=\(\)=>\{\s*if\s*\(\s*setUp\s*\)\s*App\.codesNeverShown\(\);/);
   // chat 59's third round: only the new app's QR sentence goes with its key (N2542 - the fronts' F59b-6); a set-up's
   // late yes whose sign-out does not work: the cover says the browser is still signed in to it, tried again (N2419)
-  expect(page).toContain("A value shown only once - an authenticator app's key, recovery codes - is not shown again: "
-    + "a line in its place says how to get a new one, and takes the focus when the page is shown again (the sentence "
-    + "that asked to scan the new app's QR code goes with it); the set-up of a sign-in and a link's page are not shown "
-    + "again at all (\"This page was left\", with \"Start again\"; a link's page says to open the link in the e-mail "
-    + "again), and an answer that was on its way when they were left shows nothing - a set-up it finished is signed "
-    + "out again at once, and the cover then says that its recovery codes were never shown and how to make new ones; "
-    + "while that sign-out does not work (it is tried again), the cover also says that this browser is still signed in "
-    + "to that account.");
+  expect(page).toContain("A value shown only once (an authenticator app's key, recovery codes) is not shown again. A "
+    + "line in its place says how to get a new one and takes the focus when the page is shown again; the sentence that "
+    + "asked to scan the new app's QR code goes with the key. The set-up of a sign-in and a link's page are not shown "
+    + "again at all: the page says \"This page was left\", with **Start again**, and a link's page says to open the link "
+    + "in the e-mail again. An answer that was on its way when they were left shows nothing. If it finished a set-up, "
+    + "that sign-in is signed out again at once, and the cover says that its recovery codes were never shown and how to "
+    + "make new ones. While that sign-out does not work (it is tried again), the cover also says that this browser is "
+    + "still signed in to that account.");
   expect(page).not.toContain("the words that pointed at the value go with it");
   holds(core, /const LEFT_CODES_IN='[^;]*?signing it out again did not work: this browser is still signed in to that account\./);
   holds(core, /leftKept\(\);\s*leftLine\(\);\s*leftLater\(kind\);\s*if\s*\(\s*codes\s*\)\s*codesNeverShown\(\s*true\s*\);/);
@@ -223,17 +224,16 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   // N2411 (the security review's S59-6 - not built; a limit, put to the user): Start again, or a load of the portal,
   // takes an unfinished sign-in up again with the same key until its time ends
   holds(core, /function startAgain\(\)\{[\s\S]*?Emp\.resume\(\);/);
-  expect(page).toContain("A sign-in not finished can still be taken up again in that browser until its time ends (30 "
-    + "minutes while two-step sign-in is being set up) - by \"Start again\" or by loading the portal, by anyone at that "
-    + "browser - and its set-up shows the same key.");
-  expect(guide).toContain("from an earlier try that was not finished, delete it - its codes do not work. Until the 30 "
-    + "minutes end, a sign-in not finished can be taken up again in that browser, by anyone at it - by \"Start again\" "
-    + "on a page left, or by loading the portal - and its set-up shows the same key.");
+  // (said whole once, in section 9a; section 2a leads there)
+  expect(page).toContain("A sign-in that is not finished can still be taken up again in that browser (section 9a).");
+  expect(guide).toContain("from an earlier try that was not finished, delete it, because its codes do not work. Until "
+    + "the 30 minutes end, a sign-in not finished can be taken up again in that browser, by anyone at it, with **Start "
+    + "again** on a page left or by loading the portal, and its set-up shows the same key.");
   // ... not said under the code to go on, whatever the reason (N2413 - the fronts' F59b-3)
   expect(page).toContain(`With the server stopped, or no answer within ${one(core, /const AWAY_WAIT_MS=(\d+)000;/)} `
-    + "seconds, it stays hidden, says that the sign-in could not be checked and offers \"Try again\" (not said while "
-    + "the code to go on is asked for: that question is the server's answer); a reload shows the browser's own error "
-    + "page.");
+    + "seconds, the page stays hidden, says that the sign-in could not be checked and offers **Try again**. It does not "
+    + "say so while the code to go on is asked for, because that question is the server's answer. A reload shows the "
+    + "browser's own error page.");
   holds(core, /function awayFailed\(text\)\{\s*if\s*\(\s*!away\s*\|\|\s*pause\s*\|\|/);
   expect(page).not.toContain("is shown as it was, with its data");
 });
