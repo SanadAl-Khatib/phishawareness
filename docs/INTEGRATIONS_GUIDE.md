@@ -68,8 +68,8 @@ In **Manage -> Integration -> Directory sync**:
    whose account is disabled), of how many. A record with a text that holds a
    NUL character (0x00), which cannot be stored, is passed over and the rest is
    imported; the line then says how many, "Not synced: <n> user(s) - a text of
-   theirs in the directory holds a NUL character (0x00), which cannot be
-   stored. The server log says which." Then run a **Recompute** so any new hires
+   theirs in the directory holds a NUL character (0x00) or is too long, so it
+   cannot be stored. The server log says which." Then run a **Recompute** so any new hires
    are scored.
 
 A name, department, job title or office that is longer than the roster holds
@@ -178,8 +178,8 @@ A recipient or a campaign that GoPhish sends with a text holding a NUL
 character (0x00), which cannot be stored, is passed over and named in the
 server log - the rest is synced -, and the line after **Sync now** says how
 many: "Not synced: <n> recipient(s) and <m> campaign(s) - a text of theirs in
-GoPhish holds a NUL character (0x00), which cannot be stored. The server log
-says which." (one count alone when the other is 0). A recipient whose address is
+GoPhish holds a NUL character (0x00) or is too long, so it cannot be stored. The
+server log says which." (one count alone when the other is 0). A recipient whose address is
 longer than 200 characters is left out and counted in the same way; the server
 log gives the reason.
 

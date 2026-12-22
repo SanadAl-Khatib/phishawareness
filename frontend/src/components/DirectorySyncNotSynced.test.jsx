@@ -24,7 +24,7 @@ const ANSWER = { total: 10, created: 5, updated: 3, skipped: 1, renamed: 0, reac
   conflicts: 0, not_synced: 1 };
 const IMPORTED = "Imported: 5 new, 3 updated, 1 skipped (of 10).";
 const RECOMPUTE = "Recompute to score new hires.";
-const WHY = "a text of theirs in the directory holds a NUL character (0x00), which cannot be stored. "
+const WHY = "a text of theirs in the directory holds a NUL character (0x00) or is too long, so it cannot be stored. "
   + "The server log says which.";
 const UNREAD = "Imported, but the server's answer could not be read - import again to see what was imported and what "
   + "was not.";

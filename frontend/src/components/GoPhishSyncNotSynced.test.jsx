@@ -29,7 +29,7 @@ const ANSWER = { campaigns_synced: 3, employees_created: 1, events_ingested: 12,
             { gophish_id: "1?", name: null, not_synced: NOT_SYNCED }],
   recipients_not_synced: 2, campaigns_not_synced: 1 };
 const SYNCED = "Synced 3 campaign(s): 12 new event(s) ingested, 4 already known.";
-const WHY = "a text of theirs in GoPhish holds a NUL character (0x00), which cannot be stored. The server log says which.";
+const WHY = "a text of theirs in GoPhish holds a NUL character (0x00) or is too long, so it cannot be stored. The server log says which.";
 const UNREAD = "Synced, but the server's answer could not be read - sync again to see what was synced and what was not.";
 
 // "Sync now" pressed, its answer `answer` (or a proxy's page: a 200 that is no JSON); waits until the sync is done -

@@ -14,12 +14,12 @@ const guide = read("docs", "INTEGRATIONS_GUIDE.md").replace(/\s+/g, " ");
 // a fact of the code, as a pattern: spaces around its parts may change, a line may gain or lose a neighbour
 const holds = (text, pattern) => expect(text, String(pattern)).toMatch(pattern);
 // the console's words, as the guide quotes them (`<n>` for a number)
-const said = (counts, source) => `"Not synced: ${counts} - a text of theirs in ${source} holds a NUL character (0x00), `
-  + "which cannot be stored. The server log says which.\"";
+const said = (counts, source) => `"Not synced: ${counts} - a text of theirs in ${source} holds a NUL character (0x00) `
+  + "or is too long, so it cannot be stored. The server log says which.\"";
 
 test("the console's words for what a sync could not take are one function's", () => {
   const util = read("frontend", "src", "components", "integration", "util.jsx");
-  holds(util, /`Not synced: \$\{left\.join\(" and "\)\} - a text of theirs in \$\{source\} holds a NUL character \(0x00\), `\s*\+\s*"which cannot be stored\. The server log says which\."/);
+  holds(util, /`Not synced: \$\{left\.join\(" and "\)\} - a text of theirs in \$\{source\} holds a NUL character \(0x00\) `\s*\+\s*"or is too long, so it cannot be stored\. The server log says which\."/);
   holds(util, /counts\.filter\(\(\[n\]\) => n > 0\)/);                 // a count of 0 is not said
 });
 
