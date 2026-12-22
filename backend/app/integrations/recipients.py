@@ -26,9 +26,10 @@ import uuid
 from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, case, func, literal, select, update
 
 from app.db import models as m
+from app.scoring.constants import DWELL_THRESHOLD_SECONDS
 
 log = logging.getLogger(__name__)
 
@@ -227,20 +228,52 @@ def hold_target(db, target: m.CampaignTarget) -> bool:
     return held.rowcount == 1
 
 
-def _new(db, target: m.CampaignTarget, ev: dict, once: Collection[str]) -> bool:
-    """Would this event be stored, by what is stored now? A flag (or a kind
-    in `once`) not yet recorded for the recipient, a stay longer than their
-    longest so far, any other kind always."""
+def compact_events(events: list[dict]) -> list[dict]:
+    """One entry per event type - dwell keeps the longest: what a post is reduced to before anything is asked
+    or stored, however many it brings (N3690), and what waits for a rid (beacon._queue_pending)."""
+    kept: dict[str, dict] = {}
+    for ev in events:
+        kind = ev["type"]
+        if kind not in kept or (kind == "dwell" and
+                                (ev.get("seconds") or 0) > (kept[kind].get("seconds") or 0)):
+            kept[kind] = ev
+    return list(kept.values())
+
+
+def _on_record(db, target: m.CampaignTarget, events: list[dict]) -> dict[str, float]:
+    """What is stored for the recipient of the kinds of `events`: {each kind there is: its longest stay - 0
+    for any kind but dwell, and for a stay without its seconds, as the engine reads it}. One query, which
+    loads no event, however many there are."""
+    e = m.InteractionEvent
+    rows = db.execute(select(e.event_type, func.max(func.coalesce(e.value, 0)))
+                      .where(e.campaign_id == target.campaign_id, e.employee_id == target.employee_id,
+                             e.event_type.in_([m.EventType(ev["type"]) for ev in events]))
+                      .group_by(e.event_type))
+    return {kind.value: longest for kind, longest in rows}
+
+
+def _new(ev: dict, on_record: dict[str, float], once: Collection[str]) -> bool:
+    """Would this event change what is `on_record`? A flag (or a kind in `once`) not yet there, a stay
+    longer than the longest so far, any other kind always."""
     kind = ev["type"]
-    prior = db.query(m.InteractionEvent).filter_by(
-        campaign_id=target.campaign_id, employee_id=target.employee_id,
-        event_type=m.EventType(kind))
+    if kind not in on_record:
+        return True
     if kind == "dwell":
-        best = max((e.value or 0 for e in prior), default=None)
-        return best is None or (ev.get("seconds") or 0) > best
-    if kind in _FLAG_EVENTS or kind in once:
-        return prior.first() is None
-    return True
+        return (ev.get("seconds") or 0) > on_record[kind]
+    return kind not in _FLAG_EVENTS and kind not in once
+
+
+def _raise_longest(db, target: m.CampaignTarget, seconds: float, at: datetime) -> None:
+    """The recipient's longest stay on record is `seconds` now - no row is added (N3690). Its date stays the
+    earliest it was told: `at` is earlier only for a stay that waited for its rid (_apply_pending_for)."""
+    e = m.InteractionEvent
+    longest = (select(e.id).where(e.campaign_id == target.campaign_id, e.employee_id == target.employee_id,
+                                  e.event_type == m.EventType.dwell)
+               .order_by(func.coalesce(e.value, 0).desc(), e.occurred_at).limit(1).scalar_subquery())
+    told = literal(at, e.occurred_at.type)
+    db.execute(update(e).where(e.id == longest)
+               .values(value=seconds, occurred_at=case((e.occurred_at > told, told), else_=e.occurred_at))
+               .execution_options(synchronize_session=False))
 
 
 def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
@@ -248,8 +281,18 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
                           once: Collection[str] = ()) -> int | None:
     """Store landing-page events for a recipient - each only once (audit M4):
     a flag already recorded (by the beacon, the landing route or GoPhish) is
-    skipped, and a dwell time is kept only when it beats the longest one so
-    far. It asks first; only when something would be stored does it hold
+    skipped, and a dwell time counts only when it beats the longest one so
+    far. A person's stays never grow into a row each (the final review's
+    s5-sec-1; design call N3690) - whoever holds one link can post ever longer
+    ones without end: they are two rows at most, the first stay and the first
+    one above the engine's DWELL_THRESHOLD_SECONDS, each dated when it came; a
+    longer stay on the same side of it raises the longest row there is. So
+    the engine's step, at every date, and the longest stay are what they were
+    when each longer stay was a row; rows stored before are left as they are.
+    The events are reduced to one a kind first (compact_events), and what is
+    stored is asked in one query a time.
+
+    It asks first; only when something would be stored does it hold
     the recipient's row (hold_target) and ask again under the hold, where it
     decides - so two requests at once never both find a flag "not stored
     yet" (R-c-1), and a request that stores nothing - a repeat click, flag or
@@ -269,29 +312,35 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
     inbox (R8). `once` - kinds also stored at most once, beside the flags: the
     landing route's "submitted" (TR-01), the inbox's "opened" and "reported" -
     each otherwise added at every call. Returns how many rows were added - 0
-    when nothing is new or the recipient's row is gone, None when the run has
-    ended."""
-    if not any(_new(db, target, ev, once) for ev in events):
+    when nothing is new, when a stay was only raised (which moves no score) or
+    when the recipient's row is gone, None when the run has ended."""
+    events = compact_events(events)
+    stored = _on_record(db, target, events)
+    if not any(_new(ev, stored, once) for ev in events):
         return 0
     if not hold_target(db, target):
         return 0
     if not records_landing(db, target.campaign_id):
         return None
-    stored = 0
+    stored = _on_record(db, target, events)
+    added = 0
     for ev in events:
-        if not _new(db, target, ev, once):
+        if not _new(ev, stored, once):
             continue
-        kind = ev["type"]
-        seconds = ev.get("seconds")
+        kind, seconds = ev["type"], ev.get("seconds")
+        if (kind == "dwell" and kind in stored
+                and ((seconds or 0) > DWELL_THRESHOLD_SECONDS) == (stored[kind] > DWELL_THRESHOLD_SECONDS)):
+            _raise_longest(db, target, seconds, occurred_at)
+            continue
         db.add(m.InteractionEvent(
             tenant_id=target.tenant_id, campaign_id=target.campaign_id,
             employee_id=target.employee_id, event_type=m.EventType(kind),
             value=seconds if kind == "dwell" else None, breached=None,
             occurred_at=occurred_at,
             event_metadata={"source": source}))      # provenance only
-        db.flush()   # the rest of this batch must see it
-        stored += 1
-    return stored
+        added += 1
+    db.flush()       # a caller's next question must see them
+    return added
 
 
 def _apply_pending_for(db, tenant_id: str, targets: list[m.CampaignTarget]) -> int:

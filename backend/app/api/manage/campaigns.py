@@ -47,8 +47,9 @@ def _event_figures(db, tenant_id: str, *, people=None, campaign_id: str | None =
 
     * sent (Phase 9c, D3 - decision 27): how many people were sent it - a figure of its own, never among the
       events; people, as the targets beside it are, however often each was sent it (N3523).
-    * events: every other row, except that a person's dwell rows count once (N3328): the landing beacon
-      stores a stay longer than the last as one row more (recipients.record_landing_events)."""
+    * events: every other row, except that a person's dwell rows count once (N3328): the landing beacon may
+      store two - the first stay, and the first above 10 s (recipients.record_landing_events; N3690) - and
+      stored one for each longer stay before that."""
     e, kind = m.InteractionEvent, m.InteractionEvent.event_type
     counted_by_person = (m.EventType.sent, m.EventType.dwell)
     q = (db.query(e.campaign_id,

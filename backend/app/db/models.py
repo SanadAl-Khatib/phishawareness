@@ -354,7 +354,11 @@ class BeaconPending(Base):
 class InteractionEvent(Base):
     """One behavioural signal. Carries only metadata - never a credential.
 
-    `value`   : dwell seconds (for `dwell`); otherwise null.
+    `value`   : dwell seconds (for `dwell`); otherwise null. The landing
+                beacon keeps a person's stays in a campaign in two rows at
+                most - the first, and the first above the 10 s that score -,
+                each dated when it came and raised to the longest since
+                (recipients.record_landing_events; N3690).
     `breached`: only meaningful on `submitted`: whether the password is
                 known from a leak, as the script that sent the event says -
                 no page of this repository makes that check, and GoPhish's

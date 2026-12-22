@@ -13,11 +13,12 @@ what the first stored, and stores nothing.
 
 The two requests' statements are put in step by the engine's own events (in_step): each request's first step
 towards storing - its first "stored already?" read, or the hold - waits until both have come that far; and a
-request about to store waits until the other has come to its own store too, or is inside its hold (where it
-waits for this one's lock). So the unheld code always shows both rows, never by chance - each request has read
-all it reads before either stores, however many times it asks (R-d2: it asks twice) - and the held code never
-waits for a lock it holds itself. A request is told apart by its database connection. A step waits at most
-WAIT seconds; any wait that ran out is named in the result, and every case expects none.
+request about to store - a row added or, for a longer stay, one raised - waits until the other has come to its
+own store too, or is inside its hold (where it waits for this one's lock). So the unheld code always shows
+both rows, never by chance - each request has read all it reads before either stores, however many times it
+asks (R-d2: it asks twice) - and the held code never waits for a lock it holds itself. A request is told apart
+by its database connection. A step waits at most WAIT seconds; any wait that ran out is named in the result,
+and every case expects none.
 
 And a request that would store nothing takes no lock (the fifth adversarial check's rd-2): while another
 writer holds it - on SQLite any writer, the database's write lock (a directory sync, a CSV import, the nightly
@@ -50,7 +51,7 @@ SENT = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
 
 _STEPS = (("hold", re.compile(r"\s*UPDATE\s+campaign_targets\b")),
           ("read", re.compile(r"\s*SELECT\b.*\bFROM\s+interaction_events\b", re.DOTALL)),
-          ("store", re.compile(r"\s*INSERT\s+INTO\s+interaction_events\b")))
+          ("store", re.compile(r"\s*(INSERT\s+INTO|UPDATE)\s+interaction_events\b")))
 
 
 def _kind(statement: str) -> str | None:
@@ -222,8 +223,36 @@ def two_beacon_posts_of_the_same_stay_record_it_once():
             ([202, 202], [("dwell", 30.0, "beacon")], [("landing-beacon", "ingest_beacon_events", 1)], []))
 
 
+def _two_longer_stays(first: float, *stays: float) -> tuple[list, int]:
+    """`first` stored, then two longer stays posted at once: the stays stored since, and the audit rows."""
+    tid, cid, rid = _person(local_run=False)
+    try:
+        _expect(_beacon([{"type": "dwell", "seconds": first}])(tid, rid).status_code, 202)
+        answers, ran_out = _at_once(*[
+            lambda n=n: _beacon([{"type": "dwell", "seconds": n}])(tid, rid).status_code for n in stays])
+        _expect((answers, ran_out), ([202, 202], []))
+        events, audits = _stored(tid, cid)
+        return [value for _, value, _ in events], len(audits)
+    finally:
+        _clear(tid, cid)
+
+
+def two_longer_stays_at_once_are_one_row_the_longest():
+    """Phase 9c, H-b (s5-sec-1, N3690): whichever is held first, the longer of the two is what is kept - the
+    one row raised to it, never lowered to the other's, and no row more."""
+    _expect(_two_longer_stays(20, 45, 60), ([60.0], 1))
+
+
+def two_stays_that_pass_ten_seconds_at_once_are_one_row_more():
+    """The first stay above the engine's 10 s is a row of its own beside the 5 s; the other raises it, or is
+    the shorter and stores nothing."""
+    _expect(_two_longer_stays(5, 45, 60), ([5.0, 60.0], 2))
+
+
 CASES = [two_opens_of_the_link_record_clicked_once, two_sends_of_the_form_record_submitted_once,
-         two_beacon_posts_of_a_flag_record_it_once, two_beacon_posts_of_the_same_stay_record_it_once]
+         two_beacon_posts_of_a_flag_record_it_once, two_beacon_posts_of_the_same_stay_record_it_once,
+         two_longer_stays_at_once_are_one_row_the_longest,
+         two_stays_that_pass_ten_seconds_at_once_are_one_row_more]
 
 
 # --- the fifth adversarial check's rd-2: a request that stores nothing takes no lock ------------------------

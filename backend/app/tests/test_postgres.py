@@ -2246,3 +2246,14 @@ def test_a_persons_delete_and_another_write_of_theirs_at_once_on_postgres(client
     targets', then the person's, which it never waits for while it holds another: no event is stored between
     its statements, and it deadlocks with none of its writers (person_delete_race_cases)."""
     case()
+
+
+# --- Phase 9c, H-b: a person's stays never grow into a row each (N3690) ------------------------------------
+from app.tests import beacon_stay_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", beacon_stay_cases.CASES, ids=lambda case: case.__name__)
+def test_a_persons_stays_on_postgres(client, case):
+    """Two rows at most, a longer stay raising the longest - which Postgres, that sorts a NULL first, must
+    find as SQLite does - and every reader answering as before (beacon_stay_cases)."""
+    case()

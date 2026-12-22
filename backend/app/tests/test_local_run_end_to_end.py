@@ -344,9 +344,9 @@ def test_the_demo_from_the_create_to_recompute(console, clock, acme):
     # each once, whichever of the page, the beacon and the inbox told it
     assert {who: _events(run, who) for who in people} == {
         ann: [("sent", "simulation", None), ("opened", "inbox", None), ("clicked", "landing", None),
-              ("field_focus", "beacon", None), ("dwell", "beacon", 10), ("dwell", "beacon", 11),
-              ("dwell", "beacon", 24), ("typed_no_submit", "beacon", None), ("submitted", "landing", None),
-              ("dwell", "beacon", 31)],
+              ("field_focus", "beacon", None), ("dwell", "beacon", 10),
+              ("dwell", "beacon", 31),              # the first above 10 s: 11, raised to 24 and to 31 (N3690)
+              ("typed_no_submit", "beacon", None), ("submitted", "landing", None)],
         bob: [("sent", "simulation", None), ("reported", "inbox", None)],
         cy: [("sent", "simulation", None)],
         di: [("sent", "simulation", None), ("clicked", "landing", None), ("dwell", "beacon", 4),

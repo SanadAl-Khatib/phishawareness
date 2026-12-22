@@ -55,7 +55,12 @@ from sqlalchemy.orm import Session, load_only
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
-from app.integrations.recipients import PENDING_TTL, record_landing_events, records_landing
+from app.integrations.recipients import (
+    PENDING_TTL,
+    compact_events,
+    record_landing_events,
+    records_landing,
+)
 from app.logging_config import get_logger, one_line
 from app.tenancy import shared_credential_allowed
 
@@ -199,23 +204,12 @@ def _reject_credential_shapes(raw: dict) -> None:
     walk(raw)
 
 
-def _compact_events(events: list[dict]) -> list[dict]:
-    """One entry per event type - dwell keeps the longest - so however many
-    batches arrive for a rid, what waits for it stays a handful of entries."""
-    kept: dict[str, dict] = {}
-    for ev in events:
-        kind = ev["type"]
-        if kind not in kept or (kind == "dwell" and
-                                (ev.get("seconds") or 0) > (kept[kind].get("seconds") or 0)):
-            kept[kind] = ev
-    return list(kept.values())
-
-
 def _queue_pending(db, tenant_id: str, rid: str, events: list[dict],
                    now: datetime) -> None:
     """Hold events for a rid GoPhish hasn't reported yet (the landing page
     often loads before GoPhish's own webhook arrives). One row per rid, merged
-    - repeat batches can't multiply rows. Expired rows are purged first; past
+    - repeat batches can't multiply rows, and what waits stays one entry a
+    kind (recipients.compact_events). Expired rows are purged first; past
     the per-tenant cap, new rids are dropped (rate limiting bounds how fast
     anyone holding the public token can reach it)."""
     db.query(m.BeaconPending).filter(
@@ -224,13 +218,13 @@ def _queue_pending(db, tenant_id: str, rid: str, events: list[dict],
     ).delete(synchronize_session=False)
     row = db.query(m.BeaconPending).filter_by(tenant_id=tenant_id, gophish_rid=rid).first()
     if row is not None:
-        row.events = _compact_events(list(row.events) + events)
+        row.events = compact_events(list(row.events) + events)
         return
     if db.query(m.BeaconPending).filter_by(tenant_id=tenant_id).count() >= PENDING_CAP_PER_TENANT:
         log.warning("beacon pending queue full for tenant %s; batch dropped", tenant_id)
         return
     db.add(m.BeaconPending(tenant_id=tenant_id, gophish_rid=rid,
-                           events=_compact_events(events), received_at=now))
+                           events=compact_events(events), received_at=now))
 
 
 # A plain `def`: FastAPI runs it in its threadpool, so the blocking database
