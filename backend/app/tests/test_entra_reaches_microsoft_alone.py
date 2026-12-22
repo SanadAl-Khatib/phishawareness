@@ -23,8 +23,8 @@ GUID = "8b9f6d1e-2c3a-4f5b-9a7c-0d1e2f3a4b5c"
 CONFIG = "/api/v1/tenants/{}/manage/integration/entra/config"
 # the review's own: a path of the sign-in host that answers with a redirect; '#' cuts the rest of the address
 # off
-REDIRECTING = ("common/oauth2/v2.0/authorize?client_id=x&response_type=code&prompt=none"
-               "&redirect_uri=http://127.0.0.1:8000/#")
+# - short enough for its column (100 characters), as the review's was
+REDIRECTING = "common/oauth2/v2.0/authorize?response_type=code&prompt=none&redirect_uri=http://127.0.0.1:8000/#"
 
 
 @pytest.fixture

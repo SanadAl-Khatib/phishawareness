@@ -239,14 +239,17 @@ def open_checked(req: urllib.request.Request, timeout: float, verify: bool = Tru
     return fetch.opener(context=ctx).open(req, timeout=timeout)
 
 
-def read_answer(answer, most: int | None = None) -> bytes:
-    """The whole answer - AnswerTooLarge when it is above `most` bytes (ANSWER_BYTES)."""
-    most = ANSWER_BYTES if most is None else most
+def _too_large() -> AnswerTooLarge:
+    return AnswerTooLarge(f"the answer is larger than {ANSWER_BYTES // (1024 * 1024)} MB")
+
+
+def read_answer(answer) -> bytes:
+    """The whole answer - AnswerTooLarge when it is above ANSWER_BYTES."""
     parts, size = [], 0
     while part := answer.read(64 * 1024):
         size += len(part)
-        if size > most:
-            raise AnswerTooLarge(f"the answer is larger than {most // (1024 * 1024)} MB")
+        if size > ANSWER_BYTES:
+            raise _too_large()
         parts.append(part)
     return b"".join(parts)
 
@@ -269,7 +272,7 @@ class BoundedSocket:
         data = self._sock.recv(size)
         self._left -= len(data)
         if self._left < 0:
-            raise AnswerTooLarge(f"the answer is larger than {ANSWER_BYTES // (1024 * 1024)} MB")
+            raise _too_large()
         return data
 
     def __getattr__(self, name):
