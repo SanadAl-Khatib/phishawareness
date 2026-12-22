@@ -35,7 +35,7 @@ from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
-from app.integrations.recipients import upsert_recipient
+from app.integrations.recipients import hold_target, upsert_recipient
 from app.logging_config import get_logger, one_line
 from app.tenancy import shared_credential_allowed
 
@@ -207,13 +207,29 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
 
     # 5) record the recipient - with the rid, the only key the public beacon
     #    may use - and apply any beacon events that were waiting for it (C2)
-    upsert_recipient(db, campaign, employee, rid)
+    target = upsert_recipient(db, campaign, employee, rid)
 
     # 6) GoPhish retries a webhook it thinks failed, and the sync pulls the
-    #    same timeline: one event, one row (audit M4)
-    if db.query(m.InteractionEvent).filter_by(
+    #    same timeline: one event, one row (audit M4). Asked first, then
+    #    again with the recipient's row held (hold_target): another delivery
+    #    or a sync of the same event at the same moment waits there, or this
+    #    one does (rd-4); a repeat delivery takes no lock (N3520)
+    def stored() -> bool:
+        return db.query(m.InteractionEvent.id).filter_by(
             tenant_id=tenant_id, campaign_id=campaign.id, employee_id=employee.id,
-            event_type=m.EventType(event_type), occurred_at=occurred_at).first():
+            event_type=m.EventType(event_type), occurred_at=occurred_at).first() is not None
+
+    duplicate = stored()
+    if not duplicate:
+        if not hold_target(db, target):
+            # the campaign or the person deleted since step 3: nothing to
+            # store it for, and nothing GoPhish should send again (N3521)
+            db.rollback()
+            log.info("gophish webhook ignored: tenant=%s campaign_ref=%s: its campaign or recipient was "
+                     "deleted meanwhile", tenant_id, one_line(gp_campaign))
+            return {"status": "ignored", "reason": "its campaign or recipient was deleted meanwhile"}
+        duplicate = stored()
+    if duplicate:
         log.info("gophish webhook duplicate ignored: tenant=%s campaign=%s employee=%s "
                  "event=%s at=%s", tenant_id, campaign.id, employee.id, event_type,
                  occurred_at.isoformat())

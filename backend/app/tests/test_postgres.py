@@ -2089,3 +2089,16 @@ def test_an_open_recorded_already_waits_for_no_row_on_postgres():
             short.dispose()
 
     local_run_inbox_race_cases.a_repeat_waits_for_no_lock(held)
+
+
+# --- Phase 9c, D-b: one GoPhish event told twice at once is stored once (rd-4; audit M4) --------------------
+from app.tests import gophish_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", gophish_race_cases.CASES, ids=lambda case: case.__name__)
+def test_one_gophish_event_told_twice_is_stored_once_on_postgres(case):
+    """Two deliveries of one event, or a delivery and the sync of the same timeline, at the same moment: the
+    recipient's target row held (recipients.hold_target; the sync's campaign's targets FOR NO KEY UPDATE)
+    before the question that decides - the second waits for the first's commit, and READ COMMITTED's next
+    statement reads its row (gophish_race_cases)."""
+    case()

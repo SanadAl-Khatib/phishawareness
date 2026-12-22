@@ -235,6 +235,29 @@ def _campaign_people(db, tenant_id, emails, ids):
     return {e.email: e for e in found.values()}, found
 
 
+def _stored_events(db, campaign_id: str) -> set[tuple]:
+    """What is stored of the campaign's events: (person, kind, when) - of the
+    kinds this version knows (M3, N3010): no other is synced, and loading one
+    fails."""
+    e = m.InteractionEvent
+    return {(r.employee_id, r.event_type, r.occurred_at) for r in
+            db.query(e.employee_id, e.event_type, e.occurred_at).filter_by(campaign_id=campaign_id)
+            .filter(m.known_event_kinds())}
+
+
+def _hold_targets(db, campaign_id: str) -> None:
+    """The campaign's target rows held until its commit, before the sync asks
+    again what is stored (the fifth adversarial check's rd-4): a webhook's
+    delivery of an event the sync is about to store waits at its recipient's
+    row (recipients.hold_target) and then reads it stored, or the sync waits
+    for the delivery's commit and reads its. The strength of hold_target's
+    own hold, in one statement for the campaign - never a write a person
+    (design call N3522). SQLite: nothing is written here - the sync has held
+    the database's write lock since lock_roster."""
+    t = m.CampaignTarget
+    db.query(t.id).filter(t.campaign_id == campaign_id).with_for_update(key_share=True).all()
+
+
 def _campaign_not_synced(out: dict, tenant_id: str, ext: str, held: str) -> None:
     """A campaign GoPhish listed whose id, or name for a new link, holds a NUL:
     not synced, said in the answer's details and named in the log (N1816) -
@@ -354,26 +377,27 @@ def sync_tenant(db, tenant_id):
         record_recipients(db, camp, [(person[em], rid) for em, rid in rids.items() if em in person])
 
         # 3) timeline events not stored yet - by the webhook, a previous sync or
-        #    earlier in this one: one query for what exists (audit M4) - of the
-        #    kinds this version knows (M3, N3010): no other is synced, and
-        #    loading one fails
-        stored = {(r.employee_id, r.event_type, r.occurred_at) for r in
-                  db.query(m.InteractionEvent.employee_id, m.InteractionEvent.event_type,
-                           m.InteractionEvent.occurred_at).filter_by(campaign_id=camp.id)
-                  .filter(m.known_event_kinds())}
-        ingested = 0
+        #    earlier in this one: one query for what exists (audit M4), asked
+        #    again with the recipients held when any is new (rd-4)
+        told = []
         for et, em, ev in timeline:
-            if em not in person:             # left out (N1816)
-                continue
-            occurred = _parse_time(ev.get("time"))
-            key = (person[em].id, et, as_utc(occurred))     # stored times are UTC (M8)
+            if em in person:                 # else left out (N1816)
+                occurred = _parse_time(ev.get("time"))
+                told.append(((person[em].id, et, as_utc(occurred)), occurred, ev))     # stored in UTC (M8)
+        stored = _stored_events(db, camp.id)
+        if any(key not in stored for key, _, _ in told):
+            _hold_targets(db, camp.id)
+            stored = _stored_events(db, camp.id)
+        ingested = 0
+        for key, occurred, ev in told:
             if key in stored:
                 out["skipped_existing"] += 1
                 continue
             stored.add(key)
             # metadata only - provenance, never the submitted form payload
+            employee_id, et, _ = key
             db.add(m.InteractionEvent(
-                tenant_id=tenant_id, campaign_id=camp.id, employee_id=person[em].id,
+                tenant_id=tenant_id, campaign_id=camp.id, employee_id=employee_id,
                 event_type=et, value=None, breached=None, occurred_at=occurred,
                 event_metadata={"source": "gophish", "ingest": "sync",
                                 "gophish_campaign": ext, "gophish_event": ev.get("message")}))
