@@ -1,7 +1,7 @@
 """
 Portal middleware: security response headers + small rate limits on sign-in
-(per address; an employee's second step per person) and on lesson heartbeats /
-exam answers (per person).
+(per address - an IPv6 caller by its network, address_budgets; an employee's
+second step per person) and on lesson heartbeats / exam answers (per person).
 
 A crash's 500 is made by Starlette's ServerErrorMiddleware, OUTSIDE every
 middleware: crashed() gives it the same headers from the same list (secure),
@@ -9,6 +9,7 @@ and `no-store` (Phase 8, N1006).
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import time
 from collections import defaultdict
@@ -132,19 +133,63 @@ def _prune(now: float) -> None:
         del _hits[key]
 
 
-async def _bucket(request) -> tuple[str, str] | None:
+# Whoever has one IPv6 address has its whole /64 - 2^64 of them, one for each
+# try -, and a customer's line or a rented server often a whole /48. So an IPv6
+# caller pays as its /64, and all of a /48 together have WIDE_FACTOR times
+# that (N3762, the final security review's po-auth-2; as the backend's
+# api/ratelimit.py): an office's /64 is to the limit what an IPv4 office
+# behind one address is.
+WIDE_FACTOR = 10
+
+
+def address_budgets(name: str, host: str, limit: int) -> list[tuple[tuple[str, str], int]]:
+    """What a request from `host` pays in the group `name`, each (key, its
+    limit a minute): an IPv4 address its own budget - one written as IPv6
+    (::ffff:192.0.2.1) the same one -; an IPv6 address its /64's and its /48's;
+    a host that is no address ("unknown") its own, as it is."""
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return [((name, host), limit)]
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if addr.version == 4:
+        return [((name, str(addr)), limit)]
+    own = ipaddress.ip_network((addr.packed[:8] + bytes(8), 64))
+    return [((name, str(own)), limit), ((name, sessions.ip_prefix(host)), limit * WIDE_FACTOR)]
+
+
+def _spend(budgets, now: float) -> bool:
+    """One request paid from every one of `budgets` - or, when one of them is
+    used up, from none: a refused request never uses up what its neighbours
+    in the wider network share."""
+    windows = []
+    for key, limit in budgets:
+        window = _hits[key]
+        window[:] = [t for t in window if t > now - 60.0]
+        if len(window) >= limit:
+            return False
+        windows.append(window)
+    for window in windows:
+        window.append(now)
+    return True
+
+
+async def _budgets(request, limit: int) -> list[tuple[tuple[str, str], int]]:
+    """What this request pays; nothing for an address that is not limited."""
     path = request.url.path
     ip = request.client.host if request.client else "unknown"
     if path in _LOGIN:
-        return "login", ip
+        return address_budgets("login", ip, limit)
     if path in _SECOND_STEP:
         # a database read: off the event loop
         who = await run_in_threadpool(_signing_in, request)
-        return ("second_step", who) if who else ("login", ip)
+        return [(("second_step", who), limit)] if who else address_budgets("login", ip, limit)
     if _TRAINING.match(path):
         # a database read: off the event loop
-        return "training", (await run_in_threadpool(_person, request)) or ip
-    return None
+        who = await run_in_threadpool(_person, request)
+        return [(("training", who), limit)] if who else address_budgets("training", ip, limit)
+    return []
 
 
 def _person(request) -> str | None:
@@ -187,17 +232,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         global _last_prune
         limit = settings.rate_limit()
-        key = await _bucket(request) if limit else None
-        if key:
+        budgets = await _budgets(request, limit) if limit else []
+        if budgets:
             now = time.time()
             if len(_hits) > _PRUNE_AT and now - _last_prune >= _PRUNE_EVERY:
                 _last_prune = now
                 _prune(now)
-            w = _hits[key]
-            w[:] = [t for t in w if t > now - 60.0]
-            if len(w) >= limit:
+            if not _spend(budgets, now):
                 return JSONResponse(
                     {"detail": "rate limit exceeded - try again shortly"},
                     status_code=429)
-            w.append(now)
         return await call_next(request)

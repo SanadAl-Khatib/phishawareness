@@ -839,7 +839,10 @@ must send nothing a person typed, whatever the answer.
 - The portal now has a **production secret fail-fast** (mirrors the backend):
   it refuses to start under `PORTAL_ENV=production` on the dev secret.
 - Added a **per-IP rate limiter on the portal auth endpoints** (register / login
-  / admin-login) to blunt credential brute-forcing.
+  / admin-login) to blunt credential brute-forcing. In both apps an IPv6 caller
+  is counted by its network (N3762). One /64 has the budget of one IPv4 address,
+  so an office on one /64 shares it the way an office behind one IPv4 address
+  does; a whole /48 has ten times that.
 
 **Injection / integrity**
 - **CSV export** now neutralises spreadsheet **formula injection** (cells that
@@ -959,6 +962,9 @@ must send nothing a person typed, whatever the answer.
   code); what that is worth is limited by the second step - five tries per
   sign-in, a pause after ten wrong codes in a quarter of an hour or thirty
   in a day, each following pause longer - and by the sign-in rate limit.
+  That limit holds back one network. Somebody with several networks can go on
+  guessing, and while they do, they can use up the budget that all of an
+  organisation's administrators share at the portal (ten times one address's).
   Someone who holds a password can still try up to 29 codes a day without a
   pause: about 1 chance in 11,500 a day (3 codes in a million are valid at
   any moment). Since Phase 7a this is no longer silent: the owner is

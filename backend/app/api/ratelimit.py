@@ -1,7 +1,8 @@
 """
-Lightweight per-IP rate limiting for login (with first-run setup and the
+Lightweight rate limiting per address for login (with first-run setup and the
 account pages), the public landing-page beacon, the GoPhish webhook and the
-local runs' landing route, each with its own budget. Fixed 60-second window,
+local runs' landing route, each with its own budget - an IPv6 caller by its
+network, not its address (address_budgets). Fixed 60-second window,
 in-memory, dependency-free. On by default in production (login 60/min,
 audit M14), off elsewhere unless RATE_LIMIT_PER_MINUTE is set. Behind a
 reverse proxy, uvicorn must trust its X-Forwarded-For (FORWARDED_ALLOW_IPS),
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import time
 from collections import defaultdict
 
@@ -19,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from app.accounts import sessions
 from app.config import settings
 
 # Limited endpoint groups and their budget as a multiple of the login one.
@@ -81,6 +84,46 @@ _last_prune = 0.0
 
 _hits: dict[tuple[str, ...], list[float]] = defaultdict(list)
 
+# Whoever has one IPv6 address has its whole /64 - 2^64 of them, one for each
+# try -, and a customer's line or a rented server often a whole /48. So an IPv6
+# caller pays as its /64, and all of a /48 together have WIDE_FACTOR times
+# that (N3762, the final security review's be-auth-3): an office's /64 is to
+# the limit what an IPv4 office behind one address is.
+WIDE_FACTOR = 10
+
+
+def address_budgets(name: str, host: str, limit: int) -> list[tuple[tuple[str, str], int]]:
+    """What a request from `host` pays in the group `name`, each (key, its
+    limit a minute): an IPv4 address its own budget - one written as IPv6
+    (::ffff:192.0.2.1) the same one -; an IPv6 address its /64's and its /48's;
+    a host that is no address ("unknown") its own, as it is."""
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return [((name, host), limit)]
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if addr.version == 4:
+        return [((name, str(addr)), limit)]
+    own = ipaddress.ip_network((addr.packed[:8] + bytes(8), 64))
+    return [((name, str(own)), limit), ((name, sessions.ip_prefix(host)), limit * WIDE_FACTOR)]
+
+
+def _spend(budgets, now: float) -> bool:
+    """One request paid from every one of `budgets` - or, when one of them is
+    used up, from none: a refused request never uses up what its neighbours
+    in the wider network share."""
+    windows = []
+    for key, limit in budgets:
+        window = _hits[key]
+        window[:] = [t for t in window if t > now - 60.0]
+        if len(window) >= limit:
+            return False
+        windows.append(window)
+    for window in windows:
+        window.append(now)
+    return True
+
 
 def _reset() -> None:
     """Clear the in-memory counters and remembered proofs (used by tests)."""
@@ -132,14 +175,8 @@ def _remember(tenant_id: str, digest: bytes | None) -> bytes | None:
 
 def _may_look_up(caller: str, limit: int) -> bool:
     """A lookup of a name not remembered: at most `limit` a minute per caller
-    address, counted on its own."""
-    now = time.time()
-    window = _hits[("proof-lookup", caller)]
-    window[:] = [t for t in window if t > now - 60.0]
-    if len(window) >= limit:
-        return False
-    window.append(now)
-    return True
+    address (address_budgets), counted on its own."""
+    return _spend(address_budgets("proof-lookup", caller, limit), time.time())
 
 
 async def _forwarded(headers, caller: str, lookups: int):
@@ -181,29 +218,23 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if base and group:
             name, factor = group
             ip = request.client.host if request.client else "unknown"
-            budgets = [((name, ip), base * factor)]
+            budgets = address_budgets(name, ip, base * factor)
             if request.url.path == VERIFY and request.headers.get("x-portal-token"):
                 forwarded = await _forwarded(request.headers, ip, base * LOOKUP_FACTOR)
                 if forwarded:
                     ip, _ua, tenant = forwarded
-                    budgets = [(("portal-login", tenant, ip), base * factor),
-                               (("portal", tenant), base * PORTAL_FACTOR)]
+                    # the /48 of one too: all of a portal's sign-ins share no more than that
+                    own = [((*key, tenant), limit)
+                           for key, limit in address_budgets("portal-login", ip, base * factor)]
+                    budgets = [*own, (("portal", tenant), base * PORTAL_FACTOR)]
             now = time.time()
             global _last_prune
             if len(_hits) > _PRUNE_AT and now - _last_prune >= _PRUNE_EVERY:
                 _last_prune = now
                 _prune(now)
-            cutoff = now - 60.0
-            windows = []
-            for key, limit in budgets:
-                window = _hits[key]
-                window[:] = [t for t in window if t > cutoff]
-                if len(window) >= limit:
-                    return JSONResponse(
-                        {"detail": "rate limit exceeded - try again shortly"},
-                        status_code=429,
-                    )
-                windows.append(window)
-            for window in windows:               # every budget pays, or none
-                window.append(now)
+            if not _spend(budgets, now):
+                return JSONResponse(
+                    {"detail": "rate limit exceeded - try again shortly"},
+                    status_code=429,
+                )
         return await call_next(request)
