@@ -111,10 +111,10 @@ def test_a_link_nobody_can_check_is_refused_when_there_are_others(org, monkeypat
     monkeypatch.setattr(settings, "ENV", env)
     with base.SessionLocal() as s:
         tenant = s.get(m.Tenant, org)
-        assert gophish_admin.link_problem(tenant, "7") is None                  # alone: as before
+        assert gophish_admin.link_check(tenant, "7").problem is None            # alone: as before
         s.rollback()
         _second_organisation()
-        problem = gophish_admin.link_problem(s.get(m.Tenant, org), "7")
+        problem = gophish_admin.link_check(s.get(m.Tenant, org), "7").problem
     assert (problem[0] if problem else None) == (409 if refused else None)
 
 
