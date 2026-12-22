@@ -93,9 +93,13 @@ test("a script's own data: the names refused and how much of it is read, as the 
   const names = rule("_names_in");
   expect(names).toContain("\n    for _ in range(METADATA_LEVELS):\n        items += sum(map(len, level))\n"
     + "        if items > METADATA_ITEMS:\n            raise ValueError(METADATA_TOO_MUCH)\n");
+  // ... and each name to a length of its own, before the rule above sees it (N3667)
+  expect(names).toContain("\n                if len(name) > METADATA_NAME:\n                    raise ValueError(METADATA_TOO_MUCH)\n"
+    + "                yield name\n");
   expect(names).toMatch(/\n {4}if level:\n {8}raise ValueError\(METADATA_TOO_MUCH\)$/);
   const most = new RegExp(`[Mm]ore than ${number(SCHEMAS, "METADATA_LEVELS")} levels deep.{0,50} more than `
-    + `${number(SCHEMAS, "METADATA_ITEMS")} names and list entries`);
+    + `${number(SCHEMAS, "METADATA_ITEMS")} names and list entries, or with a name longer than `
+    + `${number(SCHEMAS, "METADATA_NAME")} characters, is refused`);
   // the names given as examples, each refused by the endpoint's own test for the word it holds
   const tried = read("backend/app/tests/test_event_metadata_names.py");
   const examples = { user_password: "password", smsOTP: "otp", token_count: "token", card_id: "card" };

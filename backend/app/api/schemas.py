@@ -31,8 +31,12 @@ _ANYWHERE = re.compile("password|passwd|pwd|credential|secret(?!ar)")       # no
 # It is read this deep and this far, and refused past that: what is not read cannot be passed.
 METADATA_LEVELS = 6         # objects and lists in one another, the metadata itself the first
 METADATA_ITEMS = 200        # names and list entries, all together
+# ... and no name longer than this, as it was sent: counted before anything is made of it, for NFKC's time
+# grows with the square of a name of mixed combining marks, and nobody else is answered meanwhile (N3667).
+METADATA_NAME = 100
 METADATA_TOO_MUCH = (f"event_metadata says where an event came from: at most {METADATA_LEVELS} levels deep, "
-                     f"with at most {METADATA_ITEMS} names and list entries in all")
+                     f"with at most {METADATA_ITEMS} names and list entries in all, and no name longer than "
+                     f"{METADATA_NAME} characters")
 
 
 def _credential_word(name: str) -> str | None:
@@ -46,15 +50,17 @@ def _credential_word(name: str) -> str | None:
 
 def _names_in(metadata: dict) -> Iterator[str]:
     """Every name in an event's metadata, at every depth - read a level at a time, so its depth costs no
-    stack. A ValueError past METADATA_LEVELS or METADATA_ITEMS."""
+    stack. A ValueError past METADATA_LEVELS, METADATA_ITEMS or METADATA_NAME."""
     level, items = [metadata], 0
     for _ in range(METADATA_LEVELS):
         items += sum(map(len, level))
         if items > METADATA_ITEMS:
             raise ValueError(METADATA_TOO_MUCH)
         for x in level:
-            if isinstance(x, dict):
-                yield from map(str, x)
+            for name in map(str, x if isinstance(x, dict) else ()):
+                if len(name) > METADATA_NAME:
+                    raise ValueError(METADATA_TOO_MUCH)
+                yield name
         level = [y for x in level for y in (x.values() if isinstance(x, dict) else x)
                  if isinstance(y, (dict, list))]
     if level:

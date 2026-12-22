@@ -185,9 +185,9 @@ is refused when its name is or holds a credential's word (`app/api/schemas.py`
 lists them), however deep it stands: `password`, `user_password`, `smsOTP`. That
 refuses harmless names with such a word too, as `token_count` and `card_id`: give
 yours a name without one. Data more than 6 levels deep (the metadata itself is
-the first), or with more than 200 names and list entries, is refused as well. A
-refusal is a 422 that says why, and none of the request's events is stored. A
-text under any other name is kept as sent.
+the first), with more than 200 names and list entries, or with a name longer than
+100 characters, is refused as well. A refusal is a 422 that says why, and none of
+the request's events is stored. A text under any other name is kept as sent.
 
 | `event_type`          | Meaning                                    | Points toward Compromise Depth |
 |------------------------|--------------------------------------------|:---:|

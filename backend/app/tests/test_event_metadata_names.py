@@ -5,6 +5,9 @@ the 13 words of schemas._FORBIDDEN_KEYS was refused only at the top level and on
 `{"form": {"password": ...}}` and `{"user_password": ...}` were stored. Now every name is looked at, in
 objects and lists at every depth - down to a bound of depth and size, past which the event is refused too:
 what is not read cannot be passed. The answer is the 422 it was; it says the word, and never what was sent.
+A name has a bound of its own, before anything is worked out of it (chat 73's last check, sec-1; N3667): each
+is put in NFKC first, whose time grows with the square of a name of mixed combining marks - one of 300 KB
+kept the whole API from answering for 9 s.
 
 What really sends metadata is not refused (SENT, below). Our own writers - the beacon, the landing route, the
 demo inbox and a run's send, GoPhish's webhook and its sync - store theirs without this check, so theirs are
@@ -13,6 +16,7 @@ describes (docs/GoPhish_Integration.md, section 6: the download and chatbot surf
 
 What a value says under an innocent name cannot be known, and is not tried."""
 import json
+import unicodedata
 
 import pytest
 from fastapi.testclient import TestClient
@@ -139,6 +143,30 @@ def test_metadata_is_read_down_to_its_bounds_and_refused_past_them(client, acme)
     for past in (_nested(deepest + 1), {str(n): n for n in range(most + 1)}, {"a": list(range(most))},
                  {"a": [[{}] * 10] * most}):
         _refused(client, acme, past)
+
+
+def test_a_name_is_read_up_to_its_bound_and_refused_past_it(client, acme):
+    """100 characters as they were sent, whatever NFKC makes of them (U+FDFA is 18 in it) - at any depth. The
+    answer says the bounds, never the name."""
+    fits = [{"n" * 100: 1}, {"form": [{"n" * 100: 1}]}, {chr(0xFDFA) * 100: 1}]
+    assert _post(client, acme, *fits).status_code == 200
+    with base.SessionLocal() as s:
+        s.query(m.InteractionEvent).delete()
+        s.commit()
+    for past in ({"n" * 101: TYPED}, {"form": [{"n" * 101: TYPED}]}, {"password" * 13: TYPED}):
+        _refused(client, acme, past)
+        said = _post(client, acme, past).json()["detail"][0]["msg"]
+        assert "no name longer than 100 characters" in said and "nnn" not in said and "password" not in said
+
+
+def test_a_long_name_is_refused_before_anything_is_made_of_it(client, acme, monkeypatch):
+    """Of two combining marks in turn, on which NFKC is quadratic. Told by what is put in NFKC, not by a clock
+    (2,000 of them take no time either way): the good event's name is, this one never."""
+    put, nfkc = [], unicodedata.normalize
+    monkeypatch.setattr(schemas.unicodedata, "normalize",
+                        lambda form, text: put.append(text) or nfkc(form, text))
+    _refused(client, acme, {(chr(0x301) + chr(0x327)) * 1000: TYPED})
+    assert "source" in put and max(map(len, put)) <= 100
 
 
 def test_a_very_deep_one_is_refused_and_costs_no_stack():

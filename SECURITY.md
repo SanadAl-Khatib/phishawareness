@@ -693,8 +693,9 @@ still hold).
   a field whose name is or holds a credential's word (`password`, `otp`,
   `token`, `card`, ...) is refused, however deep it stands: `user_password`,
   `smsOTP`, and harmless names such as `token_count` and `card_id` too. Data
-  more than 6 levels deep, or with more than 200 names and list entries, is
-  refused as well. A text under any other name is kept as sent, so a script
+  more than 6 levels deep, with more than 200 names and list entries, or with a
+  name longer than 100 characters, is refused as well - the name before anything
+  is worked out of it. A text under any other name is kept as sent, so a script
   must send nothing a person typed. A text
   with a NUL character (0x00) never reaches either app's database: each
   app's database layer refuses it before anything is sent - on SQLite and on
