@@ -82,17 +82,20 @@ test("backend/.env.example: AI_DRAFTS and SIM_LANDING_BASE, as config.py and sim
   expect(example).not.toMatch(/ANTHROPIC_|sk-ant/);
 });
 
-test("the root .env.example says what docker-compose.yml does with them: it passes neither on", () => {
+test("the root .env.example: AI_DRAFTS, which docker-compose.yml passes on - and no SIM_LANDING_BASE, which it does not", () => {
+  const example = read(".env.example");
   const said = comments(".env.example");
   const compose = read("docker-compose.yml");
-  for (const name of ["AI_DRAFTS", "SIM_LANDING_BASE"]) {
-    // once compose passes one, the sentence is wrong: write its line there instead
-    expect(compose, name).not.toMatch(new RegExp(`^ +${name}:`, "m"));
-    expect(said).toContain(name);
-  }
-  expect(said).toContain("docker-compose.yml passes neither AI_DRAFTS nor SIM_LANDING_BASE to the backend, so a line for "
-    + "them in this file changes nothing");
-  expect(said).toContain('add AI_DRAFTS: "off" under the backend\'s environment in docker-compose.yml');
+  // passed as set; not set, the container gets it empty - which is on, as unset is (config.SWITCH_ON holds "")
+  expect(compose).toMatch(/^ {6}AI_DRAFTS: \$\{AI_DRAFTS:-\}$/m);
+  expect(words("backend/app/config.py", "SWITCH_ON")).toContain("");
+  expect(example).toMatch(/^# AI_DRAFTS=on$/m);
+  expect(said).toContain("off (or 0 / false / no) = no call at all; unset, or on / 1 / true / yes = calls are allowed; "
+    + "ANY OTHER value is taken as off");
+  // a local run cannot be followed in the container, so its link's address is no setting there
+  expect(compose).not.toMatch(/^ +SIM_LANDING_BASE:/m);
+  expect(example).not.toMatch(/^#? ?SIM_LANDING_BASE=/m);
+  expect(said).toContain("Local runs are not for compose");
 });
 
 test("what was written new holds no long dash", () => {

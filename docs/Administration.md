@@ -618,12 +618,12 @@ events' texts are long), so a draft can be refused while the day's spend is
 still below the cap.
 
 **What stops the calls.** Three failures in a row stop every call for five
-minutes. `AI_DRAFTS=off` (or `0`, `false`, `no`) in `backend/.env`, with a
-restart, stops every call until it is taken out; any other value is taken as
-off too, unless it is `on`, `1`, `true` or `yes`. The page says when either is
-so. The Docker setup does not pass this setting on: the root `.env.example`
-says how to add it. While Claude is stopped, declines or fails, a run can use
-the simulated draft (next section).
+minutes. `AI_DRAFTS=off` (or `0`, `false`, `no`) in `backend/.env`, or for
+Docker in the `.env` beside `docker-compose.yml`, stops every call from the
+next start until it is taken out; any other value is taken as off too, unless
+it is `on`, `1`, `true` or `yes`. The page says when either is so. While
+Claude is stopped, declines or fails, a run can use the simulated draft (next
+section).
 
 ## Simulations: local runs (Phase 9c)
 

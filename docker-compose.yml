@@ -75,6 +75,10 @@ services:
       COUNTRY_LOOKUP: ${COUNTRY_LOOKUP:-}
       COUNTRY_LOOKUP_KEY: ${COUNTRY_LOOKUP_KEY:-}
       COUNTRY_LOOKUP_DAILY_MAX: ${COUNTRY_LOOKUP_DAILY_MAX:-}
+      # Claude (Phase 9c): off = no call to it at all; empty (not set in .env) =
+      # calls are allowed; any other value that is no "on" word is off too. The
+      # key is saved in the console, never here.
+      AI_DRAFTS: ${AI_DRAFTS:-}
     # the last good country data outlives the container (a new one would
     # check nobody until its first download)
     volumes:

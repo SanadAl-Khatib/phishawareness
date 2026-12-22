@@ -107,6 +107,20 @@ def test_the_nightly_recompute_settings_come_from_env():
     assert env["NIGHTLY_RECOMPUTE_AT"] == "${NIGHTLY_RECOMPUTE_AT:-02:00}"
 
 
+def test_the_claude_switch_comes_from_env():
+    """Phase 9c (the manager's call N3331): AI_DRAFTS=off in .env did nothing under compose, and said nothing
+    - compose passes the backend only what it lists. It passes the switch as set; not set, the backend gets
+    it EMPTY, which it reads as on, as unset (test_ai_drafts_switch.READ's second line, held here). A local
+    run cannot be followed in the container (its landing page answers this computer alone), so
+    SIM_LANDING_BASE is not passed. The Claude key is no setting: it is saved in the console."""
+    from app.tests.test_ai_drafts_switch import READ
+    env = _services()["backend"]["environment"]
+    assert env["AI_DRAFTS"] == "${AI_DRAFTS:-}"
+    assert ({"AI_DRAFTS": ""}, (True, None)) in READ and ({}, (True, None)) in READ
+    assert "SIM_LANDING_BASE" not in env
+    assert not [name for name in env if name.startswith("ANTHROPIC")]
+
+
 def test_the_country_data_outlives_the_container():
     """The registries' file (about 55 MB, fetched once a day) lives on a
     volume: a new container keeps the last good copy instead of checking

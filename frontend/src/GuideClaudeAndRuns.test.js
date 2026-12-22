@@ -50,6 +50,8 @@ test("... the caps' bounds and first values, the UTC day, and what stops the cal
   const off = words("backend/app/config.py", "SWITCH_OFF").filter((word) => word !== "off");
   expect(text).toContain(`\`AI_DRAFTS=off\` (or ${off.map((word) => `\`${word}\``).sort().join(", ")})`);
   expect(text).toMatch(/any other value is taken as off/);
+  expect(read("docker-compose.yml")).toMatch(/^ {6}AI_DRAFTS: /m);
+  expect(text).toContain("in `backend/.env`, or for Docker in the `.env` beside `docker-compose.yml`");
 });
 
 test("the local runs' section: who, how many, whom, the two vectors, and what the server refuses", () => {
