@@ -11,6 +11,7 @@ import binascii
 import os
 from pathlib import Path
 
+from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 
 
@@ -27,6 +28,16 @@ def fernet_key_bytes(value: str) -> bytes | None:
     except (ValueError, binascii.Error):
         return None
     return raw if len(raw) == 32 else None
+
+
+def is_fernet_key(value: str) -> bool:
+    """Would Fernet take it? Asked of Fernet itself, as the first secret read
+    or saved would be (crypto._fernet)."""
+    try:
+        Fernet(value.encode())
+    except ValueError:
+        return False
+    return True
 
 
 # Load portal/.env if present (scripts/make_local_secrets.py writes this
@@ -208,6 +219,26 @@ class Settings:
             named.append("PORTAL_ENCRYPTION_OLD_KEYS")
         return named
 
+    def malformed_keys(self) -> list[str]:
+        """What is wrong with an encryption setting that holds no Fernet key
+        (N3754): with one, no secret at all can be read or saved. An old key is
+        named by its place in the list, counted between the commas; blank
+        entries are allowed. A published placeholder is named as that alone
+        (published_keys)."""
+        problems = []
+        if not is_fernet_key(self.ENCRYPTION_KEY) and not self._published_fernet(self.ENCRYPTION_KEY):
+            problems.append("PORTAL_ENCRYPTION_KEY is not a Fernet key (32 url-safe base64 bytes) - secrets "
+                            "stored already open only with the key they were saved under")
+        places = [str(place) for place, key in enumerate((self.ENCRYPTION_OLD_KEYS or "").split(","), 1)
+                  if key.strip() and not is_fernet_key(key.strip()) and not self._published_fernet(key)]
+        if len(places) == 1:
+            problems.append(f"PORTAL_ENCRYPTION_OLD_KEYS: entry {places[0]} is not a Fernet key - correct it "
+                            "or take it out")
+        elif places:
+            problems.append(f"PORTAL_ENCRYPTION_OLD_KEYS: entries {', '.join(places[:-1])} and {places[-1]} "
+                            "are not Fernet keys - correct them or take them out")
+        return problems
+
     def key_problems(self) -> list[str]:
         """Why these keys may not be used outside development (none = fine).
         Names the settings, never their values."""
@@ -217,7 +248,7 @@ class Settings:
         if ("PORTAL_SECRET_KEY" not in named
                 and len((self.SECRET_KEY or "").strip()) < self.MIN_SECRET_LENGTH):
             problems.append(f"PORTAL_SECRET_KEY is shorter than {self.MIN_SECRET_LENGTH} characters")
-        return problems
+        return problems + self.malformed_keys()
 
     def cors_list(self) -> list[str]:
         v = (self.CORS_ORIGINS or "").strip()

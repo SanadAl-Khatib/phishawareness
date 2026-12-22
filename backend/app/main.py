@@ -60,14 +60,16 @@ log = get_logger(__name__)
 
 
 def log_key_configuration() -> None:
-    """In development the published keys are allowed - and said loudly at
-    every start, naming the settings (never their values)."""
+    """In development the published keys are allowed, and one that is no key
+    at all is not refused - both said loudly at every start, naming the
+    settings (never their values)."""
     problems = settings.key_problems()
     if problems:
-        named = " ".join(problems)
+        malformed = settings.malformed_keys()
+        named = " ".join(problem for problem in problems if problem not in malformed)
         risks = [risk for risk, by in (("anyone can forge a sign-in", "SECRET_KEY"),
                                        ("the secrets in a copied database can be read", "ENCRYPTION_"))
-                 if by in named]
+                 if by in named] + (["no secret can be read or saved"] if malformed else [])
         log.warning("%s: %s. Allowed only because ENV is development - any other ENV refuses to "
                     "start. Give this install its own keys: run backend/scripts/make_local_secrets.py "
                     "(Start-PhishAwareness.bat runs it).", "; ".join(problems), " and ".join(risks))
@@ -76,7 +78,7 @@ def log_key_configuration() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
-    log_key_configuration()   # published keys: refused outside development (below), loud here
+    log_key_configuration()   # published or malformed keys: refused outside development (below), loud here
     log_mail_configuration()  # where account email goes; warns if production can't send
     log_password_configuration()  # which breach checks run; warns about a typo
     # the leaked-password list (~1 s to load) off the event loop, so the
@@ -108,7 +110,8 @@ async def lifespan(app: FastAPI):
 
 # Fail fast: outside development (any ENV not on its allow-list - staging and
 # typos too, not only production) never start on a key published with
-# PhishAwareness or a short SECRET_KEY (audit N8). The values are never shown.
+# PhishAwareness, a short SECRET_KEY (audit N8) or an encryption key that is
+# none (N3754). The values are never shown.
 if not settings.is_development() and settings.key_problems():
     raise RuntimeError(
         f"ENV={settings.ENV.strip()!r} is not development, and "

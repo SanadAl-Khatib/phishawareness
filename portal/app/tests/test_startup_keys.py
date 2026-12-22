@@ -6,7 +6,8 @@ offline, or open a copied database. Outside development (any PORTAL_ENV not
 on the development allow-list, not only production) the portal refuses to
 start on one, or on a PORTAL_SECRET_KEY shorter than 32 characters; in
 development it starts and says so loudly, naming the setting and the fix,
-never the value."""
+never the value. A value that is no Fernet key is met the
+same way (N3754): it was found when the first secret was read or saved."""
 import os
 import subprocess
 import sys
@@ -172,3 +173,129 @@ def test_the_warning_names_only_the_risk_the_keys_carry(monkeypatch):
     monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", DEV_FERNET)
     main.log_key_configuration()
     assert len(said) == 1 and "copied database" in said[0] and "sign-in" not in said[0]
+
+
+# --- a value that is no Fernet key (the final security review, batch A - R2; N3754) ------------------------
+BAD, CUT = "not-a-fernet-key", OWN[:-4]
+MALFORMED = ("PORTAL_ENCRYPTION_KEY is not a Fernet key (32 url-safe base64 bytes) - secrets stored already "
+             "open only with the key they were saved under")
+
+
+def _old_keys_said(entries: str) -> str:
+    them = "it" if entries.startswith("entry ") else "them"
+    return f"PORTAL_ENCRYPTION_OLD_KEYS: {entries} - correct {them} or take {them} out"
+
+
+def _keys(key=OWN, old="", secret=STRONG) -> dict:
+    """The three settings, as the environment has them."""
+    return {"PORTAL_SECRET_KEY": secret, "PORTAL_ENCRYPTION_KEY": key,
+            "PORTAL_ENCRYPTION_OLD_KEYS": old}
+
+
+def _set(monkeypatch, key=OWN, old="", secret=STRONG, env="development"):
+    for name, value in (("ENV", env), ("SECRET_KEY", secret), ("ENCRYPTION_KEY", key),
+                        ("ENCRYPTION_OLD_KEYS", old)):
+        monkeypatch.setattr(settings, name, value)
+
+
+def _refused_as_malformed(run, *problems):
+    """Refused at the start, each of `problems` said, and no key's value anywhere."""
+    assert run.returncode != 0
+    said = run.stderr.strip().splitlines()[-1]
+    assert said.startswith("RuntimeError: PORTAL_ENV=") and all(one in said for one in problems), said
+    for value in (BAD, CUT, OWN, OTHER, STRONG):
+        assert value not in run.stderr
+    return said
+
+
+@pytest.mark.parametrize(("env", "value"), [("production", BAD), ("staging", CUT), ("production", "")],
+                         ids=["another text", "cut short", "empty"])
+def test_outside_development_an_encryption_key_that_is_none_is_refused_at_the_start(env, value):
+    """It was found when the first secret was read or saved: a start that looked fine, then a 500."""
+    said = _refused_as_malformed(_start(PORTAL_ENV=env, **_keys(value)), MALFORMED)
+    assert "PORTAL_ENCRYPTION_OLD_KEYS:" not in said and "published" not in said
+
+
+def test_every_problem_is_said_at_once():
+    _refused_as_malformed(
+        _start(PORTAL_ENV="production", **_keys(BAD, f"{OTHER},{BAD}", "short")),
+        "PORTAL_SECRET_KEY is shorter than 32", MALFORMED, _old_keys_said("entry 2 is not a Fernet key"))
+
+
+@pytest.mark.parametrize(("old", "entries"), [
+    (f"{OTHER},{BAD}", "entry 2 is not a Fernet key"),
+    (f", {OTHER}, ,{CUT}", "entry 4 is not a Fernet key"),            # by its place: the blank ones count
+    (f"{BAD},{OTHER},{CUT}", "entries 1 and 3 are not Fernet keys"),
+    (f"{BAD},{CUT},{BAD}", "entries 1, 2 and 3 are not Fernet keys"),
+], ids=["the second", "blanks before it", "two", "three"])
+def test_an_old_key_that_is_none_is_named_by_its_place_in_the_list(monkeypatch, old, entries):
+    _set(monkeypatch, old=old)
+    assert settings.key_problems() == [_old_keys_said(entries)]
+
+
+LISTS = ["", " ", ",", f"{OTHER},", f" , {OTHER} ,, "]
+
+
+@pytest.mark.parametrize("old", LISTS, ids=["empty", "a blank", "a comma", "a trailing comma", "blanks"])
+def test_an_empty_list_blanks_and_a_trailing_comma_are_allowed(monkeypatch, old):
+    _set(monkeypatch, old=old)
+    assert settings.key_problems() == []
+
+
+def test_a_list_with_blanks_starts_in_production():
+    run = _start(PORTAL_ENV="production", **_keys(old=LISTS[-1]))
+    assert run.returncode == 0, run.stderr
+
+
+KEYS = {"another text": BAD, "cut short": CUT, "empty": "", "its own": OWN,
+        "spaces and a line break": f" {OWN}\n", "standard base64": OWN.replace("-", "+").replace("_", "/"),
+        "a byte order mark": chr(0xFEFF) + OWN, "a stray letter": OWN + chr(0xE9),
+        "a placeholder": "replace-with-a-generated-fernet-key"}
+
+
+@pytest.mark.parametrize("value", KEYS.values(), ids=KEYS)
+def test_the_start_judges_a_key_as_the_first_secret_would(monkeypatch, value):
+    """A problem exactly when a secret could not be saved with it (crypto._fernet)."""
+    from app import crypto
+    for keys in ({"key": value}, *([{"old": value}] if value else [])):
+        _set(monkeypatch, **keys)
+        try:
+            works = bool(crypto.encrypt("a secret"))
+        except crypto.CryptoError:
+            works = False
+        assert (settings.key_problems() == []) is works, keys.keys()
+
+
+def test_a_published_placeholder_is_said_once_as_published(monkeypatch):
+    _set(monkeypatch, key=KEYS["a placeholder"], old=KEYS["a placeholder"])
+    assert settings.key_problems() == [
+        "PORTAL_ENCRYPTION_KEY, PORTAL_ENCRYPTION_OLD_KEYS hold a value published with PhishAwareness"]
+
+
+@pytest.mark.parametrize(("key", "old", "named"), [
+    (BAD, "", MALFORMED), (OWN, f"{OTHER},{BAD}", _old_keys_said("entry 2 is not a Fernet key"))],
+    ids=["the key", "an old key"])
+def test_development_says_which_key_is_none(monkeypatch, key, old, named):
+    """As with a published key: it starts, and says so loudly at every start. What it means here is that no
+    secret can be read or saved - not that one in a copied database can."""
+    said = _warnings(monkeypatch)
+    _set(monkeypatch, key=key, old=old)
+    main.log_key_configuration()
+    [line] = said
+    assert named in line and "no secret can be read or saved" in line
+    assert "copied database" not in line and "sign-in" not in line
+    for value in (BAD, OWN, OTHER):
+        assert value not in line
+
+
+def test_development_starts_with_a_key_that_is_none():
+    run = _start(PORTAL_ENV="development", **_keys(BAD, BAD))
+    assert run.returncode == 0, run.stderr
+
+
+def test_a_published_and_a_malformed_key_are_each_said_with_their_risk(monkeypatch):
+    said = _warnings(monkeypatch)
+    _set(monkeypatch, key=DEV_FERNET, old=BAD)
+    main.log_key_configuration()
+    [line] = said
+    assert "copied database" in line and "no secret can be read or saved" in line
