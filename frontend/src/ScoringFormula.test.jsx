@@ -232,7 +232,7 @@ describe("the evaluation's threats to validity, and its record of the weight stu
   // section 2 (E1), its lines joined: the threats paragraph after its heading, the study's record after its own
   const e1 = () => {
     const text = read("docs", "Evaluation.md").replace(/\s+/g, " ");
-    const [from, to] = [text.indexOf("## 2. E1 - Scoring validity"), text.indexOf("## 3. E2 - Tracking accuracy")];
+    const [from, to] = [text.indexOf("## 2. E1: scoring validity"), text.indexOf("## 3. E2: tracking accuracy")];
     expect(from).toBeGreaterThan(-1);
     expect(to).toBeGreaterThan(from);
     return text.slice(from, to);
@@ -242,21 +242,24 @@ describe("the evaluation's threats to validity, and its record of the weight stu
   test("says the headline is the blend and that a lone campaign fades - two choices, as section 8 counts them", () => {
     const { mode, alpha } = defaults();
     const threats = e1().slice(e1().indexOf("### Threats to validity"), e1().indexOf(STUDY));
-    expect(threats).toBe("### Threats to validity Property tests confirm the model is *self-consistent and "
-      + "sensible*, not that its absolute numbers match real-world compromise probability. Calibration against real "
-      + "outcomes (below) is future work. Two modelling choices worth noting in the report. The distribution skews "
-      + `Low: by default the headline HRS is the ${mode} (\`HRS_AGGREGATION=${mode}\`, alpha ${alpha}), and half of `
-      + "it is the decay-weighted average, which spreads a single severe failure over all of the person's scored "
-      + "campaigns (each campaign with an event of theirs beyond the send, an open or a report too); the other half, "
-      + "the worst decayed campaign (the peak), keeps a recent one in view. And a lone campaign fades too: the evidence floor "
-      + "takes the total weight as at least 1, so a person's only campaign scores its risk times its weight, which "
-      + "halves every 180 days (a weighted mean alone would cancel the weight). Both are faithful to the agreed "
-      + "formula; the half-life, the floor and the points are tunable in `constants.py`, the aggregation by "
-      + "`HRS_AGGREGATION` and `HRS_BLEND_ALPHA` or, for one organisation, in the console's Settings. ");
+    expect(threats).toBe("### Threats to validity The scenarios show that the model is sensible and consistent with "
+      + "itself. They do not show that its numbers match how likely a real person is to be caught. That takes a "
+      + "comparison with real outcomes, which is future work. The scenarios work out the HRS as the average, the "
+      + `engine's own default, while the platform's default is the ${mode}. All ten also pass with the blend and with `
+      + "the peak. Two choices in the model explain much of what the scores look like: - Most people score low. By "
+      + `default the headline HRS is the ${mode} (\`HRS_AGGREGATION=${mode}\`, alpha ${alpha}). Half of it is the `
+      + "decay-weighted average, which spreads one serious failure over all of the person's scored campaigns (each "
+      + "campaign with an event of theirs beyond the send, an open or a report too). The other half is the peak, the "
+      + "worst campaign after its age is counted; it keeps a recent failure in view. - A single campaign fades too. "
+      + "The evidence floor takes the total weight as at least 1, so a person's only campaign scores its risk times "
+      + "its weight, which halves every 180 days. In a plain weighted mean the weight would cancel out. Both follow "
+      + "the agreed formula. The half-life, the floor and the points can be changed in "
+      + "`backend/app/scoring/constants.py`; the aggregation with `HRS_AGGREGATION` and `HRS_BLEND_ALPHA` or, for one "
+      + "organisation, in the console's Settings. ");
     expect(read("docs", "Evaluation.md")).not.toMatch(/does not decay|consequences of HRS being a decay-weighted/);
-    // section 8 still points at the two choices (the document's section sign escaped: this file stays ASCII)
-    expect(read("docs", "Evaluation.md").replace(/\s+/g, " ")).toContain("inherits the two modelling choices noted "
-      + "in \u00a72");
+    // section 8 still points at the two choices
+    expect(read("docs", "Evaluation.md").replace(/\s+/g, " "))
+      .toContain("It inherits the two modelling choices of section 2 and is no evidence about a real population.");
     // as the code has it: a campaign is scored only with an event of the person's; the weights' sum floored at 1
     const service = read("backend", "app", "scoring", "service.py");
     expect(service).toContain("\n        if not n:\n            return None\n");
@@ -269,40 +272,44 @@ describe("the evaluation's threats to validity, and its record of the weight stu
     const study = e1().slice(e1().indexOf(STUDY));
     expect(e1().indexOf(STUDY)).toBeGreaterThan(e1().indexOf("### Threats to validity"));
     for (const said of [
-      "**What was tested.** The team's study by Saad Thibian asked whether learned models, or a retuned formula, "
-        + "rank people better than ours. It ran on a synthetic sample - one simulated company of 12,000 people from "
-        + "our own simulator, not real staff -",
-      "weights were chosen on the campaigns of January-April 2026 and judged on May-October.",
-      "- **His scripts, re-run:** 445 of his 502 result fields agree to four decimals; the other 57 are all one "
-        + "model's (gradient boosting).",
-      "on the test campaigns its correlation is 0.505 with our HRS and 0.553 with our Susceptibility Index as they "
-        + "were, at the 90-day half-life (0.547 and 0.591 at 180 days), and 0.628 with his retuned formula, the best "
-        + "of his approaches.",
-      "equally good sets put 0.9 %, 4.4 % or 0.1 % of the test rows in High or Critical (0.7 % at the 90-day "
-        + "half-life): \"a choice about the bands, not about accuracy\".",
-      "of the 11,670 active people, 461 are flagged (High or Critical) at the 90-day half-life and 481 at 180, 14 "
-        + "under his four changes together.",
-      "- **The half-life, 90 -> 180 days** (he proposed 365). Its gain on test holds for A (+0.0044 in ranking); "
-        + "for B, the HRS's own question, it does not (+0.0043, but its 95 % range when people and campaigns are "
-        + "drawn again, [-0.0009, +0.0119], reaches below zero). So 180 was not chosen over 90 for its ranking: a "
-        + "longer half-life lets a score rest on more evidence. And not 365, because 180 follows a person's change "
-        + "sooner: 365 adds nothing over it on test (on validation it is slightly better), and 147 people stay "
-        + "flagged for 30 days, to the portal's in-person step, against 109 at 180 and 71 at 90; 481 are flagged "
-        + "at 180.",
+      "#### What was tested Can learned weights, or our own formula with other weights, rank people better than ours "
+        + "does? Saad Thibian, a member of the team, studied this on a synthetic sample: one simulated company of "
+        + "12,000 people from our own simulator, no real staff.",
+      "The weights were chosen on the campaigns of January-April 2026 and judged on those of May-October.",
+      "- His scripts, run again: 445 of his 502 result fields agree to four decimals. The other 57 all belong to one "
+        + "model, gradient boosting.",
+      "On the test campaigns its correlation was 0.505 with our HRS and 0.553 with our Susceptibility Index, both at "
+        + "the 90-day half-life (0.547 and 0.591 at 180 days). With his retuned formula, the best of his approaches, "
+        + "it was 0.628.",
+      "three of them put 0.9 %, 4.4 % or 0.1 % of the test rows in High or Critical (0.7 % with our weights at the "
+        + "90-day half-life). A choice between such sets is a choice about the bands, not about accuracy.",
+      "Of the 11,670 active people, 461 are flagged (High or Critical) at the 90-day half-life and 481 at 180 days. "
+        + "Under his four changes together (a half-life of 365 days, the average only, no reporting credit, and "
+        + "ignored campaigns as zero risk) it would be 14.",
+      "- The half-life went from 90 to 180 days; he had proposed 365. On the test campaigns the gain in ranking holds "
+        + "for A (+0.0044). For B, the HRS's own question, it does not: it is +0.0043, but its 95 % range when people "
+        + "and campaigns are drawn again, [-0.0009, +0.0119], reaches below zero. So 180 was not chosen over 90 for "
+        + "its ranking. A longer half-life lets a score rest on more evidence.",
+      "On the test campaigns it adds nothing over 180 (on the validation campaigns it is slightly better), and 180 "
+        + "follows a person's change sooner. Under 365 days 147 people stay flagged for 30 days, which is when the "
+        + "portal by default asks for an in-person session, against 109 under 180 and 71 under 90.",
       "the Susceptibility Index's correlation with the truth rises from 0.553 to 0.591.",
-      "- **The blend, not the average only.**",
-      "141 people instead of 461 under the average alone (at the 90-day half-life), 14 under his four changes; "
-        + "of the 721 who gave a password or a secret in the last month, 418 are flagged at the 90-day half-life "
-        + "and 14 would be.",
-      "- **The -10 reporting credit:** dropping it alone changes nothing that holds, and his own logistic "
-        + "regression finds reporting protective.",
-      "- **Today's points and tiers:** his search's seven other numbers carry little, and his reversed tiers "
-        + "would make the HRS the Susceptibility Index.",
-      "**Added in Phase 9c:** a campaign the person was sent and ignored counts as zero risk, in the Susceptibility "
-        + "Index only, from 7 days after the send.",
-      "In the HRS it would dilute a recent dangerous failure, so there it counts nothing.",
-      "The data is synthetic - one simulated company, one simulator: how real staff forget, improve or decline is "
+      "- The HRS stays the blend. The average alone ranks worse.",
+      "141 instead of 461 under the average alone (at the 90-day half-life), 14 under his four changes. Of the 721 "
+        + "people who gave away a password or a secret in the last month, 418 are flagged at the 90-day half-life; "
+        + "under his four changes 14 would be.",
+      "- The credit of -10 for reporting stays. Dropping it alone changes nothing that holds, and his own logistic "
+        + "regression finds that reporting protects.",
+      "- The points and the tiers stay as they are. The seven other numbers of his search carry little, and his "
+        + "reversed tiers would turn the HRS into the Susceptibility Index.",
+      "A campaign the person was sent and ignored counts as zero risk, in the Susceptibility Index only, from 7 days "
+        + "after the send.",
+      "In the HRS an ignored campaign counts nothing, because there it would dilute a recent dangerous failure.",
+      "The data is synthetic: one simulated company, one simulator. How real staff forget, improve or decline is "
         + "unknown, and the half-life is the most exposed to it.",
+      // the measure, and what the gains are gains over (the record of 15 December 2026)
+      "the AUC says how often the score had put the first above the second, so 0.5 is chance and 1 is perfect. Our "
+        + "HRS of that time, with a half-life of 90 days, had 0.646 for A and 0.715 for B.",
     ]) expect(study, said.slice(0, 40)).toContain(said);
   });
 
@@ -323,11 +330,11 @@ describe("the evaluation's threats to validity, and its record of the weight stu
       "141 people instead of 461 under the average alone, 14",
     ]) expect(study, old).not.toContain(old);
     expect(study).not.toMatch(/holds for (?:B|both|A and B)\b/);
-    // no measured figure is "today's": each "today" left is of the weights the formula has now - the points and tiers
-    // the product keeps, and the learned values' table beside them (Phase 9c, Doc6; its cells are held to constants.py
-    // and learned.py by the backend's test_evaluation_document.py)
-    expect(study.match(/\b[Tt]oday\b/g)).toEqual(["Today", "today", "today", "Today"]);
-    for (const said of ["- **Today's points and tiers:**", "The table sets today's weights beside his.",
+    // no measured figure is "today's": each "today" left is of the weights the formula has now, in the learned values'
+    // table and its two sentences (Phase 9c, Doc6; its cells are held to constants.py and learned.py by the backend's
+    // test_evaluation_document.py)
+    expect(study.match(/\b[Tt]oday\b/g)).toEqual(["today", "today", "Today"]);
+    for (const said of ["The table sets today's weights beside his.",
       "scaled so that one step equals today's value:", "| Weight | Today | Learned: who engages next |"]) {
       expect(study, said).toContain(said);
     }

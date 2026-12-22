@@ -12,17 +12,28 @@
   backend/eval/field_runs.json - each person by their place in the run, what the script did and what the
   platform recorded, a repeated signal as often as it was stored - and what weakens them stands beside them.
 
+Phase 11a (chat 75): the document's words went through the humanizer skill and every pin moved with them.
+New: all ten scenarios are run with the blend and the peak too, as the document says; the test files and
+commands of its section 5 are there; the only count of tests it gives is the dated one of that section's
+table; and a GoPhish page's script is heard only from the addresses in CORS_ORIGINS.
+
 The documents are read as files, their lines joined."""
 from __future__ import annotations
 
+import inspect
 import json
 import re
 from pathlib import Path
 
+import pytest
+from fastapi.testclient import TestClient
+
 from app.config import Settings
 from app.db import models as m
+from app.main import app
 from app.scoring import constants as C
-from app.scoring import learned
+from app.scoring import learned, score_employee
+from eval import scenarios
 from eval.scenarios import SCENARIOS, run_scenarios
 from eval.tracking_accuracy import tracking_accuracy
 
@@ -109,7 +120,7 @@ def test_no_weight_of_the_module_is_left_out_of_the_table():
 
 
 def test_the_words_under_the_table_say_its_units_and_what_a_negative_value_means():
-    said = _section("**What his models learned.**", "| Weight |")
+    said = _section("#### What his models learned", "| Weight |")
     assert "clicked = 15 for the first, sent the form = 30 for the second" in said
     assert (C.CD_POINTS["clicked"], C.CD_POINTS["submitted"]) == (15, 30)
     assert "A negative value means that the step made that outcome less likely in the next campaign" in said
@@ -130,10 +141,10 @@ def _figures(detail: str) -> list[str]:
 
 def test_every_scenario_is_listed_and_counted():
     count = len(SCENARIOS)
-    listed = _section("### Scenarios and what each proves", "### Metric")
-    assert [int(n) for n in re.findall(r"(?:^| )(\d+)\. \*\*", listed)] == list(range(1, count + 1))
-    assert f"**{count} / {count} scenarios pass.**" in DOC
-    assert f"| E1 Scoring validity | scenarios passing | {count} / {count} | **{count} / {count}** |" in DOC
+    listed = RAW[RAW.index("### Scenarios and what each proves"):RAW.index("### Metric")]
+    assert [int(n) for n in re.findall(r"^(\d+)\. ", listed, re.M)] == list(range(1, count + 1))
+    assert f"{count} of {count} scenarios pass." in DOC
+    assert f"| E1 Scoring validity | scenarios passing | {count} / {count} | {count} / {count} |" in DOC
     readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
     assert f"plus a {WORDS[count]}-scenario score-sanity gate" in readme
 
@@ -143,23 +154,43 @@ def test_the_result_quotes_what_the_scenarios_give():
     t1, t2, t3 = _figures(of["tier severity ordering"])
     assert f"Tier severity: HRS {t1} / {t2} / {t3} for Tiers 1 / 2 / 3 at equal depth." in said
     easy, hard = _figures(of["susceptibility inversion"])
-    assert f"Susceptibility inversion: {easy} (T1) vs {hard} (T3) on identical events." in said
+    assert f"Susceptibility Index: {easy} on Tier 1 and {hard} on Tier 3 for the same events." in said
     submitted, clicked = _figures(of["submitted-T1 outranks clicked-T3 (HRS)"])
-    assert f"Submitted-T1 ({submitted}) > Clicked-T3 ({clicked})." in said
+    assert (f"Depth against tier: {submitted} for the form sent on Tier 1, {clicked} for a click on "
+            "Tier 3.") in said
     recent, old = _figures(of["recency decay"])
-    assert f"Recency: recent-failure {recent} vs old-failure {old} on identical events." in said
+    assert (f"Age: {recent} when the serious failure is recent, {old} when it is old, for the same "
+            "events.") in said
     hrs, same, still, alone, waiting, counted = _figures(
         of["an ignored campaign lowers only the susceptibility, after 7 days"])
     assert hrs == same == still and alone == waiting
-    assert (f"An ignored campaign: the Susceptibility Index {alone}, and {counted} once it counts; the HRS "
-            f"{hrs} in both cases.") in said
+    assert (f"An ignored campaign: the Susceptibility Index is {alone}, and {counted} once it counts; the "
+            f"HRS is {hrs} in both cases.") in said
+
+
+@pytest.mark.parametrize("mode", ["average", "blend", "peak"])
+def test_every_scenario_passes_with_each_way_to_make_the_hrs_as_the_document_says(monkeypatch, mode):
+    """The scenarios take the engine's default, the average; the server's is the blend."""
+    said = _section("### Threats to validity", "### The study of the weights")
+    assert ("The scenarios work out the HRS as the average, the engine's own default, while the platform's "
+            "default is the blend. All ten also pass with the blend and with the peak.") in said
+    assert inspect.signature(score_employee).parameters["aggregation"].default == "average"
+    assert Settings.HRS_AGGREGATION == "blend" and WORDS[len(SCENARIOS)] == "ten"
+    asked = []
+
+    def in_this_mode(*args, **kwargs):
+        asked.append(mode)
+        return score_employee(*args, aggregation=mode, **kwargs)
+    monkeypatch.setattr(scenarios, "score_employee", in_this_mode)
+    results = run_scenarios()
+    assert asked and all(ok for _, ok, _ in results), results
 
 
 # --- (d): the ignored campaigns -----------------------------------------------------------------------------
 def test_what_an_ignored_campaign_does_is_said_as_built():
     study = _section("### The study of the weights (December 2026)", "## 3. E2")
-    assert "**For Phase 9c:**" not in study and 'today a target means "listed"' not in study
-    built = _section("**Added in Phase 9c:**", "The data is synthetic")
+    assert "For Phase 9c" not in study and 'today a target means "listed"' not in study
+    built = _section("#### Ignored campaigns", "#### The limit of the whole study")
     assert f"from {C.IGNORED_AFTER_DAYS} days after the send" in built
     assert "in the Susceptibility Index only" in built
     # its gain was measured on the sample, not on recorded sends: said beside the figures
@@ -221,5 +252,49 @@ def test_the_field_figures_say_what_they_come_from_and_what_weakens_them():
     assert "`backend/eval/field_runs.json`" in said
     # ... and wherever else the document speaks of them
     summary = _section("## 6. Results summary", "## 7.")
-    assert summary.count("two local runs, 1.00; _GoPhish QA run pending_") == 2
+    assert summary.count("| 1.00 in two local runs; GoPhish not measured yet |") == 2
     assert "the first figures are from two local runs" in _section("## 8. Limitations", "- The synthetic")
+
+
+def test_a_page_on_another_address_is_not_heard_by_default_as_the_threats_say():
+    """The final security review's ai-sim-2: a beacon post from a GoPhish page is refused by its preflight."""
+    threats = DOC[DOC.rindex("### Threats to validity", 0, DOC.index("## 4. E3")):DOC.index("## 4. E3")]
+    assert ("It takes these signals only from the web addresses in `CORS_ORIGINS`, by default the console's "
+            "two. A page on any other address cannot report them yet, in any browser.") in threats
+    assert len(Settings.CORS_ORIGINS.split(",")) == 2
+    asks = {"Origin": "http://gophish.example", "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type"}
+    with TestClient(app) as client:
+        found = client.options("/api/v1/integrations/beacon", headers=asks)
+        assert found.status_code == 400 and "access-control-allow-origin" not in found.headers
+        own = client.options("/api/v1/integrations/beacon",
+                             headers={**asks, "Origin": Settings.CORS_ORIGINS.split(",")[0]})
+        assert own.status_code == 200 and own.headers["access-control-allow-origin"]
+
+
+# --- section 5: the tests -----------------------------------------------------------------------------------
+def test_the_test_files_and_commands_it_names_are_there():
+    said = _section("## 5. Software correctness", "## 6.")
+    tests = ROOT / "backend" / "app" / "tests"
+    named = re.findall(r"`(test_[\w*]+\.py)`", said)
+    assert len(named) > 15
+    for name in named:
+        assert list(tests.glob(name)), name
+    commands = re.findall(r"`python -m pytest (app/tests\S*) -q` \| `(backend|portal)`", said)
+    assert len(commands) == 4
+    for path, folder in commands:
+        assert (ROOT / folder / path).exists(), (folder, path)
+    scripts = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))["scripts"]
+    assert "| `npm test` | `frontend` |" in said and "test" in scripts
+    assert "| `npm run test:portal` | `frontend` |" in said and "test:portal" in scripts
+    assert (ROOT / "portal" / "spa-tests").is_dir()
+
+
+def test_the_one_count_of_tests_is_dated_and_adds_up():
+    said = _section("## 5. Software correctness", "## 6.")
+    assert ("The last full run of all tests was on 22 December 2026, at commit `4551a37`, and no test "
+            "failed:") in said
+    counts = [int(n.replace(",", "")) for n in re.findall(r"\| ([\d,]+) \| `(?:python|npm)", said)]
+    assert len(counts) == 6 and f"That is {sum(counts):,} tests." in said
+    assert "| Software correctness | tests passing | all | all (section 5) |" in DOC
+    assert "119 automated tests" not in DOC and "119 / 119" not in DOC        # September's count, long gone
