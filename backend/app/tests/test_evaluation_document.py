@@ -8,17 +8,23 @@
   for the three tiers, where the engine has given 45.0 / 58.5 / 72.0 since). Each figure is read here from the
   scenario's own answer. README.md counts the scenarios too.
 * What an ignored campaign does (D1), which the section had as a plan for Phase 9c.
+* E2's first field figures (Doc-e): the table is eval/tracking_accuracy.py's own answer on the two runs' logs,
+  backend/eval/field_runs.json - each person by their place in the run, what the script did and what the
+  platform recorded, a repeated signal as often as it was stored - and what weakens them stands beside them.
 
 The documents are read as files, their lines joined."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 from app.config import Settings
+from app.db import models as m
 from app.scoring import constants as C
 from app.scoring import learned
 from eval.scenarios import SCENARIOS, run_scenarios
+from eval.tracking_accuracy import tracking_accuracy
 
 ROOT = Path(__file__).resolve().parents[3]
 RAW = (ROOT / "docs" / "Evaluation.md").read_text(encoding="utf-8")
@@ -158,3 +164,62 @@ def test_what_an_ignored_campaign_does_is_said_as_built():
     assert "in the Susceptibility Index only" in built
     # its gain was measured on the sample, not on recorded sends: said beside the figures
     assert "not measured again on recorded sends" in built
+
+
+# --- E2: the first field figures ----------------------------------------------------------------------------
+FIELD = json.loads((ROOT / "backend" / "eval" / "field_runs.json").read_text(encoding="utf-8"))
+# each kind of signal as the table names it, in the order it comes
+SIGNALS = {"sent": "Sent", "opened": "Opened", "clicked": "Clicked the link", "dwell": "Looked at the page",
+           "field_focus": "Focused a field", "typed_no_submit": "Typed without sending",
+           "submitted": "Sent the form", "reported": "Reported"}
+
+
+def _field(run: dict) -> dict:
+    """tracking_accuracy's own answer for one run of the file: what was done against what was recorded."""
+    def log(name: str) -> list[dict]:
+        return [{"employee_id": who, "campaign_id": run["run"], "event_type": kind}
+                for who, kinds in run[name].items() for kind in kinds]
+    return tracking_accuracy(log("done"), log("recorded"))
+
+
+def test_the_field_figures_are_the_harness_s_own_on_the_two_runs_logs():
+    said = _section("### Results: the first field figures", "### Threats to validity")
+    one, two = (_field(run) for run in FIELD["runs"])
+    rows = [[cell.strip() for cell in row.strip().strip("|").split("|")]
+            for row in RAW[RAW.index("| Signal | Run 1"):].split("\n\n")[0].splitlines()]
+    assert rows[0] == ["Signal", "Run 1: done", "Run 1: recorded", "Run 2: done", "Run 2: recorded"]
+    assert [row[0] for row in rows[2:]] == [*SIGNALS.values(), "All"]
+    by_kind = [(of["by_event_type"], of["overall"]) for of in (one, two)]
+    assert set(by_kind[0][0]) == set(by_kind[1][0]) == set(SIGNALS) == {k.value for k in m.EventType} - {
+        "download", "chatbot_turn", "chatbot_disclosure"}                       # what a local run can record
+    for row, kind in zip(rows[2:], [*SIGNALS, None], strict=True):
+        found = [kinds[kind] if kind else overall for kinds, overall in by_kind]
+        assert row[1:] == [str(n) for x in found for n in (x["tp"] + x["fn"], x["tp"] + x["fp"])], row[0]
+    for of, words in ((one, "run 1"), (two, "run 2")):
+        done, right = of["ground_truth_events"], of["overall"]["tp"]
+        assert f"{right} of {done} in {words}" in said
+        assert of["overall"] == {"tp": right, "fp": 0, "fn": 0, "precision": 1.0, "recall": 1.0, "f1": 1.0}
+    assert "none was missed, and none was recorded that was not done" in said
+    assert "Precision, recall and F1 are 1.00 in both runs, overall and for each kind" in said
+
+
+def test_the_field_figures_say_what_they_come_from_and_what_weakens_them():
+    said = _section("### Results: the first field figures", "### Threats to validity")
+    assert FIELD["date"] == "2026-12-22" and "On 22 December 2026" in said
+    assert [run["tier"] for run in FIELD["runs"]] == [3, 1] and "(run 1, Tier 3; run 2, Tier 1)" in said
+    assert {run["vector"] for run in FIELD["runs"]} == {"credential_harvest"}
+    assert [len(run["done"]) for run in FIELD["runs"]] == [9, 9]
+    assert "9 made-up people each" in said
+    # the script of the first run was written down after its visits
+    assert [run["script_written_before"] for run in FIELD["runs"]] == [False, True]
+    assert "Run 1's script was written down after its visits, run 2's before" in said
+    for limit in ("One of run 1's clicks was a test request, not a person's click",
+                  "one tester drove one browser on one PC, by a script",
+                  "An open and a report are buttons of the demo inbox",
+                  "Nothing here went through GoPhish"):
+        assert limit in said, limit
+    assert "`backend/eval/field_runs.json`" in said
+    # ... and wherever else the document speaks of them
+    summary = _section("## 6. Results summary", "## 7.")
+    assert summary.count("two local runs, 1.00; _GoPhish QA run pending_") == 2
+    assert "the first figures are from two local runs" in _section("## 8. Limitations", "- The synthetic")

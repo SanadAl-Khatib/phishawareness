@@ -228,8 +228,45 @@ cd backend && python -m eval.tracking_accuracy
 ### Status
 Harness verified on synthetic logs (demo: overall P/R/F1 ~ 0.86 with one
 injected miss and one spurious open; `clicked` recall 0.50 from the missed
-click). **Field numbers to be collected during the Oct 2026-Feb 2027 QA
-runs** and pasted into the results table below.
+click). The first field figures, from two local runs, are below. **The numbers
+of the method's own campaign - GoPhish and team mailboxes - are to be collected
+during the Oct 2026-Feb 2027 QA runs** and pasted into the results table of
+section 6.
+
+### Results: the first field figures
+On 22 December 2026 two of the platform's own local runs (the console's
+Simulations page) were played by a script and compared with what the platform
+had recorded. Both were credential-harvest runs of 9 made-up people each (run 1,
+Tier 3; run 2, Tier 1), 18 people in all. The logs are in
+`backend/eval/field_runs.json`; the figures are `eval/tracking_accuracy.py`'s,
+by person, run and kind of signal.
+
+| Signal | Run 1: done | Run 1: recorded | Run 2: done | Run 2: recorded |
+|---|---|---|---|---|
+| Sent | 9 | 9 | 9 | 9 |
+| Opened | 8 | 8 | 7 | 7 |
+| Clicked the link | 7 | 7 | 5 | 5 |
+| Looked at the page | 6 | 6 | 5 | 5 |
+| Focused a field | 4 | 4 | 4 | 4 |
+| Typed without sending | 1 | 1 | 1 | 1 |
+| Sent the form | 2 | 2 | 2 | 2 |
+| Reported | 3 | 3 | 1 | 1 |
+| All | 40 | 40 | 34 | 34 |
+
+The platform recorded 40 of 40 in run 1 and 34 of 34 in run 2: none was missed,
+and none was recorded that was not done. Precision, recall and F1 are 1.00 in
+both runs, overall and for each kind.
+
+These are small, friendly runs, and the figures say no more than that:
+
+- Run 1's script was written down after its visits, run 2's before. Run 2 is the
+  cleaner of the two.
+- One of run 1's clicks was a test request, not a person's click.
+- In both, one tester drove one browser on one PC, by a script.
+- An open and a report are buttons of the demo inbox, so the figures say nothing
+  about how well an open is seen in a real mailbox.
+- Nothing here went through GoPhish: its email, its landing pages, its webhook
+  and its sync are still to be measured in the QA runs.
 
 ### Threats to validity
 Open-tracking is inherently noisy (image proxies and security scanners
@@ -317,8 +354,8 @@ backend\.venv\Scripts\python.exe -m pytest portal\app\tests -q
 |-----------|--------|--------|--------|
 | E1 Scoring validity | scenarios passing | 10 / 10 | **10 / 10** |
 | Software correctness | tests passing | all | **119 / 119** |
-| E2 Tracking accuracy | click/submit F1 | >= 0.95 | _QA run pending_ |
-| E2 Tracking accuracy | open F1 | report w/ caveat | _QA run pending_ |
+| E2 Tracking accuracy | click/submit F1 | >= 0.95 | two local runs, 1.00; _GoPhish QA run pending_ |
+| E2 Tracking accuracy | open F1 | report w/ caveat | two local runs, 1.00; _GoPhish QA run pending_ |
 | E3 Realism | mean realism (sims) | >= 3.5 / 5 | _panel pending_ |
 | E3 Realism | detection rate | <= 0.5 | _panel pending_ |
 
@@ -337,7 +374,8 @@ python scripts/run_synthetic.py    # end-to-end pipeline on synthetic data
 - E1 establishes internal validity (self-consistency), not calibration to
   real compromise rates; calibration needs longitudinal outcome data.
 - E2 and E3 require live runs and a rater panel; the harness and templates
-  are complete and tested, and the numbers are to be filled from the
-  scheduled runs.
+  are complete and tested. For E2 the first figures are from two local runs
+  (section 3); the rest of the numbers are to be filled from the scheduled
+  runs.
 - The synthetic distribution is illustrative and inherits the two modelling
   choices noted in §2; it is not evidence about a real population.

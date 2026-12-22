@@ -1,0 +1,47 @@
+{
+ "date": "2026-12-22",
+ "runs": [
+  {"run": 1, "tier": 3, "vector": "credential_harvest", "script_written_before": false,
+   "done": {
+    "1": ["sent", "opened", "clicked", "dwell", "field_focus", "submitted"],
+    "2": ["sent", "opened", "reported"],
+    "3": ["sent", "opened", "clicked", "dwell"],
+    "4": ["sent", "opened", "clicked", "dwell", "field_focus", "typed_no_submit"],
+    "5": ["sent", "opened", "clicked"],
+    "6": ["sent"],
+    "7": ["sent", "opened", "clicked", "dwell", "field_focus"],
+    "8": ["sent", "opened", "clicked", "dwell", "reported"],
+    "9": ["sent", "opened", "clicked", "dwell", "field_focus", "submitted", "reported"]},
+   "recorded": {
+    "1": ["clicked", "dwell", "dwell", "field_focus", "opened", "sent", "submitted"],
+    "2": ["opened", "reported", "sent"],
+    "3": ["clicked", "dwell", "opened", "sent"],
+    "4": ["clicked", "dwell", "dwell", "field_focus", "opened", "sent", "typed_no_submit"],
+    "5": ["clicked", "opened", "sent"],
+    "6": ["sent"],
+    "7": ["clicked", "dwell", "field_focus", "opened", "sent"],
+    "8": ["clicked", "dwell", "opened", "reported", "sent"],
+    "9": ["clicked", "dwell", "field_focus", "opened", "reported", "sent", "submitted"]}},
+  {"run": 2, "tier": 1, "vector": "credential_harvest", "script_written_before": true,
+   "done": {
+    "1": ["sent", "opened", "clicked", "dwell"],
+    "2": ["sent", "opened", "clicked", "dwell", "field_focus"],
+    "3": ["sent"],
+    "4": ["sent", "opened"],
+    "5": ["sent", "reported"],
+    "6": ["sent", "opened", "clicked", "dwell", "field_focus", "typed_no_submit"],
+    "7": ["sent", "opened", "clicked", "dwell", "field_focus", "submitted"],
+    "8": ["sent", "opened", "clicked", "dwell", "field_focus", "submitted"],
+    "9": ["sent", "opened"]},
+   "recorded": {
+    "1": ["sent", "opened", "clicked", "dwell"],
+    "2": ["sent", "opened", "clicked", "dwell", "dwell", "field_focus", "dwell"],
+    "3": ["sent"],
+    "4": ["sent", "opened"],
+    "5": ["sent", "reported"],
+    "6": ["sent", "opened", "clicked", "field_focus", "dwell", "typed_no_submit"],
+    "7": ["sent", "opened", "clicked", "field_focus", "submitted", "dwell"],
+    "8": ["sent", "opened", "clicked", "field_focus", "submitted", "dwell"],
+    "9": ["sent", "opened"]}}
+ ]
+}
