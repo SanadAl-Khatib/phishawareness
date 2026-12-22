@@ -16,6 +16,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -445,6 +446,40 @@ def test_a_database_at_the_demos_name_is_never_set_aside_whatever_it_holds(demo_
     with eng.connect() as conn:
         assert conn.execute(text("SELECT id FROM users")).all() == [("u1",)]
         assert conn.execute(text("SELECT api_key FROM ai_provider")).all() == [("a-token-of-the-users",)]
+    eng.dispose()
+
+
+def test_a_database_that_comes_to_the_demos_name_meanwhile_is_left_there(demo_dir, monkeypatch, capsys):
+    """The last check's sec-4: the demo's file moved away by hand, the kept copy there, and Reset-Demo.bat
+    pressed while a start makes a new database. The start put its new one in the place of the one just put
+    back, and called that "SQLite's file left without its database". It leaves it there, says so, and the
+    next start opens it."""
+    assert ds.main([]) == 0
+    eng = _engine(demo_dir)
+    with eng.begin() as conn:
+        conn.execute(text("INSERT INTO users (id, email, role, status, created_at) VALUES "
+                          "('u1', 'admin@northwind.example', 'super_admin', 'active', '2026-12-20')"))
+    eng.dispose()
+    theirs = (demo_dir / DEMO).rename(demo_dir / "put back.db")
+    capsys.readouterr()
+    real = ds.seed
+
+    def seeded(db):
+        done = real(db)
+        shutil.copyfile(theirs, demo_dir / DEMO)                     # as Reset-Demo.bat puts it there
+        return done
+    with monkeypatch.context() as patch:
+        patch.setattr(ds, "seed", seeded)
+        assert ds.main([]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.count("\n") == 1 and "a demo database has come to its place meanwhile" in err
+    assert "Double-click Start-Demo.bat again" in err and "nothing has the demo's name" not in err
+    assert (demo_dir / DEMO).read_bytes() == theirs.read_bytes()
+    assert not [name for name in names(demo_dir) if name.endswith(".bak")]
+    assert ds.main([]) == 0
+    eng = _engine(demo_dir)
+    with eng.connect() as conn:
+        assert conn.execute(text("SELECT id FROM users")).all() == [("u1",)]
     eng.dispose()
 
 

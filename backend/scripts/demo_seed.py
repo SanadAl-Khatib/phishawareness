@@ -466,8 +466,14 @@ def _made_new(path: Path) -> Seeded:
         wal = new.with_name(new.name + "-wal")
         if wal.exists() and wal.stat().st_size:         # SQLite empties it at the last close
             raise demo_kept.Refused(f"another program has {new.name} open")
+        if path.exists():                               # Reset-Demo.bat's kept copy, say: never replaced here
+            raise Unfinished("a demo database has come to its place meanwhile and is left as it is; the one "
+                             f"made just now, {new.name}, is not used. Double-click Start-Demo.bat again: it "
+                             f"starts the demo on {path.name}")
         for p in demo_kept.swap(new, path, "start", now):
             print(f"demo seed: SQLite's file left without its database is set aside as {p.name}")
+    except Unfinished:
+        raise
     except Exception as e:
         known = isinstance(e, (CryptoError, demo_kept.Refused))       # their words name no key's value
         if not known:
