@@ -8,6 +8,7 @@ import LiveTrace from "./LiveTrace.jsx";
 import RunCalculation from "./RunCalculation.jsx";
 import { NOTHING } from "./Said.jsx";
 import { numbered } from "./run.js";
+import { toTheTop } from "./toTheTop.js";
 import { useRunPoll } from "./useRunPoll.js";
 
 // A run once it is sent (Phase 9c, R10-b, R10-c): its demo inbox and its live trace, side by side on a wide screen -
@@ -24,21 +25,14 @@ import { useRunPoll } from "./useRunPoll.js";
 //   read would take their answer's place -, and a refusal about an email that is gone is said at
 //   the inbox's top, with their name.
 // - While it runs it is what is watched: it comes to the top of the window when it appears - the run just sent, or a
-//   running one opened -, and never again by itself.
+//   running one opened -, and never again by itself. Not when it appears because a press was refused, the run running
+//   already (`below`): the head, which says so, is what comes to the top then (RunHead.jsx).
 const MORE = { explanation: getRunExplanation };
 
-// under the console's bar, where that stays in sight (App's .topbar: one row or two, and it scrolls away on a phone)
-const GAP = 8;
-function toTheTop(box) {
-  const bar = document.querySelector(".topbar");
-  const covered = bar && getComputedStyle(bar).position === "sticky" ? bar.offsetHeight : 0;
-  box.style.scrollMarginTop = `${covered + GAP}px`;
-  box.scrollIntoView?.({ block: "start" });
-}
-
-export default function RunLive({ tenantId, run, onStale }) {
+export default function RunLive({ tenantId, run, onStale, below }) {
   const latest = useLatest();
   const box = useRef(null);
+  const watched = useRef(false);                           // brought to the top, or left under the head: once
   const [messages, setMessages] = useState(null);
   const [error, setError] = useState("");
   const [chosen, setChosen] = useState(null);              // {id, name}: the person; null until the inbox is read
@@ -56,7 +50,11 @@ export default function RunLive({ tenantId, run, onStale }) {
     }).catch((e) => current() && setError(e.message));
   }, [tenantId, run.id, latest]);
   useEffect(() => { read(); }, [read]);
-  useLayoutEffect(() => { if (run.status === "running") toTheTop(box.current); }, [run.status]);
+  useLayoutEffect(() => {
+    if (run.status !== "running" || watched.current) return;
+    watched.current = true;
+    if (!below) toTheTop(box.current);
+  }, [run.status, below]);
 
   async function standIn(what, call, message) {
     if (busy) return;

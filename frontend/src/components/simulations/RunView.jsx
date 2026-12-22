@@ -18,7 +18,7 @@ import { EVENTS_MAX, newest, numbered, progress, shownDrafts, standing } from ".
 //   one writer of it at a time (hooks.js useLatest), so a read that answers late never puts back what a change made.
 // - A refusal is the server's own sentence, beside the button that asked - and the run is read again, as it may have
 //   changed (sent in another tab, a cap reached); a change whose answer cannot be read is said as made (UNREAD_CHANGE)
-//   and read again too. A line whose place is gone is said in the run's head.
+//   and read again too. A line whose place is gone is said in the run's head, which then comes into sight.
 // - What else asks for the run to be read - the poll, the inbox - asks it only while no change is on its way (`again`):
 //   the read would take its answer's place, and a refused Halt would never be said.
 // - A refused request to Claude offers the simulated and the kept drafts (decision 15), each kind's until a draft of it
@@ -133,13 +133,14 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   const offer = standing(refused, kinds);
   const told = unmet && note === unmet.note && !standing(unmet, kinds) ? NOTHING : note;
   const line = places.includes(told.at) ? told : { ...told, at: "run" };
+  const moved = line !== told && told.at !== "run" && (told.err || told.ok) ? told : null;
   return (
     <div className="stack fade-in">
       {goBack}
-      <RunHead run={shown} step={step} missing={missing} heading={heading} busy={busy} note={line} stale={readErr}
-               onHalt={halt} onComplete={complete} onRead={again} />
+      <RunHead run={shown} step={step} missing={missing} heading={heading} busy={busy} note={line} moved={moved}
+               stale={readErr} onHalt={halt} onComplete={complete} onRead={again} />
       {/* once it is sent: its demo inbox and what comes of it (RunLive.jsx) */}
-      {!unsent && <RunLive tenantId={tenantId} run={run} onStale={again} />}
+      {!unsent && <RunLive tenantId={tenantId} run={run} onStale={again} below={Boolean(moved)} />}
       {draftable && (
         <DraftStep run={shown} kinds={kinds} missing={missing} context={context} chosen={chosen} onChoose={setPicked}
                    busy={busy} note={line} refused={offer} onClaude={claude} onDraft={draft} onRead={again} />

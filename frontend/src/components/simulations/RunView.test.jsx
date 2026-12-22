@@ -106,9 +106,14 @@ describe("what each state allows", () => {
 
   describe("the inbox and the trace come to the top of the window", () => {
     const asked = [];
+    const tops = [];                                                        // what was brought there, each time
     beforeEach(() => {
       asked.length = 0;
-      Element.prototype.scrollIntoView = function scroll() { asked.push([this.className, this.style.scrollMarginTop]); };
+      tops.length = 0;
+      Element.prototype.scrollIntoView = function scroll() {
+        tops.push(this);
+        asked.push([this.className, this.style.scrollMarginTop]);
+      };
     });
     afterEach(() => { delete Element.prototype.scrollIntoView; });
 
@@ -141,6 +146,47 @@ describe("what each state allows", () => {
       opened(run);
       expect(asked).toEqual([]);
     });
+
+    // the fourteenth check's ST-2: a press refused as the run runs already - its button is gone, so its line is said in the
+    // run's head, which the inbox at the top of the window would hide under the console's bar
+    const waiting = withDrafts(draft());
+    test.each([
+      ["the send", approved(), "send", refusal(409, "SENT_ALREADY"), "Send to 3 people", sentence("SENT_ALREADY")],
+      ["the send, its answer not to be read", approved(), "send", { body: null }, "Send to 3 people", SEND_UNREAD],
+      ["the approval", waiting, "approve", refusal(409, "APPROVES_BEFORE_SEND", { status: "running" }), "Approve this draft",
+        sentence("APPROVES_BEFORE_SEND", { status: "running" })],
+      ["the draft", waiting, "draft", refusal(409, "DRAFTS_BEFORE_SEND", { status: "running" }), "Draft again with Claude",
+        sentence("DRAFTS_BEFORE_SEND", { status: "running" })],
+    ])("%s refused as the run runs already: its head comes to the top instead, with what is said - once", async (_, run,
+      what, answer, name, words) => {
+      const { server, user } = opened(run, { [act(what)]: answer, [act("halt")]: refusal(409, "ENDED_ALREADY"),
+        [RUN_READ()]: { body: SENT } });
+      if (what === "send") await user.click(tick());
+      await user.click(button(name));
+      expect(await screen.findByRole("button", { name: "Halt" })).toBeInTheDocument();
+      const head = screen.getByText(words).closest(".panel");
+      expect(within(head).getByRole("heading", { level: 2 })).toHaveTextContent(RUN.name);
+      expect(tops).toEqual([head]);
+      await waitFor(() => expect(server.sent(MESSAGES_READ())).toHaveLength(1));
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      await user.click(button("Halt"));                               // the line goes: nothing moves
+      expect(await screen.findByText(sentence("ENDED_ALREADY"))).toBeInTheDocument();
+      expect(tops).toHaveLength(1);
+    });
+
+    test("a refusal whose place is gone while the run is still a draft: the head too; one beside its button: nothing moves",
+      async () => {
+        const { user } = opened(approved(), { [act("send")]: [refusal(409, "NOT_TICKED_TO_SEND"), DOWN],
+          [RUN_READ()]: [{ body: approved() }, { body: withDrafts(draft(APPROVAL), draft({ id: "d9" })) }] });
+        await user.click(tick());
+        await user.click(button("Send to 3 people"));
+        expect(within(tick().closest(".panel")).getByText(sentence("NOT_TICKED_TO_SEND"))).toBeInTheDocument();
+        await waitFor(() => expect(button("Send to 3 people")).not.toHaveAttribute("aria-disabled"));
+        expect(tops).toEqual([]);
+        await user.click(button("Send to 3 people"));
+        expect(await screen.findByRole("button", { name: "Approve this draft" })).toBeInTheDocument();
+        expect(tops).toEqual([screen.getByText(DOWN.body.detail).closest(".panel")]);
+      });
   });
 
   // everyone removed from the roster before the send (truth-5): the server refuses a draft and a send alike

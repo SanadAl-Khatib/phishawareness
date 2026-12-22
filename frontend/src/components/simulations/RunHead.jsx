@@ -1,13 +1,16 @@
-import React from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import { localDateTime } from "../../time.js";
 import { people } from "../shared.jsx";
 import { SIMULATED_RUN, TIERS, names, vectorWords } from "./run.js";
 import Said from "./Said.jsx";
 import Status from "./Status.jsx";
+import { toTheTop } from "./toTheTop.js";
 
 // A run's head (Phase 9c, R10-a): its name and status, its five steps with those done filled, the one thing to do
 // next, who did what and when, and - while it runs - Halt and Complete (decision 42 (1): the managers, who alone see
 // this page). While it runs what is under it is watched, so it is short: its steps and its facts are folded away.
+// `moved`: a line said here as the place it was for is gone - the button pressed with it, so the page has changed under
+// the person: the head comes to the top of the window with it, once for each such line (N3653).
 
 const NEXT = {
   empty: "Everyone this run was made for has been removed from the roster, so it cannot be drafted or sent. Make a new "
@@ -39,7 +42,9 @@ function Steps({ run, step }) {
 
 const byOn = (what, who, when) => `${what}${who ? ` by ${who}` : ""}, ${localDateTime(when)}.`;
 
-export default function RunHead({ run, step, missing, heading, busy, note, stale, onHalt, onComplete, onRead }) {
+export default function RunHead({ run, step, missing, heading, busy, note, moved, stale, onHalt, onComplete, onRead }) {
+  const box = useRef(null);
+  useLayoutEffect(() => { if (moved) toTheTop(box.current); }, [moved]);
   const wait = busy ? true : undefined;
   const next = step === "missing" ? `Next: draft the email still missing - for ${names(missing)}.` : NEXT[step];
   const running = run.status === "running";
@@ -57,7 +62,7 @@ export default function RunHead({ run, step, missing, heading, busy, note, stale
     </div>
   );
   return (
-    <div className="panel">
+    <div className="panel" ref={box}>
       <div className="panel-head">
         <h2 ref={heading} tabIndex={-1}>{run.name}</h2>
         <div className="section-actions">
