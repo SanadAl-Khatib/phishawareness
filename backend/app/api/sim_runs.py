@@ -55,9 +55,11 @@ R8 - the open and the report (decision 22 (1); SR-05, SR-10, TR-01, N3112): POST
 .../report - the demo inbox's Open and "Report phishing", a manager standing in for the person - record
 "opened" and "reported" (source "inbox"), each once whatever recorded it before, through the store every
 landing-page event takes (recipients.record_landing_events: the person's target row held, then asked again),
-and only while the run is running - asked again under that hold, so nothing is recorded once a halt is
-(N3510). The message found by the organisation, the run and its id in one query. One audit row for each event
-stored; a repeat stores nothing, takes no lock and answers the same Message (N3511).
+and only while the run is running - asked again under that hold, so one that waited while the run was ended
+records nothing (N3510, N3575). On SQLite nothing is recorded once an end has committed; on Postgres an event
+already past that question when it commits is stored a moment after it, and counts. The message found by the
+organisation, the run and its id in one query. One audit row for each event stored; a repeat stores nothing,
+takes no lock and answers the same Message (N3511).
 
 R9 - the live trace (decision 23 (1); SR-02, N3121): GET .../trace - for each of the run's people when each
 signal first came, their longest stay and, computed on read by the engine's own score_campaign on the tier and
@@ -1136,11 +1138,11 @@ def run_messages(tenant_id: str, run_id: str, db: Session = Depends(get_db),
 def _stand_in(db: Session, tenant_id: str, run_id: str, message_id: str, user: CurrentUser,
               kind: m.EventType, action: str) -> ss.MessageOut:
     """The person's `kind` - opened or reported - recorded for them by a manager (R8): once, whatever its
-    source (record_landing_events' `once`), and only while the run is running. That is asked before and again
-    under the hold of the person's row, which may have waited for another writer: a halt committed meanwhile
-    records nothing (design call N3510). One audit row when it was stored (SR-10); a repeat stores nothing,
-    takes no lock and writes no audit row (N3511). The answer is the message read again - or the 404 of a run
-    or a message deleted meanwhile."""
+    source (record_landing_events' `once`), and only while the run is running. That is asked here and again
+    by record_landing_events under the hold of the person's row, which may have waited for another writer: an
+    end committed meanwhile refuses this one too (None; design calls N3510, N3575). One audit row when it was
+    stored (SR-10); a repeat stores nothing, takes no lock and writes no audit row (N3511). The answer is the
+    message read again - or the 404 of a run or a message deleted meanwhile."""
     enforce_tenant(user, tenant_id)
     campaign, _ = find_run(db, tenant_id, run_id)
     sm, t = m.SimMessage, m.CampaignTarget
@@ -1153,9 +1155,11 @@ def _stand_in(db: Session, tenant_id: str, run_id: str, message_id: str, user: C
         raise HTTPException(409, RECORDS_WHEN_RUNNING.format(status=_value(campaign.status)))
     if not records_landing(db, campaign.id):       # its own row says it ended, whatever its status (N3210)
         raise HTTPException(409, ENDED_SO_NOT_RECORDED)
-    if record_landing_events(db, target, [{"type": kind.value}], _now(), source="inbox", once=(kind.value,)):
-        if not records_landing(db, campaign.id):   # ended while this waited: what was stored is rolled back
-            raise HTTPException(409, ENDED_SO_NOT_RECORDED)
+    stored = record_landing_events(db, target, [{"type": kind.value}], _now(), source="inbox",
+                                   once=(kind.value,))
+    if stored is None:                             # ended while this waited for the person's row
+        raise HTTPException(409, ENDED_SO_NOT_RECORDED)
+    if stored:
         _audit(db, tenant_id, user.email, action,
                {"run": campaign.id, "message": message_id, "event": kind.value})
     db.commit()
@@ -1228,8 +1232,10 @@ def _trace_line(campaign: m.Campaign, target: m.CampaignTarget, person: m.Employ
 def run_trace(tenant_id: str, run_id: str, db: Session = Depends(get_db),
               user: CurrentUser = Depends(_MANAGERS_QUIET)):
     """The run's live trace (R9): each of its people, by name, with what they did so far and how deep it went.
-    The run - its status - is read before its events: an answer whose status is no longer "running" holds
-    every event recorded while it was, so a poll stops on it and misses none (N3514)."""
+    The run - its status - is read before its events, and no event is stored for a run that ended while it
+    waited (N3575): an answer whose status is no longer "running" is the run's last, so a poll stops on it
+    (N3514). On SQLite it holds every event the run will have; on Postgres one that was past its last question
+    when the end committed may come a moment after it, and shows at the next read."""
     enforce_tenant(user, tenant_id)
     as_of = _now()
     campaign, _ = find_run(db, tenant_id, run_id)

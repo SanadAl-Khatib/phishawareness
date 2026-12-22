@@ -7,7 +7,9 @@
   own score_campaign on the tier and vector the scores use (service.scored_as): the figures a Recompute then
   stores.
 * `status` - the run's, read before its events: once it is not "running", every event the run will ever have
-  is in the same answer, so the console stops polling on it (N3514). `as_of` - when it was read.
+  is in the same answer, so the console stops polling on it (N3514) - none is stored for a run that ended
+  while it waited (N3575: test_local_run_end_races; on Postgres one past its last question when the end
+  commits may come a moment after). `as_of` - when it was read.
 * It writes nothing, and asks the database the same number of questions for 1 person and for 30.
 * Polled, so it never keeps a session alive: a poll leaves auth_sessions.last_seen_at as it was, and a session
   that only polls ends after sessions.IDLE (SR-02). The managers only; department viewers 403; another

@@ -33,8 +33,10 @@ teaching page at once. POST records "submitted" once - record_landing_events ask
 reads no body and refuses one (the teaching page, nothing recorded), and answers the teaching page. The
 "already stored?" read that decides comes after the person's target row is held (recipients.hold_target), so
 two requests at once store one event (R-c-1); a request with nothing new to store - a repeat open or send -
-takes no hold, and answers at once whoever holds the database's lock (rd-2, N3440). Each event stored writes
-an audit row, as the beacon's do (N3216). No text of Claude's ever reaches a page: both are fixed files.
+takes no hold, and answers at once whoever holds the database's lock (rd-2, N3440). Whether the run still
+records is asked again there too: a run ended while the request waited gets the teaching page, nothing
+recorded (N3575). Each event stored writes an audit row, as the beacon's do (N3216). No text of Claude's ever
+reaches a page: both are fixed files.
 
 Each page has its own headers (SR-13): the Content-Security-Policy of R4 with a new nonce each answer - the
 nonce alone in script-src, no 'self' - `Referrer-Policy: no-referrer`, `Cache-Control: no-store`
@@ -215,10 +217,11 @@ def landing_page(request: Request, db: Session = Depends(get_db)) -> HTMLRespons
     target, vector = found
     now = _now()
     token = beacon.beacon_token(db, target.tenant_id) if vector == m.AttackVector.credential_harvest else None
-    if record_landing_events(db, target, [{"type": "clicked"}], now, source="landing"):
+    stored = record_landing_events(db, target, [{"type": "clicked"}], now, source="landing")
+    if stored:
         _audit(db, target, "clicked")
     db.commit()
-    if token is None:
+    if token is None or stored is None:         # link_only - or the run ended while this waited (N3575)
         return teaching()
     if token.unreadable is not None:
         beacon.note_unreadable(target.tenant_id, token.unreadable, now)

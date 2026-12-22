@@ -247,6 +247,20 @@ def test_the_rule_in_one_place():
         assert part in rule, part
 
 
+def test_events_that_waited_for_a_rid_of_an_ended_run_are_dropped_unrecorded(client, acme, operator, ann):
+    """The one store's other caller (N3575): a local run's rid is known from its create, so nothing should
+    ever wait for one - a row that did, by hand, is not recorded for a halted run, and does not stay."""
+    run = _halted(client, acme, operator, [ann])
+    with base.SessionLocal() as s:
+        s.add(m.BeaconPending(tenant_id=acme, gophish_rid=_rid(run["id"]), events=[{"type": "clicked"}],
+                              received_at=datetime.now(timezone.utc)))
+        s.commit()
+        target = s.query(m.CampaignTarget).filter_by(campaign_id=run["id"]).one()
+        assert recipients.apply_pending(s, target) == 0
+        s.commit()
+    assert _events(run["id"]) == [] and _pending(acme) == 0
+
+
 # --- the organisation and its token, by their columns alone ------------------------------------------------
 def _saved_under_another_key(tid: str, columns) -> None:
     """The organisation's `columns` hold values saved under ANOTHER key - written straight into them, never

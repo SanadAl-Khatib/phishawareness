@@ -2159,3 +2159,22 @@ def test_the_roster_lock_holds_the_row_and_lets_the_organisations_inserts_go_on_
         other.commit()
         held.commit()
         assert other.execute(ask, {"id": tid}).scalar_one() == tid
+
+
+# --- Phase 9c, F-b: a run ended while a request that records for it waits (W1 = tr-1; N3575) ---------------
+from app.tests import local_run_end_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("what, how", local_run_end_race_cases.CASES)
+def test_a_run_ended_while_a_request_waited_records_nothing_on_postgres(what, how):
+    """The click, the form, the beacon's events, an Open and a Report: the end committed while each waits for
+    the person's target row - READ COMMITTED's next statement, records_landing under the hold, reads the run
+    ended - local_run_end_race_cases."""
+    local_run_end_race_cases.a_run_ended_while_a_request_waited_records_nothing(what, how)
+
+
+@pytest.mark.parametrize("how", ["halt", "complete"])
+def test_an_event_past_its_last_question_when_the_run_ends_counts_on_postgres(how):
+    """The declared rest (W2; no sim_runs lock - N3510): the end holds the run's rows alone, so it does not
+    wait for an Open that has asked its last question - the Open is stored a moment after it, and counts."""
+    local_run_end_race_cases.an_event_past_its_last_question_counts(how)

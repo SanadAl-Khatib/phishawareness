@@ -245,7 +245,7 @@ def _new(db, target: m.CampaignTarget, ev: dict, once: Collection[str]) -> bool:
 
 def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
                           occurred_at: datetime, *, source: str = "beacon",
-                          once: Collection[str] = ()) -> int:
+                          once: Collection[str] = ()) -> int | None:
     """Store landing-page events for a recipient - each only once (audit M4):
     a flag already recorded (by the beacon, the landing route or GoPhish) is
     skipped, and a dwell time is kept only when it beats the longest one so
@@ -254,18 +254,29 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
     decides - so two requests at once never both find a flag "not stored
     yet" (R-c-1), and a request that stores nothing - a repeat click, flag or
     form, a shorter stay - takes no lock and never waits for another writer
-    (the fifth adversarial check's rd-2; design call N3440). `source` - where
+    (the fifth adversarial check's rd-2; design call N3440). Under the hold it
+    asks first whether the campaign's events are still recorded
+    (records_landing), whatever the caller asked before: a local run halted or
+    completed while this waited for the row stores nothing, and the answer is
+    None (the ninth adversarial check's W1; design call N3575). On SQLite the
+    hold is the database's write lock, so nothing is stored once an end has
+    committed; on Postgres it is the person's row alone, which an end does not
+    wait for: an event past that question when the end commits is stored a
+    moment after it, and counts. `source` - where
     they came from, kept in each row's metadata: the beacon (its events, and
     those that waited for their rid), "landing", the local runs' landing
     route (N3112, TR-01), or "inbox", a manager's Open or Report in the demo
     inbox (R8). `once` - kinds also stored at most once, beside the flags: the
     landing route's "submitted" (TR-01), the inbox's "opened" and "reported" -
-    each otherwise added at every call. Returns how many rows were added -
-    none when nothing is new or the recipient's row is gone."""
+    each otherwise added at every call. Returns how many rows were added - 0
+    when nothing is new or the recipient's row is gone, None when the run has
+    ended."""
     if not any(_new(db, target, ev, once) for ev in events):
         return 0
     if not hold_target(db, target):
         return 0
+    if not records_landing(db, target.campaign_id):
+        return None
     stored = 0
     for ev in events:
         if not _new(db, target, ev, once):
@@ -301,7 +312,7 @@ def _apply_pending_for(db, tenant_id: str, targets: list[m.CampaignTarget]) -> i
             found = True
             received = p.received_at
             if received >= cutoff:
-                stored += record_landing_events(db, by_rid[p.gophish_rid], p.events, received)
+                stored += record_landing_events(db, by_rid[p.gophish_rid], p.events, received) or 0
             db.delete(p)
     if found:
         db.flush()
