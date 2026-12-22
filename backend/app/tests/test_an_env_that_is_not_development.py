@@ -11,6 +11,7 @@ check, and passwords could be tried without a limit. They ask the start's questi
 import hashlib
 import hmac
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -143,6 +144,19 @@ def test_the_61st_wrong_password_on_staging_is_refused(org, monkeypatch):
     codes = [caller.post("/api/v1/auth/login", data={"username": "x@y.test", "password": "n"}).status_code
              for _ in range(61)]
     assert codes == [401] * 60 + [429]
+
+
+def test_the_example_files_say_which_environments_are_strict():
+    """An operator reads the default there: it is on unless ENV names a development environment."""
+    def said(name):
+        text = (Path(__file__).resolve().parents[3] / name).read_text(encoding="utf-8")
+        return " ".join(text.replace("\n#", " ").split())
+    for name in ("backend/.env.example", "portal/.env.example"):
+        assert "off in development alone; 0 disables it everywhere" in said(name), name
+        assert "off elsewhere" not in said(name), name
+    assert ("Any ENV but a development one (development, dev, local or test) turns rate limiting on"
+            in said("backend/.env.example"))
+    assert "Anything but development refuses development keys, turns on rate limiting" in said(".env.example")
 
 
 def test_what_still_asks_for_production_itself(monkeypatch):
