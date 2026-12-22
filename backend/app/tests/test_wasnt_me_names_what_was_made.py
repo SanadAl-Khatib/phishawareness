@@ -101,6 +101,17 @@ def test_what_was_taken_back_is_left_out(stolen):
     assert "a new portal service token" in body
 
 
+def test_a_service_token_that_has_run_out_is_left_out(stolen):
+    people, browser, of = stolen
+    token_id = _make(browser, of)
+    with base.SessionLocal() as s:
+        s.get(m.ServiceToken, token_id).expires_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+        s.commit()
+    _report(browser)
+    body = _alert(people["admin2"])
+    assert "nightly" not in body and "helper@evil.test" in body
+
+
 def test_only_what_this_account_made_in_the_last_week(stolen, now):
     people, browser, of = stolen
     _make(browser, of)
