@@ -24,10 +24,25 @@ everything at once:
 - Awareness & Remediation Portal - http://localhost:8100
 - GoPhish admin (optional) - https://127.0.0.1:3333
 
-The app runs on **SQLite by default - no database to install.** In the console,
-click **Create demo organization** (seeds 60 synthetic employees + 8 campaigns and
-computes scores), then sign in with one of the demo accounts it prints. That is the
-whole loop with no external parts.
+The app runs on **SQLite by default - no database to install.** There is no
+ready-made account. The first time:
+
+1. In its first start, the API window prints a one-time **setup code**. In the
+   console, enter it under **Set up PhishAwareness** with your email address: you
+   become the super administrator.
+2. Open the link that is sent to you and choose a password. Without a mail server
+   the email is saved as a file in `backend\mail_outbox` instead of being sent.
+3. Sign in, and follow **Set up two-step sign-in** with an authenticator app on
+   your phone.
+4. On the **Organisations** page, click **Load sample data**: it makes an
+   organisation of 60 made-up employees and 8 campaigns, computes its scores, and
+   makes no accounts.
+
+That is the whole loop with no external parts.
+
+**To show a local run (Phase 9c):** double-click **`Start-Demo.bat`**. It starts
+the API and the console alone, on a demo database of their own;
+`docs/DEMO_RUN_GUIDE.md` leads through it, step by step.
 
 ## Scope & the safety boundary (read this first)
 
