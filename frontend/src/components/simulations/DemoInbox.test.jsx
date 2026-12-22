@@ -95,6 +95,14 @@ describe("one person's email", () => {
     expect(alerts()).toEqual([]);
   });
 
+  // a run sent on 31 December and shown on 1 January (truth-6): the trace names the day, and so does the inbox
+  test("opened and reported on another day than it was sent: each says its day, as the trace does", async () => {
+    const [then, later] = ["2027-01-01T06:05:12Z", "2027-01-01T06:06:00Z"];
+    drawn(SENT, { [MESSAGES_READ()]: { body: [message(ANA, { opened_at: then, reported_at: later })] } });
+    expect(await inbox().findByText(`opened ${localDate(then)}, ${localClock(then)}`)).toBeInTheDocument();
+    expect(inbox().getByText(`reported ${localDate(later)}, ${localClock(later)}`)).toBeInTheDocument();
+  });
+
   test("another person: their own email, their own link, their own Open", async () => {
     const { server, user } = drawn(SENT, { [MESSAGES_READ()]: { body: [opened(ANA), ...MESSAGES.slice(1)] },
       [standIn("open", BEN)]: { body: opened(BEN) } });

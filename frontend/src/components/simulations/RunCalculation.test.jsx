@@ -93,7 +93,7 @@ describe("what a person's events come to (calculation.js)", () => {
   test("a report after engaging multiplies the depth; without engaging it takes it to 0",
     () => {
       expect(gave(CY_REPORTED)).toEqual([["sent", "0", "being sent it adds nothing"], ["opened", "+2", ""],
-        ["clicked", "+15", ""], ["reported", "x 0.4", "after engaging - partial credit"]]);
+        ["clicked", "+15", ""], ["reported", "x 0.4", "also engaged - partial credit"]]);
       expect(work(CY_REPORTED)).toMatchObject({ rule: "partial_credit", sum: "(2 + 15) x 0.4", depth: 6.8 });
       expect(gave(BEN_REPORTED).pop()).toEqual(["reported", "to 0", "without engaging - protective credit"]);
       expect(work(BEN_REPORTED)).toMatchObject({ rule: "protective", sum: "", depth: 0 });
@@ -146,7 +146,7 @@ describe("under the inbox and the trace", () => {
         ["Sent", localClock(SENT.sent_at), "0", "being sent it adds nothing"],
         ["Opened", localClock(at("16:10")), "+2", ""], ["Clicked the link", localClock(at("16:24")), "+15", ""],
         ["Looked for 24 s", "", "+5", ""], ["Focused a field", localClock(at("16:31")), "+5", ""],
-        ["Typed without sending", localClock(at("16:48")), "0", "the form was sent instead"],
+        ["Typed", localClock(at("16:48")), "0", "the form was sent instead"],
         ["Sent the form", localClock(at("17:03")), "+30", ""]]);
       expect([...panel().querySelectorAll(".trace-step:not(.on)")].map(said)).toEqual([["Reported", "", "", ""]]);
       expect(total()).toBe("2 + 15 + 5 + 5 + 30= 57");
@@ -164,7 +164,7 @@ describe("under the inbox and the trace", () => {
       const first = panel().querySelector(".calc-steps");
       await user.click(within(screen.getByRole("group", { name: "Whose inbox" })).getByRole("button", { name: "Cy Tran" }));
       expect(first.isConnected).toBe(false);
-      expect(steps().pop()).toEqual(["Reported", localClock(at("19:40")), "x 0.4", "after engaging - partial credit"]);
+      expect(steps().pop()).toEqual(["Reported", localClock(at("19:40")), "x 0.4", "also engaged - partial credit"]);
       expect(total()).toBe("(2 + 15) x 0.4= 6.8");
       expect(equation().map(([figure]) => figure)).toEqual(["6.8", "1.3", "8.84"]);
       expect(panel()).toHaveTextContent("Without this run it would be 0.0 now: the run's share is +8.8.");

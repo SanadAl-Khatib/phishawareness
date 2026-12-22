@@ -24,8 +24,9 @@ function noteOf(key, p) {
   if (key === "stay" && stayed(p) && p.longest_stay_s <= STAY_SCORES_ABOVE_S) {
     return `scores above ${STAY_SCORES_ABOVE_S} s`;
   }
+  if (key === "typed" && p.typed_at && p.submitted_at) return "counted in the sent form";
   if (key === "reported" && p.reported_at) {
-    return engaged(p) ? "after engaging - partial credit" : "without engaging - protective credit";
+    return engaged(p) ? "also engaged - partial credit" : "without engaging - protective credit";
   }
   return "";
 }
@@ -35,10 +36,22 @@ export function signals(vector, p) {
   return STEPS.filter((s) => vector !== "link_only" || !s.form).map((s) => {
     const stay = s.key === "stay";
     const reached = stay ? stayed(p) : Boolean(p[s.at]);
-    const words = stay && reached ? `Looked for ${p.longest_stay_s} s` : s.words;
+    // the beacon tells the typing whenever the page is hidden: true until the form is sent, not after
+    const sent = s.key === "typed" && reached && p.submitted_at;
+    const words = stay && reached ? `Looked for ${p.longest_stay_s} s` : sent ? s.short : s.words;
     return { key: s.key, tone: s.tone, reached, at: stay ? null : p[s.at], note: noteOf(s.key, p), words,
              short: s.short || words };
   });
+}
+
+// The depth in points, of the most an email of this vector can come to: every step once, but for the typing - it scores
+// only while the form is not sent (engine.score_campaign). Pinned to constants.py by the test. (The engine's own
+// penetration ratio counts both, so it never reaches 1.)
+const MOST = { form: 57, link: 17 };
+export function pointsOf(vector, p) {
+  const most = vector === "link_only" ? MOST.link : MOST.form;
+  return { most, share: Math.round((100 * p.compromise_depth) / most),
+           words: `${p.compromise_depth} of at most ${most} points${p.reported_at ? ", after the report's credit" : ""}` };
 }
 
 // when a signal came: the clock to the second - and its day, when that is not the send's

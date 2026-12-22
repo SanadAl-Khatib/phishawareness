@@ -1,6 +1,6 @@
 import React from "react";
 import { Icon } from "../icons.jsx";
-import { signals, whenOf } from "./trace.js";
+import { pointsOf, signals, whenOf } from "./trace.js";
 
 // The live trace of a sent run (Phase 9c, R10-c; R9; decision 23 (1)): what the people did, as it comes. The person
 // chosen - here or in the demo inbox beside it -, large: the depth, and each signal in the order it comes, lit as it
@@ -11,15 +11,15 @@ const toneOf = (list) => list.filter((s) => s.reached && s.key !== "reported").p
 
 function One({ person: p, run }) {
   const list = signals(run.vector, p);
-  const share = Math.round(p.penetration_ratio * 100);
+  const points = pointsOf(run.vector, p);
   return (
     <>
       <div className="trace-head">
         <h3>{p.full_name}</h3>
         <div><span className="trace-number">{p.compromise_depth}</span> <span className="faint">depth</span></div>
       </div>
-      <div className="trace-bar"><div className={`tone-${toneOf(list)}`} style={{ width: `${share}%` }} /></div>
-      <p className="trace-share faint">{share}% of what this email can reach</p>
+      <div className="trace-bar"><div className={`tone-${toneOf(list)}`} style={{ width: `${points.share}%` }} /></div>
+      <p className="trace-share faint">{points.words}</p>
       <ol className="trace-steps">
         {list.map((s) => (
           <li key={s.key} className={`trace-step tone-${s.tone}${s.reached ? " on" : ""}`}>

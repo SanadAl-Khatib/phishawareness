@@ -1,7 +1,7 @@
 import React from "react";
-import { localClock } from "../../time.js";
 import Mail from "./Mail.jsx";
 import Said from "./Said.jsx";
+import { whenOf } from "./trace.js";
 
 // The demo inbox of a sent run (Phase 9c, R10-b; R8; decision 22 (1)): one person's email at a time, the person chosen
 // here or in the live trace. Nothing was sent by email, and it says so. While the run is running an email is closed
@@ -44,13 +44,13 @@ export default function DemoInbox({ messages, error, onReload, person, onChoose,
               {running ? <p>You stand in for <strong>{message.full_name}</strong></p>
                 : <p>This run has ended: nothing more is recorded.</p>}
               <div className="section-actions">
-                {opened ? <span className="tag">opened {localClock(opened)}</span> : running && (
+                {opened ? <span className="tag">opened {whenOf(opened, message.sent_at)}</span> : running && (
                   <button type="button" className="btn btn-primary" aria-disabled={wait}
                           onClick={() => onOpen(message)}>
                     {busy === `open:${message.id}` ? "Opening..." : "Open"}
                   </button>
                 )}
-                {reported ? <span className="tag reported">reported {localClock(reported)}</span> : running && (
+                {reported ? <span className="tag reported">reported {whenOf(reported, message.sent_at)}</span> : running && (
                   <button type="button" className="btn" onClick={() => onReport(message)} aria-disabled={wait}>
                     {busy === `report:${message.id}` ? "Reporting..." : "Report phishing"}
                   </button>

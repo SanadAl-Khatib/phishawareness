@@ -11,7 +11,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "../../App.jsx";
 import Simulations from "../Simulations.jsx";
 import RunView from "./RunView.jsx";
-import { STAY_SCORES_ABOVE_S, signals, whenOf } from "./trace.js";
+import { STAY_SCORES_ABOVE_S, pointsOf, signals, whenOf } from "./trace.js";
 import { POLL_MS } from "./useRunPoll.js";
 import { localClock, localDate } from "../../time.js";
 import { backend } from "../../test/aiProvider.js";
@@ -54,7 +54,41 @@ describe("one person's signals (trace.js)", () => {
     expect(words("link_only", traced(ANA, { clicked_at: at("16:24") }))).toEqual(["+ Sent", "- Opened",
       "+ Clicked the link", "- Reported"]);
     expect(words("credential_harvest", ALL)).toEqual(["+ Sent", "+ Opened", "+ Clicked the link", "+ Looked for 24 s",
-      "+ Focused a field", "+ Typed without sending", "+ Sent the form", "- Reported"]);
+      "+ Focused a field", "+ Typed", "+ Sent the form", "- Reported"]);
+  });
+
+  // the beacon tells the typing whenever the landing page is hidden - a look at this console is enough -, and its time
+  // stays when the form is then sent (the thirteenth check's model-3)
+  test("typed without sending is said only while the form has not been sent; from then on it counts in the sent form",
+    () => {
+      const typed = (more) => signals("credential_harvest", traced(ANA, { typed_at: at("16:48"), ...more }))[5];
+      expect(typed()).toMatchObject({ reached: true, words: "Typed without sending", note: "" });
+      expect(typed({ submitted_at: at("17:03") })).toMatchObject({ reached: true, words: "Typed", at: at("16:48"),
+        note: "counted in the sent form" });
+      expect(typed({ typed_at: null, submitted_at: at("17:03") })).toMatchObject({ reached: false,
+        words: "Typed without sending", note: "" });
+    });
+
+  // the most a run of each vector can come to (truth-1): every step once, but for the typing - it scores only while the
+  // form is not sent, so the two never add up
+  test("the depth is said in points, of the most its email can come to - by the engine's constants", () => {
+    const constants = backend("scoring", "constants.py");
+    const points = Object.fromEntries([.../\nCD_POINTS = \{([^}]*)\}/.exec(constants)[1].matchAll(/"(\w+)": (\d+),/g)]
+      .map(([, step, n]) => [step, Number(n)]));
+    const reachable = (vector) => [...new RegExp(`\n {4}"${vector}": \\[([^\\]]*)\\]`).exec(constants)[1]
+      .matchAll(/"(\w+)"/g)].map(([, step]) => step);
+    for (const vector of ["credential_harvest", "link_only"]) {
+      const most = reachable(vector).filter((s) => s !== "typed_no_submit").reduce((sum, s) => sum + points[s], 0);
+      expect(pointsOf(vector, traced(ANA)).most).toBe(most);
+    }
+    expect(backend("scoring", "engine.py")).toContain('if "typed_no_submit" in types and "submitted" not in types:');
+    const said = (vector, more) => pointsOf(vector, traced(ANA, more));
+    expect(said("credential_harvest", { compromise_depth: 57 })).toEqual({ most: 57, share: 100,
+      words: "57 of at most 57 points" });
+    expect(said("link_only", { compromise_depth: 17 })).toMatchObject({ share: 100, words: "17 of at most 17 points" });
+    expect(said("credential_harvest", { compromise_depth: 22.8, reported_at: at("18:00") })).toEqual({ most: 57, share: 40,
+      words: "22.8 of at most 57 points, after the report's credit" });
+    expect(said("credential_harvest", {})).toMatchObject({ share: 0, words: "0 of at most 57 points" });
   });
 
   test("a stay says when it is too short to score: the engine's own threshold", () => {
@@ -66,14 +100,16 @@ describe("one person's signals (trace.js)", () => {
     expect(stay(null)).toMatchObject({ reached: false, note: "" });
   });
 
-  test("a report says what it does to the depth, by the engine's rule: alone it protects, after any engagement it is "
+  test("a report says what it does to the depth, by the engine's rule: alone it protects, with any engagement it is "
     + "partial credit", () => {
     const report = (more) => signals("credential_harvest", traced(ANA, { reported_at: at("18:00"), ...more })).pop();
     expect(report({ opened_at: at("16:10") })).toMatchObject({ reached: true, note: "without engaging - protective credit" });
     for (const more of [{ clicked_at: at("16:24") }, { longest_stay_s: 0 }, { field_focus_at: at("16:31") },
       { typed_at: at("16:48") }, { submitted_at: at("17:03") }]) {
-      expect(report(more).note).toBe("after engaging - partial credit");
+      expect(report(more).note).toBe("also engaged - partial credit");
     }
+    // the engine asks no order, and neither does the word: a report made first, the click after it (truth-3)
+    expect(report({ reported_at: at("16:00"), clicked_at: at("16:24") }).note).toBe("also engaged - partial credit");
     expect(signals("credential_harvest", traced(ANA)).pop().note).toBe("");
     expect(backend("scoring", "constants.py")).toMatch(
       /ENGAGEMENT_EVENTS = frozenset\(\{\s*"clicked", "dwell", "field_focus", "typed_no_submit", "submitted",/);
@@ -95,11 +131,12 @@ describe("the trace beside the inbox", () => {
     await waitFor(() => expect(shownFor()).toBe("Ana Lima"));
     expect(steps(true)).toEqual([["Sent", localClock(SENT.sent_at)], ["Opened", localClock(at("16:10"))],
       ["Clicked the link", localClock(at("16:24"))], ["Looked for 24 s", ""],
-      ["Focused a field", localClock(at("16:31"))], ["Typed without sending", localClock(at("16:48"))],
+      ["Focused a field", localClock(at("16:31"))], ["Typed", localClock(at("16:48"))],
       ["Sent the form", localClock(at("17:03"))]]);
     expect(steps(false)).toEqual([["Reported", ""]]);
     expect(depth()).toBe("57");
-    expect(panel()).toHaveTextContent("85% of what this email can reach");
+    expect(panel()).toHaveTextContent("57 of at most 57 points");
+    expect(panel().querySelector(".trace-bar > div").style.width).toBe("100%");
     expect(live().getByText("live")).toBeInTheDocument();
     const lines = within(live().getByRole("list", { name: "Everyone in the run" })).getAllByRole("button");
     expect(lines.map((b) => [b.querySelector(".trace-name").textContent, b.querySelector(".trace-last").textContent,
