@@ -176,9 +176,9 @@ def _hold_for_delete(db: Session, tenant_id: str, campaign_id: str) -> None:
 
     The order is the run's own writes' (N3527): the organisation's row, as every roster writer, the send, the
     sync and the recompute take it first (tenancy.lock_roster - the id selected, never the row, N2984); the
-    run's row, as the send's claim and the halt take it before the campaign's; its targets', as a landing hit,
-    a webhook and an edit of the link take theirs before the campaign's; then the campaign's - from there on
-    nothing new can refer to it.
+    run's row, as the send's claim and the halt take it before the campaign's; its targets', as a landing hit
+    (recipients.record_landing_events), a webhook and an edit of the link take theirs before the campaign's;
+    then the campaign's - from there on nothing new can refer to it.
 
     But a draft's store or approval takes the campaign's row before the run's (sim_runs._hold_unsent, N3492),
     so this never WAITS for that row while it holds another: held by another request, everything is let go,

@@ -31,6 +31,7 @@ from app.api.two_step import BUSY
 from app.db import models as m
 from app.main import app
 from app.tests.gophish_race_cases import STORE, Told
+from app.tests.landing_race_cases import BEACON, TOKEN, _pc
 from app.tests.local_run_draft_race_cases import WAIT, _before, _organisation, _run, _waits_or_ends
 from app.tests.local_runs import draft, runs_path, signed_in
 
@@ -169,6 +170,39 @@ def a_delete_as_an_event_is_stored_takes_it_too():
            ((200, "recorded"), (200, told.cid)), told.cid)
 
 
+def _landing(run: Run) -> dict:
+    """What a sent run's person does on its landing page, by name: a request to be called, which answers its
+    status code - the link opened, the form sent, a flag of the page's beacon. Each stores its event through
+    recipients.record_landing_events, as the demo inbox's Open and Report do."""
+    with base.SessionLocal() as s:
+        s.get(m.Tenant, run.tid).ingest_token = TOKEN
+        rid = s.scalars(select(m.CampaignTarget.gophish_rid)
+                        .where(m.CampaignTarget.campaign_id == run.id)).first()
+        s.commit()
+    link = f"/sim/l?rid={rid}"
+    flag = {"token": TOKEN, "rid": rid, "events": [{"type": "field_focus"}]}
+    return {"the link opened": lambda: _pc().get(link).status_code,
+            "the form sent": lambda: _pc().post(link).status_code,
+            "the beacon's flag": lambda: _client().post(BEACON.format(run.tid), json=flag).status_code}
+
+
+LANDING = {"the link opened": 200, "the form sent": 200, "the beacon's flag": 202}
+
+
+def a_delete_as_a_landing_event_is_stored_takes_it_too():
+    """The person's request holds their target's row and is about to store its event, whose foreign key asks
+    for the campaign's: a delete that held the campaign while it waited for the target would deadlock."""
+    for what, code in LANDING.items():
+        run = Run(sent=True)
+        _holds(at_once(_landing(run)[what], run.delete, STORE), (code, (200, run.id)), run.id)
+
+
+def a_landing_event_as_its_run_is_deleted_is_not_stored():
+    for what, code in LANDING.items():
+        run = Run(sent=True)
+        _holds(at_once(run.delete, _landing(run)[what], DELETE_CAMPAIGN), ((200, run.id), code), run.id)
+
+
 def an_event_told_as_its_campaign_is_deleted_is_not_stored():
     told = Told()
     auth, _ = signed_in(told.tid, "operator")
@@ -256,6 +290,8 @@ def a_delete_right_after_an_edit_leaves_the_edit_its_answer():
 CASES = [a_delete_as_the_run_is_sent_waits_for_the_send, a_send_as_the_run_is_deleted_finds_it_gone,
          a_delete_as_the_run_ends_waits_for_its_end, an_end_as_the_run_is_deleted_finds_it_gone,
          a_delete_as_an_event_is_stored_takes_it_too, an_event_told_as_its_campaign_is_deleted_is_not_stored,
+         a_delete_as_a_landing_event_is_stored_takes_it_too,
+         a_landing_event_as_its_run_is_deleted_is_not_stored,
          a_delete_as_the_events_api_stores_takes_it_too,
          a_delete_as_the_scores_are_computed_again_takes_them_too,
          a_delete_as_its_link_is_changed_waits_for_the_edit,
