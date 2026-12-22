@@ -25,9 +25,11 @@ venv/
 
 # Secrets live in the compose environment, never in the image - nor a .env left
 # in make_local_secrets.py's private temporary folder (Docker anchors ".env" at
-# the root of the build context)
+# the root of the build context), nor a copy a person keeps beside it
 .env
 **/.env
+**/.env.*
+!**/.env.example
 
 # Tests are not needed at runtime
 app/tests/

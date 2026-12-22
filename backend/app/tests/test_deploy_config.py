@@ -159,6 +159,10 @@ def test_both_env_examples_name_every_trusted_countries_setting():
             assert re.search(rf"^{prefix}{name}=$", text, re.M), f"{app}: {prefix}{name} not empty"
 
 
+# what a person calls a copy of a .env kept beside it (setup.ps1 asks for a backup), and other .env files
+KEY_FILE_COPIES = (".env.bak", ".env.old", ".env.backup", ".env.2026-12-22", ".env.production")
+
+
 def test_backend_image_never_contains_local_data_or_environments():
     """Final DB review (Phase 4): `docker compose build` copied the whole
     backend folder into the image - the real roster database
@@ -174,13 +178,14 @@ def test_backend_image_never_contains_local_data_or_environments():
                  ".venv/Scripts/python.exe", ".env", ".pytest_cache/v/x",
                  ".ruff_cache/x", "app/__pycache__/main.cpython-312.pyc",
                  "app/tests/test_api.py",
-                 "..env.0123abcd.tmp/.env"]          # make_local_secrets.py's private folder (5d)
+                 "..env.0123abcd.tmp/.env",          # make_local_secrets.py's private folder (5d)
+                 *KEY_FILE_COPIES, *(f"kept/{name}" for name in KEY_FILE_COPIES)]
     for rel in must_skip:
         assert _docker_ignored(rel, patterns), rel
     must_keep = ["app/main.py", "app/db/migrate.py", "migrations/env.py",
                  "migrations/versions/b4c5d6e7f8a9_drop_redundant_indexes.py",
                  "alembic.ini", "requirements.txt", "scripts/rotate_encryption_key.py",
-                 ".env.example"]
+                 ".env.example", "kept/.env.example"]
     for rel in must_keep:
         assert not _docker_ignored(rel, patterns), rel
 
@@ -190,6 +195,27 @@ def test_the_backend_restarts_after_a_failed_start():
     a database that is not ready) stops the backend; compose starts it
     again rather than leaving the service down."""
     assert _services()["backend"]["restart"] == "unless-stopped"
+
+
+def test_a_copy_of_a_key_file_is_never_committed():
+    """Final security review, scripts-8: git ignored .env alone. setup.ps1 asks for a backup of both key
+    files, and the databases' copies beside them are ignored, so the folder looked safe - and the next
+    `git add -A` committed SECRET_KEY and ENCRYPTION_KEY from a backend/.env.bak. The four example files are
+    not ignored."""
+    import shutil
+    import subprocess
+
+    import pytest
+    if not shutil.which("git"):
+        pytest.skip("git is not available")
+    repo = Path(__file__).resolve().parents[3]
+
+    def ignored(rel):
+        return subprocess.run(["git", "check-ignore", "-q", "--no-index", rel], cwd=repo).returncode == 0
+    for folder in ("", "backend/", "portal/", "frontend/"):
+        for name in (".env", *KEY_FILE_COPIES):
+            assert ignored(folder + name), f"{folder}{name} is not git-ignored"
+        assert (repo / folder / ".env.example").is_file() and not ignored(f"{folder}.env.example"), folder
 
 
 def test_database_copies_and_journals_are_never_committed():

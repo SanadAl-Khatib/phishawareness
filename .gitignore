@@ -17,7 +17,10 @@ country_data/
 # the portal's uploaded policy files (routes_admin.py _POLICY_DIR, under the portal's folder)
 portal/data/
 .pytest_cache/
+# the key files, and every copy a person keeps beside one (.env.bak, .env.old, .env.production)
 .env
+.env.*
+!.env.example
 
 # Node / frontend
 node_modules/
