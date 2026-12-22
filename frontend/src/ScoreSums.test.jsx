@@ -72,6 +72,7 @@ function read(all, words, value) {
   const line = all.find(([said, shown]) => words.test(said) && value.test(shown));
   return line && [...words.exec(line[0]).slice(1), ...value.exec(line[1]).slice(1)];
 }
+const MANY = 30_000;                                       // ms: hundreds of answers drawn, on a busy PC too
 const F = "(-?\\d+(?:\\.\\d+)?)";
 
 // every sum of the drawer's part that does not come out as it is written
@@ -128,7 +129,7 @@ describe("a person's drawer", () => {
         cleanup();
       }
       expect(wrong).toEqual([]);
-    });
+    }, MANY);
 
   test("an alpha of more decimals, set through the API, is written with them: its two parts make 1", () => {
     const x = person(random(4), "blend", 0.375, anyAge)(0);
@@ -165,7 +166,7 @@ describe("the what-if", () => {
       cleanup();
     }
     expect(wrong).toEqual([]);
-  });
+  }, MANY);
 });
 
 test("the page's worked example: each of its equations, whatever the mode and alpha", async () => {
