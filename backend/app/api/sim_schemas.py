@@ -2,9 +2,9 @@
 
 Area R's own module (2.3: no new model goes into schemas.py). Each answer is written as the plan writes it,
 so the console's shape checks (simApi.js, R10) code against the plan: `Run` (RunOut), its list row
-(RunRowOut), the run form's context (ContextOut) and `Message` (MessageOut). The send's body is SendIn. A
-refusal is ErrorOut ({detail: a sentence}) - or FastAPI's own 422 for a body of the wrong shape, which never
-echoes what was sent (main.py's handler).
+(RunRowOut), the run form's context (ContextOut) and `Message` (MessageOut). The send's body is SendIn, the
+open's and the report's NothingIn. A refusal is ErrorOut ({detail: a sentence}) - or FastAPI's own 422 for a
+body of the wrong shape, which never echoes what was sent (main.py's handler).
 """
 from __future__ import annotations
 
@@ -97,6 +97,11 @@ class SendIn(BaseModel):
     """POST .../sim/runs/{id}/send: the "authorised" tick, as a GoPhish launch asks it (decision 42 (1)) - a
     strict true or false: "true", 1 and null are not a tick."""
     authorized: Annotated[bool, Field(strict=True)]
+
+
+class NothingIn(BaseModel):
+    """POST .../messages/{id}/open and .../report (R8): `{}` - the address says it all. A field is refused."""
+    model_config = ConfigDict(extra="forbid")
 
 
 class RunPersonOut(BaseModel):
@@ -222,7 +227,8 @@ class MessageOut(BaseModel):
     person's target's rid - the only link it has; null when the target has no rid (N3214: the plan's `link:
     text` became `text?`). `simulated`: the simulated provider wrote its draft
     ("Simulated - not written by Claude"); `kept_from_at`: its draft was kept from an earlier run's
-    (decision 34). `opened_at`, `reported_at`: the inbox's open and report, null until R8."""
+    (decision 34). `opened_at`, `reported_at`: when the inbox's Open and Report first recorded the person's
+    "opened" and "reported" (R8) - null: not yet."""
     id: str
     employee_id: str
     full_name: str

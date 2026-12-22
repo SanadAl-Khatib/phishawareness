@@ -64,30 +64,32 @@ def test_a_run_deleted_between_the_look_up_and_the_hold_stores_nothing(fresh_db)
         assert s.query(m.AuditLog).filter_by(tenant_id=tid, action="ingest_landing_event").count() == 0
 
 
-LOCK_WAIT = 1       # seconds: the app's busy timeout in the test below (its own is 30 - base.engine_options)
+LOCK_WAIT = 1       # seconds: the app's busy timeout under write_lock_held (its own: base.engine_options, 30)
+
+
+@contextmanager
+def write_lock_held(engine):
+    """SQLite's write lock held by another connection - the database's, whichever rows it writes - while the
+    app's own waits for it LOCK_WAIT seconds only (`engine`: the test's fresh_db)."""
+    url = engine.url.render_as_string(hide_password=False)
+    options = base.engine_options(url)
+    waits = {**options["connect_args"], "timeout": LOCK_WAIT}
+    short = create_engine(url, **{**options, "connect_args": waits})
+    holder = sqlite3.connect(engine.url.database, timeout=5, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    base.engine = short
+    base.SessionLocal.configure(bind=short)
+    try:
+        yield
+    finally:
+        base.SessionLocal.configure(bind=engine)
+        base.engine = engine
+        holder.execute("ROLLBACK")
+        holder.close()
+        short.dispose()
 
 
 def test_a_request_that_stores_nothing_answers_at_once_while_another_writer_holds_the_lock(fresh_db):
     """The fifth adversarial check's rd-2 (its probe, as a test): another connection holds SQLite's write lock
-    - the database's, whichever rows it writes - while the requests come (landing_race_cases)."""
-
-    @contextmanager
-    def held(tenant_id, campaign_id):
-        url = fresh_db.url.render_as_string(hide_password=False)
-        options = base.engine_options(url)
-        waits = {**options["connect_args"], "timeout": LOCK_WAIT}
-        short = create_engine(url, **{**options, "connect_args": waits})
-        holder = sqlite3.connect(fresh_db.url.database, timeout=5, isolation_level=None)
-        holder.execute("BEGIN IMMEDIATE")
-        base.engine = short
-        base.SessionLocal.configure(bind=short)
-        try:
-            yield
-        finally:
-            base.SessionLocal.configure(bind=fresh_db)
-            base.engine = fresh_db
-            holder.execute("ROLLBACK")
-            holder.close()
-            short.dispose()
-
-    cases.nothing_to_store_waits_for_no_lock(held)
+    while the requests come (landing_race_cases)."""
+    cases.nothing_to_store_waits_for_no_lock(lambda tenant_id, campaign_id: write_lock_held(fresh_db))

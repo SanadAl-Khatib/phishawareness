@@ -2044,3 +2044,48 @@ def test_a_runs_draft_or_approval_and_another_request_at_once_on_postgres(case):
     after the run's send is not kept (its store holds the run's row and finds it sent) -
     local_run_draft_race_cases."""
     case()
+
+
+# --- Phase 9c, R-g: the demo inbox's Open and Report at once on Postgres (R8; TR-01, SR-10) ----------------
+from app.tests import local_run_inbox_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", local_run_inbox_race_cases.CASES, ids=lambda case: case.__name__)
+def test_two_requests_for_one_message_at_once_record_once_on_postgres(case):
+    """Two Opens or two Reports of one message at once store one event and one audit row: the second waits
+    for the first's commit at the person's target row (recipients.hold_target), then READ COMMITTED's next
+    statement reads what it stored - local_run_inbox_race_cases."""
+    case()
+
+
+def test_an_open_recorded_already_waits_for_no_row_on_postgres():
+    """The rd-2 rule for the inbox: while another transaction holds the person's target row, an Open recorded
+    already answers at once; a first Report waits for the row and gives up (the app's lock_timeout, 1 s here
+    alone)."""
+    from contextlib import contextmanager
+
+    from sqlalchemy import create_engine, update
+
+    @contextmanager
+    def held(tenant_id, run_id):
+        options = base.engine_options(PG)
+        args = dict(options["connect_args"])
+        args["options"] = f"{args.get('options', '')} -c lock_timeout=1000".strip()
+        short = create_engine(PG, **{**options, "connect_args": args})
+        own, bind = base.engine, base.SessionLocal.kw.get("bind")
+        holder = own.connect()
+        tx = holder.begin()
+        t = m.CampaignTarget
+        holder.execute(update(t).where(t.campaign_id == run_id).values(effective_tier=t.effective_tier))
+        base.engine = short
+        base.SessionLocal.configure(bind=short)
+        try:
+            yield
+        finally:
+            base.SessionLocal.configure(bind=bind)
+            base.engine = own
+            tx.rollback()
+            holder.close()
+            short.dispose()
+
+    local_run_inbox_race_cases.a_repeat_waits_for_no_lock(held)

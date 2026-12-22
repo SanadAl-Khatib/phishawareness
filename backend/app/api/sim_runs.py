@@ -51,6 +51,14 @@ completed), once and only after its send, each with its audit row; neither asks 
 .../messages answers the run's messages as the demo inbox shows them, each with its link made on read - none
 when the person's target has no rid (N3214).
 
+R8 - the open and the report (decision 22 (1); SR-05, SR-10, TR-01, N3112): POST .../messages/{mid}/open and
+.../report - the demo inbox's Open and "Report phishing", a manager standing in for the person - record
+"opened" and "reported" (source "inbox"), each once whatever recorded it before, through the store every
+landing-page event takes (recipients.record_landing_events: the person's target row held, then asked again),
+and only while the run is running - asked again under that hold, so nothing is recorded once a halt is
+(N3510). The message found by the organisation, the run and its id in one query. One audit row for each event
+stored; a repeat stores nothing, takes no lock and answers the same Message (N3511).
+
 R3's link (N3110): a message's only link is message_link(rid) - `<base>/sim/l?rid=<rid>`, our own landing
 page on this PC. The base, landing_base(), is SIM_LANDING_BASE when it is http://127.0.0.1:<port> or
 http://[::1]:<port>, else http://127.0.0.1:8000 - never localhost (the console's cookies' host, SR-06) and
@@ -63,6 +71,7 @@ import secrets
 import threading
 import unicodedata
 from datetime import datetime, timezone
+from typing import Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -79,7 +88,7 @@ from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
-from app.integrations.recipients import effective_tier
+from app.integrations.recipients import effective_tier, record_landing_events, records_landing
 from app.logging_config import get_logger
 
 log = get_logger(__name__)
@@ -185,6 +194,12 @@ COMPLETES_WHEN_RUNNING = ("A run completes only while it is running, and this on
                           "changed.")
 ENDED_ALREADY = "This run was halted or completed already. Nothing was changed."
 NEVER_SENT = "This run was never sent, so there is nothing to halt or complete. Nothing was changed."
+# the open and the report (R8)
+MESSAGE_NOT_FOUND = "message not found"
+RECORDS_WHEN_RUNNING = ("An open or a report is recorded only while the run is running, and this one is "
+                        "{status}. Nothing was recorded.")
+ENDED_SO_NOT_RECORDED = ("This run was halted or completed already, and an ended run records nothing. "
+                         "Nothing was recorded.")
 
 _READ_REFUSALS = s.refusals(401, 403, 404)
 _SEND_REFUSALS = {
@@ -205,6 +220,12 @@ _END_REFUSALS = {
     409: {"model": s.ErrorOut,
           "description": "The run is not running - it was never sent, or it was halted or completed "
                          "already. Nothing was changed."},
+}
+_STAND_IN_REFUSALS = {
+    **s.refusals(401, 403, 404),
+    409: {"model": s.ErrorOut,
+          "description": "The run is not running - it was halted or completed, meanwhile too. Nothing was "
+                         "recorded."},
 }
 _DRAFT_REFUSALS = {
     **s.refusals(401, 403, 404),
@@ -1054,6 +1075,41 @@ def complete_run(tenant_id: str, run_id: str, db: Session = Depends(get_db),
                 "complete_sim_run")
 
 
+# --- R3 and R8: the demo inbox - the run's messages, their open and report ----------------------------------
+def _first_times(db: Session, campaign: m.Campaign,
+                 *kinds: m.EventType) -> dict[tuple[str, m.EventType], datetime]:
+    """When each person of the run first had an event of each of `kinds` - {(the person's id, the kind): the
+    time} - in one query."""
+    e = m.InteractionEvent
+    rows = db.execute(select(e.employee_id, e.event_type, func.min(e.occurred_at))
+                      .where(e.tenant_id == campaign.tenant_id, e.campaign_id == campaign.id,
+                             e.event_type.in_(kinds))
+                      .group_by(e.employee_id, e.event_type))
+    return {(who, kind): at for who, kind, at in rows}
+
+
+def _messages(db: Session, campaign: m.Campaign, message_id: str | None = None) -> list[ss.MessageOut]:
+    """The run's messages by name - or the one of `message_id`, if it is the run's - as the demo inbox shows
+    them (`Message`): two queries, whatever their number."""
+    sm, t, e, d = m.SimMessage, m.CampaignTarget, m.Employee, m.AIDraft
+    found = (db.query(sm, t.gophish_rid, e.full_name, d.provider, d.kept_from_at)
+             .join(t, t.id == sm.target_id).join(e, e.id == sm.employee_id)
+             .outerjoin(d, d.id == sm.draft_id)
+             .filter(sm.tenant_id == campaign.tenant_id, sm.campaign_id == campaign.id,
+                     t.tenant_id == campaign.tenant_id, e.tenant_id == campaign.tenant_id))
+    if message_id is not None:
+        found = found.filter(sm.id == message_id)
+    first = _first_times(db, campaign, m.EventType.opened, m.EventType.reported)
+    return [ss.MessageOut(
+        id=msg.id, employee_id=msg.employee_id, full_name=full_name, sender_name=msg.sender_name,
+        sender_address=msg.sender_address, subject=msg.subject, body=ss.MessageBodyOut(**msg.body),
+        link=message_link(rid) if rid else None, simulated=provider == m.DraftProvider.simulated,
+        kept_from_at=kept_from_at, sent_at=msg.sent_at,
+        opened_at=first.get((msg.employee_id, m.EventType.opened)),
+        reported_at=first.get((msg.employee_id, m.EventType.reported)))
+        for msg, rid, full_name, provider, kept_from_at in found.order_by(e.full_name, e.id).all()]
+
+
 @router.get("/runs/{run_id}/messages", response_model=list[ss.MessageOut], responses=_READ_REFUSALS)
 def run_messages(tenant_id: str, run_id: str, db: Session = Depends(get_db),
                  user: CurrentUser = Depends(_MANAGERS)):
@@ -1061,24 +1117,60 @@ def run_messages(tenant_id: str, run_id: str, db: Session = Depends(get_db),
     our frame as the send stored it, with its link made here from the landing base and the person's target's
     rid (sim_messages stores no link) - none when the target has no rid (no link that could record - N3214;
     Manage's edit and the link route no longer blank a local run's rids since R7, sim_guards) -, whether the
-    simulated provider wrote its draft, and, until R8, no open or report. The messages in one query, whatever
-    their number."""
+    simulated provider wrote its draft, and when it was opened and reported (R8), if it was."""
     enforce_tenant(user, tenant_id)
     campaign, _ = find_run(db, tenant_id, run_id)
-    sm, t, e, d = m.SimMessage, m.CampaignTarget, m.Employee, m.AIDraft
-    rows = (db.query(sm, t.gophish_rid, e.full_name, d.provider, d.kept_from_at)
-            .join(t, t.id == sm.target_id).join(e, e.id == sm.employee_id)
-            .outerjoin(d, d.id == sm.draft_id)
-            .filter(sm.tenant_id == tenant_id, sm.campaign_id == campaign.id, t.tenant_id == tenant_id,
-                    e.tenant_id == tenant_id)
-            .order_by(e.full_name, e.id).all())
-    return [ss.MessageOut(
-        id=msg.id, employee_id=msg.employee_id, full_name=full_name, sender_name=msg.sender_name,
-        sender_address=msg.sender_address, subject=msg.subject, body=ss.MessageBodyOut(**msg.body),
-        link=message_link(rid) if rid else None, simulated=provider == m.DraftProvider.simulated,
-        kept_from_at=kept_from_at,
-        sent_at=msg.sent_at, opened_at=None, reported_at=None)
-        for msg, rid, full_name, provider, kept_from_at in rows]
+    return _messages(db, campaign)
+
+
+def _stand_in(db: Session, tenant_id: str, run_id: str, message_id: str, user: CurrentUser,
+              kind: m.EventType, action: str) -> ss.MessageOut:
+    """The person's `kind` - opened or reported - recorded for them by a manager (R8): once, whatever its
+    source (record_landing_events' `once`), and only while the run is running. That is asked before and again
+    under the hold of the person's row, which may have waited for another writer: a halt committed meanwhile
+    records nothing (design call N3510). One audit row when it was stored (SR-10); a repeat stores nothing,
+    takes no lock and writes no audit row (N3511). The answer is the message read again - or the 404 of a run
+    or a message deleted meanwhile."""
+    enforce_tenant(user, tenant_id)
+    campaign, _ = find_run(db, tenant_id, run_id)
+    sm, t = m.SimMessage, m.CampaignTarget
+    target = (db.query(t).join(sm, sm.target_id == t.id)
+              .filter(sm.tenant_id == tenant_id, sm.campaign_id == campaign.id, sm.id == message_id,
+                      t.tenant_id == tenant_id).first())
+    if target is None:
+        raise HTTPException(404, MESSAGE_NOT_FOUND)
+    if campaign.status != m.CampaignStatus.running:
+        raise HTTPException(409, RECORDS_WHEN_RUNNING.format(status=_value(campaign.status)))
+    if not records_landing(db, campaign.id):       # its own row says it ended, whatever its status (N3210)
+        raise HTTPException(409, ENDED_SO_NOT_RECORDED)
+    if record_landing_events(db, target, [{"type": kind.value}], _now(), source="inbox", once=(kind.value,)):
+        if not records_landing(db, campaign.id):   # ended while this waited: what was stored is rolled back
+            raise HTTPException(409, ENDED_SO_NOT_RECORDED)
+        _audit(db, tenant_id, user.email, action,
+               {"run": campaign.id, "message": message_id, "event": kind.value})
+    db.commit()
+    found = _messages(db, campaign, message_id)
+    if not found:
+        _still_there(db, campaign.id)              # the run gone: its own 404 (rf-2)
+        raise HTTPException(404, MESSAGE_NOT_FOUND)
+    return found[0]
+
+
+@router.post("/runs/{run_id}/messages/{message_id}/open", response_model=ss.MessageOut,
+             responses=_STAND_IN_REFUSALS)
+def open_message(tenant_id: str, run_id: str, message_id: str, body: Optional[ss.NothingIn] = None,
+                 db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGERS)):
+    """The demo inbox's Open (R8): the message's person opened it - "opened", once."""
+    return _stand_in(db, tenant_id, run_id, message_id, user, m.EventType.opened, "open_sim_message")
+
+
+@router.post("/runs/{run_id}/messages/{message_id}/report", response_model=ss.MessageOut,
+             responses=_STAND_IN_REFUSALS)
+def report_message(tenant_id: str, run_id: str, message_id: str, body: Optional[ss.NothingIn] = None,
+                   db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGERS)):
+    """The demo inbox's "Report phishing" (R8): the message's person reported it - "reported", once, opened
+    before or not."""
+    return _stand_in(db, tenant_id, run_id, message_id, user, m.EventType.reported, "report_sim_message")
 
 
 @router.get("/runs", response_model=list[ss.RunRowOut], responses=_READ_REFUSALS)

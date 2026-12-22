@@ -4,7 +4,8 @@
 * Each person's message in our frame, by name: its From line, subject and body as the send stored them;
   `link` - made here from SIM_LANDING_BASE and the person's target's rid (sim_messages stores no link): the
   only link of the message, `<base>/sim/l?rid=<22 characters>`; `simulated` - whether the simulated provider
-  wrote its draft; `kept_from_at` - its draft's; `sent_at`; `opened_at` and `reported_at` null until R8.
+  wrote its draft; `kept_from_at` - its draft's; `sent_at`; `opened_at` and `reported_at` null until the
+  inbox records them (R8: test_local_run_opened_and_reported.py).
 * Empty before the send; still read after a halt or a complete.
 * The managers only; department viewers 403; another organisation's run 404 (BD-16); a run's read holds its
   own messages only.
@@ -112,7 +113,7 @@ def test_each_persons_message_in_our_frame_with_its_link(client, acme, operator,
         assert msg["link"] == f"http://127.0.0.1:8000/sim/l?rid={rids[msg['employee_id']]}"
         assert LINK.fullmatch(msg["link"])
         assert datetime.fromisoformat(msg["sent_at"]) == datetime.fromisoformat(sent["sent_at"])
-        assert (msg["opened_at"], msg["reported_at"]) == (None, None)                 # until R8
+        assert (msg["opened_at"], msg["reported_at"]) == (None, None)     # neither recorded
     ann_msg, bob_msg = got
     assert (ann_msg["full_name"], ann_msg["sender_name"], ann_msg["simulated"], ann_msg["kept_from_at"]) == \
         ("Ann Lee", "Mia Stone", False, None)
