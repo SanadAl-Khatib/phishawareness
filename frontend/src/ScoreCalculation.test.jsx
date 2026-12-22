@@ -176,10 +176,10 @@ describe("the page, from the scoring model read", () => {
       .toContain("    return 2 if tier == 3 and not employee.manager_email else tier\n");
   });
 
-  test("the half-life of 180 days - 90 until Phase 9b", async () => {
+  test("the half-life of 180 days, and 90 until December 2026", async () => {
     await page();
     expect(paragraphs("The half-life")).toEqual(["A campaign's weight halves every 180 days: w is 0.5 after 180 days "
-      + "and 0.25 after 360. It was 90 days until Phase 9b, which set 180 on the team's study of the weights (the "
+      + "and 0.25 after 360. It was 90 days until December 2026, when the team's study of the weights led to 180 (the "
       + "table below): a score rests on more evidence, and still follows a change in a person."]);
     expect(constantsPy()).toContain("\nDECAY_HALF_LIFE_DAYS = 180 ");
   });

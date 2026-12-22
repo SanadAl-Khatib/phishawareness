@@ -108,8 +108,8 @@ function HalfLife({ c }) {
   return (
     <Panel title="The half-life">
       <P>A campaign's weight halves every <strong>{figure(h)} days</strong>: w is 0.5 after {figure(h)} days and 0.25
-        after {figure(2 * h)}. It was 90 days until Phase 9b, which set 180 on the team's study of the weights (the
-        table below): a score rests on more evidence, and still follows a change in a person.</P>
+        after {figure(2 * h)}. It was 90 days until December 2026, when the team's study of the weights led to 180
+        (the table below): a score rests on more evidence, and still follows a change in a person.</P>
     </Panel>
   );
 }
