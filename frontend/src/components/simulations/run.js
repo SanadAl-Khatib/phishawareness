@@ -8,8 +8,10 @@ import { WRITTEN } from "../../simApi.js";
 export const PEOPLE_MAX = 10;                               // sim_runs.MAX_PEOPLE - pinned by the page's test
 export const EVENTS_MAX = 10;                               // prompt.EVENTS_MAX - pinned
 export const TIERS = { 1: "Tier 1 - generic", 2: "Tier 2 - role-based", 3: "Tier 3 - manager impersonation" };
-export const VECTORS = { credential_harvest: "Credential harvest - a landing page with a form",
-                         link_only: "Link only - the click alone" };       // sim_schemas.LOCAL_VECTORS - pinned
+// sim_schemas.LOCAL_VECTORS - pinned; what each link opens (sim_landing.py)
+export const VECTORS = { credential_harvest: "Credential harvest", link_only: "Link only" };
+export const VECTOR_HINT = { credential_harvest: "The link opens a page with a form; nothing typed in it is sent.",
+                             link_only: "The link opens the teaching page at once, with no form." };
 // what is simulated, said on the list and on each run
 export const SIMULATED_RUN = "A run is a small phishing exercise on made-up people. Its emails go to the demo inbox on "
   + "this PC - none is sent by email - and their link opens our own landing page on this PC.";
@@ -41,3 +43,18 @@ export function progress(run) {
     : missing.length ? "missing" : "send";
   return { kinds, missing, step };
 }
+
+// The kind of draft a simulated or a kept one is offered for, once Claude's is not ready: the one asked for; else, with
+// one kind written, the one that has none, or whose newest attempt failed; else (undefined) every kind the run needs -
+// a Tier 3 run whose own draft failed has no second call made (N3464), so its two are offered at once.
+export function offeredKind(kinds, asked) {
+  if (asked || !kinds.some((k) => k.written)) return asked;
+  const lacking = kinds.filter((k) => !k.written);
+  const failed = lacking.length ? lacking : kinds.filter((k) => k.failed);
+  return failed.length === 1 ? failed[0].kind : undefined;
+}
+
+// A draft is being written for the run now, by another request: its slot taken, and not stale (caps.STALE).
+const STALE_MS = 5 * 60_000;
+export const isDrafting = (run) => run.drafting_since !== null && run.drafting_since !== undefined
+  && Date.now() - Date.parse(run.drafting_since) < STALE_MS;

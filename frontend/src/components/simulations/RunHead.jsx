@@ -6,7 +6,8 @@ import Said from "./Said.jsx";
 import Status from "./Status.jsx";
 
 // A run's head (Phase 9c, R10-a): its name and status, its five steps with those done filled, the one thing to do
-// next, and who did what and when.
+// next, who did what and when, and - while it runs - Halt and Complete (decision 42 (1): the managers, who alone see
+// this page).
 
 const NEXT = {
   draft: "Next: draft its email.",
@@ -36,13 +37,24 @@ function Steps({ run, step }) {
 
 const byOn = (what, who, when) => `${what}${who ? ` by ${who}` : ""}, ${localDateTime(when)}.`;
 
-export default function RunHead({ run, step, missing, heading, note, stale, onRead }) {
+export default function RunHead({ run, step, missing, heading, busy, note, stale, onHalt, onComplete, onRead }) {
+  const wait = busy ? true : undefined;
   const next = step === "missing" ? `Next: draft the email still missing - for ${names(missing)}.` : NEXT[step];
   return (
     <div className="panel">
       <div className="panel-head">
         <h2 ref={heading} tabIndex={-1}>{run.name}</h2>
         <div className="section-actions">
+          {run.status === "running" && (
+            <>
+              <button type="button" className="btn btn-xs" onClick={onComplete} aria-disabled={wait}>
+                {busy === "complete" ? "Completing..." : "Complete"}
+              </button>
+              <button type="button" className="btn btn-xs btn-danger" onClick={onHalt} aria-disabled={wait}>
+                {busy === "halt" ? "Halting..." : "Halt"}
+              </button>
+            </>
+          )}
           <Status status={run.status} />
         </div>
       </div>

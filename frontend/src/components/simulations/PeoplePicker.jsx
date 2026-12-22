@@ -36,7 +36,7 @@ export default function PeoplePicker({ people, chosen, onChange }) {
       </fieldset>
       {picked.length > 0 && (
         <p style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", margin: 0 }}>
-          <span className="faint">Picked:</span>
+          <span className="field-hint">Picked:</span>
           {picked.map((p) => (
             <button key={p.id} type="button" className="btn btn-xs" aria-label={`Remove ${p.full_name}`}
                     onClick={() => drop(p.id)}>

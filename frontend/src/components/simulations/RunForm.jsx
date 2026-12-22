@@ -4,7 +4,7 @@ import { useLatest } from "../../hooks.js";
 import { createRun } from "../../simApi.js";
 import { people } from "../shared.jsx";
 import PeoplePicker from "./PeoplePicker.jsx";
-import { PEOPLE_MAX, TIERS, VECTORS } from "./run.js";
+import { PEOPLE_MAX, TIERS, VECTORS, VECTOR_HINT } from "./run.js";
 
 // A new run (Phase 9c, R10-a; decisions 5, 7, 47): its name, tier and vector, and its audience - a whole department or
 // picked people, one of the two -, from the organisation's roster (Manage's list). Nothing is written or sent here: the
@@ -69,6 +69,7 @@ export default function RunForm({ tenantId, onMade, onUnread }) {
           <select id={`${id}-vector`} value={form.vector} onChange={(e) => edit({ vector: e.target.value })}>
             {Object.entries(VECTORS).map(([vector, words]) => <option key={vector} value={vector}>{words}</option>)}
           </select>
+          <span className="field-hint">{VECTOR_HINT[form.vector]}</span>
         </div>
       </div>
       {form.tier === "3" && (
@@ -117,7 +118,7 @@ export default function RunForm({ tenantId, onMade, onUnread }) {
       <div className="form-actions">
         <button type="button" className="btn btn-primary" disabled={!complete} aria-disabled={busy || undefined}
                 onClick={submit}>{busy ? "Making the run..." : "Make the run"}</button>
-        <span className="faint">Nothing is written or sent yet: the run opens as a draft.</span>
+        <span className="field-hint">Nothing is written or sent yet: the run opens as a draft.</span>
       </div>
     </div>
   );
