@@ -104,8 +104,10 @@ def test_a_failed_recompute_leaves_the_previous_scores_in_place(client):
     with Session(base.engine) as s:
         read_at = m._now()                           # its read moment (N3080): after the Recompute's
         emp_scores, camp_scores = score_tenant_from_db(s, tid)
-        emp_id, cs = camp_scores[0]
-        cs.campaign_id = "no-such-campaign"          # the insert breaks mid-way
+        _, cs = camp_scores[-1]
+        # the insert breaks mid-way (a NOT NULL column with nothing in it). Changed on purpose (Phase 9c, F-c;
+        # N3587): it was a campaign not there - its scores are left out now, and nothing breaks
+        cs.compromise_depth = None
         with pytest.raises(IntegrityError):
             persist_scores(s, tid, emp_scores, camp_scores, read_at=read_at)
         assert s.query(m.Tenant).filter_by(id=tid).count() == 1    # session still usable

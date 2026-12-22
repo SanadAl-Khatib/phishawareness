@@ -570,11 +570,39 @@ def test_a_new_kind_of_failure_of_the_same_organisation_is_news_at_once(nightly,
     assert "failed (LookupError)" in said[1][1]
 
 
-def test_the_row_of_the_night_is_written_with_the_scores_or_not_at_all(nightly, monkeypatch):
-    """A person deleted while their organisation was being scored (Manage's delete, as delete_employee does
-    it, committed on another connection before the write takes its lock): the database refuses the gone
-    person's score (a foreign key), so the write fails whole - no row of the night, and the scores stored
-    before stay. Tried again an hour later, it stores the scores without them, and the row."""
+def test_the_row_of_the_night_is_written_with_the_scores_or_not_at_all(nightly):
+    """The database refuses a person's score (a trigger of the test's own): the write fails whole - no row of
+    the night, and the scores stored before stay. Tried again an hour later, it stores the scores and the row.
+    (Changed on purpose, Phase 9c, F-c: what it refused was the score of a person deleted meanwhile, which is
+    left out now - N3587, the next test.)"""
+    a = _organisation("Northwind")
+    _job().run_once(NIGHT_BEFORE)
+    before = _score_ids(a["tid"])
+    with base.engine.begin() as c:
+        c.exec_driver_sql("CREATE TRIGGER refused BEFORE INSERT ON employee_scores BEGIN "
+                          "SELECT RAISE(ABORT, 'refused in this test'); END")
+    job = _job()
+    job.run_once(NIGHT)
+    assert [at for at, _ in _rows(a["tid"])] == [NIGHT_BEFORE]                 # no row of this night
+    assert _score_ids(a["tid"]) == before and set(before) == set(a["people"])  # the night before's stay
+    [(level, line, exc)] = _said(nightly)
+    assert level == "ERROR" and exc is None                     # named by the database: no text, no traceback
+    assert line.endswith("failed (SQLITE_CONSTRAINT_TRIGGER) - it is tried again in an hour")
+    with base.engine.begin() as c:
+        c.exec_driver_sql("DROP TRIGGER refused")
+    job.run_once(NIGHT + timedelta(hours=1))
+    [_, (at, detail)] = _rows(a["tid"])
+    # by hand: two active people, each with one campaign with events (Winter)
+    assert (at, detail["employees_scored"], detail["campaign_scores"]) == (NIGHT + timedelta(hours=1), 2, 2)
+    after = _score_ids(a["tid"])
+    assert set(after) == set(before) and not set(after.values()) & set(before.values())
+
+
+def test_a_person_deleted_while_their_organisation_is_scored_is_left_out_and_the_night_is_stored(
+        nightly, monkeypatch):
+    """Manage's delete of a person (as delete_employee does it), committed on another connection after the
+    scoring read them and before the write takes its lock: everyone else's new scores are stored, with the
+    row of the night, and nothing is said to have failed (Phase 9c, F-c; N3587)."""
     a = _organisation("Northwind")
     gone, kept = a["people"]
     _job().run_once(NIGHT_BEFORE)
@@ -590,17 +618,11 @@ def test_the_row_of_the_night_is_written_with_the_scores_or_not_at_all(nightly, 
                 other.execute(delete(m.Employee).where(m.Employee.id == gone))
         return real(db, tenant_id)
     monkeypatch.setattr(upkeep, "_lock_organisation", deleted_meanwhile)
-    job = _job()
-    job.run_once(NIGHT)
-    assert [at for at, _ in _rows(a["tid"])] == [NIGHT_BEFORE]                 # no row of this night
-    assert _score_ids(a["tid"]) == {kept: before[kept]}         # the stored score of the night before stays
-    [(level, line, exc)] = _said(nightly)
-    assert level == "ERROR" and exc is None                     # named by the database: no text, no traceback
-    assert line.endswith("failed (SQLITE_CONSTRAINT_FOREIGNKEY) - it is tried again in an hour")
-    job.run_once(NIGHT + timedelta(hours=1))
+    _job().run_once(NIGHT)
+    assert _said(nightly) == [] and deleted == [gone]
     [_, (at, detail)] = _rows(a["tid"])
-    # by hand: one active person left (kept), with one campaign with events (Winter)
-    assert (at, detail["employees_scored"], detail["campaign_scores"]) == (NIGHT + timedelta(hours=1), 1, 1)
+    # by hand: the two it scored, each with one campaign with events (Winter)
+    assert (at, detail["employees_scored"], detail["campaign_scores"]) == (NIGHT, 2, 2)
     assert set(_score_ids(a["tid"])) == {kept} and _score_ids(a["tid"])[kept] != before[kept]
 
 
