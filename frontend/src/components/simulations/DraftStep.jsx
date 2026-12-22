@@ -3,14 +3,15 @@ import { notReady } from "../../draftWords.js";
 import { localDateTime, localTime } from "../../time.js";
 import { dayOf } from "../SignInCountries.jsx";
 import Said from "./Said.jsx";
-import { EVENTS_MAX, TIER2, isDrafting, offeredKind } from "./run.js";
+import { EVENTS_MAX, TIER2, cameToNone, isDrafting, offeredKind } from "./run.js";
 
 // Drafting a run's email (Phase 9c, R10-a; R2): the organisation's events to build on, picked before the draft - the
 // newest ten ticked, at most ten; Draft - one request that answers when Claude has written (a Tier 3 run with someone
 // who has no manager on file: two emails); and, when Claude's draft is not ready - declined, stopped, refused by the
 // output gate, failed, or the request refused (a cap, no key, Claude turned off) - why, in the server's words, with the
-// simulated draft and the organisation's kept ones OFFERED (decision 15: never used silently).
-// `chosen`: the ids of the events ticked; `refused`: the last request to draft was refused, and no draft has come
+// simulated draft and the organisation's kept ones OFFERED (decision 15: never used silently) - for a kind that has none
+// they stay when the other kind's is there (N3652).
+// `chosen`: the ids of the events ticked; `refused`: the last request to Claude was refused, and no draft has come
 // since - {kind}, the kind it stands for (run.js `standing`).
 const DAY = 10;                                            // an ISO time's day: Claude is told the event's UTC day
 
@@ -24,7 +25,7 @@ export default function DraftStep({ run, kinds, missing, context, chosen, onChoo
   const lacking = !first && missing.length ? kinds.find((k) => !k.written).kind : undefined;
   const two = kinds.filter((k) => k.people.length).length > 1;
   const failed = kinds.filter((k) => k.failed);
-  const offers = failed.length > 0 || refused;
+  const offers = failed.length > 0 || refused || (missing.length > 0 && cameToNone(run));
   const kind = offeredKind(kinds, refused?.kind);
   const kept = offers ? run.kept.filter((k) => !kind || k.kind === kind) : [];
   const from = kept.find((k) => k.id === source) || kept[0];

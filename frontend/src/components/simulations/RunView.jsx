@@ -21,8 +21,9 @@ import { EVENTS_MAX, newest, numbered, progress, shownDrafts, standing } from ".
 //   and read again too. A line whose place is gone is said in the run's head.
 // - What else asks for the run to be read - the poll, the inbox - asks it only while no change is on its way (`again`):
 //   the read would take its answer's place, and a refused Halt would never be said.
-// - A refused request to draft offers the simulated and the kept drafts (decision 15) until a draft comes: any read may
-//   bring it - an earlier request's -, and with it goes the refusal's line (run.js `standing`).
+// - A refused request to Claude offers the simulated and the kept drafts (decision 15), each kind's until a draft of it
+//   comes: any read may bring it - an earlier request's -, and one used for the other kind takes nothing away. The line of
+//   any refused request to draft goes the same way (run.js `standing`): once what it asked for is there.
 // - Halt and Complete ask first: an ended run never runs again (decision 42).
 const HALT_ASK = "Halt this run? Its links record nothing any more, and it can never run again.";
 const COMPLETE_ASK = "Complete this run? Its links record nothing any more, and it can never run again.";
@@ -34,7 +35,8 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   const [busy, setBusy] = useState("");          // "claude[:<kind>]", "simulated", "kept", "approve:<id>", "send" ...
   const [note, setNote] = useState(NOTHING);
   const busyNow = useRef("");                              // ... as it is now, for a call made in an earlier render
-  const [refused, setRefused] = useState(null);            // {kind, over, note}: the last request to draft was refused
+  const [refused, setRefused] = useState(null);            // {kind, over}: the last request to Claude that was refused
+  const [unmet, setUnmet] = useState(null);                // {kind, over, note}: the last to draft at all, and its line
   const [picked, setPicked] = useState(null);              // the events ticked; null: as they come (below)
   const heading = useRef(null);
   const back = useRef(null);
@@ -77,15 +79,17 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
     }
   }
 
-  // `at`: the draft's panel, or the card it was asked from. A simulated or a kept draft that fails leaves what is
-  // offered as it was: it is there to be tried again.
+  // `at`: the draft's panel, or the card it was asked from. What is offered is Claude's refusal's alone, and a draft that
+  // comes ends it for its own kind by itself: a simulated or a kept one that fails is there to be tried again.
   async function draft(body, at = "draft") {
     if (busy) return;
+    const kind = body.use === "kept" ? run.kept.find((k) => k.id === body.draft)?.kind : body.kind;
     const over = newest(progress(run).kinds);
     const what = body.use === "claude" && body.kind ? `claude:${body.kind}` : body.use;
     const no = await act(what, at, "", () => draftRun(tenantId, id, body), { stay: true });
-    setRefused((was) => (!no ? null : body.use === "claude" ? { kind: body.kind, over, note: no }
-      : was && { ...was, note: no }));
+    if (!no) return;
+    setUnmet({ kind, over, note: no });
+    if (body.use === "claude") setRefused({ kind, over });
   }
   // The events a draft may use: the newest ten until some are picked - read from the context as it is now, which may be
   // answered after the run is opened. None read: none are named, and the server takes the newest itself.
@@ -127,7 +131,7 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   const draftable = unsent && step !== "empty";
   const places = draftable ? ["draft", ...written.map((k) => k.kind), ...(sendable ? ["send"] : [])] : [];
   const offer = standing(refused, kinds);
-  const told = refused && !offer && note === refused.note ? NOTHING : note;
+  const told = unmet && note === unmet.note && !standing(unmet, kinds) ? NOTHING : note;
   const line = places.includes(told.at) ? told : { ...told, at: "run" };
   return (
     <div className="stack fade-in">

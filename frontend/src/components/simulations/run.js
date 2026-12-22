@@ -64,10 +64,10 @@ export function progress(run) {
 export const shownDrafts = (run) => progress(run).kinds.map((k) => k.written)
   .filter((d) => d && d.preview && d.status === "approved").map((d) => d.id);
 
-// What the last refused request to draft still stands for: {kind} (undefined: every kind the run needs), or null once
-// each kind it asked for has a newer draft than when it was refused - another request's, read since: nothing is offered
-// in the place of a draft that is there. `refused`: {kind, over} - `over`: each kind's draft as it was asked
-// (`newest`).
+// What a refused request to draft still stands for: {kind} (undefined: every kind the run needs), or null once each
+// kind it asked for has a newer draft than when it was refused, whoever's - another request's, read since, or its own,
+// whose answer was lost: nothing is offered in the place of a draft that is there, and its line goes. `refused`: {kind,
+// over} - `over`: each kind's draft as it was asked (`newest`).
 export const newest = (kinds) => Object.fromEntries(kinds.map((k) => [k.kind, k.written?.id]));
 export function standing(refused, kinds) {
   if (!refused) return null;
@@ -75,6 +75,13 @@ export function standing(refused, kinds) {
   const left = asked.filter((k) => k.written?.id === refused.over[k.kind]);
   if (!left.length) return null;
   return { kind: refused.kind || (left.length < asked.length ? left[0].kind : undefined) };
+}
+
+// Whether Claude's last attempt at a draft of this run - of any kind - came to none (`run.drafts`: the oldest first): a
+// kind with no draft is still offered the simulated and the kept ones then, whatever was used for the other since.
+export function cameToNone(run) {
+  const own = run.drafts.filter((d) => d.provider !== "simulated" && !d.kept_from_at).pop();
+  return Boolean(own) && !WRITTEN.includes(own.status);
 }
 
 // The kind of draft a simulated or a kept one is offered for, once Claude's is not ready: the one asked for; else, with

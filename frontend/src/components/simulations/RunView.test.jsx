@@ -9,7 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Simulations from "../Simulations.jsx";
 import RunView from "./RunView.jsx";
-import { STALE_MS, newest, offeredKind, progress, shownDrafts, standing } from "./run.js";
+import { STALE_MS, cameToNone, newest, offeredKind, progress, shownDrafts, standing } from "./run.js";
 import { APPROVE_UNREAD, DRAFT_UNREAD, SEND_UNREAD } from "../../simApi.js";
 import { FAILURES } from "../../draftWords.js";
 import { localDate, localDateTime } from "../../time.js";
@@ -367,6 +367,21 @@ describe("the draft", () => {
       noButton("Use the simulated draft");
     });
 
+  // ... and when what is offered rests on Claude's stored attempt (the fourteenth check's ST-6)
+  test.each([["the simulated draft", "Use the simulated draft", RUN, withDrafts(REFUSED, SIMULATED_DRAFT)],
+    ["the kept one, of a run whose other email is still missing", "Use this kept draft", RUN3,
+      { ...RUN3, drafts: [REFUSED, draft({ kept_from_at: "2026-12-20T14:00:00Z" })] }]])(
+    "%s written, its answer lost on the way: the failure's line goes when the run read again has it",
+    async (_, name, run, has) => {
+      const { user } = opened({ ...run, drafts: [REFUSED], kept: KEPT }, { [act("draft", run.id)]: DOWN,
+        [RUN_READ(run.id)]: [DOWN, { body: { ...has, kept: KEPT } }] });
+      await user.click(button(name));
+      await waitFor(() => expect(alerts()).toEqual([DOWN.body.detail]));                // not read again yet: said
+      await user.click(await screen.findByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("article")).toBeInTheDocument();
+      expect(alerts()).toEqual([]);
+    });
+
   test("a kept draft: chosen by its approval, copied by its id, said to be a copy", async () => {
     const kept = [{ id: "k9", kind: "main", approved_at: "2026-12-21T15:00:00Z" }, KEPT[0]];
     const copy = draft({ id: "d-copy", kept_from_at: "2026-12-20T14:00:00Z", elapsed_ms: null, cost_micro_usd: 0 });
@@ -722,6 +737,63 @@ describe("a Tier 3 run with someone who has no manager on file: two drafts (deci
     expect(server.sent(act("draft", "r3"))[0].json()).toEqual({ use: "simulated" });
   });
 
+  // the fourteenth check's ST-1: a draft for one kind takes nothing from the other, which still has none
+  describe("one kind's draft used, the other still without one: what is offered for it stays", () => {
+    const why = capsRefusals().drafts_cap;
+    const NO = { status: why.status, body: { detail: why.sentence } };
+    const failedMain = main3({ ...FAILED, id: "f", kind: "main", tier: 3 });
+    const copy = main3({ id: "d-copy", kept_from_at: "2026-12-20T14:00:00Z" });
+    const options = () => within(screen.getByRole("combobox")).getAllByRole("option").map((o) => o.textContent);
+    const asked = (server) => server.sent(act("draft", "r3")).map((r) => r.json());
+    const TIER2_KEPT = [`Tier 2, ${localDateTime(KEPT[1].approved_at)}`];
+
+    test("after Claude's request was refused: the kept one for their manager's email, then the simulated Tier 2 one",
+      async () => {
+        const { server, user } = opened({ ...RUN3, kept: KEPT }, { [act("draft", "r3")]: [NO,
+          { body: { ...run3(copy), kept: KEPT } }, { body: { ...run3(copy, second({ provider: "simulated" })), kept: KEPT } }],
+        [RUN_READ("r3")]: { body: { ...RUN3, kept: KEPT } } });
+        await user.click(button("Draft with Claude"));
+        expect(await screen.findByText(why.sentence)).toBeInTheDocument();
+        expect(options()).toHaveLength(2);
+        await user.click(button("Use this kept draft"));
+        expect(await screen.findByRole("article")).toBeInTheDocument();
+        expect(alerts()).toEqual([]);                                 // the refusal's line went with the draft that came
+        expect(options()).toEqual(TIER2_KEPT);
+        await user.click(button("Use the simulated draft"));
+        await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2));
+        expect(asked(server).slice(1)).toEqual([{ use: "kept", draft: "k1" }, { use: "simulated", kind: "tier2_fallback" }]);
+        noButton("Use the simulated draft");
+        noButton("Use this kept draft");
+      });
+
+    test("after Claude's draft failed: the same - and the approval of the one used takes nothing either", async () => {
+      const { user } = opened({ ...run3(failedMain), kept: KEPT }, {
+        [act("draft", "r3")]: { body: { ...run3(failedMain, copy), kept: KEPT } },
+        [act("approve", "r3")]: { body: { ...run3(failedMain, { ...copy, ...APPROVAL }), kept: KEPT } } });
+      await user.click(button("Use this kept draft"));
+      await user.click(await screen.findByRole("button", { name: "Approve this draft" }));
+      expect(await screen.findByText("Approved.")).toBeInTheDocument();
+      expect(next()).toBe("Next: draft the email still missing - for Cy Tran.");
+      expect(button("Use the simulated draft")).toBeInTheDocument();
+      expect(options()).toEqual(TIER2_KEPT);
+    });
+
+    test("not once Claude has written one since: the missing one is asked of Claude first", () => {
+      opened({ ...run3(failedMain, main3()), kept: KEPT });
+      expect(button("Draft the missing email with Claude")).toBeInTheDocument();
+      noButton("Use the simulated draft");
+      noButton("Use this kept draft");
+    });
+
+    test("the missing one asked of Claude and refused: said, and what is offered is still its own", async () => {
+      const { user } = opened({ ...run3(failedMain, copy), kept: KEPT }, { [act("draft", "r3")]: NO,
+        [RUN_READ("r3")]: { body: { ...run3(failedMain, copy), kept: KEPT } } });
+      await user.click(button("Draft the missing email with Claude"));
+      await waitFor(() => expect(alerts()).toEqual([why.sentence]));
+      expect(options()).toEqual(TIER2_KEPT);
+    });
+  });
+
   test("one approved, the other not written: who it is for is named, and the send says the server's refusal",
     async () => {
       const words = { who: "Cy Tran (the Tier 2 draft, for people with no manager on file)" };
@@ -764,6 +836,17 @@ describe("where a run stands (run.js)", () => {
     const one = { kind: "tier2_fallback", over: newest(kinds("a")) };
     expect(standing(one, kinds("newer"))).toEqual({ kind: "tier2_fallback" });
     expect(standing(one, kinds("a", "b"))).toBeNull();
+  });
+
+  test("whether Claude's last attempt came to none: of Claude's own attempts alone, whichever kind each was for", () => {
+    const main = main3({ ...FAILED, id: "f", kind: "main" });
+    const copy = main3({ id: "c", kept_from_at: "2026-12-20T14:00:00Z" });
+    expect(cameToNone(RUN3)).toBe(false);                                                 // never asked
+    expect(cameToNone(run3(main))).toBe(true);
+    expect(cameToNone(run3(main, copy, { ...second(), provider: "simulated" }))).toBe(true);
+    expect(cameToNone(run3(main, main3()))).toBe(false);
+    expect(cameToNone(run3(main3(), { ...REFUSED, id: "r", kind: "tier2_fallback" }))).toBe(true);
+    expect(cameToNone(run3(main3(), { ...FAILED, provider: "simulated" }))).toBe(false);
   });
 
   test("the kind a simulated or a kept draft is offered for", () => {
