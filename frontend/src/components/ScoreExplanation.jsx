@@ -1,4 +1,5 @@
 import React from "react";
+import { asWeight, blendOf, figure, overWeights, partsOf, weightFor, withoutRounding } from "../figures.js";
 import { localDateTime } from "../time.js";
 import { BandChip } from "./shared.jsx";
 
@@ -14,10 +15,9 @@ import { BandChip } from "./shared.jsx";
 // floor when it lifts the score, the HRS in its band, the Susceptibility Index and the organisation risk; "live
 // now" beside the stored scores' "as of"; and the link to "How this score is calculated" (`onCalculation`, when
 // given). Built from the drawer's own parts (A1: its accessibility is Phase 10's).
+// Each line comes out as it is written, worked out by hand: its figures have the decimals that takes (figures.js, N3662).
+// (The average's sum is of the residuals before they are rounded: added up as written, they may be 0.01 a campaign off.)
 
-// a figure as the explanation gives it, to at most `places` decimals and no trailing zero: 35.75, 0.5, 160, -10 (and
-// never "-0": String(-0) is "0")
-export const figure = (value, places = 2) => String(Number(value.toFixed(places)));
 const spoken = (name) => name.replace(/_/g, " ");
 const days = (age) => {
   const n = Math.round(age);
@@ -42,8 +42,9 @@ const capLines = (caps) => caps.map((cap, i) => (
         value={`was ${figure(cap.before)}`} />
 ));
 
-function Campaign({ c }) {
+function Campaign({ c, share }) {
   const caps = (what) => c.caps.filter((cap) => cap.what === what);
+  const [held] = caps("risk");                             // r as it is added up
   const sum = c.steps.reduce((total, step) => total + step.points, 0);
   return (
     <div className="camp-item">
@@ -67,8 +68,9 @@ function Campaign({ c }) {
         : <Line words={`CD ${figure(c.cd)} x Tier ${c.effective_tier}'s weight ${figure(c.tier_weight_hrs)}`}
                 value={`= r ${figure(c.r)}`} />}
       {capLines(c.caps.filter((cap) => !AFTER_R.includes(cap.what)))}
-      <Line words={`x weight ${figure(c.w, 3)} (${days(c.age_days)} old)`} value={`= ${figure(c.rw)} today`} />
-      <Line words="its part of the average" value={figure(c.share)} />
+      <Line words={`x weight ${weightFor(held ? held.limit : c.r, c.w, c.rw)} (${days(c.age_days)} old)`}
+            value={`= ${figure(c.rw)} today`} />
+      <Line words="its part of the average" value={share} />
     </div>
   );
 }
@@ -83,7 +85,7 @@ function OnlySent({ c, after }) {
       </div>
       <Line words="sent, and nothing done with it" value="not in the HRS" />
       {c.counts ? (
-        <Line words={`in the Susceptibility Index: a 0 of weight ${figure(c.w, 3)} (${days(c.age_days)} old)`} value="= 0" />
+        <Line words={`in the Susceptibility Index: a 0 of weight ${asWeight(c.w)} (${days(c.age_days)} old)`} value="= 0" />
       ) : (
         <Line words={`in the Susceptibility Index from ${days(after)} after its send, ${Math.floor(c.days_since_sent)} so far`}
               value="not yet" />
@@ -96,14 +98,20 @@ function OnlySent({ c, after }) {
 function indexWords(x) {
   if (!x.campaigns.length) return "the Susceptibility Index";
   const counted = x.ignored.filter((c) => c.counts).length;
-  return `the Susceptibility Index: ${figure(x.campaigns.reduce((total, c) => total + c.rw_si, 0))} / max(`
-    + `${figure(x.sum_w_si, 3)}, ${figure(x.evidence_floor)})`
+  const [residuals, weights] = overWeights(x.campaigns.reduce((total, c) => total + c.rw_si, 0), x.sum_w_si,
+                                           x.evidence_floor, x.si, 1);
+  return `the Susceptibility Index: ${residuals} / max(${weights}, ${figure(x.evidence_floor)})`
     + (counted ? ` - with ${counted} only sent` : "");
 }
 
 export default function ScoreExplanation({ explanation: x, onCalculation }) {
   const residuals = x.campaigns.reduce((total, c) => total + c.rw, 0);
   const peak = x.campaigns.find((c) => c.campaign_id === x.peak_campaign_id);
+  const shares = partsOf(x.campaigns.map((c) => c.share), x.average);
+  const [sum, weights] = overWeights(residuals, x.sum_w, x.evidence_floor, x.average, 2);
+  const [worst, mean] = blendOf(x.alpha, x.peak, x.average, x.blend, 2);
+  const alpha = (value) => figure(value, 5);               // set in hundredths here, freely through the API
+  const score = withoutRounding(x[x.mode]);
   return (
     <div>
       <h3 className="section-label">How this score adds up</h3>
@@ -112,20 +120,22 @@ export default function ScoreExplanation({ explanation: x, onCalculation }) {
           ? <>the scores above are as of <time dateTime={x.scores_as_of}>{localDateTime(x.scores_as_of)}</time>.</>
           : "no Recompute has stored the scores above yet."}
       </p>
-      {x.campaigns.map((c) => <Campaign key={c.campaign_id} c={c} />)}
+      {x.campaigns.map((c, i) => <Campaign key={c.campaign_id} c={c} share={shares[i]} />)}
       {x.ignored.map((c) => <OnlySent key={c.campaign_id} c={c} after={x.ignored_after_days} />)}
       <div className="camp-item">
         {x.campaigns.length ? (
           <>
-            <Line words={`the average: ${figure(residuals)} / max(${figure(x.sum_w, 3)}, ${figure(x.evidence_floor)})`
+            <Line words={`the average: ${sum} / max(${weights}, ${figure(x.evidence_floor)})`
               + (residuals < 0 ? " - below 0 counts as 0" : "")} value={`= ${figure(x.average)}`} />
             <Line words={`the peak: ${peak ? peak.campaign_name || spoken(peak.vector) : "none"}`}
                   value={`= ${figure(x.peak)}`} />
-            <Line words={`the blend: ${figure(x.alpha)} x ${figure(x.peak)} + ${figure(1 - x.alpha)} x `
-              + figure(x.average)} value={`= ${figure(x.blend)}`} />
+            <Line words={`the blend: ${alpha(x.alpha)} x ${worst} + ${alpha(1 - x.alpha)} x ${mean}`}
+                  value={`= ${figure(x.blend)}`} />
           </>
         ) : <Line words="no campaign scored yet" value="0" />}
-        <Line words={`scored by ${MODE[x.mode]}`} value={`HRS ${figure(x[x.mode], 1)}`} />
+        {/* the figure again only when its two decimals above would round to another HRS: 57.448, not 57.45 */}
+        <Line words={`scored by ${MODE[x.mode]}${score === figure(x[x.mode]) ? "" : `: ${score}`}`}
+              value={`HRS ${figure(x[x.mode], 1)}`} />
         {x.risk_floor !== null && x.risk_floor !== undefined && (
           <Line words="the remediation portal's baseline floor holds it at" value={`HRS ${figure(x.risk_floor, 1)}`} />
         )}

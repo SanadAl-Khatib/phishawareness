@@ -6,7 +6,9 @@
 // the HRS and its band; "live now" beside the stored scores' "as of"; and a link to "How this score is calculated"
 // for the person, through the drawer's onCalculation (the drawer is a dialog: the console makes the move - TR-08).
 // The drawer's 9b parts draw whatever the explanation read answers: a failure is one line, a slow answer waits
-// alone. Through App; only fetch is faked.
+// alone. Through App; only fetch is faked. A figure has the decimals its line needs to come out by hand (N3662): 100 x
+// 0.7071 is 70.71, 100 x 0.707 is not; the parts 22.825 + 11.54 + 12.808 - 2.876 make 44.3. (Over many answers:
+// ScoreSums.test.jsx.)
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -78,7 +80,7 @@ describe("each campaign: its steps with points, x tier, x weight = today's resid
       ["disclosed a secret/OTP to the chatbot", "+15"],
       ["the steps", "= 117"], ["the depth: at most 100", "was 117"],
       ["CD 100 x Tier 3's weight 1.6", "= r 160"], ["r as it is added up: at most 100", "was 160"],
-      ["x weight 0.707 (90 days old)", "= 70.71 today"], ["its part of the average", "22.82"],
+      ["x weight 0.7071 (90 days old)", "= 70.71 today"], ["its part of the average", "22.825"],
     ]);
   });
 
@@ -103,12 +105,12 @@ describe("each campaign: its steps with points, x tier, x weight = today's resid
         ["the chatbot's turns: at most 30", "was 48"], ["disclosed a secret/OTP to the chatbot", "+15"],
         ["the steps", "= 62"], ["reported after engaging: partial credit", "CD 24.8"],
         ["CD 24.8 x Tier 3's weight 1.6", "= r 39.68"], ["x weight 1 (0 days old)", "= 39.68 today"],
-        ["its part of the average", "12.81"],
+        ["its part of the average", "12.808"],
       ]);
       expect(lines(parcel)).toEqual([
         ["opened the email", "+2"], ["the steps", "= 2"],
         ["reported without engaging: the protective credit", "CD 0, r -10"],
-        ["x weight 0.891 (30 days old)", "= -8.91 today"], ["its part of the average", "-2.88"],
+        ["x weight 0.891 (30 days old)", "= -8.91 today"], ["its part of the average", "-2.876"],
       ]);
     });
 
@@ -137,7 +139,7 @@ describe("the person's lines", () => {
     expect(lines(person)).toEqual([
       ["the average: 137.23 / max(3.098, 1)", "= 44.3"],
       ["the peak: Year-end bonus", "= 70.71"],
-      ["the blend: 0.5 x 70.71 + 0.5 x 44.3", "= 57.5"],
+      ["the blend: 0.5 x 70.711 + 0.5 x 44.297", "= 57.5"],
       ["scored by the blend", "HRS 57.5"],
       ["HRS 57.5 High", "from 50 up to 75"],
       ["the Susceptibility Index: 128.51 / max(3.098, 1)", "= 41.5"], ["the organisation risk", "57.5"],
@@ -220,7 +222,7 @@ describe("a campaign only sent: on the Susceptibility Index's side", () => {
       const { dialog } = await drawer({ [EXPLAIN]: { body: onlySent() } });
       const person = lines(campaignBlocks(await addsUp(dialog)).at(-1));
       expect(person.slice(0, 5)).toEqual([["the average: 137.23 / max(3.098, 1)", "= 44.3"],
-        ["the peak: Year-end bonus", "= 70.71"], ["the blend: 0.5 x 70.71 + 0.5 x 44.3", "= 57.5"],
+        ["the peak: Year-end bonus", "= 70.71"], ["the blend: 0.5 x 70.711 + 0.5 x 44.297", "= 57.5"],
         ["scored by the blend", "HRS 57.5"], ["HRS 57.5 High", "from 50 up to 75"]]);
       expect(person.slice(5)).toEqual([
         ["the Susceptibility Index: 128.51 / max(4.053, 1) - with 1 only sent", "= 31.7"],

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
 import { getScoringModel } from "../../explainApi.js";
+import { figure } from "../../figures.js";
 import { useLatest } from "../../hooks.js";
-import { figure } from "../ScoreExplanation.jsx";
 import ScrollBox from "../ScrollBox.jsx";
 import { BandChip, Meter } from "../shared.jsx";
 import { PROTECTIVE, workedOut } from "./calculation.js";

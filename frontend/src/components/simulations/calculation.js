@@ -3,7 +3,7 @@
 // (explainApi.getScoringModel); the rules are engine.score_campaign's, held to it by the test; the depth is the server's
 // own figure and never this sum: steps that do not come to it are not drawn as its sum. Neither of the engine's caps can
 // be reached in a local run. The tier and the risk are not worked out here: the run's explanation has them (N3332).
-import { figure } from "../ScoreExplanation.jsx";
+import { figure } from "../../figures.js";
 import { engaged, signals } from "./trace.js";
 
 // each signal's step of the depth (constants.py CD_POINTS' keys)

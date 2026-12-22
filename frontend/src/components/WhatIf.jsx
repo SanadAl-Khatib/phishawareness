@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getEmployee } from "../api.js";
 import { WHAT_IF_DAYS, getExplanation } from "../explainApi.js";
+import { asWeight, blendOf, figure } from "../figures.js";
 import { useLatest } from "../hooks.js";
 import { localDate } from "../time.js";
-import { figure } from "./ScoreExplanation.jsx";
 import ScrollBox from "./ScrollBox.jsx";
 import { BandChip, Meter } from "./shared.jsx";
 
@@ -12,7 +12,13 @@ import { BandChip, Meter } from "./shared.jsx";
 // (explainApi.getExplanation): nothing is projected here, and nothing is stored. Under it, what makes the score fall by
 // time alone and what does not - engine.weigh()'s rules, held to it by the test. `personId`: from a drawer's link (the
 // address has the id, never a name), so their name is the person API's.
-const MODE = { average: () => "the average", peak: () => "the peak", blend: (x) => `the blend, alpha ${figure(x.alpha)}` };
+const MODE = { average: () => "the average", peak: () => "the peak", blend: (x) => `the blend, alpha ${figure(x.alpha, 5)}` };
+// the peak and the average as written: that day's HRS, to one decimal, comes from them by the organisation's mode (the
+// peak alone is a blend of alpha 1, the average of alpha 0) - but where the portal's floor holds it
+const ALPHA = { average: () => 0, peak: () => 1, blend: (x) => x.alpha };
+const isHeld = (x) => x.risk_floor !== null && x.risk_floor !== undefined;
+const madeOf = (x) => (isHeld(x) ? [figure(x.peak), figure(x.average)]
+  : blendOf(ALPHA[x.mode](x), x.peak, x.average, x.hrs, 1));
 const dayOf = (x) => localDate(new Date(Date.parse(x.live_at) + x.as_of_days * 86_400_000).toISOString());
 const counted = (x) => x.ignored.filter((c) => c.counts).length;
 const P = ({ children }) => <p className="int-intro">{children}</p>;
@@ -28,7 +34,7 @@ function Row({ name, columns, value }) {
 
 function Ahead({ columns, c }) {
   const [today] = columns;
-  const held = columns.find((x) => x.risk_floor !== null && x.risk_floor !== undefined);
+  const held = columns.find(isHeld);
   const floor = figure(c.EVIDENCE_FLOOR);
   return (
     <>
@@ -58,9 +64,9 @@ function Ahead({ columns, c }) {
                 </td>
               ))}
             </tr>
-            <Row name="The peak" columns={columns} value={(x) => figure(x.peak)} />
-            <Row name="The average" columns={columns} value={(x) => figure(x.average)} />
-            <Row name="The weights' sum" columns={columns} value={(x) => figure(x.sum_w, 3)} />
+            <Row name="The peak" columns={columns} value={(x) => madeOf(x)[0]} />
+            <Row name="The average" columns={columns} value={(x) => madeOf(x)[1]} />
+            <Row name="The weights' sum" columns={columns} value={(x) => asWeight(x.sum_w)} />
             <Row name="The Susceptibility Index" columns={columns} value={(x) => figure(x.si, 1)} />
             {columns.some((x) => counted(x)) && (
               <Row name="Campaigns only sent, a 0 each in it" columns={columns} value={counted} />

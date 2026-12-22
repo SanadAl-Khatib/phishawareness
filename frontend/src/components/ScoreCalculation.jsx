@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from "react";
 import { STAGES, getScoringModel } from "../explainApi.js";
-import { figure } from "./ScoreExplanation.jsx";
+import { figure } from "../figures.js";
 import ScrollBox from "./ScrollBox.jsx";
 import { BandChip } from "./shared.jsx";
 import { WhatIf, WhatIfHow } from "./WhatIf.jsx";
