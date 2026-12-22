@@ -112,7 +112,8 @@ class NothingIn(BaseModel):
 
 class RunPersonOut(BaseModel):
     """One person of a run: who, their department now, and the tier their message is written at (the run's,
-    through the Tier-3 fallback - recipients.effective_tier)."""
+    through the Tier-3 fallback - recipients.effective_tier): by their manager on file now while the run is not
+    sent (design call N3624), as it was sent after."""
     employee_id: str
     full_name: str
     department: str

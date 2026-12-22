@@ -10,6 +10,8 @@ import Status from "./Status.jsx";
 // this page). While it runs what is under it is watched, so it is short: its steps and its facts are folded away.
 
 const NEXT = {
+  empty: "Everyone this run was made for has been removed from the roster, so it cannot be drafted or sent. Make a new "
+    + "run.",
   draft: "Next: draft its email.",
   approve: "Next: read the draft below, then approve it.",
   send: "Next: tick that the run is authorised, then send it.",

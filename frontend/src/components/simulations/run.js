@@ -18,8 +18,8 @@ export const SIMULATED_RUN = "A run is a small phishing exercise on made-up peop
 
 export const names = (people) => people.map((p) => p.full_name).join(", ");
 
-// People of one name in a run are told apart by a number after it - "Dana Khalil (1)", "(2)" - the same wherever they are
-// shown: by their ids' order, as the server orders a run (name, then id). `all`: whom they are numbered among, so
+// People of one name in a run are told apart by a number after it - "Dana Khalil (1)", "(2)" - the same wherever they
+// are shown: by their ids' order, as the server orders a run (name, then id). `all`: whom they are numbered among, so
 // that one keeps the number when the other is gone from a list. As the page reads: two names a space apart are one.
 const plain = (name) => name.trim().replace(/\s+/g, " ");
 export function numbered(list, all = list) {
@@ -39,8 +39,9 @@ export const kindFor = (run, person) => (run.tier === 3 && person.effective_tier
 
 // Where a run stands: its kinds of draft - those its people are sent, and any it has a draft of - each with its people,
 // its newest draft (`written`) and the attempt after it that came to none (`failed`); the step it waits for; and the
-// people whose kind has no draft yet. The step: "approve" - a draft someone is sent now waits; "draft" - none is
-// approved; "missing" - one is, and another kind has none; "send". Once it is no draft any more, its status.
+// people whose kind has no draft yet. The step: "empty" - nobody is left in it, so the server refuses a draft and a
+// send alike; "approve" - a draft someone is sent now waits; "draft" - none is approved; "missing" - one is, and
+// another kind has none; "send". Once it is no draft any more, its status.
 export function progress(run) {
   const kinds = [MAIN, TIER2].map((kind) => {
     const drafts = run.drafts.filter((d) => d.kind === kind);                       // the oldest first
@@ -53,14 +54,13 @@ export function progress(run) {
   // a ready draft with no preview is of a kind nobody is sent now (N3463): it holds nothing up
   const waits = kinds.some((k) => k.written && k.written.status === "ready" && k.written.preview);
   const approved = kinds.some((k) => k.written && k.written.status === "approved");
-  const step = run.status !== "draft" ? run.status : waits ? "approve" : !approved ? "draft"
-    : missing.length ? "missing" : "send";
+  const step = run.status !== "draft" ? run.status : !run.people.length ? "empty" : waits ? "approve"
+    : !approved ? "draft" : missing.length ? "missing" : "send";
   return { kinds, missing, step };
 }
 
 // The ids of the drafts a send is pressed for: each kind's newest, once approved, of the kinds somebody is sent NOW - a
-// draft's `preview` says so (N3463). Not by the people's `effective_tier`: until the send it is the create's, and a
-// manager who came on file since moves their person to the run's own draft (the send's rule, F-b's N3580).
+// draft's `preview` says so (N3463), as the send takes them (F-b's N3580).
 export const shownDrafts = (run) => progress(run).kinds.map((k) => k.written)
   .filter((d) => d && d.preview && d.status === "approved").map((d) => d.id);
 

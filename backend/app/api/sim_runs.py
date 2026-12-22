@@ -547,10 +547,11 @@ def _kept(db: Session, campaign: m.Campaign, run: m.SimRun) -> list[m.AIDraft]:
 
 
 def _run_out(db: Session, campaign: m.Campaign, run: m.SimRun) -> ss.RunOut:
-    """The plan's `Run`: its people by name (each with their department now and their target's tier); its
-    drafts, the oldest first, each with its preview while the run is not sent; the kept drafts on offer."""
+    """The plan's `Run`: its people by name (each with their department now, and the tier they would be sent
+    now - once the run is sent, their target's: design call N3624); its drafts, the oldest first, each with
+    its preview while the run is not sent; the kept drafts on offer."""
     t, e = m.CampaignTarget, m.Employee
-    people = (db.query(t.employee_id, e.full_name, e.department, t.effective_tier)
+    people = (db.query(t.employee_id, e.full_name, e.department, e.manager_email, t.effective_tier)
               .join(e, e.id == t.employee_id)
               .filter(t.tenant_id == campaign.tenant_id, t.campaign_id == campaign.id,
                       e.tenant_id == campaign.tenant_id)
@@ -561,7 +562,8 @@ def _run_out(db: Session, campaign: m.Campaign, run: m.SimRun) -> ss.RunOut:
         id=campaign.id, name=campaign.name, tier=campaign.tier, vector=_value(campaign.attack_vector),
         status=_value(campaign.status), department=run.department,
         people=[ss.RunPersonOut(employee_id=p.employee_id, full_name=p.full_name, department=p.department,
-                                effective_tier=p.effective_tier) for p in people],
+                                effective_tier=effective_tier(campaign.tier, p) if _unsent(run)
+                                else p.effective_tier) for p in people],
         created_at=run.created_at, created_by=run.created_by, sent_at=run.sent_at, sent_by=run.sent_by,
         halted_at=run.halted_at, halted_by=run.halted_by, completed_at=run.completed_at,
         completed_by=run.completed_by, drafting_since=run.drafting_since,

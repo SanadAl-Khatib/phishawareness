@@ -141,9 +141,27 @@ describe("what each state allows", () => {
     });
   });
 
-  test("a run nobody is left in says so", () => {
-    opened({ ...RUN, people: [] });
-    expect(screen.getByText(/Nobody is left in this run/)).toBeInTheDocument();
+  // everyone removed from the roster before the send (truth-5): the server refuses a draft and a send alike
+  test.each([["not drafted", RUN], ["drafted", withDrafts(draft({ preview: null }))],
+    ["approved", withDrafts(draft({ ...APPROVAL, preview: null }))]])(
+    "a run nobody is left in, %s: it says that it cannot go on, and offers nothing", (_, run) => {
+      opened({ ...run, people: [] });
+      expect(screen.getByText(/Nobody is left in this run/)).toBeInTheDocument();
+      expect(screen.getByText("Everyone this run was made for has been removed from the roster, so it cannot be drafted "
+        + "or sent. Make a new run.")).toBeInTheDocument();
+      expect(screen.queryByText(/^Next: /)).toBeNull();
+      expect(buttons()).toEqual([]);
+      expect(screen.queryByRole("heading", { name: "Draft the email" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Send it to the demo inbox" })).toBeNull();
+    });
+
+  test("everyone gone while the send is pressed: its refusal is said in the run's head", async () => {
+    const { user } = opened(approved(), { [act("send")]: refusal(409, "NOBODY_TO_SEND"),
+      [RUN_READ()]: { body: { ...withDrafts(draft({ ...APPROVAL, preview: null })), people: [] } } });
+    await user.click(tick());
+    await user.click(button("Send to 3 people"));
+    expect(await screen.findByText(/^Everyone this run was made for/)).toBeInTheDocument();
+    expect(alerts()).toEqual([sentence("NOBODY_TO_SEND")]);
   });
 });
 

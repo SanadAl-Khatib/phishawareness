@@ -18,10 +18,10 @@ import { useRunPoll } from "./useRunPoll.js";
 // - A refusal is the server's own sentence, and an answer that cannot be read is said as asked for (UNREAD_CHANGE):
 //   after either the inbox is read again - and the run (`onStale`), which may have ended meanwhile. The trace is asked
 //   at once after an Open or a Report, and an email opened or reported elsewhere is so here as the trace hears it.
-//   (never while one is on its way: a read would take its answer's place.)
 // - The person shown is the first by name until one is chosen. Once they are gone - removed from the roster - nobody
 //   is, until one is picked: what was pressed for them is never pressed for the next. The inbox is read again when the
-//   trace has other people than it (once for each such answer), and a refusal about an email that is gone is said at
+//   trace has other people than it - once for each such answer, and never while an Open or a Report is on its way: the
+//   read would take their answer's place -, and a refusal about an email that is gone is said at
 //   the inbox's top, with their name.
 // - While it runs it is what is watched: it comes to the top of the window when it appears - the run just sent, or a
 //   running one opened -, and never again by itself.

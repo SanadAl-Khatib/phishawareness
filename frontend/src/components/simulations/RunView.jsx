@@ -109,7 +109,8 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   const unsent = run.status === "draft";
   const sendable = step === "send" || step === "missing";
   const written = kinds.filter((k) => k.written);
-  const places = unsent ? ["draft", ...written.map((k) => k.kind), ...(sendable ? ["send"] : [])] : [];
+  const draftable = unsent && step !== "empty";
+  const places = draftable ? ["draft", ...written.map((k) => k.kind), ...(sendable ? ["send"] : [])] : [];
   const line = places.includes(note.at) ? note : { ...note, at: "run" };
   return (
     <div className="stack fade-in">
@@ -118,7 +119,7 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
                onHalt={halt} onComplete={complete} onRead={again} />
       {/* once it is sent: its demo inbox and what comes of it (RunLive.jsx) */}
       {!unsent && <RunLive tenantId={tenantId} run={run} onStale={again} />}
-      {unsent && (
+      {draftable && (
         <DraftStep run={shown} kinds={kinds} missing={missing} context={context} chosen={chosen} onChoose={setPicked}
                    busy={busy} note={line} refused={refused} onClaude={claude} onDraft={draft} onRead={again} />
       )}

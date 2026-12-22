@@ -462,6 +462,34 @@ def test_the_kind_follows_the_manager_on_file_at_the_send_not_at_the_create(clie
     assert (got["draft_id"], got["sender_name"]) == (main, "Mia Stone")
 
 
+def test_a_run_not_sent_yet_says_the_tier_each_person_would_be_sent_now(client, acme, operator):
+    """`people[].effective_tier` of a run read before its send (the thirteenth adversarial check's SM-1): by
+    the manager on file now, as its previews and the kinds a draft may be written for - with the create's tier
+    the page asked for a Tier 2 draft the server refused every time. After the send: the tier each was sent."""
+    auth, _ = operator
+    ann = person(acme, "Ann Lee", manager_email="boss@acme.example")
+    bob = person(acme, "Bob Ray")
+    run = make_run(client, acme, auth, [ann, bob], tier=3)
+
+    def tiers():
+        r = client.get(f"{runs_path(acme)}/{run['id']}", headers=auth)
+        assert r.status_code == 200, r.text
+        return {p["employee_id"]: p["effective_tier"] for p in r.json()["people"]}
+
+    assert tiers() == {ann: 3, bob: 2}
+    _set(m.Employee, bob, manager_email="boss@acme.example")
+    assert tiers() == {ann: 3, bob: 3}
+    _set(m.Employee, ann, manager_email=None)
+    assert tiers() == {ann: 2, bob: 3}
+    assert [_target(run["id"], who).effective_tier for who in (ann, bob)] == [3, 2]     # read, never written
+    draft(run["id"])
+    draft(run["id"], "tier2_fallback")
+    assert send(client, acme, run["id"], auth).status_code == 200
+    _set(m.Employee, ann, manager_email="boss@acme.example")
+    _set(m.Employee, bob, manager_email=None)
+    assert tiers() == {ann: 2, bob: 3}
+
+
 def test_a_manager_taken_off_file_since_the_create_needs_the_tier_2_draft(client, acme, operator):
     auth, _ = operator
     ann = person(acme, "Ann Lee", manager_email="boss@acme.example")
