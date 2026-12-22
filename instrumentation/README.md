@@ -25,9 +25,10 @@ or typing that is missing may still have happened.
 
 A local run (Phase 9c) needs none of the steps below: the backend serves its
 own landing page with the script inside it, from its own copy,
-`backend/app/static/beacon.js`, kept byte for byte the same as this one. There the platform makes each person's
-`rid` itself, records a sent form on the server, and takes events only while the
-run is running (`docs/Administration.md`, "Simulations").
+`backend/app/static/beacon.js`, kept byte for byte the same as this one. There
+the platform makes each person's `rid` itself, records a sent form on the
+server, and takes events only while the run is running
+(`docs/Administration.md`, "Simulations").
 
 ## Who the events belong to
 

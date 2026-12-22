@@ -592,13 +592,14 @@ must send nothing a person typed, whatever the answer.
   scripts, by a nonce made for each answer. The page's script is in the page,
   which asks for no other file, and never reads what is typed. What it saw goes
   to `/sim/seen`, which stands behind the same checks and then does what the
-  public beacon does, by the same code: the same token, the same refusals. A link records only while its run is running: **Halt** and
-  **Complete** end that for good. The other ways to a campaign refuse a local
-  run: a GoPhish link, a change of its status, tier or vector in Manage, and
-  events sent through the API or a CSV file. Each step is on the audit log:
-  the run made, each draft with who asked for it and which model wrote it, the
-  approval, the send with its people, the halt or completion, each open and
-  report pressed in the inbox, and each event that the landing page adds. A
+  public beacon does, by the same code: the same token, the same refusals. A
+  link records only while its run is running: **Halt** and **Complete** end
+  that for good. The other ways to a campaign refuse a local run: a GoPhish
+  link, a change of its status, tier or vector in Manage, and events sent
+  through the API or a CSV file. Each step is on the audit log: the run made,
+  each draft with who asked for it and which model wrote it, the approval, the
+  send with its people, the halt or completion, each open and report pressed
+  in the inbox, and each event that the landing page adds. A
   longer stay that only replaces a shorter one has no row of its own.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
