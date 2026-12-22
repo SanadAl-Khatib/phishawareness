@@ -8,6 +8,7 @@ import React from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import App from "../../App.jsx";
 import Simulations from "../Simulations.jsx";
 import RunView from "./RunView.jsx";
 import { STAY_SCORES_ABOVE_S, signals, whenOf } from "./trace.js";
@@ -131,6 +132,14 @@ describe("the trace beside the inbox", () => {
     expect(screen.getByText("You stand in for", { exact: false }).textContent).toBe("You stand in for Cy Tran");
   });
 
+  test("in a line, typing is one word: the line stays one line beside the others", async () => {
+    drawn(SENT, { body: trace(SENT, [traced(ANA, { typed_at: at("16:48") }), traced(BEN)]) });
+    await waitFor(() => expect(shownFor()).toBe("Ana Lima"));
+    expect(live().getByRole("button", { name: /^Ana Lima/ }).querySelector(".trace-last"))
+      .toHaveTextContent(new RegExp(`^Typed ${localClock(at("16:48"))}$`));
+    expect(steps(true).pop()[0]).toBe("Typed without sending");
+  });
+
   test("one person alone: no list under them", async () => {
     drawn(SENT, { body: trace(SENT, [ALL]) }, { [MESSAGES_READ()]: { body: MESSAGES.slice(0, 1) } });
     await waitFor(() => expect(shownFor()).toBe("Ana Lima"));
@@ -201,7 +210,7 @@ describe("as it comes", () => {
     drawn(SENT, [{ body: trace(SENT, [ALL]) }, DOWN, { body: trace(SENT, [ALL]) }]);
     await wait(POLL_MS);
     expect(panel()).toHaveTextContent("The trace could not be read just now: The database is down. It is asked again "
-      + "every few seconds.");
+      + "by itself.");
     expect(panel()).not.toHaveTextContent("Press Recompute");              // in its place: nothing on the page moves
     expect(live().getByText("not up to date")).toBeInTheDocument();
     expect(live().queryByText("live")).toBeNull();
@@ -288,6 +297,24 @@ describe("as it comes", () => {
     expect(server.sent(TRACE_READ())).toHaveLength(1);
     expect(live().getByText("as it ended")).toBeInTheDocument();
   });
+
+  test("the session ended on the server: the console signs out, and nothing more is asked", async () => {
+    window.history.replaceState(null, "", "/#/simulations");
+    signIn(MANAGER);
+    const server = fakeServer({ [CONTEXT_READ]: { body: CONTEXT }, [RUNS_READ]: { body: [row(SENT)] },
+      [RUN_READ()]: { body: SENT }, [MESSAGES_READ()]: { body: MESSAGES },
+      ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map((p) => [
+        `GET /api/v1/tenants/t1/dashboard/${p}`, DOWN])),
+      [TRACE_READ()]: [{ body: trace(SENT, [ALL]) }, { status: 401, body: { code: "signed_out",
+        detail: "You are signed out." } }] });
+    render(<App />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Open" }));
+    await waitFor(() => expect(depth()).toBe("57"));
+    expect(await screen.findByRole("heading", { name: "You are signed out" }, { timeout: POLL_MS + 2000 })).toBeInTheDocument();
+    vi.useFakeTimers();
+    await wait(POLL_MS * 4);
+    expect(server.sent(TRACE_READ())).toHaveLength(2);
+  }, 15_000);
 
   test("two runs opened in quick succession: the first one's late answer is never drawn over the second's", async () => {
     signIn(MANAGER);

@@ -45,7 +45,7 @@ function Line({ person: p, run, chosen, onChoose }) {
           {list.map((s) => <span key={s.key} className={`trace-rung tone-${s.tone}${s.reached ? " on" : ""}`} />)}
         </span>
         <span className="trace-last">
-          {last ? `${last.words} ${whenOf(last.at, run.sent_at)}`.trim() : "Nothing yet"}
+          {last ? `${last.short} ${whenOf(last.at, run.sent_at)}`.trim() : "Nothing yet"}
         </span>
         <span className="trace-points mono">{p.compromise_depth}</span>
       </button>
@@ -89,7 +89,7 @@ export default function LiveTrace({ run, trace, running, live, failed, onAsk, pe
           {failed ? (
             <>
               The trace could not be read{live ? " just now" : ""}: {failed.message}{" "}
-              {live ? "It is asked again every few seconds."
+              {live ? "It is asked again by itself."
                 : <button type="button" className="btn btn-xs" onClick={onAsk}>Try again</button>}
             </>
           ) : (

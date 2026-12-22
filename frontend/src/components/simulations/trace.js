@@ -1,7 +1,8 @@
 // The live trace's words (Phase 9c, R10-c) - no component, no request: what one person did, read from their line of the
 // run's trace (simApi.js getTrace; sim_schemas.TracePersonOut), as the signals to draw, in the order they come. The
 // depth is the server's (the engine's own score_campaign): nothing is added up here.
-// `tone`: the step's own colour, as the Overview's funnel gives a click, a submission and a report theirs.
+// `tone`: the step's own colour, as the Overview's funnel gives a click, a submission and a report theirs; `short`: its
+// words in a line of everyone's, where they differ.
 import { localClock, localDate } from "../../time.js";
 
 export const STAY_SCORES_ABOVE_S = 10;                     // constants.DWELL_THRESHOLD_SECONDS - pinned by the test
@@ -11,7 +12,7 @@ const STEPS = [
   { key: "clicked", at: "clicked_at", words: "Clicked the link", tone: "mid" },
   { key: "stay", words: "Looked at the page", tone: "mid", form: true },
   { key: "focus", at: "field_focus_at", words: "Focused a field", tone: "hi", form: true },
-  { key: "typed", at: "typed_at", words: "Typed without sending", tone: "hi", form: true },
+  { key: "typed", at: "typed_at", words: "Typed without sending", short: "Typed", tone: "hi", form: true },
   { key: "submitted", at: "submitted_at", words: "Sent the form", tone: "crit", form: true },
   { key: "reported", at: "reported_at", words: "Reported", tone: "good" },
 ];
@@ -29,13 +30,14 @@ function noteOf(key, p) {
   return "";
 }
 
-// each signal the run's vector has: {key, words, tone, at, reached, note} - a link-only run's page has no form
+// each signal the run's vector has: {key, words, short, tone, at, reached, note} - a link-only run's page has no form
 export function signals(vector, p) {
-  return STEPS.filter((s) => vector !== "link_only" || !s.form).map(({ key, at, words, tone }) => {
-    const stay = key === "stay";
-    const reached = stay ? stayed(p) : Boolean(p[at]);
-    return { key, tone, reached, at: stay ? null : p[at], note: noteOf(key, p),
-             words: stay && reached ? `Looked for ${p.longest_stay_s} s` : words };
+  return STEPS.filter((s) => vector !== "link_only" || !s.form).map((s) => {
+    const stay = s.key === "stay";
+    const reached = stay ? stayed(p) : Boolean(p[s.at]);
+    const words = stay && reached ? `Looked for ${p.longest_stay_s} s` : s.words;
+    return { key: s.key, tone: s.tone, reached, at: stay ? null : p[s.at], note: noteOf(s.key, p), words,
+             short: s.short || words };
   });
 }
 
