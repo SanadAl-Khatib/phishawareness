@@ -130,6 +130,17 @@ class PANotForThePortal(PAError):
         self.why = why
 
 
+class PATwoStepUnreadable(PAError):
+    """PhishAwareness knows the account and its password, but cannot read its
+    authenticator's key (N3760): no code was checked, none counted, no
+    session started. `detail`: its sentence, passed on as it came; None when
+    it gave none."""
+
+    def __init__(self, detail: str | None):
+        super().__init__("the account's two-step sign-in cannot be read", status=403, detail=detail,
+                         code="two_step_unreadable")
+
+
 class PANeedsApproval(PAError):
     """PhishAwareness knows the account, its password and its code, but the
     sign-in came from outside the organisation's trusted countries under
@@ -265,6 +276,7 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
     probe. Raises PAError for a rejected sign-in (whichever of the three was
     wrong), PASetUpFirst when the account has no two-step sign-in yet,
     PANeedsApproval when Block stopped it (Phase 7b - all three were right),
+    PATwoStepUnreadable when its authenticator's key cannot be read there,
     PAUnavailable otherwise."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/verify"
     try:
@@ -282,9 +294,9 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
         raise PANotForThePortal(r.json()["why"])
     if r.status_code == 403 and _says(r, "needs_approval"):
         stopped = r.json()
-        detail = stopped.get("detail")
-        raise PANeedsApproval(detail if isinstance(detail, str) and detail.strip() else None,
-                              recovery_used=stopped.get("recovery_used") is True)
+        raise PANeedsApproval(_sentence(stopped), recovery_used=stopped.get("recovery_used") is True)
+    if r.status_code == 403 and _says(r, "two_step_unreadable"):
+        raise PATwoStepUnreadable(_sentence(r.json()))
     if r.status_code in (400, 401, 403, 422):
         raise PAError("incorrect email, password or code")
     if r.status_code != 200:
@@ -310,6 +322,12 @@ def _says(r, code: str) -> bool:
     except ValueError:
         return False
     return isinstance(body, dict) and body.get("code") == code
+
+
+def _sentence(body: dict) -> str | None:
+    """A refusal's own sentence; None when it holds no words."""
+    detail = body.get("detail")
+    return detail if isinstance(detail, str) and detail.strip() else None
 
 
 def _filled(value) -> bool:

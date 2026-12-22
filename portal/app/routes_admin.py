@@ -191,6 +191,8 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
         # recovery code it used up is said too - the key only then (C1, N645)
         raise StepRefused(403, stopped.detail or NEEDS_APPROVAL, "needs_approval",
                           **({"recovery_used": True} if stopped.recovery_used else {})) from None
+    except pa.PATwoStepUnreadable as refused:   # no code was checked: said as PhishAwareness said it (N3760)
+        raise StepRefused(403, refused.detail or two_step.UNREADABLE, "two_step_unreadable") from None
     except pa.PAError:
         raise HTTPException(401, REFUSED) from None
     backend_token = info["session_token"]
