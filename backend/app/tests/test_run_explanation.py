@@ -40,7 +40,18 @@ from app.db import models as m
 from app.main import app
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
-from app.tests.local_runs import draft, make_run, organisation, person, runs_path, send, sent_run, signed_in
+from app.tests.local_runs import (
+    draft,
+    make_run,
+    organisation,
+    per_run_cap,
+    person,
+    reads,
+    runs_path,
+    send,
+    sent_run,
+    signed_in,
+)
 
 T1 = datetime(2026, 6, 22, 9, 0, tzinfo=timezone.utc)     # the run made and sent
 NOW = T1 + timedelta(days=180)
@@ -262,3 +273,63 @@ def test_a_poll_never_keeps_the_session_alive(client, monkeypatch):
     person_path = f"/api/v1/tenants/{tid}/dashboard/employees/{people['Ann']}/explanation"
     assert client.get(person_path, headers=auth).status_code == 200
     assert _last_seen(account) != before
+
+
+# --- every event counts, and only the run's people are read (chat 72: the check's fig-4 and backend-2) ------
+def test_an_event_stamped_ahead_of_this_pcs_clock_counts_as_a_recompute_counts_it(client):
+    """An event's time is its sender's - a GoPhish server whose clock is ahead, an ingested `occurred_at` -,
+    and no score cuts the events at "now" (N3253): each figure of now takes one stamped 3 minutes after NOW,
+    as the Recompute at NOW does.
+    * Bo: Autumn's submit, ahead: (15 + 5 + 30) x 1.0 = 50 x 0.25 = 12.5, with the run and without it (cut at
+      NOW: 5.0).
+    * Cy: the run's focus, ahead: CD 15 + 5 = 20, r 26.0 x 0.5 = 13.0 - over his floor, now 10, which then
+      holds nothing (cut at NOW: 19.5 x 0.5 = 9.8, held at 10.0)."""
+    tid, auth, people, run_id, autumn_id = _the_run(client)
+    with base.SessionLocal() as s:
+        s.get(m.Employee, people["Cy"]).risk_floor = 10.0
+        s.commit()
+    ahead = NOW + timedelta(minutes=3)
+    _events(tid, autumn_id, people["Bo"], "submitted", at=ahead)
+    _events(tid, run_id, people["Cy"], "field_focus", at=ahead)
+    got = {p["employee_id"]: p for p in client.get(_path(tid, run_id), headers=auth).json()["people"]}
+    bo, cy = got[people["Bo"]], got[people["Cy"]]
+    assert (bo["hrs_before"], bo["hrs_now"], bo["hrs_without_run"], bo["run_share"]) == (7.5, 12.5, 12.5, 0.0)
+    assert (cy["cd"], cy["r"], cy["hrs_now"], cy["risk_floor"]) == (20, 26.0, 13.0, None)
+    assert _recomputed(tid, run_id)[people["Cy"]] == (20, 26.0)
+    with base.SessionLocal() as s:
+        stored = {row.employee_id: row.hrs for row in s.query(m.EmployeeScoreRow).filter_by(tenant_id=tid)}
+    assert {eid: p["hrs_now"] for eid, p in got.items()} == {eid: stored[eid] for eid in got}
+
+
+def test_it_is_one_load_of_the_runs_people_alone(client):
+    """The run's explanation is polled: it only reads, in as many statements for 10 people as for 1 - one
+    load, scored three times -, and 50 more people of the organisation with events of their own, in a
+    campaign the run's people were in too, change neither the statements nor one row that they return."""
+    tid = organisation()
+    per_run_cap(10)
+    auth, _ = signed_in(tid, "operator")
+    everyone = [person(tid) for _ in range(11)]
+    runs = [sent_run(client, tid, auth, people, name=f"Run of {len(people)}")["id"]
+            for people in (everyone[:1], everyone[1:])]
+    with base.SessionLocal() as s:
+        autumn = m.Campaign(tenant_id=tid, name="Autumn", tier=1, attack_vector=m.AttackVector.link_only,
+                            status=m.CampaignStatus.completed, created_at=AUTUMN)
+        s.add(autumn)
+        s.commit()
+        autumn_id = autumn.id
+
+    def took_part(who):
+        with base.SessionLocal() as s:
+            s.add_all(m.CampaignTarget(tenant_id=tid, campaign_id=autumn_id, employee_id=p, effective_tier=1,
+                                       assigned_vector=m.AttackVector.link_only) for p in who)
+            s.commit()
+        for p in who:
+            _events(tid, autumn_id, p, "opened", "clicked", at=AUTUMN + HOUR)
+
+    took_part(everyone)
+    one, ten = (reads(lambda run_id=run_id: client.get(_path(tid, run_id), headers=auth)) for run_id in runs)
+    assert [q for q, _ in ten if not q.startswith("SELECT")] == []
+    assert [q for q, _ in one] == [q for q, _ in ten]
+    assert sum("FROM interaction_events" in q for q, _ in ten) == 1
+    took_part([person(tid) for _ in range(50)])
+    assert reads(lambda: client.get(_path(tid, runs[1]), headers=auth)) == ten

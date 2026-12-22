@@ -1,15 +1,16 @@
 """Area R's test helpers (Phase 9c - PLAN_PHASE9C_BUILD.md section 7): an organisation as a local run needs it
 (ticked by the super admin on the AI provider screen, with a company profile), its made-up people, a signed-in
 console account of a role, and the counts of what a create leaves behind; a run made, its drafts written as R2
-stores them (R2's endpoint is a later batch), its send and its messages (R3). R's own module (2.3: accounts.py
-is nobody's to edit); every database is the test's own fresh_db file."""
+stores them (R2's endpoint is a later batch), its send and its messages (R3); and what a read costs
+(`reads`). R's own module (2.3: accounts.py is nobody's to edit); every database is the test's own fresh_db
+file."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from itertools import count
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func
+from sqlalchemy import event, func
 
 import app.db.base as base
 from app.db import models as m
@@ -159,3 +160,24 @@ def messages(run_id: str) -> dict[str, dict]:
     with base.SessionLocal() as s:
         return {row.employee_id: {c.name: getattr(row, c.name) for c in m.SimMessage.__table__.columns}
                 for row in s.query(m.SimMessage).filter_by(campaign_id=run_id)}
+
+
+# --- what a read costs (chat 72: the fourteenth check's backend-2) ------------------------------------------
+def reads(act) -> list[tuple[str, int]]:
+    """Every statement that `act` - one GET, answered 200 - sends, in order, each with how many rows it
+    returns (asked again after it, as the driver was given it; a write returns none and is not asked again).
+    Its first call is made and thrown away: a session's activity may be written once."""
+    assert act().status_code == 200
+    seen = []
+
+    def before(conn, cursor, statement, parameters, context, executemany):
+        seen.append((statement, parameters))
+
+    event.listen(base.engine, "before_cursor_execute", before)
+    try:
+        assert act().status_code == 200
+    finally:
+        event.remove(base.engine, "before_cursor_execute", before)
+    with base.engine.connect() as c:
+        return [(q, len(c.exec_driver_sql(q, values).fetchall()) if q.startswith("SELECT") else 0)
+                for q, values in seen]

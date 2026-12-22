@@ -36,6 +36,7 @@ from app.db import models as m
 from app.main import app
 from app.scoring import constants as C
 from app.tests.accounts import headers_for
+from app.tests.local_runs import reads
 
 NOW = datetime(2026, 12, 19, 9, 0, tzinfo=timezone.utc)
 CLICK = ("clicked", 15, "clicked the link")
@@ -302,6 +303,54 @@ def test_the_what_if_stores_nothing(client):
     with base.SessionLocal() as s:
         assert [s.query(t).filter_by(tenant_id=tid).count()
                 for t in (m.EmployeeScoreRow, m.CampaignScoreRow)] == [0, 0]
+
+
+# --- every event counts, and this person alone is read (chat 72: the fourteenth check's fig-4, backend-2) ---
+@pytest.mark.parametrize("days, hrs", [(0, 20.0), (30, 17.8)])
+def test_an_event_stamped_ahead_of_this_pcs_clock_counts_as_a_recompute_counts_it(client, days, hrs):
+    """An event's time is its sender's - a GoPhish server whose clock is ahead, an ingested `occurred_at` -,
+    and no score cuts the events at "now" (N3253). Sal clicked "Notice" at NOW and focused a field in it,
+    stamped 3 minutes later: 15 + 5 = 20.0 today (15.0 without it), 20 x 0.5 ** (30 / 180) = 17.82 at +30 -
+    what a Recompute at NOW, and one 30 days on, stores."""
+    from app.scoring.persist import persist_scores
+    from app.scoring.service import score_tenant_from_db
+    tid, people, camps = _organisation()
+    with base.SessionLocal() as s:
+        s.add(m.InteractionEvent(tenant_id=tid, campaign_id=camps["Notice"], employee_id=people["Sal"],
+                                 event_type=m.EventType.field_focus, occurred_at=NOW + timedelta(minutes=3)))
+        s.commit()
+        scored = score_tenant_from_db(s, tid, as_of=NOW + timedelta(days=days))
+        assert persist_scores(s, tid, *scored, read_at=m._now()) is None
+        stored = s.query(m.EmployeeScoreRow.hrs).filter_by(employee_id=people["Sal"]).scalar()
+    got = client.get(_path(tid, people["Sal"]), headers=headers_for(client, tid, "operator"),
+                     params={"as_of_days": days}).json()
+    assert [st["stage"] for st in got["campaigns"][0]["steps"]] == ["clicked", "field_focus"]
+    assert got["hrs"] == stored == hrs
+
+
+def test_it_reads_that_person_alone(client):
+    """50 more people with events in the campaign Sal clicked in change neither the statements nor one row
+    that they return - and each statement of the load returns Sal's rows: one person, her one event."""
+    tid, people, camps = _organisation()
+    auth = headers_for(client, tid, "operator")
+
+    def read():
+        return client.get(_path(tid, people["Sal"]), headers=auth)
+
+    alone = reads(read)
+    assert [n for q, n in alone if "FROM interaction_events" in q] == [1]
+    with base.SessionLocal() as s:
+        others = [m.Employee(tenant_id=tid, full_name=f"Other {n}", email=f"other{n}@acme.example",
+                             department="Sales", job_title="Clerk") for n in range(50)]
+        s.add_all(others)
+        s.flush()
+        s.add_all(m.CampaignTarget(tenant_id=tid, campaign_id=camps["Notice"], employee_id=e.id,
+                                   assigned_vector=m.AttackVector.link_only, effective_tier=1)
+                  for e in others)
+        s.add_all(m.InteractionEvent(tenant_id=tid, campaign_id=camps["Notice"], employee_id=e.id,
+                                     event_type=m.EventType.clicked, occurred_at=NOW) for e in others)
+        s.commit()
+    assert reads(read) == alone
 
 
 # --- scoped like the person API ---------------------------------------------------------------------------
