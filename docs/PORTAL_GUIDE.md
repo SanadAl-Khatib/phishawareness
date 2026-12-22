@@ -330,7 +330,8 @@ content can be plugged in without code changes.
 
 ## 6. Policies and acknowledgements
 
-Admins publish a policy as text or by **uploading a document** (PDF/DOCX/...).
+Admins publish a policy as text (at most 100,000 characters, its markup
+included - as a module's lesson) or by **uploading a document** (PDF/DOCX/...).
 Each active policy that requires acknowledgement becomes an outstanding
 obligation for every employee until they explicitly agree. Publishing a policy
 can also **trigger remediation** (assign a chosen module to everyone), which is

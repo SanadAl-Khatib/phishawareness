@@ -38,7 +38,7 @@ from app.db import get_db
 from app.mail import templates
 from app.outbound import HostNotAllowed, check_webhook_url
 from app.routes_employee import NEEDS_APPROVAL
-from app.sanitize import safe_video_embed, sanitize_html
+from app.sanitize import MAX_HTML, safe_video_embed, sanitize_html
 from app.security import (
     BUSY,
     SessionEnded,
@@ -961,7 +961,7 @@ def admin_list_policies(admin=Depends(current_admin), db: Session = Depends(get_
 class PolicyIn(BaseModel):
     title: str
     version: str = "1.0"
-    body_html: str = ""
+    body_html: str = Field(default="", max_length=MAX_HTML)      # a longer one was cut without a word
     requires_ack: bool = True
     triggers_remediation: bool = True
     remediation_module_key: str | None = None
@@ -1070,7 +1070,7 @@ class ModuleIn(BaseModel):
     kind: Literal[m.KINDS] = m.KIND_REMEDIATION
     level: int = 1
     description: str = ""
-    lesson_html: str = ""
+    lesson_html: str = Field(default="", max_length=MAX_HTML)
     resource_url: str | None = None
     video_embed_url: str | None = None
     min_seconds: int = 60

@@ -1148,7 +1148,7 @@ const Adm = (() => {
           <label for="pcTitle">Title (required)</label><input id="pcTitle" required aria-describedby="pcTitle-error" placeholder="Acceptable Use Policy"><p class="small field-error" id="pcTitle-error"></p>
           <div class="formgrid"><div><label for="pcVer">Version</label><input id="pcVer" value="1.0"></div>
           <div><label for="pcMod">Remediation module</label><select id="pcMod"><option value="">- none -</option>${modOpts}</select></div></div>
-          <label for="pcBody">Body (HTML allowed)</label><textarea id="pcBody" placeholder="<p>Policy text...</p>"></textarea>
+          <label for="pcBody">Body (HTML allowed)</label><textarea id="pcBody" aria-describedby="pcBody-error" placeholder="<p>Policy text...</p>"></textarea><p class="small field-error" id="pcBody-error"></p>
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="pcRem" checked style="width:auto"> Assign remediation to everyone on publish</label>
           <div class="spacer"></div>
           <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.createPolicy">Publish policy</button>
@@ -1181,11 +1181,21 @@ const Adm = (() => {
     return !first;
   }
 
+  // The longest text a policy or a lesson may have - the server's own (portal/app/sanitize.py MAX_HTML), counted as it
+  // counts: a character outside the first 65,536 is one. A longer one was cut there while the page said "Published"
+  // (the final security review, po-app-8); the server refuses it now, and it is said here before it is sent
+  const MAX_HTML=100000;
+  function tooLong(text, or=''){
+    const n=[...text].length, said=(count)=>count.toLocaleString('en-US');
+    return n<=MAX_HTML ? '' : `This text is ${said(n)} characters long and the most is ${said(MAX_HTML)} - shorten it${or}.`;
+  }
+
   async function createPolicy(){
     const body={ title:$id('pcTitle').value.trim(), version:$id('pcVer').value.trim()||'1.0',
       body_html:$id('pcBody').value, triggers_remediation:$id('pcRem').checked,
       remediation_module_key:$id('pcMod').value||null };
-    if(!fieldsRight([['pcTitle', body.title ? '' : 'Title required.']])) return;
+    if(!fieldsRight([['pcTitle', body.title ? '' : 'Title required.'],
+                     ['pcBody', tooLong(body.body_html, ' or upload it as a document')]])) return;
     const here=onPage();
     let r; try{ r=await api('/api/portal/admin/policies',{method:'POST',body}); }
     catch(e){ App.failNamed(e, here, NOT_PUBLISHED); return; }
@@ -1246,7 +1256,7 @@ const Adm = (() => {
         <label for="mRes">Resource URL (optional)</label><input id="mRes" placeholder="https://www.cisa.gov/...">
         <label for="mVid">Video embed URL (optional, e.g. YouTube /embed/...)</label><input id="mVid" placeholder="">
         <label for="mDesc">Description</label><input id="mDesc">
-        <label for="mLesson">Lesson (HTML allowed)</label><textarea id="mLesson"></textarea>
+        <label for="mLesson">Lesson (HTML allowed)</label><textarea id="mLesson" aria-describedby="mLesson-error"></textarea><p class="small field-error" id="mLesson-error"></p>
         <label for="mQ">Questions (JSON array)</label><textarea id="mQ" aria-describedby="mQ-error" placeholder='${qExample}'></textarea><p class="small field-error" id="mQ-error"></p>
         <div class="spacer"></div>
         <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.createModule">Create module</button>
@@ -1264,6 +1274,7 @@ const Adm = (() => {
       resource_url:$id('mRes').value.trim()||null, video_embed_url:$id('mVid').value.trim()||null,
       description:$id('mDesc').value.trim(), lesson_html:$id('mLesson').value, questions };
     if(!fieldsRight([['mKey', body.key ? '' : 'Key required.'], ['mTitle', body.title ? '' : 'Title required.'],
+                     ['mLesson', tooLong(body.lesson_html)],
                      ['mQ', listed ? '' : 'Questions must be a valid JSON array.']])) return;
     const here=onPage();
     try{ await api('/api/portal/admin/modules',{method:'POST',body}); }

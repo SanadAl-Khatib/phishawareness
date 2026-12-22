@@ -74,7 +74,11 @@ class _Sanitizer(HTMLParser):
         self.out.append(escape(data))
 
 
-def sanitize_html(html: str, max_len: int = 100_000) -> str:
+# the longest text a policy or a lesson may have - a longer one is refused (routes_admin.py)
+MAX_HTML = 100_000
+
+
+def sanitize_html(html: str, max_len: int = MAX_HTML) -> str:
     if not html:
         return ""
     p = _Sanitizer()
