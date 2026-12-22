@@ -643,6 +643,8 @@ class ScoringSettingsUpdate(BaseModel):
 
 
 # ---- integration health (Manage -> Integration) ----
+# Its counts are of the events stored, `last_event_at` the newest one's time: what is told again, or a stay
+# only made longer (recipients.record_landing_events), adds none - so the console says "last new" (N3669)
 class SourceHealth(BaseModel):
     source: str                               # "gophish" | "beacon"
     total_events: int

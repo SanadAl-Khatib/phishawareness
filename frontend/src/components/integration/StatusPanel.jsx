@@ -59,7 +59,12 @@ export default function StatusPanel({ tenantId }) {
                   </div>
                   <div className="status-big">{s.total_events}</div>
                   <div className="faint status-sub">events total - {s.events_24h} in last 24h</div>
-                  <div className="faint status-sub">last: {timeAgo(s.last_event_at)}</div>
+                  {/* what is stored is counted: a visit that only makes a known stay longer adds no event (N3669) */}
+                  <div className="faint status-sub">last new: {timeAgo(s.last_event_at)}</div>
+                  {s.source === "beacon" && s.total_events > 0 && (
+                    <div className="faint status-sub">A repeat visit may add no event: each signal is kept once for a
+                      person and campaign, and a longer stay usually replaces the shorter one.</div>
+                  )}
                   {!!Object.keys(s.event_types || {}).length && (
                     <div className="status-types">
                       {Object.entries(s.event_types).map(([t, n]) => (

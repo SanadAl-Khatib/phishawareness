@@ -12,9 +12,11 @@ The rows raised are the beacon's own (chat 73's last check, sec-3): a stay that 
 sent through the events API, or a CSV file brought, keeps its seconds, its date and what it says of where it
 came from, whatever anybody posts to the public beacon - whose longer stay is then a row of its own.
 
-Nothing that reads the stays answers otherwise: a twin person has the rows the old rule stored - a row for
-each stay longer than all before it - and both are read at every date (_as_the_old_rule_stored_them). Each
-case makes its own organisation (Postgres's database is shared and outlives a run)."""
+What reads the stays answers as before, but for one: a twin person has the rows the old rule stored - a row
+for each stay longer than all before it - and both are read at every date (_as_the_old_rule_stored_them). The
+one is Manage's Integration page (integration/status): it counts rows and dates the newest, so a stay that
+only made a known one longer is no new event there - its card says "last new" (critic-1; the manager's call
+N3669). Each case makes its own organisation (Postgres's database is shared and outlives a run)."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -138,7 +140,7 @@ DEPTHS = {-1: None, 0: 15, 0.5: 15, 1: 15, 2: 15, 2.9: 15, 3: 20, 4: 20, 5: 20, 
 def _read(tid: str, cid: str, local_run: bool) -> dict:
     """What each reader says of the campaign's one person: the scores at every date of DEPTHS (the trend's
     points: the events up to then) and with every event (Recompute's), Manage's events, the live trace's
-    longest stay."""
+    longest stay, and the beacon's card on Manage's Integration page: its events, of which kinds, the last."""
     client = TestClient(app)
     auth = headers_for(client, tid, "operator")
     with base.SessionLocal() as s:
@@ -155,10 +157,18 @@ def _read(tid: str, cid: str, local_run: bool) -> dict:
         _expect(r.status_code, 200)
         return r.json()
     read["manage"] = [c["events"] for c in get("/manage/campaigns")]
+    [card] = [x for x in get("/manage/integration/status")["sources"] if x["source"] == "beacon"]
+    read["card"] = (card["total_events"], card["event_types"], datetime.fromisoformat(card["last_event_at"]))
     if local_run:
         read["trace"] = [(p["longest_stay_s"], p["compromise_depth"])
                          for p in get(f"/sim/runs/{cid}/trace")["people"]]
     return read
+
+
+def _the_same_but_the_card(got: dict, old: dict, card: tuple, olds: tuple) -> None:
+    """Both read alike, except by the one reader that counts rows: what the beacon's card says of each."""
+    _expect((got.pop("card"), old.pop("card")), (card, olds))
+    _expect(got, old)
 
 
 def a_scripts_stay_between_the_beacons_leaves_the_readers_as_before() -> None:
@@ -179,7 +189,8 @@ def a_scripts_stay_between_the_beacons_leaves_the_readers_as_before() -> None:
             _put(cid, (31.5, _day(2.5)), metadata=script)
         sides[who] = _read(tid, cid, local_run=False)
     _expect({n: at and at[0] for n, at in sides["now"]["at"].items()}, {**DEPTHS, 2.9: 20})
-    _expect(sides["now"], sides["old rule"])
+    _the_same_but_the_card(sides["now"], sides["old rule"], (3, {"clicked": 1, "dwell": 2}, _day(5)),
+                           (6, {"clicked": 1, "dwell": 5}, _day(7)))
 
 
 def _as_the_old_rule_stored_them(local_run: bool) -> None:
@@ -195,7 +206,8 @@ def _as_the_old_rule_stored_them(local_run: bool) -> None:
     _expect((got["now"][0], got["manage"]), (20, [2]))
     if local_run:
         _expect(got["trace"], [(300, 20)])
-    _expect(got, _read(tid2, old, local_run))
+    _the_same_but_the_card(got, _read(tid2, old, local_run), (3, {"clicked": 1, "dwell": 2}, _day(3)),
+                           (7, {"clicked": 1, "dwell": 6}, _day(7)))
     _expect(_rows(cid), [(10.0, T), (300.0, _day(3))])
 
 
