@@ -166,6 +166,11 @@ describe("the person's lines", () => {
       ["the blend: 0.7 x 70.71 + 0.3 x 44.3", "= 62.79"], ["scored by the blend", "HRS 62.8"]]);
   });
 
+  test("the organisation risk of someone whose role weighs more: its own figure, not the HRS's", async () => {
+    const { dialog } = await drawer({ [EXPLAIN]: { body: explained({ org_risk: 74.75 }) } });     // a manager: 57.5 x 1.3
+    expect(lines(campaignBlocks(await addsUp(dialog)).at(-1)).at(-1)).toEqual(["the organisation risk", "74.8"]);
+  });
+
   test("the peak: scored by it", async () => {
     const { dialog } = await drawer({ [EXPLAIN]: { body: explained({ mode: "peak", hrs: 70.7, org_risk: 70.7 }) } });
     expect(lines(campaignBlocks(await addsUp(dialog)).at(-1))[3]).toEqual(["scored by the peak", "HRS 70.7"]);
@@ -218,7 +223,7 @@ describe("a campaign only sent: on the Susceptibility Index's side", () => {
         ["the peak: Year-end bonus", "= 70.71"], ["the blend: 0.5 x 70.71 + 0.5 x 44.3", "= 57.5"],
         ["scored by the blend", "HRS 57.5"], ["HRS 57.5 High", "from 50 up to 75"]]);
       expect(person.slice(5)).toEqual([
-        ["the Susceptibility Index: 128.51 / max(4.053, 1), 1 campaign only sent among the weights", "= 31.7"],
+        ["the Susceptibility Index: 128.51 / max(4.053, 1) - with 1 only sent", "= 31.7"],
         ["the organisation risk", "57.5"]]);
     });
 

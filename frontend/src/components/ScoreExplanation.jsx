@@ -98,7 +98,7 @@ function indexWords(x) {
   const counted = x.ignored.filter((c) => c.counts).length;
   return `the Susceptibility Index: ${figure(x.campaigns.reduce((total, c) => total + c.rw_si, 0))} / max(`
     + `${figure(x.sum_w_si, 3)}, ${figure(x.evidence_floor)})`
-    + (counted ? `, ${counted} ${counted === 1 ? "campaign" : "campaigns"} only sent among the weights` : "");
+    + (counted ? ` - with ${counted} only sent` : "");
 }
 
 export default function ScoreExplanation({ explanation: x, onCalculation }) {

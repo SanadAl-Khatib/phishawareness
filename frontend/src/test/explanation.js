@@ -72,7 +72,7 @@ export const CAMPAIGNS = [
 // the person: the average 44.30, the peak 70.71 (c3), the blend 0.5 x 70.71 + 0.5 x 44.30 = 57.50 - HRS 57.5, High
 // (50 up to 75); the Susceptibility Index (100 x 0.7071 + 66 x 0.5 + 24.8 + 0) / 3.098 = 41.5; Staff: org-risk 57.5
 export const EXPLAINED = {
-  employee_id: "e1", live_at: "2026-12-20T09:30:00Z", scores_as_of: "2026-12-19T22:00:00Z", campaigns: CAMPAIGNS,
+  employee_id: "e1", live_at: "2026-12-20T09:30:00Z", as_of_days: 0, scores_as_of: "2026-12-19T22:00:00Z", campaigns: CAMPAIGNS,
   sum_w: SUM_W, evidence_floor: 1.0, average: AVERAGE, peak: RW.c3, peak_campaign_id: "c3", mode: "blend",
   alpha: 0.5, blend: 0.5 * RW.c3 + 0.5 * AVERAGE, risk_floor: null, hrs: 57.5, band: "High", band_low: 50,
   band_high: 75, si: 41.5, org_risk: 57.5, ignored: [], ignored_after_days: 7, sum_w_si: SUM_W,
@@ -134,3 +134,19 @@ export const RUN_SCORES = [
 export const explainedRun = (run, people = RUN_SCORES) => ({ run_id: run.id, started_at: run.sent_at, people });
 export const calculated = (run, people) => ({ [MODEL_READ("t1")]: { body: MODEL },
   [RUN_EXPLANATION_READ(run.id)]: { body: explainedRun(run, people) } });
+
+// The what-if (C7; N3563): the same person 0, 30, 90, 180 and 365 days ahead with no new event - two Tier 1 campaigns of
+// today, r 15 and 20 (the backend's own test works it out by hand, test_person_explanation.py): the weights' sum 2 x
+// 0.5^(days/180); the average 17.5 while it is 1 or more, then 35 x 0.2452 = 8.58; the peak 20 x the weight; the blend; the
+// Susceptibility Index (21 + 28) / 2 = 24.5, then 49 x 0.2452 = 12.0.
+const two = (as_of_days, sum_w, average, peak, blend, hrs, si) => ({ ...EXPLAINED, as_of_days, sum_w, sum_w_si: sum_w,
+  average, peak, blend, hrs, si, band: "Low", band_low: 0, band_high: 25, org_risk: hrs });
+export const AHEAD = [two(0, 2, 17.5, 20, 18.75, 18.8, 24.5), two(30, 1.7818, 17.5, 17.818, 17.659, 17.7, 24.5),
+  two(90, 1.41421, 17.5, 14.1421, 15.821, 15.8, 24.5), two(180, 1, 17.5, 10, 13.75, 13.8, 24.5),
+  two(365, 0.49049, 8.5836, 4.9049, 6.744, 6.7, 12)];
+// the read's answer by the days it is asked for - each person of AHEAD changed by `change` (their days' index)
+export const ahead = (change = () => ({})) => (request) => {
+  const days = Number(request.query.get("as_of_days") || 0);
+  const i = AHEAD.findIndex((x) => x.as_of_days === days);
+  return { body: { ...AHEAD[i], ...change(i) } };
+};

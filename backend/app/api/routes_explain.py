@@ -9,7 +9,8 @@ An organisation's: `/api/v1/tenants/{tenant_id}/...`, each with enforce_tenant:
   (routes_dashboard.employee_detail): everyone who sees People; a person who left, or who is not the
   organisation's, 404; one outside a department viewer's department 403. With "live now" (`live_at`), the
   stored scores' "as of" (`scores_as_of`: when their events were read), and the Susceptibility Index's side:
-  the campaigns they were only sent (D1; N3562).
+  the campaigns they were only sent (D1; N3562). With `as_of_days`, one of WHAT_IF_DAYS (anything else 422):
+  the same person that many days ahead with no new event - the what-if (C7; decision 32 (3); N3563).
 - `GET /sim/runs/{run_id}/explanation` - each person of a local run: the HRS before the run, now, and now
   without it (N3254), and the run's own score of them as a Recompute stores it (N3332). The managers
   only, as every local run's route (decision 42); polled by the run's view (C6), so it authenticates with
@@ -23,9 +24,11 @@ An organisation's: `/api/v1/tenants/{tenant_id}/...`, each with enforce_tenant:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import AfterValidator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -45,6 +48,19 @@ router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["explain"])
 _ANY_ROLE = require_roles("org_admin", "operator", "dept_viewer")
 # a local run's people: the managers (decision 42), never counting as activity - the run's view polls (SR-02)
 _MANAGERS_QUIET = require_roles_quiet("org_admin", "operator")
+
+# how many days ahead a person's score is offered for (C7): 0 is as of now
+WHAT_IF_DAYS = (0, 30, 90, 180, 365)
+
+
+def _offered(days: int) -> int:
+    if days not in WHAT_IF_DAYS:
+        raise ValueError(f"one of {', '.join(map(str, WHAT_IF_DAYS))}")
+    return days
+
+
+AsOfDays = Annotated[int, AfterValidator(_offered), Query(
+    description="Days ahead of now, with no new event", json_schema_extra={"enum": list(WHAT_IF_DAYS)})]
 
 NOT_FOUND = "employee not found"
 OUTSIDE = "outside your department scope"
@@ -69,10 +85,11 @@ def _campaign_out(c, names: dict) -> xs.CampaignExplanationOut:
 
 @router.get("/dashboard/employees/{employee_id}/explanation", response_model=xs.PersonExplanationOut,
             responses=s.refusals(401, 403, 404))
-def person_explanation(tenant_id: str, employee_id: str, db: Session = Depends(get_db),
-                       user: CurrentUser = Depends(_ANY_ROLE)):
+def person_explanation(tenant_id: str, employee_id: str, as_of_days: AsOfDays = 0,
+                       db: Session = Depends(get_db), user: CurrentUser = Depends(_ANY_ROLE)):
     """One person's score as of now, step by step (C2; decision 29 (1)): the engine's own explanation of it
-    (scoring/explanation.py), scoped like the person API."""
+    (scoring/explanation.py), scoped like the person API. `as_of_days`: as of that many days from now
+    instead, on the events there are today (C7) - read-only, as all of it."""
     enforce_tenant(user, tenant_id)
     # a person who left answers as one who does not exist, as the person API and their trend do (N1137)
     e = db.execute(select(m.Employee.id, m.Employee.department)
@@ -84,7 +101,8 @@ def person_explanation(tenant_id: str, employee_id: str, db: Session = Depends(g
     if dept and e.department != dept:
         raise HTTPException(403, OUTSIDE)
     live_at = _now()
-    ex = load_tenant_inputs(db, tenant_id, [employee_id]).explain(employee_id, as_of=live_at)
+    ex = load_tenant_inputs(db, tenant_id, [employee_id]).explain(employee_id,
+                                                                  as_of=live_at + timedelta(days=as_of_days))
     if ex is None:                       # left between the two reads
         raise HTTPException(404, NOT_FOUND)
     ids = [c.campaign_id for c in (*ex.campaigns, *ex.ignored)]
@@ -99,7 +117,7 @@ def person_explanation(tenant_id: str, employee_id: str, db: Session = Depends(g
     ignored = sorted(ex.ignored, key=lambda i: i.campaign_id)
     ignored.sort(key=lambda i: i.sent_at, reverse=True)                  # the latest sent first
     return xs.PersonExplanationOut(
-        employee_id=employee_id, live_at=live_at, scores_as_of=stored,
+        employee_id=employee_id, live_at=live_at, as_of_days=as_of_days, scores_as_of=stored,
         campaigns=[_campaign_out(c, names) for c in campaigns], sum_w=ex.sum_w,
         evidence_floor=ex.evidence_floor, average=ex.average, peak=ex.peak,
         peak_campaign_id=ex.peak_campaign_id, mode=ex.mode, alpha=ex.alpha, blend=ex.blend,

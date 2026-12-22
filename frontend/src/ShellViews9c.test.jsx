@@ -13,7 +13,7 @@ import { describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import * as api from "./api.js";
 import { fakeServer, sections, signIn } from "./test/server.js";
-import { MODEL, MODEL_READ } from "./test/explanation.js";
+import { MODEL, MODEL_READ, noExplanation } from "./test/explanation.js";
 import { GET as AI_STATUS_READ, STATUS as AI_STATUS } from "./test/aiProvider.js";
 import { CONTEXT, CONTEXT_READ, RUNS_READ } from "./test/simRuns.js";
 
@@ -38,9 +38,10 @@ const tabs = () => within(sections()).getAllByRole("link");
 async function console_(profile, routes = {}) {
   window.history.replaceState(null, "", "/");
   signIn(profile);
-  // the calculation's page reads the scoring model (Phase 9c, C5); Simulations its context and its runs (R10)
+  // the calculation's page reads the scoring model (Phase 9c, C5), and the person's score ahead when it is opened for one
+  // (C7); Simulations its context and its runs (R10)
   const server = fakeServer({ ...READS, [`GET ${D}/employees`]: { body: [ROW] }, [MODEL_READ("t1")]: { body: MODEL },
-    [CONTEXT_READ]: { body: CONTEXT }, [RUNS_READ]: { body: [] }, ...routes });
+    [`GET ${D}/employees/e1`]: NOT_HERE, ...noExplanation("t1", "e1"), [CONTEXT_READ]: { body: CONTEXT }, [RUNS_READ]: { body: [] }, ...routes });
   render(<App />);
   await screen.findByRole("banner");
   return { server, user: userEvent.setup() };

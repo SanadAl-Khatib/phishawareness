@@ -42,8 +42,12 @@ const explanationShaped = (x) => aRecord(x) && aTime(x.live_at)
   // the peak's campaign is one of them: the drawer names it
   && noneOr(x.peak_campaign_id, (id) => aText(id) && x.campaigns.some((c) => c.campaign_id === id))
   && MODES.includes(x.mode) && noneOr(x.risk_floor, aNumber) && BANDS.includes(x.band);
-export const getExplanation = async (tid, eid) => asShaped(
-  await req(`${t(tid)}/dashboard/employees/${eid}/explanation`), (x) => explanationShaped(x) && x.employee_id === eid);
+// `days`: as of that many days ahead with no new event (the what-if, C7) - one of WHAT_IF_DAYS, which routes_explain.py
+// has too (0: as of now). The answer is held to the days asked for: today's score is never drawn as one of then (N3563).
+export const WHAT_IF_DAYS = [0, 30, 90, 180, 365];
+export const getExplanation = async (tid, eid, days = 0) => asShaped(
+  await req(`${t(tid)}/dashboard/employees/${eid}/explanation${days ? `?as_of_days=${days}` : ""}`),
+  (x) => explanationShaped(x) && x.employee_id === eid && x.as_of_days === days);
 
 // --- a run's explanation (GET .../sim/runs/{id}/explanation, RunExplanationOut) ---
 const isNone = (v) => v === null || v === undefined;

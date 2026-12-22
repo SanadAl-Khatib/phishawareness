@@ -14,7 +14,8 @@ SPEC = app.openapi()
 PERSON = {"employee_id", "live_at", "scores_as_of", "campaigns", "sum_w", "evidence_floor", "average", "peak",
           "peak_campaign_id", "mode", "alpha", "blend", "risk_floor", "hrs", "band", "band_low", "band_high",
           "si", "org_risk",
-          "ignored", "sum_w_si", "ignored_after_days"}                # N3562: the Susceptibility Index's side
+          "ignored", "sum_w_si", "ignored_after_days",                # N3562: the Susceptibility Index's side
+          "as_of_days"}                                               # N3563: the what-if's days ahead
 CAMPAIGN = {"campaign_id", "campaign_name", "effective_tier", "vector", "steps", "cap", "report_rule", "cd",
             "tier_weight_hrs", "tier_weight_si", "r", "age_days", "w", "rw", "share",
             "caps",                                                   # N3253: beside the plan's fields
@@ -90,6 +91,13 @@ def test_the_types_the_console_checks():
     assert _formats(LEARNED_SCHEMA, "date") == {"date"}
     assert LEARNED_SCHEMA["properties"]["caveats"] == {"items": {"type": "string"}, "type": "array",
                                                        "title": "Caveats"}
+
+
+def test_the_days_ahead_a_persons_score_is_offered_for():
+    read = SPEC["paths"][BASE + "/dashboard/employees/{employee_id}/explanation"]["get"]
+    (days,) = [p for p in read["parameters"] if p["in"] == "query"]
+    assert (days["name"], days["required"], days["schema"]["enum"], days["schema"]["default"]) == (
+        "as_of_days", False, [0, 30, 90, 180, 365], 0)
 
 
 @pytest.mark.parametrize("path", sorted(PATHS))

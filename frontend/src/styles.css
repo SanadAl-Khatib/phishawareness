@@ -1361,6 +1361,12 @@ fieldset.countries-modes legend { padding: 0; margin-bottom: 5px; font-size: 12.
 .calc-people .chip { margin-left: 6px; }
 .calc-people td.calc-hrs { padding-left: 24px; white-space: nowrap; }
 .calc-people th.num ~ th:not(.num) { padding-left: 24px; }
+/* one person's score some days ahead (C7): a column a day, all of one width */
+.what-if { table-layout: fixed; min-width: 760px; margin-bottom: 16px; }
+.what-if thead th { vertical-align: bottom; font-size: 13px; color: var(--text); }
+.what-if thead th span { display: block; font-weight: 400; font-size: 12px; }
+.what-if tbody td { vertical-align: top; }
+.what-if .calc-figure { font-size: 28px; }
 /* a signal lights up as it comes - only for those who allow motion */
 @media (prefers-reduced-motion: no-preference) {
   .trace-bar > div { transition: width 0.5s ease, background-color 0.5s ease; }

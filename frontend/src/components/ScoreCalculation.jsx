@@ -3,6 +3,7 @@ import { STAGES, getScoringModel } from "../explainApi.js";
 import { figure } from "./ScoreExplanation.jsx";
 import ScrollBox from "./ScrollBox.jsx";
 import { BandChip } from "./shared.jsx";
+import { WhatIf, WhatIfHow } from "./WhatIf.jsx";
 
 // How this score is calculated (Phase 9c, C5 - PLAN_PHASE9C_BUILD.md section 8; decisions 30 (1), 31 (1), 46 (1),
 // 47 (1)): the formula written with x, today's weights read live from the server (explainApi.getScoringModel:
@@ -11,9 +12,9 @@ import { BandChip } from "./shared.jsx";
 // Phase 9b"), the gate's worked example (GATE1_PHASE9C.md 3.7 (5)) worked out from today's constants, the bands, and
 // three things the steps alone do not say: typing and sending are alternatives, a local run cannot reach the download
 // and chatbot steps, and a change of the scoring model moves bands and gives "failure" modules. Its numbers are pinned
-// to constants.py (ScoreCalculation.test.jsx). App gives it `settings` and `onSettings` as it gives Trends: the
-// person from a drawer's link (`settings.person`) is C7's, the what-if (N3261). Built from the console's own parts (A1:
-// its accessibility is Phase 10's).
+// to constants.py (ScoreCalculation.test.jsx). App gives it `settings` as it gives Trends: the person from a drawer's
+// link (`settings.person`), whose score ahead is then the page's first part (C7, the what-if: WhatIf.jsx). Built from the
+// console's own parts (A1: its accessibility is Phase 10's).
 
 // each step of the depth (constants.py CD_POINTS' keys) in words; one the server may add later, by its own name
 const STEP = {
@@ -238,7 +239,7 @@ function Notes({ c }) {
   );
 }
 
-export default function ScoreCalculation({ tenantId, refreshKey }) {
+export default function ScoreCalculation({ tenantId, refreshKey, settings }) {
   const [model, setModel] = useState(null);
   const [err, setErr] = useState("");
 
@@ -264,14 +265,17 @@ export default function ScoreCalculation({ tenantId, refreshKey }) {
     );
   }
   const c = model.constants;
+  const person = settings?.person;
   return (
     <div className="fade-in stack">
+      {person && <WhatIf key={person} tenantId={tenantId} personId={person} constants={c} />}
       <Formula model={model} />
       <HalfLife c={c} />
       <Example model={model} />
       <Bands c={c} />
       <Weights model={model} />
       <Notes c={c} />
+      {!person && <WhatIfHow />}
     </div>
   );
 }

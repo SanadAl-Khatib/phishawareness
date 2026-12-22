@@ -8,8 +8,8 @@ import { describe, expect, test } from "vitest";
 import { getExplanation, getRunExplanation, getScoringModel } from "./explainApi.js";
 import { fakeServer, signIn } from "./test/server.js";
 import {
-  CAMPAIGNS, EXPLAINED, EXPLANATION_READ, IGNORED, MODEL, MODEL_READ, RUN_EXPLANATION_READ, RUN_SCORES, explained, explainedRun,
-  onlySent,
+  AHEAD, CAMPAIGNS, EXPLAINED, EXPLANATION_READ, IGNORED, MODEL, MODEL_READ, RUN_EXPLANATION_READ, RUN_SCORES, explained, explainedRun,
+  ahead, onlySent,
 } from "./test/explanation.js";
 import { RUN, SENT } from "./test/simRuns.js";
 
@@ -56,8 +56,21 @@ describe("a person's explanation", () => {
     }
   });
 
+  test("some days ahead: asked for by the days, and held to them - an answer as of another day is no proper one",
+    async () => {
+      signIn({});
+      const server = fakeServer({ [EXPLANATION_READ("t1", "e1")]: ahead() });
+      expect(await getExplanation("t1", "e1", 90)).toEqual(AHEAD[2]);
+      expect(await getExplanation("t1", "e1")).toEqual(AHEAD[0]);
+      expect(server.sent(EXPLANATION_READ("t1", "e1")).map((r) => r.query.get("as_of_days"))).toEqual(["90", null]);
+      // a server that knows no days ahead answers today's score: never drawn as one of then
+      server.on(EXPLANATION_READ("t1", "e1"), { body: AHEAD[0] });
+      await expect(getExplanation("t1", "e1", 90)).rejects.toThrow(NOT_PROPER);
+    });
+
   test.each([
     ["no record", []],
+    ["as of another day", explained({ as_of_days: 30 })],
     ["the person's id no text", explained({ employee_id: 1 })],
     ["another person's", explained({ employee_id: "e2" })],
     ["live_at no time", explained({ live_at: "now" })],

@@ -80,16 +80,18 @@ class IgnoredOut(BaseModel):
 
 class PersonExplanationOut(BaseModel):
     """A person's score, live (GET .../dashboard/employees/{id}/explanation): when it was worked out
-    (`live_at`), when their stored scores' events were read (`scores_as_of`, as the Overview's "Scores as of";
+    (`live_at`), as of how many days ahead of that (`as_of_days` - 0: as of then; more: with no new event -
+    C7, N3563), when their stored scores' events were read (`scores_as_of`, as the Overview's "Scores as of";
     none before a first Recompute), their campaigns, and layer 3: the sum of the weights and the evidence
     floor, the average, the peak and its campaign, the organisation's mode and alpha, the blend, the portal's
     baseline floor when it lifts the score, the HRS, its band and the band's bounds, the Susceptibility Index
-    and the organisation risk - the figures a Recompute at `live_at` would store. The index's side (N3562):
-    the campaigns they were only sent (`ignored`, the latest sent first), the days after its send from which
-    one counts, and the index's own sum of weights (`sum_w_si`: `sum_w` and each that counts) - the index is
-    the sum of the campaigns' `rw_si` over it, the evidence floor at least."""
+    and the organisation risk - the figures a Recompute at `live_at` (`as_of_days` later) would store. The
+    index's side (N3562): the campaigns they were only sent (`ignored`, the latest sent first), the days
+    after its send from which one counts, and the index's own sum of weights (`sum_w_si`: `sum_w` and each
+    that counts) - the index is the sum of the campaigns' `rw_si` over it, the evidence floor at least."""
     employee_id: str
     live_at: dt.datetime
+    as_of_days: int
     scores_as_of: Optional[dt.datetime]
     campaigns: list[CampaignExplanationOut]
     sum_w: float
