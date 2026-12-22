@@ -263,7 +263,7 @@ describe("a secret typed is in its field's value alone (N3536)", () => {
 describe("no field of a secret is drawn with a value (N3536)", () => {
   const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory()
     ? walk(join(dir, e.name)) : [join(dir, e.name)]));
-  const tagsOf = (text, kind = /type="password"|\.\.\.STORED_SECRET/) => text.split(/<input\b/).slice(1).map((rest) => {
+  const tagsOf = (text, kind = /type="password"|\.\.\.STORED_SECRET|\$\{STORED_SECRET\}/) => text.split(/<input\b/).slice(1).map((rest) => {
     let depth = 0;                                                  // to the tag's end: a ">" outside its braces
     const end = [...rest].findIndex((ch) => {
       if (ch === "{") depth += 1;

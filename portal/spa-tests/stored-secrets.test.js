@@ -5,10 +5,13 @@
 // then stored both, and a ticket sends what is stored out. The two fields that hold a stored secret say they are no
 // sign-in's password, and carry what the Claude key's field in the console carries for the password managers that read
 // their own attribute alone; the field right before each says it is no user name.
+// Since chat 75 (N3836) the two are text fields drawn as dots, as the console's four (the final security review's
+// screens-5): Chromium takes a "new-password" field that goes empty after a save for a changed password, and offered to
+// keep the secret, in clear, in the browser's password store.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
-import { SCRIPTS, buttonsIn, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { CSS, SCRIPTS, buttonsIn, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
 
 const CONFIG = "PUT /api/portal/admin/ticket-config";
 const SETTINGS_PUT = "PUT /api/portal/admin/settings";
@@ -93,7 +96,8 @@ const said = (field, names) => Object.fromEntries(names.map((name) => [name, fie
 test.each([["Ticketing", "tHVal"], ["Settings", "sToken"]])(
   "%s: %s is a stored secret - no sign-in's password to a browser, left alone by the password managers", async (page, id) => {
     await open(page);
-    const it = { type: "password", autocomplete: "new-password", spellcheck: "false", autocapitalize: "off", ...LEFT_ALONE };
+    const it = { type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "off", writingsuggestions: "false",
+                 "data-secret": "", ...LEFT_ALONE };
     expect(said($(id), Object.keys(it))).toEqual(it);
   });
 
@@ -104,6 +108,11 @@ test.each([["Ticketing", "tHName"], ["Settings", "sTid"]])("%s: %s, right before
     expect(said($(id), Object.keys(it))).toEqual(it);
   });
 
+test("they are drawn as dots, their hints in words", () => {
+  expect(CSS).toMatch(/^input\[data-secret\]\{-webkit-text-security:disc\}$/m);
+  expect(CSS).toMatch(/^input\[data-secret\]::placeholder\{-webkit-text-security:none\}$/m);
+});
+
 // the rule for every field to come: a password field of the page says which password it takes
 test("each password field the page can draw says whether it takes the sign-in's password or another", () => {
   const files = [...SCRIPTS, "index.html"].map((name) => readFileSync(join(process.cwd(), "..", "portal", "app",
@@ -111,5 +120,5 @@ test("each password field the page can draw says whether it takes the sign-in's 
   const tags = files.flatMap((text) => text.match(/<input\b[^>]*type="password"[^>]*/g) || []);
   const kinds = tags.map((tag) => [tag.match(/id="([^"]+)"/)[1], (tag.match(/autocomplete="([^"]+)"/) || [])[1]]);
   expect(Object.fromEntries(kinds)).toEqual({ ap: "current-password", lp: "current-password", np1: "new-password",
-                                              np2: "new-password", tHVal: "new-password", sToken: "new-password" });
+                                              np2: "new-password" });
 });

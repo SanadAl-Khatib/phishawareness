@@ -1358,9 +1358,13 @@ const Adm = (() => {
   // A field that holds a stored secret, and the one right before it, are no sign-in's (F-c, TS-5): the administrator's
   // own sign-in is on this same address, and Chrome filled the password it keeps for it into the webhook's header value
   // and the e-mail address into the header's name - the service token and the tenant ID alike, with no tenant ID saved -,
-  // and a Save stored both. The secret's autocomplete, "new-password", is what stops Chrome; these are for the password
-  // managers that read their own attribute alone, as on the console's Claude key.
+  // and a Save stored both. These are for the password managers that read their own attribute alone, as on the console's
+  // Claude key; what stops Chrome is that no password field stands there.
   const NO_SIGN_IN='spellcheck="false" autocapitalize="off" data-1p-ignore="" data-lpignore="true" data-bwignore=""';
+  // The secret itself: a text field drawn as dots (portal.css, `data-secret`), as the console's (hooks.js STORED_SECRET).
+  // As a password field it brought the browser's offer to keep it, in clear, in its password store (chat 75, N3836).
+  // "off" keeps what is typed out of the browser's form history; no service is sent it to check or to go on with.
+  const STORED_SECRET='type="text" autocomplete="off" writingsuggestions="false" data-secret="" '+NO_SIGN_IN;
 
   // A stored secret this server cannot read any more: said at its field, as the server's logs say it (chat 75, N3834)
   const KEY_CHANGED='cannot be read (PORTAL_ENCRYPTION_KEY may have changed since it was saved), so ';
@@ -1384,7 +1388,7 @@ const Adm = (() => {
         <label for="tUrl">Webhook URL</label><input id="tUrl" value="${App.esc(cfg.webhook_url||'')}" placeholder="https://your-org.atlassian.net/.../hooks/...">
         <div class="formgrid">
           <div><label for="tHName">Auth header name (optional)</label><input id="tHName" autocomplete="off" ${NO_SIGN_IN} value="${App.esc(cfg.auth_header_name||'')}" placeholder="Authorization"></div>
-          <div><label for="tHVal">Auth header value ${cfg.auth_header_set?'(set - leave blank to keep)':''}</label><input id="tHVal" type="password" autocomplete="new-password" ${NO_SIGN_IN} aria-describedby="tHVal-error" placeholder="${cfg.auth_header_set?'------':'Bearer ...'}">
+          <div><label for="tHVal">Auth header value ${cfg.auth_header_set?'(set - leave blank to keep)':''}</label><input id="tHVal" ${STORED_SECRET} aria-describedby="tHVal-error" placeholder="${cfg.auth_header_set?'------':'Bearer ...'}">
             <p class="small field-error" id="tHVal-error">${cfg.auth_header_unreadable===true?HEADER_UNREADABLE:''}</p></div>
         </div>
         <label for="tLabel">System label</label><input id="tLabel" value="${App.esc(cfg.system_label||'Jira')}">
@@ -1448,7 +1452,7 @@ const Adm = (() => {
         <div class="formgrid">
           <div><label for="sUrl">PhishAwareness URL</label><input id="sUrl" value="${App.esc(s.pa_base_url||'')}"></div>
           <div><label for="sTid">Tenant ID</label><input id="sTid" autocomplete="off" ${NO_SIGN_IN} value="${App.esc(s.pa_tenant_id||'')}"></div>
-          <div><label for="sToken">Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" autocomplete="new-password" ${NO_SIGN_IN} aria-describedby="sToken-error" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}">
+          <div><label for="sToken">Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" ${STORED_SECRET} aria-describedby="sToken-error" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}">
             <p class="small field-error" id="sToken-error">${s.pa_service_token_unreadable===true?TOKEN_UNREADABLE:''}</p></div>
           <div><label for="sCode">Your code</label><input id="sCode" autocomplete="one-time-code" aria-describedby="sCode-hint sCode-error">
             <p class="small field-error" id="sCode-error"></p></div>
