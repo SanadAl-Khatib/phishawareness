@@ -846,7 +846,10 @@ must send nothing a person typed, whatever the answer.
 
 **File uploads**
 - All uploads are **size-capped** (event/roster CSV via `MAX_UPLOAD_MB`, default
-  10 MB; portal policy docs 15 MB) so a large file can't exhaust memory.
+  10 MB; portal policy docs 15 MB) so a large file can't exhaust memory. The
+  two CSV imports read a file a row at a time, each row only as wide as it is,
+  and keep none, so a small file of thousands of columns can't either
+  (`backend/app/api/uploads.py`).
 - Portal policy uploads are **extension-allowlisted** and the stored filename is
   **sanitised** (basename + safe charset), preventing path traversal.
 

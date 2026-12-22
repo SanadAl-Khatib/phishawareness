@@ -119,7 +119,10 @@ created. Credential-like columns are rejected. A file that holds a NUL
 character (0x00) - invisible on screen; a file saved as UTF-16 has one after
 every letter - is refused whole, before anything is imported, and the refusal
 names its row: for row 1, the column names, it asks for the file to be saved as
-CSV UTF-8.
+CSV UTF-8. A file that cannot be read as CSV - a cell of more than 131,072
+characters, often a quotation mark that is never closed, or a line that ends in
+a carriage return without a line feed - is refused whole too, its row named, by
+this import and by the events' (`/events/csv`).
 
 ### Roles at a glance
 | Capability | super_admin | org_admin | operator | dept_viewer |

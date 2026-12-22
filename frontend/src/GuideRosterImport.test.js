@@ -13,11 +13,25 @@ const read = (...path) => readFileSync(join(repo, ...path), "utf-8");
 test("the guide's roster import refuses a file with a NUL as the import does", () => {
   const code = read("backend", "app", "api", "manage", "roster.py");
   // the whole file is read for its first NUL before anything is applied, and refused with its row
-  expect(code).toMatch(/row = _first_nul\(csv\.DictReader\(io\.StringIO\(raw\)\)\)\s*\n\s*if row is not None:\s*\n\s*raise HTTPException\(422, NUL_IN_HEADER if row == 1 else NUL_IN_ROW\.format\(row=row\)\)\s*\n\s*lock_roster\(/);
+  expect(code).toMatch(/row = _first_nul\(raw\)\s*\n\s*if row is not None:\s*\n\s*raise HTTPException\(422, NUL_IN_HEADER if row == 1 else NUL_IN_ROW\.format\(row=row\)\)\s*\n\s*lock_roster\(/);
   expect(code).toMatch(/NUL_IN_ROW = \("Row \{row\} of the file holds a NUL character \(0x00\), which cannot be imported - nothing was "/);
   expect(code).toMatch(/a file saved as UTF-16 "\s*\n\s*"has one after every letter\. Save the file as CSV UTF-8/);
   const guide = read("docs", "Administration.md").replace(/\s+/g, " ");
   expect(guide).toContain("A file that holds a NUL character (0x00) - invisible on screen; a file saved as UTF-16 has "
     + "one after every letter - is refused whole, before anything is imported, and the refusal names its row: for row "
     + "1, the column names, it asks for the file to be saved as CSV UTF-8.");
+});
+
+test("the guide's file that cannot be read as CSV is refused by both imports, as the one reader they share says it", () => {
+  const uploads = read("backend", "app", "api", "uploads.py");
+  expect(uploads).toContain('"Row {row} of the file cannot be read as CSV, so nothing was imported: a cell in it is longer "');
+  expect(uploads).toMatch(/except csv\.Error:\s*\n\s*raise HTTPException\(400, UNREADABLE\.format\(row=number\)\)/);
+  expect(read("backend", "app", "api", "routes.py")).toContain("for row in csv_rows(raw, _EVENT_COLUMNS):");
+  expect(read("backend", "app", "api", "manage", "roster.py")).toContain("in enumerate(csv_rows(raw, _ROSTER_COLUMNS), start=2):");
+  const guide = read("docs", "Administration.md").replace(/\s+/g, " ");
+  expect(guide).toContain("A file that cannot be read as CSV - a cell of more than 131,072 characters, often a quotation "
+    + "mark that is never closed, or a line that ends in a carriage return without a line feed - is refused whole too, its "
+    + "row named, by this import and by the events' (`/events/csv`).");
+  const security = read("SECURITY.md").replace(/\s+/g, " ");
+  expect(security).toContain("The two CSV imports read a file a row at a time, each row only as wide as it is, and keep none");
 });

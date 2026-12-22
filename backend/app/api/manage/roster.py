@@ -25,12 +25,16 @@ from app.api.manage.common import (
 )
 from app.api.schemas import _FORBIDDEN_KEYS
 from app.api.security import CurrentUser, dept_filter_for, enforce_tenant
+from app.api.uploads import csv_lines, csv_rows
 from app.db import models as m
 from app.db.base import NulInText, _holds_nul, get_db
 from app.db.narrowed import of_tenant
 from app.tenancy import lock_roster
 
 router = APIRouter()
+
+# the columns of a roster CSV
+_ROSTER_COLUMNS = ("full_name", "email", "department", "job_title", "manager_email", "seniority_level")
 
 # a roster file holding a NUL character - the FILE's, refused whole, its row named (review C56b-3, N2014)
 NUL_IN_ROW = ("Row {row} of the file holds a NUL character (0x00), which cannot be imported - nothing was "
@@ -166,12 +170,11 @@ async def import_roster(tenant_id: str, file: UploadFile = File(...),
     return await run_in_threadpool(_import_rows, db, tenant_id, raw, user)
 
 
-def _first_nul(reader) -> int | None:
+def _first_nul(raw: str) -> int | None:
     """The row of the file - its column names are row 1 - where the first NUL
-    character (0x00) is, or None: read through before anything is applied."""
-    if _holds_nul(reader.fieldnames or []):
-        return 1
-    for number, row in enumerate(reader, start=2):
+    character (0x00) is, or None: read through before anything is applied, in
+    every cell there is - one that a second column of its name hides too (N3736)."""
+    for number, row in enumerate(csv_lines(raw), start=1):
         if _holds_nul(row):
             return number
     return None
@@ -184,12 +187,11 @@ def _import_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.ImportRes
     # imported (review C56b-3, N2014). Found in the file, not at the statement:
     # a known person's row is written only at a later row's flush, or at the end.
     # A file saved as UTF-16 has one after every letter - its column names say so.
-    row = _first_nul(csv.DictReader(io.StringIO(raw)))
+    row = _first_nul(raw)
     if row is not None:
         raise HTTPException(422, NUL_IN_HEADER if row == 1 else NUL_IN_ROW.format(row=row))
     lock_roster(db, tenant_id)
-    reader = csv.DictReader(io.StringIO(raw))
-    headers = {h.strip().lower() for h in (reader.fieldnames or [])}
+    headers = {h.strip().lower() for h in next(csv_lines(raw), [])}
     bad = headers & _FORBIDDEN_KEYS
     if bad:
         raise HTTPException(400, f"credential-like columns not accepted: {sorted(bad)}")
@@ -199,7 +201,7 @@ def _import_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.ImportRes
 
     created = updated = skipped = 0
     errors: list[str] = []
-    for i, row in enumerate(reader, start=2):
+    for i, row in enumerate(csv_rows(raw, _ROSTER_COLUMNS), start=2):
         try:
             # Validate through the same EmployeeCreate schema the manual
             # add-employee endpoint uses, so a CSV row is held to exactly
