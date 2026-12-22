@@ -272,6 +272,9 @@ def test_the_launcher_checks_the_keys_and_ports_then_seeds_at_every_start():
     assert lines[seed_at].strip() == '"%PYEXE%" scripts\\demo_seed.py'
     assert lines[seed_at + 1].strip() == "if errorlevel 1 goto SEEDFAIL"
     assert sorted(_failure_labels(lines, seed_at + 2)) == ["NONODE", "NOTREADY", "NOVENV", "SEEDFAIL"]
+    # the file npm writes last: the folder alone may be an install that was stopped (chat 75, scripts-5)
+    assert [line for line in lines if line.endswith(" goto NONODE")] \
+        == ['if not exist "%~dp0frontend\\node_modules\\.package-lock.json" goto NONODE']
     assert lines[_index(lines, 'set "PYEXE=')].strip() \
         == 'set "PYEXE=%~dp0backend\\.venv\\Scripts\\python.exe"'
     assert _index(lines, 'cd /d "%~dp0backend"') < ready_at

@@ -57,35 +57,60 @@ if (Test-Cmd node) {
 
 # ---------------------------------------------------------- GoPhish (optional)
 Step "GoPhish (optional delivery tool)"
-$existing = Get-ChildItem -Path $Parent -Directory -Filter 'gophish*' -ErrorAction SilentlyContinue | Select-Object -First 1
+$existing = Get-ChildItem -LiteralPath $Parent -Directory -Filter 'gophish*' -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'gophish.exe') } | Select-Object -First 1
 if ($existing) {
     Write-Host "Already present: $($existing.Name)" -ForegroundColor Green
 } else {
+    $ver  = 'v0.12.1'
+    $name = "gophish-$ver-windows-64bit"
+    $url  = "https://github.com/gophish/gophish/releases/download/$ver/$name.zip"
+    $dest = Join-Path $Parent $name
+    # Fetched and unpacked in a folder of its own, which goes in the end whatever happens. GoPhish's
+    # name is given last: a setup that was stopped or failed leaves nothing that looks like it.
+    $tmp  = Join-Path $Parent "setup-of-$name"
+    $zip  = Join-Path $tmp "$name.zip"
     try {
-        $ver  = 'v0.12.1'
-        $name = "gophish-$ver-windows-64bit"
-        $url  = "https://github.com/gophish/gophish/releases/download/$ver/$name.zip"
-        $zip  = Join-Path $Parent "$name.zip"
-        $dest = Join-Path $Parent $name
+        if (Test-Path -LiteralPath $dest) {
+            if (Get-ChildItem -LiteralPath $dest -Force | Select-Object -First 1) {
+                throw "the folder $dest has no gophish.exe in it - delete it, then run setup again"
+            }
+            Remove-Item -LiteralPath $dest -Force          # empty: an earlier setup stopped there
+        }
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+        New-Item -ItemType Directory -Path $tmp | Out-Null
         Write-Host "Downloading $name ..." -ForegroundColor Yellow
         Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-        New-Item -ItemType Directory -Force -Path $dest | Out-Null
-        Expand-Archive -Path $zip -DestinationPath $dest -Force
-        Remove-Item $zip -Force
+        Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tmp 'unpacked')
+        for ($try = 1; ; $try++) {                         # a virus scanner may still have a new file open
+            try { Move-Item -LiteralPath (Join-Path $tmp 'unpacked') -Destination $dest; break }
+            catch { if ($try -ge 10) { throw }; Start-Sleep -Seconds 1 }
+        }
         Write-Host "GoPhish ready: $dest" -ForegroundColor Green
     } catch {
         Write-Host "GoPhish download skipped (optional - the app runs without it): $($_.Exception.Message)" -ForegroundColor DarkYellow
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
 # ---------------------------------------------------------- Backend + portal deps
 Step "Backend + portal Python dependencies"
 Set-Location (Join-Path $Root 'backend')
-if (-not (Test-Path '.\.venv\Scripts\python.exe')) {
-    Write-Host "Creating virtual environment (.venv)..." -ForegroundColor Yellow
-    & py -3.12 -m venv .venv
-}
 $vpy = '.\.venv\Scripts\python.exe'
+# Whole: on Python 3.12, and with pip's list of its own files (RECORD). That is written last, and
+# python.exe first: a setup or a start that was stopped in between leaves the one without the other.
+$Whole = $false
+if (Test-Path $vpy) {
+    try {
+        & $vpy -c "import sys, importlib.metadata as m; sys.exit(sys.version_info[:2] != (3, 12) or not any(d.read_text('RECORD') for d in m.distributions(name='pip')))"
+        $Whole = ($LASTEXITCODE -eq 0)
+    } catch { }
+}
+if (-not $Whole) {
+    Write-Host "Creating virtual environment (.venv)..." -ForegroundColor Yellow
+    & py -3.12 -m venv --clear .venv
+}
 # hash-checked installs from the locks (audit M11); no unpinned pip upgrade
 & $vpy -m pip install --require-hashes -r requirements-dev.txt
 & $vpy -m pip install --require-hashes -r ..\portal\requirements.txt

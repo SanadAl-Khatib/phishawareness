@@ -1,5 +1,5 @@
 """The one-click start of the real install (final security review, chat 75): Start-PhishAwareness.bat, the
-four .bat files it opens in windows of their own, and what they run from backend/scripts.
+four .bat files it opens in windows of their own, what they run from backend/scripts, and setup.
 
 - It asks its ports first, and starts nothing when one is taken (scripts-2). The API's own script asks again
   and holds a lock while it runs: a second API ends before the app's start, which would put a new setup code
@@ -7,6 +7,7 @@ four .bat files it opens in windows of their own, and what they run from backend
 - Its windows start whatever the project's folder is called (scripts-9), and so does setup.bat.
 - What portal/.env says counts for the portal it opens (scripts-4), and FORWARDED_ALLOW_IPS in either app's
   .env counts for uvicorn (docs-2).
+- What was installed in part is installed again (scripts-5).
 
 The launcher itself is never run here: it installs software and opens windows. Its text is read, as
 test_install_scripts.py reads it, and single lines of it are run in cmd in scratch folders, on stand-ins."""
@@ -16,6 +17,7 @@ import re
 import socket
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -98,7 +100,7 @@ def test_the_console_takes_its_own_port_or_none():
     demo's console, say. run_web.bat then says why and waits: `call`, npm is a batch file itself."""
     lines = _lines("run_web.bat")
     at = _at(lines, "call npm run dev -- --strictPort")
-    assert lines[at + 1:] == ["pause", ""]
+    assert lines[at + 1:at + 3] == ["pause", "exit /b"]
 
 
 # --- one API at a time --------------------------------------------------------------------------------------
@@ -236,6 +238,7 @@ def test_gophish_is_found_whatever_the_folder_is_called(folder):
     "&" there as a command."""
     (folder / "project").mkdir()
     (folder / "gophish-v1").mkdir()
+    (folder / "gophish-v1" / "gophish.exe").write_bytes(b"")
     lines = _lines("run_gophish.bat")
     lines[_at(lines, "gophish.exe")] = 'echo started in "%CD%"'
     _bat(folder / "project" / "run_gophish.bat", lines[1:-2])
@@ -340,3 +343,172 @@ def test_the_portal_trusts_the_proxy_its_env_file_names(tmp_path, no_proxy_named
     _bat(tmp_path / "run_portal.bat", [line for line in lines[1:-2] if " -m pip " not in line])
     run = _run_bat(tmp_path, "run_portal.bat")
     assert run.returncode == 0 and f"trusts {trusted}" in run.stdout.splitlines(), run.stdout + run.stderr
+
+
+# --- an install that was stopped half-way -------------------------------------------------------------------
+POWERSHELL = str(Path(os.environ.get("SystemRoot", "C:/Windows"))
+                 / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+PIP = ".venv/Lib/site-packages/pip-99.0.dist-info"
+STAGES = ["nothing", "python alone", "pip in part", "whole"]
+
+
+def _between(name, first, last):
+    """The lines of `name` from the one that starts with `first` to the one before `last`'s."""
+    lines = _lines(name)
+    start = next(i for i, line in enumerate(lines) if line.startswith(first))
+    return lines[start:next(i for i, line in enumerate(lines) if i > start and line.startswith(last))]
+
+
+def _run_ps1(folder, lines, timeout=120):
+    """Lines of setup.ps1 in Windows PowerShell, as setup.bat starts it; a question is answered at once."""
+    script = folder / "lines.ps1"
+    script.write_bytes("\r\n".join([
+        "$ErrorActionPreference = 'Stop'", "function Step($msg) { Write-Host $msg }",
+        "function Read-Host($prompt) { Write-Host \"asked: $prompt\" }", *lines, ""]).encode("ascii"))
+    return subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                           str(script)], cwd=folder, capture_output=True, text=True, timeout=timeout)
+
+
+@pytest.fixture(params=STAGES)
+def venv_stage(request, tmp_path):
+    """backend/.venv as Python's own `-m venv` leaves it when it is stopped: python.exe comes first, pip's
+    files after it, and pip's own list of them (RECORD) last of all."""
+    backend = tmp_path / "backend"
+    backend.mkdir()
+    if request.param != "nothing":
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(backend / ".venv")], check=True,
+                       timeout=120)
+    if request.param in ("pip in part", "whole"):
+        (backend / PIP).mkdir(parents=True)
+        (backend / PIP / "METADATA").write_text("Metadata-Version: 2.1\nName: pip\nVersion: 99.0\n",
+                                                encoding="utf-8")
+    if request.param == "whole":
+        (backend / PIP / "RECORD").write_text("pip/__init__.py,,\n", encoding="utf-8")
+    return request.param, tmp_path
+
+
+@windows
+def test_the_launcher_makes_a_half_made_environment_again(venv_stage):
+    """The first start takes minutes, and the person closes its window (scripts-5): python.exe was there, so
+    every later start skipped the making and ended with "No module named pip" and advice about the internet
+    connection. `pip --version` is no test for it: it answers with a part of pip still missing."""
+    stage, folder = venv_stage
+    lines = _between(LAUNCHER, "REM --- 2. backend venv", ":DEPS")
+    [make] = [i for i, line in enumerate(lines) if line == "py -3.12 -m venv .venv"]
+    lines[make] = "(if exist .venv (echo made over the old one) else echo made anew) & cmd /d /c exit 0"
+    _bat(folder / "makes.bat", [*lines, ":DEPS", "echo goes on"])
+    run = _run_bat(folder, "makes.bat")
+    assert ("made anew" in run.stdout) == (stage != "whole") and "over the old one" not in run.stdout
+    assert run.stdout.splitlines()[-1] == "goes on" and run.stderr == ""
+
+
+@windows
+def test_setup_makes_a_half_made_environment_again(venv_stage):
+    stage, folder = venv_stage
+    lines = _between("setup.ps1", "Set-Location (Join-Path $Root 'backend')", "# hash-checked installs")
+    made = "function py { Write-Host \"py $args\"; $global:LASTEXITCODE = 0 }"
+    run = _run_ps1(folder, [made, f"$Root = '{folder}'", *lines, "Write-Host \"goes on with $vpy\""])
+    assert run.returncode == 0 and run.stderr == "", run.stdout + run.stderr
+    assert ("py -3.12 -m venv --clear .venv" in run.stdout) == (stage != "whole")
+    assert run.stdout.splitlines()[-1] == r"goes on with .\.venv\Scripts\python.exe"
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    """run_web.bat beside a frontend folder, with an npm that says what it is asked."""
+    (tmp_path / "bin").mkdir()
+    _bat(tmp_path / "bin" / "npm.cmd", ["echo npm %*", 'if "%1"=="ci" exit /b %NPM_CI%'])
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "run_web.bat").write_bytes((ROOT / "run_web.bat").read_bytes())
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("NPM_CI", "0")
+    return tmp_path
+
+
+@windows
+@pytest.mark.parametrize(("there", "asked"), [
+    ((), ["npm ci", "npm run dev -- --strictPort"]),
+    (("node_modules/react/index.js",), ["npm ci", "npm run dev -- --strictPort"]),
+    (("node_modules/react/index.js", "node_modules/.package-lock.json"), ["npm run dev -- --strictPort"])])
+def test_the_console_installs_again_what_was_installed_in_part(web, there, asked):
+    """npm writes node_modules/.package-lock.json when everything else is there; the folder itself comes
+    first, and run_web.bat asked for the folder."""
+    for rel in there:
+        path = web / "frontend" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    run = _run_bat(web, "run_web.bat")
+    assert [line.strip() for line in run.stdout.splitlines() if line.startswith("npm")] == asked
+
+
+@windows
+def test_a_console_that_could_not_be_installed_is_not_started(web, monkeypatch):
+    monkeypatch.setenv("NPM_CI", "1")
+    run = _run_bat(web, "run_web.bat")
+    assert run.returncode == 1 and "npm run dev" not in run.stdout and "[ERROR]" in run.stdout
+
+
+def _setup_gophish(folder, download, **more):
+    """setup.ps1's GoPhish step in `folder`, beside its project; `download` stands for the file it fetches."""
+    lines = _between("setup.ps1", 'Step "GoPhish', "# ------")
+    for old, new in more.items():
+        lines = [re.sub(rf"^(\s*\${old}\s*=) '[^']*'", rf"\1 '{new}'", line) for line in lines]
+    fetch = ("function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) "
+             f"{{ Copy-Item -LiteralPath '{download}' -Destination $OutFile }}")
+    run = _run_ps1(folder, [fetch, f"$Parent = '{folder / 'beside'}'", *lines])
+    assert run.returncode == 0 and run.stderr == "", run.stdout + run.stderr      # optional: never a stop
+    return " ".join(run.stdout.split())
+
+
+@pytest.fixture
+def beside(tmp_path):
+    """The folder the project lies in, and a made-up GoPhish download."""
+    (tmp_path / "beside").mkdir()
+    with zipfile.ZipFile(tmp_path / "download.zip", "w") as made:
+        made.writestr("gophish.exe", "no program")
+        made.writestr("static/x.txt", "x")
+    (tmp_path / "broken.zip").write_bytes((tmp_path / "download.zip").read_bytes()[:60])
+    return tmp_path / "beside"
+
+
+GOPHISH = "gophish-v0.12.1-windows-64bit"
+
+
+@windows
+def test_gophish_has_its_name_only_once_it_is_whole(beside, tmp_path):
+    """A broken download made the folder and unpacked nothing into it, and every later setup said "Already
+    present". It is unpacked under another name; what the next setup needs is that nothing is left."""
+    said = _setup_gophish(tmp_path, tmp_path / "broken.zip")
+    assert "skipped" in said and "GoPhish ready" not in said and os.listdir(beside) == []
+    said = _setup_gophish(tmp_path, tmp_path / "download.zip")
+    assert "GoPhish ready" in said and os.listdir(beside) == [GOPHISH]
+    assert sorted(os.listdir(beside / GOPHISH)) == ["gophish.exe", "static"]
+    assert f"Already present: {GOPHISH}" in _setup_gophish(tmp_path, tmp_path / "broken.zip")
+
+
+@windows
+def test_what_an_older_setup_left_of_gophish_does_not_count_as_gophish(beside, tmp_path):
+    """The empty folder of an earlier setup is taken over. One with files and no gophish.exe may be the
+    person's own: it is left as it is, and that is said."""
+    (beside / GOPHISH).mkdir()
+    (beside / "gophish-notes").mkdir()
+    assert "GoPhish ready" in _setup_gophish(tmp_path, tmp_path / "download.zip")
+    (beside / GOPHISH / "gophish.exe").unlink()
+    said = _setup_gophish(tmp_path, tmp_path / "download.zip")
+    assert "skipped" in said and "delete it" in said and os.listdir(beside / GOPHISH) == ["static"]
+    assert sorted(os.listdir(beside)) == ["gophish-notes", GOPHISH]
+
+
+@windows
+def test_run_gophish_takes_the_folder_that_has_the_program(tmp_path):
+    (tmp_path / "project").mkdir()
+    for name in ("gophish-a", "gophish-z"):
+        (tmp_path / name).mkdir()
+    lines = _lines("run_gophish.bat")
+    lines[_at(lines, "gophish.exe")] = 'echo started in "%CD%"'
+    lines = [line.replace("timeout /t 6 >nul", "echo none") for line in lines[1:-2]]
+    _bat(tmp_path / "project" / "run_gophish.bat", lines)
+    assert "none" in _run_bat(tmp_path / "project", "run_gophish.bat").stdout.splitlines()
+    (tmp_path / "gophish-a" / "gophish.exe").write_bytes(b"")
+    run = _run_bat(tmp_path / "project", "run_gophish.bat")
+    assert f'started in "{tmp_path / "gophish-a"}"' in run.stdout.splitlines()

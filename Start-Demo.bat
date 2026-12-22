@@ -28,7 +28,8 @@ REM --- the demo's own environment (end) ---
 
 set "PYEXE=%~dp0backend\.venv\Scripts\python.exe"
 if not exist "%PYEXE%" goto NOVENV
-if not exist "%~dp0frontend\node_modules\" goto NONODE
+REM npm writes this file last: an install that was stopped has the folder without it
+if not exist "%~dp0frontend\node_modules\.package-lock.json" goto NONODE
 
 REM --- 1. this install's own keys, and nothing on the demo's ports 8000 and 5173 ---
 cd /d "%~dp0backend"
@@ -81,7 +82,7 @@ echo         The demo installs nothing: run setup.bat once first.
 pause & exit /b 1
 
 :NONODE
-echo [ERROR] The console's packages are missing (frontend\node_modules).
+echo [ERROR] The console's packages are missing or not complete (frontend\node_modules).
 echo         The demo installs nothing: run setup.bat once first.
 pause & exit /b 1
 

@@ -15,10 +15,12 @@ REM --- 1b. nothing on its ports yet: a second start would break the first one -
 py -3.12 backend\scripts\ports_free.py
 if errorlevel 1 goto TAKEN
 
-REM --- 2. backend venv must be Python 3.12 (rebuild if wrong/absent) ---
+REM --- 2. backend venv must be Python 3.12 and whole (rebuild if wrong/stopped half-way/absent) ---
+REM     python.exe comes first and pip's list of its own files, RECORD, last: a start whose
+REM     window was closed in between leaves the one without the other.
 cd backend
 if not exist ".venv\Scripts\python.exe" goto MAKEVENV
-".venv\Scripts\python.exe" -c "import sys;exit(0 if sys.version_info[:2]==(3,12) else 1)" >nul 2>&1
+".venv\Scripts\python.exe" -c "import sys, importlib.metadata as m; sys.exit(sys.version_info[:2] != (3, 12) or not any(d.read_text('RECORD') for d in m.distributions(name='pip')))" >nul 2>&1
 if errorlevel 1 ( echo [i] Rebuilding venv on Python 3.12... & rmdir /s /q .venv & goto MAKEVENV )
 goto DEPS
 
