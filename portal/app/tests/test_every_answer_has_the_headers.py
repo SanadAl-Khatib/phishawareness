@@ -35,7 +35,7 @@ def _secured(r):
 def test_the_headers_middleware_is_the_outermost():
     # the last added is the first in this list - every answer passes it on its way out
     assert [m.cls.__name__ for m in app.user_middleware] == [
-        "SecurityHeadersMiddleware", "CORSMiddleware", "RateLimitMiddleware"]
+        "SecurityHeadersMiddleware", "CORSMiddleware", "RateLimitMiddleware", "BodyLimitMiddleware"]
 
 
 def test_the_rate_limiters_429_carries_the_headers_and_is_never_stored(client, monkeypatch):

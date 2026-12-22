@@ -60,6 +60,10 @@ COPIES = [
         ("m.UserTotp", "m.PortalUserTotp", 20),
         ("m.RecoveryCode", "m.PortalRecoveryCode", 12),
     ]),
+    # how large a request may be (the final security review, N3766): the same rule, each app's own limits
+    # (main.py _body_limit)
+    ("app/body_limit.py", "app/api/body_limit.py", []),
+    ("app/tests/asgi_cases.py", "app/tests/asgi_cases.py", []),
     ("app/tests/test_totp.py", "app/tests/test_totp.py", [
         ("otpauth://totp/PhishAwareness:", "otpauth://totp/Awareness%20Portal:", 2),
         ("issuer=PhishAwareness&", "issuer=Awareness%20Portal&", 1),

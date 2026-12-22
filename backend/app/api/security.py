@@ -48,7 +48,9 @@ from urllib.parse import unquote
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security.utils import get_authorization_scheme_param
 from sqlalchemy import or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.accounts import devices, service_tokens, sessions
@@ -445,6 +447,30 @@ def presented_token(request: Request, header_token: Optional[str]) -> tuple[Opti
     return request.cookies.get(cookie_name(SESSION_COOKIE)), True
 
 
+def may_send_a_file(request: Request) -> bool:
+    """Does the request come from somebody - a console session or a script's
+    service token that can be used now (N3767)? Asked before a large body is
+    taken (body_limit.py), so an outsider's file is never written; the
+    route's own check still decides what they may do, and says why not. When
+    the database cannot say right now, the route answers for itself."""
+    from app.db import base
+    scheme, value = get_authorization_scheme_param(request.headers.get("authorization"))
+    token, by_cookie = presented_token(request, value if scheme.lower() == "bearer" else None)
+    if not token:
+        return False
+    try:
+        with base.SessionLocal() as db:
+            if not by_cookie and service_tokens.looks_like(token):
+                service_tokens.find(db, token)
+            else:
+                sessions.find(db, token, m.SessionApp.console)
+    except (service_tokens.Refused, sessions.Ended):
+        return False
+    except SQLAlchemyError:
+        pass
+    return True
+
+
 # --- dependencies --------------------------------------------------------
 class CurrentUser:
     def __init__(self, claims: dict, session: m.AuthSession | None = None):
@@ -631,7 +657,6 @@ def _outside_on_record(request: Request, db: Session, row: m.AuthSession, accoun
     (base.side_write, as networks.note_pause), waiting at most
     sessions.TOUCH_WAIT_MS; the emails after ITS commit. A busy database:
     skipped and logged - the next request tries again."""
-    from sqlalchemy.exc import SQLAlchemyError
 
     from app.accounts import sign_in_watch
     from app.api import two_step

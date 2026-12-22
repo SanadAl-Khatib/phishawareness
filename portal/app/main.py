@@ -29,6 +29,7 @@ from app.accounts import mfa, passwords, signup
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
 from app.accounts.signup import wait_until_done as wait_for_sign_ups
+from app.body_limit import MB, SMALL, BodyLimitMiddleware, Limit
 from app.config import settings
 from app.countries import refresh as country_data
 from app.crypto import ensure_secrets_encrypted
@@ -39,11 +40,18 @@ from app.mail.mailer import log_configuration as log_mail_configuration
 from app.mail.mailer import wait_until_sent as wait_for_queued_mail
 from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware, crashed
 from app.routes_account import router as account_router
+from app.routes_admin import _MAX_POLICY_BYTES
 from app.routes_admin import router as admin_router
 from app.routes_dev import router as dev_router
 from app.routes_employee import router as employee_router
 from app.routes_security import router as security_router
-from app.security import OtherAccount, SessionEnded, StepRefused, clear_pending_cookies
+from app.security import (
+    OtherAccount,
+    SessionEnded,
+    StepRefused,
+    clear_pending_cookies,
+    may_send_a_file,
+)
 from app.seed import ensure_seed
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -258,10 +266,24 @@ async def _other_account(request, exc: OtherAccount):
                         content={"detail": exc.detail, "code": "other_account"})
 
 
+# How large a request may be (app/body_limit.py): 1 MB, but for a policy's file - the route's own limit and
+# 1 MB for the lines round it, and only from an administrator who is signed in. The route says the same words.
+_POLICY_UPLOAD = "/api/portal/admin/policies/upload"
+
+
+def _body_limit(scope) -> Limit:
+    if scope["method"] == "POST" and scope["path"] == _POLICY_UPLOAD:
+        return Limit(_MAX_POLICY_BYTES + MB, f"file too large (max {_MAX_POLICY_BYTES // MB} MB)",
+                     may_send_a_file)
+    return SMALL
+
+
 # Middleware order: Starlette makes the LAST one added the OUTERMOST. So a request passes the security
-# headers -> CORS -> the rate limit -> the app, and every answer - the limiter's 429 and the answers CORS
-# makes itself included - gets the security headers on its way out (Phase 8, RS4: the limiter and CORS
-# were outside them; the backend's order since its review FA-L6). Preflights never reach the limiter.
+# headers -> CORS -> the rate limit -> the body limit -> the app, and every answer - the limiter's 429
+# and the answers CORS makes itself included - gets the security headers on its way out (Phase 8, RS4: the
+# limiter and CORS were outside them; the backend's order since its review FA-L6). Preflights never reach
+# the limiter.
+app.add_middleware(BodyLimitMiddleware, limit_of=_body_limit)      # innermost: a refused body is still a try
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware, allow_origins=settings.cors_list(),

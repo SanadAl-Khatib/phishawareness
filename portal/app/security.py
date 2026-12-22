@@ -181,6 +181,26 @@ def presented_token(request: Request, kind: str) -> tuple[str | None, bool]:
     return request.cookies.get(cookie_name(_COOKIES[kind][0])), True
 
 
+def may_send_a_file(request: Request) -> bool:
+    """Does the request come from an administrator whose session can be used
+    now (N3767)? Asked before a policy's file is taken (body_limit.py), so an
+    outsider's is never written; the route's own check still decides what
+    they may do, and says why not. When the database cannot say right now,
+    the route answers for itself."""
+    from app import db as dbm
+    token, _ = presented_token(request, sessions.ADMIN)
+    if not token:
+        return False
+    try:
+        with dbm.SessionLocal() as db:
+            sessions.find(db, token, sessions.ADMIN)
+    except sessions.Ended:
+        return False
+    except SQLAlchemyError:
+        pass
+    return True
+
+
 def verify_csrf(request: Request, expected: str) -> None:
     """403 unless this state-changing request's X-CSRF-Token is `expected` -
     the value bound to the session that authenticates it. Only for a request

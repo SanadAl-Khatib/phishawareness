@@ -68,7 +68,7 @@ there at any time. The audit log names its actions `service:<name>`.
 | Scope | Opens |
 |---|---|
 | `campaigns:link` | `POST /api/v1/tenants/<TID>/campaigns/<ID>/link` |
-| `events:write` | `POST /api/v1/tenants/<TID>/events` and `/events/csv` |
+| `events:write` | `POST /api/v1/tenants/<TID>/events` and `/events/csv` (each request at most `MAX_UPLOAD_MB`, 10 MB unless set) |
 | `scores:recompute` | `POST /api/v1/tenants/<TID>/recompute` |
 
 GoPhish identifies campaigns by a numeric `campaign_id`. Associate it with

@@ -862,7 +862,15 @@ must send nothing a person typed, whatever the answer.
 - **LDAP** search uses an admin-set filter with **no user-supplied
   interpolation**, so there is no LDAP-filter injection surface.
 
-**File uploads**
+**File uploads and request size**
+- Both apps limit **every request's body** (`body_limit.py`, N3766): 1 MB, and on
+  the upload addresses below the upload's own cap. A body that declares more is
+  refused before any of it is read; one that does not say how large it is gets
+  cut off where it passes the limit (413 either way). The upload addresses, and
+  the one that takes a script's batch of events, accept a body only from a
+  caller with a live sign-in or service token (N3767). Anybody else gets the
+  usual 401, and nothing of the file reaches the disk. The GoPhish webhook keeps
+  its own limit of 256 KB.
 - All uploads are **size-capped** (event/roster CSV via `MAX_UPLOAD_MB`, default
   10 MB; portal policy docs 15 MB) so a large file can't exhaust memory. The
   two CSV imports read a file a row at a time, each row only as wide as it is,

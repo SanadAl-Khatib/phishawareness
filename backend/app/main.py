@@ -16,6 +16,7 @@ takes what someone types on a landing page.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from contextlib import asynccontextmanager
 
@@ -30,6 +31,7 @@ from app.accounts.passwords import log_configuration as log_password_configurati
 from app.accounts.passwords import preload as preload_password_list
 from app.api import two_step
 from app.api.audit_context import AuditContextMiddleware
+from app.api.body_limit import MB, SMALL, BodyLimitMiddleware, Limit
 from app.api.manage import router as manage_router
 from app.api.ratelimit import RateLimitMiddleware
 from app.api.routes import router as api_router
@@ -44,7 +46,13 @@ from app.api.routes_portal import router as portal_router
 from app.api.routes_review import router as review_router
 from app.api.routes_security import router as security_router
 from app.api.routes_setup import router as setup_router
-from app.api.security import OtherAccount, SessionEnded, StepRefused, clear_pending_cookies
+from app.api.security import (
+    OtherAccount,
+    SessionEnded,
+    StepRefused,
+    clear_pending_cookies,
+    may_send_a_file,
+)
 from app.api.security_headers import SecurityHeadersMiddleware, crashed
 from app.api.sim_landing import router as sim_landing_router
 from app.api.sim_runs import router as sim_runs_router
@@ -128,15 +136,37 @@ _openapi = None if settings.is_production() else "/openapi.json"
 app = FastAPI(title=settings.APP_NAME, version="0.7.0", lifespan=lifespan,
               docs_url=_docs, redoc_url=_redoc, openapi_url=_openapi)
 
+# How large a request may be (app/api/body_limit.py): 1 MB, but for the two CSV
+# files and a script's batch of events - MAX_UPLOAD_MB and 1 MB for the lines
+# round a file, and only from somebody signed in. The routes' own limit of the
+# file says the same words. The GoPhish webhook has a limit of its own.
+_UPLOADS = re.compile(r"/api/v1/tenants/[^/]+/(events|events/csv|manage/employees/import)")
+_WEBHOOK = "/api/v1/integrations/gophish/webhook"
+
+
+def _body_limit(scope) -> Limit | None:
+    upload = _UPLOADS.fullmatch(scope["path"]) if scope["method"] == "POST" else None
+    if upload:
+        mb = max(1, settings.MAX_UPLOAD_MB)
+        said = (f"This request is too large - at most {mb} MB." if upload[1] == "events"
+                else f"file too large (max {mb} MB)")
+        return Limit((mb + 1) * MB, said, may_send_a_file)
+    return None if scope["path"] == _WEBHOOK else SMALL
+
+
 # Middleware order: Starlette makes the LAST one added the OUTERMOST. So a
-# request passes security headers -> CORS -> rate limit -> the app, and every
-# answer - a 429 and a CORS preflight included - gets the CORS and security
-# headers on its way out (review FA-L6: the limiter was outermost, its 429 had
-# neither, and preflights used up the login budget).
+# request passes security headers -> CORS -> rate limit -> body limit -> the
+# app, and every answer - a 429 and a CORS preflight included - gets the CORS
+# and security headers on its way out (review FA-L6: the limiter was
+# outermost, its 429 had neither, and preflights used up the login budget).
 
 # Innermost: each request's audit context (session id, IP, browser) for the
 # audit rows it writes (app/api/audit_context.py, Phase 6a-1).
 app.add_middleware(AuditContextMiddleware)
+
+# How much of a request is taken: nothing outside it reads a body, and a
+# refused one still counts as a try (the limiter is outside it).
+app.add_middleware(BodyLimitMiddleware, limit_of=_body_limit)
 
 # Per-IP rate limiting on auth + ingestion (no-op unless RATE_LIMIT_PER_MINUTE > 0).
 app.add_middleware(RateLimitMiddleware)
