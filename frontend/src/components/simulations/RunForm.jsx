@@ -12,7 +12,11 @@ import { PEOPLE_MAX, TIERS, VECTORS, VECTOR_HINT } from "./run.js";
 // with the form as typed; a run made whose answer cannot be read is said by the list (`onUnread`).
 const BLANK = { name: "", tier: "1", vector: "credential_harvest", audience: "department", department: "", ids: [] };
 
-export default function RunForm({ tenantId, onMade, onUnread }) {
+// `cap`: the people a run may have now - the create holds it to that; not said by an older server: at most ten.
+export default function RunForm({ tenantId, cap: saved, onMade, onUnread }) {
+  const cap = saved ?? PEOPLE_MAX;
+  const whose = typeof saved !== "number" ? " - fewer when the super administrator saved a lower number"
+    : cap < PEOPLE_MAX ? ", the number the super administrator saved" : "";
   const id = useId();
   const latest = useLatest();
   const [roster, setRoster] = useState(null);             // the active people, by name
@@ -90,8 +94,8 @@ export default function RunForm({ tenantId, onMade, onUnread }) {
           {" "}People you pick
         </label>
         <div className="field-hint">
-          At most {PEOPLE_MAX} people a run - fewer when the super administrator saved a lower number. Only active,
-          made-up people: every address on a reserved domain (.example, .test, .invalid or .localhost).
+          At most {people(cap)} a run{whose}. Only active, made-up people: every address on a reserved domain (.example,
+          .test, .invalid or .localhost).
         </div>
       </fieldset>
       {rosterErr ? (
@@ -106,13 +110,13 @@ export default function RunForm({ tenantId, onMade, onUnread }) {
                   onChange={(e) => edit({ department: e.target.value })}>
             <option value="">Choose a department</option>
             {departments.map(([name, n]) => (
-              <option key={name} value={name} disabled={n > PEOPLE_MAX}>
-                {name} - {people(n)}{n > PEOPLE_MAX ? ", too many for a run: pick people instead" : ""}
+              <option key={name} value={name} disabled={n > cap}>
+                {name} - {people(n)}{n > cap ? ", too many for a run: pick people instead" : ""}
               </option>
             ))}
           </select>
         </div>
-      ) : <PeoplePicker people={roster} chosen={form.ids} onChange={(ids) => edit({ ids })} />}
+      ) : <PeoplePicker people={roster} chosen={form.ids} cap={cap} onChange={(ids) => edit({ ids })} />}
 
       <div role="alert" className={err ? "banner banner-error flush" : undefined}>{err}</div>
       <div className="form-actions">

@@ -80,7 +80,7 @@ export default function Simulations({ tenantId }) {
           )}
         </div>
         {making && !why && (
-          <RunForm tenantId={tenantId} onMade={(run) => show({ id: run.id, made: run })}
+          <RunForm tenantId={tenantId} cap={context.per_run_cap} onMade={(run) => show({ id: run.id, made: run })}
                    onUnread={(words) => { setMaking(false); setSaid(words); loadRuns(); toggle.current?.focus(); }} />
         )}
         <div role="status" className={said ? "banner banner-ok" : undefined}>{said}</div>

@@ -27,14 +27,18 @@ function signedIn(routes) {
 
 describe("the form's context (GET .../sim/context, ContextOut)", () => {
   test("every answer the backend gives is read - allowed with a profile and events, and none of them", async () => {
-    const none = { ticked: false, profile: null, events: [] };
-    signedIn({ [CONTEXT_READ]: [{ body: CONTEXT }, { body: none }] });
+    const none = { ticked: false, profile: null, events: [], per_run_cap: 1 };
+    const { per_run_cap: _, ...older } = CONTEXT;                     // a server before F-b: no failed read
+    signedIn({ [CONTEXT_READ]: [{ body: CONTEXT }, { body: none }, { body: older }] });
     await expect(getRunContext("t1")).resolves.toEqual(CONTEXT);
     await expect(getRunContext("t1")).resolves.toEqual(none);
+    await expect(getRunContext("t1")).resolves.toEqual(older);
   });
 
   test.each([
     ["not a record", [CONTEXT]], ["ticked not a boolean", { ...CONTEXT, ticked: "yes" }],
+    ["the people a run may have a text", { ...CONTEXT, per_run_cap: "10" }],
+    ["the people a run may have not whole", { ...CONTEXT, per_run_cap: 2.5 }],
     ...["org_name", "industry", "locale", "sending_domain"].map((k) => [`the profile's ${k} missing`,
       { ...CONTEXT, profile: { ...CONTEXT.profile, [k]: undefined } }]),
     ["the profile not a record", { ...CONTEXT, profile: "Contoso" }], ["no events", { ...CONTEXT, events: null }],
@@ -155,8 +159,9 @@ describe("the changes: what each sends, and the run each answers", () => {
     ["use a kept draft", act("draft"), () => draftRun("t1", "r1", { use: "kept", draft: "k1" }),
       { use: "kept", draft: "k1" }, DRAFT_UNREAD],
     ["approve", act("approve"), () => approveDraft("t1", "r1", "d1"), { draft: "d1" }, APPROVE_UNREAD],
-    ["send", act("send"), () => sendRun("t1", "r1", true), { authorized: true }, SEND_UNREAD],
-    ["send without the tick", act("send"), () => sendRun("t1", "r1", false), { authorized: false }, SEND_UNREAD],
+    ["send", act("send"), () => sendRun("t1", "r1", true, ["d1"]), { authorized: true, drafts: ["d1"] }, SEND_UNREAD],
+    ["send without the tick", act("send"), () => sendRun("t1", "r1", false, []), { authorized: false, drafts: [] },
+      SEND_UNREAD],
     ["halt", act("halt"), () => haltRun("t1", "r1"), undefined, HALT_UNREAD],
     ["complete", act("complete"), () => completeRun("t1", "r1"), undefined, COMPLETE_UNREAD],
   ];
@@ -185,7 +190,7 @@ describe("the changes: what each sends, and the run each answers", () => {
 
   test("a refusal is the server's own sentence", async () => {
     signedIn({ [act("send")]: refusal(422, "NOT_AUTHORISED") });
-    await expect(sendRun("t1", "r1", false)).rejects.toMatchObject({ status: 422,
+    await expect(sendRun("t1", "r1", false, ["d1"])).rejects.toMatchObject({ status: 422,
       message: sentence("NOT_AUTHORISED") });
     expect(sentence("NOT_AUTHORISED")).toBe("Sending needs the authorised tick - that this run is an authorised "
       + "exercise, as a GoPhish launch asks. Nothing was sent.");

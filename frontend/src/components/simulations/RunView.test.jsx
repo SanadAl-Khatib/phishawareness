@@ -112,7 +112,7 @@ test("from the form to the end: made, drafted, approved, sent, halted - each ste
   expect(await screen.findByRole("row", { name: /Payroll check.*halted/ })).toBeInTheDocument();
   expect(server.sent(act("draft")).map((r) => r.json())).toEqual([{ use: "claude", events: ["ev1", "ev2"] }]);
   expect(server.sent(act("approve")).map((r) => r.json())).toEqual([{ draft: "d1" }]);
-  expect(server.sent(act("send")).map((r) => r.json())).toEqual([{ authorized: true }]);
+  expect(server.sent(act("send")).map((r) => r.json())).toEqual([{ authorized: true, drafts: ["d1"] }]);
   expect(server.sent(act("halt"))).toHaveLength(1);
   expect(server.sent(RUN_READ())).toHaveLength(0);                 // each answer is the run
 });
@@ -341,7 +341,7 @@ describe("the send", () => {
     await user.click(tick());
     await user.click(button("Send to 3 people"));
     expect(await screen.findByRole("button", { name: "Halt" })).toBeInTheDocument();
-    expect(server.sent(act("send")).map((r) => r.json())).toEqual([{ authorized: true }]);
+    expect(server.sent(act("send")).map((r) => r.json())).toEqual([{ authorized: true, drafts: ["d1"] }]);
     expect(screen.queryByRole("checkbox", { name: TICK })).toBeNull();
     expect(screen.getByRole("heading", { level: 2, name: RUN.name })).toHaveFocus();
   });
@@ -375,6 +375,26 @@ describe("the send", () => {
     expect(await screen.findByRole("button", { name: "Halt" })).toBeInTheDocument();
     expect(alerts()).toEqual([sentence("SENT_ALREADY")]);
   });
+
+  // F-b: a send takes the newest approved draft of each kind - with two managers at once, maybe one this page never
+  // showed; the send names what it shows, and the server refuses when it would take others
+  test("names the approved drafts the page shows - one of each kind somebody is sent, the newest, never another",
+    async () => {
+      const two = [main3({ id: "old", ...APPROVAL }), main3(APPROVAL), second(APPROVAL)];
+      const { server, user, unmount } = opened(run3(...two), { [act("send", "r3")]: refusal(409, "SENT_ALREADY") });
+      await user.click(tick());
+      await user.click(button("Send to 3 people"));
+      await waitFor(() => expect(server.sent(act("send", "r3"))).toHaveLength(1));
+      expect(server.sent(act("send", "r3"))[0].json()).toEqual({ authorized: true, drafts: ["d-main", "d-two"] });
+      unmount();
+      // nobody is sent the second now: a send does not take it, and it is not named
+      const alone = { ...run3(main3(APPROVAL), { ...second(APPROVAL), preview: null }), people: RUN3.people.slice(0, 2) };
+      const next = opened(alone, { [act("send", "r3")]: refusal(409, "SENT_ALREADY") });
+      await next.user.click(tick());
+      await next.user.click(button("Send to 2 people"));
+      await waitFor(() => expect(next.server.sent(act("send", "r3"))).toHaveLength(1));
+      expect(next.server.sent(act("send", "r3"))[0].json()).toEqual({ authorized: true, drafts: ["d-main"] });
+    });
 
   test("an answer that cannot be read: said, read again", async () => {
     const { user } = opened(approved(), { [act("send")]: { body: null }, [RUN_READ()]: { body: SENT } });

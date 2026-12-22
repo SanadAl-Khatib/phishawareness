@@ -79,7 +79,9 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   const claude = (kind) => draft({ use: "claude", ...(context ? { events: chosen } : {}), ...(kind ? { kind } : {}) });
   const approve = (part) => act(`approve:${part.written.id}`, part.kind, "Approved.",
     () => approveDraft(tenantId, id, part.written.id), { stay: true });
-  const send = (authorised) => act("send", "send", "", () => sendRun(tenantId, id, authorised));
+  // the send names the drafts it is pressed for: each kind's approved one, of the kinds somebody is sent now
+  const send = (authorised) => act("send", "send", "", () => sendRun(tenantId, id, authorised, progress(run).kinds
+    .filter((k) => k.people.length && k.written?.status === "approved").map((k) => k.written.id)));
   const halt = () => !busy && window.confirm(HALT_ASK) && act("halt", "run", "", () => haltRun(tenantId, id));
   const complete = () => !busy && window.confirm(COMPLETE_ASK)
     && act("complete", "run", "", () => completeRun(tenantId, id));

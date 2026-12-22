@@ -1,18 +1,17 @@
 import React, { useId, useState } from "react";
-import { PEOPLE_MAX } from "./run.js";
 
 // The people of a run, picked one by one (Phase 9c, R10-a; decision 5): a search by name or department over the
-// active people of the roster, the first SHOWN of those found, and those picked - at most PEOPLE_MAX. `chosen`: their
-// ids; the server holds the run to the number the super administrator saved.
+// active people of the roster, the first SHOWN of those found, and those picked - at most `cap`, the people a
+// run may have. `chosen`: their ids.
 export const SHOWN = 12;
 
-export default function PeoplePicker({ people, chosen, onChange }) {
+export default function PeoplePicker({ people, chosen, cap, onChange }) {
   const id = useId();
   const [words, setWords] = useState("");
   const wanted = words.trim().toLowerCase();
   const found = people.filter((p) => `${p.full_name} ${p.department}`.toLowerCase().includes(wanted));
   const picked = people.filter((p) => chosen.includes(p.id));
-  const full = picked.length >= PEOPLE_MAX;
+  const full = picked.length >= cap;
   const drop = (pid) => onChange(chosen.filter((x) => x !== pid));
 
   return (
@@ -21,7 +20,7 @@ export default function PeoplePicker({ people, chosen, onChange }) {
       <input id={`${id}-find`} className="input" type="search" autoComplete="off" value={words}
              placeholder="A name or a department" onChange={(e) => setWords(e.target.value)} />
       <fieldset className="field" style={{ marginTop: 10 }}>
-        <legend>{picked.length} of at most {PEOPLE_MAX} picked</legend>
+        <legend>{picked.length} of at most {cap} picked</legend>
         {found.slice(0, SHOWN).map((p) => (
           <label key={p.id} className="check">
             <input type="checkbox" checked={chosen.includes(p.id)} disabled={full && !chosen.includes(p.id)}

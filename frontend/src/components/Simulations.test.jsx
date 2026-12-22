@@ -125,7 +125,7 @@ describe("a new run", () => {
     const { server, user } = await formOpen({ [CREATE]: { status: 201, body: RUN } });
     expect(within(screen.getByRole("combobox", { name: "Department" })).getAllByRole("option")
       .map((o) => o.textContent)).toEqual(["Choose a department", "Finance - 3 people", "Operations - 1 person"]);
-    expect(screen.getByText(/At most 10 people a run - fewer when the super administrator saved a lower number/))
+    expect(screen.getByText(/^At most 10 people a run\. Only active, made-up people/))
       .toHaveTextContent("every address on a reserved domain (.example, .test, .invalid or .localhost)");
     await user.type(screen.getByRole("textbox", { name: "Name" }), "  Payroll check ");
     await user.selectOptions(screen.getByRole("combobox", { name: "Tier" }), "Tier 2 - role-based");
@@ -174,6 +174,29 @@ describe("a new run", () => {
       for (const box of screen.getAllByRole("checkbox").slice(0, 10)) await user.click(box);
       expect(screen.getAllByRole("checkbox").map((c) => c.disabled)).toEqual([...Array(10).fill(false), true, true]);
     });
+
+  // F-b's `per_run_cap`: the people a run may have now, what the create holds it to
+  test("a lower number saved: said, the departments above it not offered, and no more than it can be picked",
+    async () => {
+      const { user } = await formOpen({ [CONTEXT_READ]: { body: { ...CONTEXT, per_run_cap: 2 } } });
+      expect(screen.getByText(/^At most 2 people a run, the number the super administrator saved\./)).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: "Finance - 3 people, too many for a run: pick people instead" }))
+        .toBeDisabled();
+      expect(screen.getByRole("option", { name: "Operations - 1 person" })).toBeEnabled();
+      await user.click(screen.getByRole("radio", { name: "People you pick" }));
+      expect(screen.getByRole("group", { name: "0 of at most 2 picked" })).toBeInTheDocument();
+      await user.click(screen.getByRole("checkbox", { name: /Ana Lima/ }));
+      await user.click(screen.getByRole("checkbox", { name: /Cy Tran/ }));
+      expect(screen.getAllByRole("checkbox").map((c) => c.disabled)).toEqual([false, true, false, true]);
+    });
+
+  test("a server that does not say it: at most ten, and that it may be fewer", async () => {
+    const { per_run_cap: _, ...older } = CONTEXT;
+    await formOpen({ [CONTEXT_READ]: { body: older } });
+    expect(screen.getByText(/^At most 10 people a run - fewer when the super administrator saved a lower number\./))
+      .toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Finance - 3 people" })).toBeEnabled();
+  });
 
   test("the button waits for a name and an audience", async () => {
     const { user } = await formOpen();

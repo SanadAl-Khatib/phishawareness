@@ -22,7 +22,8 @@ function wrote(d) {
   const cost = `${d.elapsed_ms === null || d.elapsed_ms === undefined ? "" : `${took(d.elapsed_ms)}, `}`
     + `an estimated ${usd(d.cost_micro_usd, 4)}`;
   const at = localDateTime(d.created_at);
-  return d.rescued ? `${modelName(d.model_asked || "The model asked")} declined, and ${model} wrote it, ${at} (${cost}).`
+  return d.rescued
+    ? `${modelName(d.model_asked || "The model asked")} declined, and ${model} wrote it, ${at} (${cost}).`
     : `Written by ${model}, ${at} (${cost}).`;
 }
 

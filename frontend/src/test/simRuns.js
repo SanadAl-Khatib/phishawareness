@@ -1,7 +1,8 @@
 // The local runs - the backend's answers (Phase 9c, R10-a), as backend/app/api/sim_schemas.py and sim_runs.py write
 // them (R1-R3's, R-e's shapes: D's log chat67_r-e.md), for the console's tests. Area R10's own test module (2.3:
 // test/server.js is nobody's to edit).
-// - CONTEXT: GET .../sim/context - an organisation allowed, with its profile and two events, the newest first.
+// - CONTEXT: GET .../sim/context - an organisation allowed, with its profile and two events, the newest first, and the
+//   people a run may have now (`per_run_cap`, F-b).
 // - RUN: a new run (POST .../sim/runs) of three people of Finance, Tier 2; its later states by `ready()`, `approved()`,
 //   `SENT`, `HALTED`, `COMPLETED`; RUN3: a Tier 3 run with one person who has no manager on file (N3120).
 // - `draft({...})`: one DraftRow - Claude's, ready, with its preview; SIMULATED_DRAFT, REFUSED, FAILED.
@@ -28,6 +29,7 @@ export const CONTEXT = {
   profile: { org_name: "Contoso", industry: "Logistics", locale: "en", sending_domain: "contoso-it.example" },
   events: [{ id: "ev1", title: "Email system move", event_date: "2027-01-04T09:30:00Z" },
     { id: "ev2", title: "Canteen refit", event_date: null }],
+  per_run_cap: 10,
 };
 export const PEOPLE = [
   { employee_id: "e1", full_name: "Ana Lima", department: "Finance", effective_tier: 2 },

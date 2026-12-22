@@ -6,7 +6,8 @@
 // run made, a draft, an approval, a send, a halt, a completion - was made all the same (the server made it before it
 // answered): it is said as made, and the page reads the run again (UNREAD_CHANGE, C-4's rule).
 // - The context (what a run's form needs): whether the super administrator allowed the organisation, its company
-//   profile, its events. The list: each run's name, tier, vector, status and number of people.
+//   profile, its events, and the people a run may have now (not said by a server older than F-b). The list: each run's
+//   name, tier, vector, status and number of people.
 // - A run: who and when at each step, its people with the tier each is sent, its drafts - the oldest first, each with
 //   whether a fallback model served it (`rescued`, N3462) and its preview, the draft in our frame as one person will
 //   receive it (N3463; null once the run is sent) - and the kept drafts on offer. A ready or an approved draft always
@@ -42,7 +43,7 @@ const named = (o) => every(o, ["id", "name", "vector"], aText) && aCount(o.tier)
 
 const contextShaped = (c) => aRecord(c) && aBool(c.ticked)
   && noneOr(c.profile, (p) => aRecord(p) && every(p, ["org_name", "industry", "locale", "sending_domain"], aText))
-  && listOf((e) => aText(e.id) && aText(e.title) && maybeTime(e.event_date))(c.events);
+  && listOf((e) => aText(e.id) && aText(e.title) && maybeTime(e.event_date))(c.events) && noneOr(c.per_run_cap, aCount);
 const rowsShaped = listOf((r) => named(r) && aCount(r.people));
 
 const contentShaped = (d) => aRecord(d) && every(d, ["subject", "sender_role", "greeting", "button_label", "sign_off"],
@@ -105,9 +106,10 @@ export const draftRun = (tid, id, body) => change(`${R(tid, id)}/draft`, post(bo
 // ONE draft approved, by its id (SR-04).
 export const approveDraft = (tid, id, draft) => change(`${R(tid, id)}/approve`, post({ draft }), theRun(id),
                                                        APPROVE_UNREAD);
-// The send - `authorized`: the person's own tick, as they left it.
-export const sendRun = (tid, id, authorized) => change(`${R(tid, id)}/send`, post({ authorized }), theRun(id),
-                                                       SEND_UNREAD);
+// The send - `authorized`: the person's own tick, as they left it; `drafts`: the ids of the approved drafts the page
+// shows - the server refuses a send that would take others (approved by someone else since: F-b).
+export const sendRun = (tid, id, authorized, drafts) => change(`${R(tid, id)}/send`, post({ authorized, drafts }),
+                                                               theRun(id), SEND_UNREAD);
 export const haltRun = (tid, id) => change(`${R(tid, id)}/halt`, { method: "POST" }, theRun(id), HALT_UNREAD);
 export const completeRun = (tid, id) => change(`${R(tid, id)}/complete`, { method: "POST" }, theRun(id),
                                                COMPLETE_UNREAD);
