@@ -60,8 +60,9 @@ class Settings:
     # values (app/sessions.py, app/security.py) - a new key ends every session.
     # Sessions last 30 minutes idle / 8 hours at most (fixed, as in PhishAwareness).
     SECRET_KEY = os.getenv("PORTAL_SECRET_KEY", "dev-portal-secret-change-me")
-    # Encrypts secret columns at rest (Setting.pa_service_token,
-    # TicketConfig.auth_header_value) - a Fernet key, i.e. 32 url-safe
+    # Encrypts every EncryptedSecret column at rest (models.py: the service
+    # token, the ticketing header's value, the authenticator keys, the tokens
+    # of the administrators' sessions) - a Fernet key, i.e. 32 url-safe
     # base64 bytes. Generate one with:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     ENCRYPTION_KEY = os.getenv(

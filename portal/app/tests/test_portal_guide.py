@@ -127,6 +127,31 @@ def test_the_readme_names_every_setting():
     assert named - read == {"FORWARDED_ALLOW_IPS", "PORTAL_LOG_LEVEL"}    # uvicorn's; logging_config.py's
 
 
+def test_the_example_file_has_every_setting():
+    """The address emailed links point to, the mail server and the breach check were in config.py and the README
+    alone: whoever set a portal up from portal/.env.example met links to localhost, and no email."""
+    source = (REPO / "portal" / "app" / "config.py").read_text(encoding="utf-8")
+    example = (REPO / "portal" / ".env.example").read_text(encoding="utf-8")
+    read = set(re.findall(r'(?:getenv\(|environ\[)\s*"(P(?:ORTAL|A)_\w+)"', source))
+    lines = set(re.findall(r"^(?:# )?(P(?:ORTAL|A)_\w+)=", example, re.M))
+    # set outside the file: whether the file is read at all; no secret has a value in it
+    assert read - lines == {*_WITHOUT_EFFECT, "PORTAL_USE_DOTENV"} and lines - read == {"PORTAL_LOG_LEVEL"}
+    assert re.search(r"^# PORTAL_SMTP_PASSWORD=$", example, re.M)
+
+
+def test_the_example_file_says_what_the_encryption_key_protects():
+    """It named two of the five columns the key encrypts: not the employees' authenticator keys (two), nor the
+    administrators' session tokens."""
+    columns = {f"{table.name}.{column.name}" for table in Base.metadata.sorted_tables for column in table.columns
+               if type(column.type).__name__ == "EncryptedSecret"}
+    assert columns == {"settings.pa_service_token", "ticket_config.auth_header_value", "portal_user_totp.secret",
+                       "portal_user_totp.pending_secret", "portal_sessions.backend_token"}
+    example = _words((REPO / "portal" / ".env.example").read_text(encoding="utf-8").replace("#", " "))
+    assert ("Encrypts the secrets in portal.db: the service token, the ticketing header's value, every employee's "
+            "authenticator key and the tokens of the administrators' sessions.") in example
+    assert "60 a minute everywhere but in development" in example          # config.rate_limit
+
+
 @pytest.mark.parametrize("name", [
     "PORTAL_ONBOARDING_FLOOR", "PORTAL_INPERSON_AFTER_DAYS", "PORTAL_AUTO_SYNC_SECONDS", "PA_BASE_URL",
     "PORTAL_DATABASE_URL", "PORTAL_URL", "PORTAL_SMTP_TLS", "PORTAL_PASSWORD_BREACH_CHECK"])
