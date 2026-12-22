@@ -3,7 +3,7 @@
 // drift: a reason worded anew in engine.py would leave its rung dark with no test red. Here each reason is the engine's
 // own, read from backend/app/scoring/engine.py as text: every step of the depth lights its own rung and no other, a
 // report and the breached password light none, each vector's rungs are the steps constants.py says it can reach, and
-// typing and sending are alternatives. (The newer views - the drawer's explanation, a run's calculation - are drawn from
+// typing and sending are alternatives. A campaign reported without engaging counts no step (F-c, R11-1). (The newer views - the drawer's explanation, a run's calculation - are drawn from
 // the structured steps, not from these words.)
 import React from "react";
 import { render, screen, within } from "@testing-library/react";
@@ -53,6 +53,41 @@ describe("the ladder and the engine's reasons", () => {
   test("a breached password, a report and nothing done light none", () => {
     expect(otherReasons()).toHaveLength(3);
     for (const words of [steps().BREACHED, ...otherReasons()]) expect(lit("mixed", [words]).reached).toEqual([]);
+  });
+
+  // R11's browser run (F-c, R11-1): the engine puts its protective reason in the place of the steps' reasons, so for a
+  // campaign opened and then reported the ladder said "Open, not reached" over an explanation with "opened the email
+  // +2". The stages are not known from that reason, only that none counts - and the ladder says that
+  const protective = () => /\n {4}if reported_without_engagement:\n {8}cd = 0\.0\n {8}reasons = \["([^"]+)"\]\n/
+    .exec(engine())[1];
+  const partial = () => /\n {4}elif reported:[^\n]*\n[^\n]*\n {8}reasons\.append\("([^"]+)"\)\n/.exec(engine())[1];
+  const NOT_COUNTED = "Not counted: reported without engaging, so no step counts.";
+  const drawn = (vector, reasons) => {
+    const { unmount } = render(<DepthLadder vector={vector} reasons={reasons} depth={0} />);
+    const said = { rungs: within(screen.getByRole("list", { name: "Stages" })).getAllByRole("listitem")
+      .map((li) => li.textContent), why: screen.queryByText(NOT_COUNTED) !== null };
+    unmount();
+    return said;
+  };
+
+  test("a report without engaging: every rung unlit and \"not counted\", never \"not reached\" - and why", () => {
+    expect(otherReasons()).toContain(protective());
+    for (const vector of ["link_only", "credential_harvest", "attachment_download", "chatbot", "mixed"]) {
+      const { rungs, why } = drawn(vector, [protective()]);
+      expect(rungs).toEqual(lit(vector, [protective()]).all.map((rung) => `${rung}, not counted`));
+      expect(lit(vector, [protective()]).reached).toEqual([]);
+      expect(why).toBe(true);
+    }
+  });
+
+  test("every other campaign as before: a report after engaging, a breached password, nothing done", () => {
+    expect(otherReasons()).toContain(partial());
+    expect(drawn("link_only", [steps().opened, steps().clicked, partial()]))
+      .toEqual({ rungs: ["Open, reached", "Click, reached"], why: false });
+    expect(drawn("link_only", [steps().opened])).toEqual({ rungs: ["Open, reached", "Click, not reached"], why: false });
+    for (const words of [steps().BREACHED, ...otherReasons().filter((it) => it !== protective())]) {
+      expect(drawn("link_only", [words])).toEqual({ rungs: ["Open, not reached", "Click, not reached"], why: false });
+    }
   });
 
   test("a vector's rungs are the steps it can reach, in the engine's order", () => {

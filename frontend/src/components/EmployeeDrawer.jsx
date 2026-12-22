@@ -4,7 +4,7 @@ import { getExplanation } from "../explainApi.js";
 import Dialog from "./Dialog.jsx";
 import { Icon } from "./icons.jsx";
 import ScoreExplanation from "./ScoreExplanation.jsx";
-import { BandChip, Meter, DepthLadder, TrendSparkline } from "./shared.jsx";
+import { BandChip, Meter, DepthLadder, TrendSparkline, reportedWithoutEngaging } from "./shared.jsx";
 
 // A person's drill-down (Phase 8, P1): a real dialog at the side (Dialog `side`) - named by its heading, the
 // person's name, known from the row before the answer comes; the focus on its Close button; the page behind it
@@ -132,8 +132,10 @@ export default function EmployeeDrawer({ tenantId, employeeId, name, onClose, on
               />
               <div className="ladder-caption">
                 <span className="faint">{c.vector.replace(/_/g, " ")}</span>
+                {/* no "reached 0%" where no step was counted (F-c, R11-1) */}
                 <span className="mono dim">
-                  depth {c.compromise_depth} - reached {Math.round((c.penetration_ratio || 0) * 100)}%
+                  depth {c.compromise_depth}
+                  {!reportedWithoutEngaging(c.reasons) && ` - reached ${Math.round((c.penetration_ratio || 0) * 100)}%`}
                 </span>
               </div>
             </div>

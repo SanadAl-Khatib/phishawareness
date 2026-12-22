@@ -76,6 +76,23 @@ describe("(b) the ladder says, stage by stage, which stages were reached", () =>
     expect(items(link)).toEqual(["Open, reached", "Click, not reached"]);
   });
 
+  // F-c (R11-1): a campaign opened, then reported without engaging - the engine's reason stands alone, and the
+  // explanation under the ladder still lists the opened email: neither the ladder nor its caption says it was not reached
+  test("a campaign reported without engaging says no step was counted, and why - its caption the depth alone", async () => {
+    const reported = { ...CAMPAIGN("c3", "Gift card", "link_only",
+      ["reported the simulation without engaging with it (protective)"]), compromise_depth: 0, penetration_ratio: 0,
+      reported: true };
+    const dialog = await drawer({ [PERSON_READ]: { body: { ...PERSON, campaigns: [...PERSON.campaigns, reported] } } });
+    const block = (name) => within(dialog).getByText(name).closest(".camp-item");
+    await within(dialog).findByText("Gift card");
+    expect(block("Gift card")).toHaveTextContent(/Open, not countedClick, not counted/);
+    expect(block("Gift card")).toHaveTextContent("Not counted: reported without engaging, so no step counts.");
+    expect(block("Gift card").textContent).not.toMatch(/reached/);
+    expect([...block("Gift card").querySelectorAll(".ladder-caption")].pop().textContent).toBe("link onlydepth 0");
+    expect(block("Parcel notice").textContent).not.toMatch(/counted/);
+    expect(block("Parcel notice").querySelector(".ladder-caption").textContent).toBe("link onlydepth 30 - reached 50%");
+  });
+
   test("the list looks as the ladder did: no marker, no indent, no gap above or below", () => {
     const ladder = declsOf(outside(), ".ladder");
     expect(ladder).toMatch(/list-style:\s*none/);
