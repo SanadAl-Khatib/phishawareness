@@ -7,6 +7,9 @@
 //   alpha 0.5).
 // - The scoring model (GET .../scoring/model, ScoringModelOut): MODEL, today's constants by their names in
 //   constants.py, the organisation's mode and alpha, and the study's learned values by column.
+// - A run's explanation (GET .../sim/runs/{id}/explanation, RunExplanationOut): RUN_SCORES, the three people of
+//   test/simRuns.js's run, worked out by hand; `explainedRun(run, people)`; `calculated(run, people)`: the answers of
+//   the two reads a sent run's calculation makes - for every test that opens a sent run.
 // - Every test that opens a person's drawer answers its explanation read (the fake server fails a test on any request
 //   it has no route for): NO_EXPLANATION answers it with an error status, so the drawer draws only its one line for it
 //   and its 9b parts as before - what the drawer's own tests of 9b and both axe tests need (A1: the new parts are
@@ -18,6 +21,8 @@ export const NO_EXPLANATION = { status: 500, body: { detail: NOT_EXPLAINED } };
 // the error status for the people `ids` of the organisation `tid` - a route table to spread into a fake server's
 export const noExplanation = (tid, ...ids) => Object.fromEntries(ids.map((id) => [EXPLANATION_READ(tid, id),
   NO_EXPLANATION]));
+
+export const RUN_EXPLANATION_READ = (id = "r1", tid = "t1") => `GET /api/v1/tenants/${tid}/sim/runs/${id}/explanation`;
 
 const step = (stage, points, words) => ({ stage, points, words });
 const cap = (what, limit, before) => ({ what, limit, before });
@@ -99,3 +104,18 @@ export const MODEL = {
     },
   },
 };
+
+// A Tier 2 run, scored minutes after its send (w = 1), the blend at alpha 0.5:
+// - e1 (Ana) had one campaign, r 28.6, 90 days old: 28.6 x 0.7071 = 20.22, alone the average and the peak: HRS 20.2.
+//   She opened, clicked, stayed, focused a field and sent the form: CD 57 x 1.3 = r 74.1. Now the average (20.22 +
+//   74.1) / 1.7071 = 55.25 and the peak 74.1: HRS 64.7.
+// - e2 (Ben) had one, r 55, 30 days old: 55 x 0.8909 = 49.0, HRS 49.0. He opened it and reported it: r -10. Now the
+//   average (49.0 - 10) / 1.8909 = 20.62 and the peak 49.0: HRS 34.8.
+// - e3 (Cy) had none: HRS 0. He opened, clicked and reported: CD 17 x 0.4 = 6.8, x 1.3 = r 8.84: HRS 8.8.
+const scored = (employee_id, before, band_before, now, band_now, run_share) => ({ employee_id, hrs_before: before,
+  band_before, hrs_now: now, band_now, hrs_without_run: before, run_share });
+export const RUN_SCORES = [scored("e1", 20.2, "Low", 64.7, "High", 44.5),
+  scored("e2", 49, "Moderate", 34.8, "Moderate", -14.2), scored("e3", 0, "Low", 8.8, "Low", 8.8)];
+export const explainedRun = (run, people = RUN_SCORES) => ({ run_id: run.id, started_at: run.sent_at, people });
+export const calculated = (run, people) => ({ [MODEL_READ("t1")]: { body: MODEL },
+  [RUN_EXPLANATION_READ(run.id)]: { body: explainedRun(run, people) } });

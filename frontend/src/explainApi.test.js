@@ -1,13 +1,16 @@
 // Phase 9c, CC-a (C4, C5 - PLAN_PHASE9C_BUILD.md section 8; 2.3: area C's calls in a module of its own): the console
 // reads a person's explanation and the scoring model, each held to the shape the backend answers
 // (backend/app/api/explain_schemas.py: PersonExplanationOut with each campaign's steps and caps - N3253 - and
-// ScoringModelOut with the learned values by column - N3351). Every answer the backend gives passes; an answer of
+// ScoringModelOut with the learned values by column - N3351), and a local run's (C6: RunExplanationOut). Every answer the backend gives passes; an answer of
 // another shape is a failed read with the console's own sentence, never a drawer or a page that cannot be drawn. Only
 // fetch is replaced.
 import { describe, expect, test } from "vitest";
-import { getExplanation, getScoringModel } from "./explainApi.js";
+import { getExplanation, getRunExplanation, getScoringModel } from "./explainApi.js";
 import { fakeServer, signIn } from "./test/server.js";
-import { CAMPAIGNS, EXPLAINED, EXPLANATION_READ, MODEL, MODEL_READ, explained } from "./test/explanation.js";
+import {
+  CAMPAIGNS, EXPLAINED, EXPLANATION_READ, MODEL, MODEL_READ, RUN_EXPLANATION_READ, RUN_SCORES, explained, explainedRun,
+} from "./test/explanation.js";
+import { RUN, SENT } from "./test/simRuns.js";
 
 const NOT_PROPER = "The server did not answer properly (200) - try again in a moment.";
 // the second campaign changed - not the peak's (c3), which the person's own check looks for
@@ -88,6 +91,42 @@ describe("a person's explanation", () => {
   ])("%s: no proper answer", async (_, body) => {
     const { read } = await explanationRead(body);
     await expect(read).rejects.toThrow(NOT_PROPER);
+  });
+});
+
+describe("a run's explanation", () => {
+  const read = (body) => {
+    signIn({});
+    const server = fakeServer({ [RUN_EXPLANATION_READ()]: { body } });
+    return { server, answer: getRunExplanation("t1", "r1") };
+  };
+  const ana = (more) => explainedRun(SENT, [{ ...RUN_SCORES[0], ...more }, ...RUN_SCORES.slice(1)]);
+
+  test("is read from the run's own address, and every answer the backend gives passes as it is: a run not sent yet has "
+    + "no score before it, one whose people have all left has none", async () => {
+    for (const body of [explainedRun(SENT), ana({ hrs_before: null, band_before: null }), explainedRun(SENT, []),
+      explainedRun(RUN)]) {
+      const { server, answer } = read(body);
+      expect(await answer).toEqual(body);
+      expect(server.sent(RUN_EXPLANATION_READ())).toHaveLength(1);
+    }
+  });
+
+  test.each([
+    ["no record", []],
+    ["another run's", explainedRun({ ...SENT, id: "r2" })],
+    ["its start no time", { ...explainedRun(SENT), started_at: "today" }],
+    ["its people no list", { ...explainedRun(SENT), people: {} }],
+    ["a person no record", explainedRun(SENT, [null])],
+    ["a person's id no text", ana({ employee_id: 1 })],
+    ["the score before no number", ana({ hrs_before: "20.2" })],
+    ["a score before without its band", ana({ band_before: null })],
+    ["a band before without its score", ana({ hrs_before: null })],
+    ["the band before unknown", ana({ band_before: "Fine" })],
+    ...["hrs_now", "hrs_without_run", "run_share"].map((k) => [`${k} no number`, ana({ [k]: null })]),
+    ["the band now unknown", ana({ band_now: "Severe" })],
+  ])("%s: no proper answer", async (_, body) => {
+    await expect(read(body).answer).rejects.toThrow(NOT_PROPER);
   });
 });
 

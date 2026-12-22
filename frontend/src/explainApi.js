@@ -8,8 +8,12 @@
 // - A person's explanation (the drawer, C4): live now, step by step - each campaign's steps, caps (N3253: every cap in
 //   the order applied - "chatbot_turn", "depth", then "risk" / "risk_si"), report rule, tier and decay; the person's
 //   average, peak, blend, floor and band. Held to the person asked for (N3256).
-// - The scoring model (the page, C5): today's constants by their names in constants.py (BANDS as each band's lower
-//   bound - N3350), the organisation's mode and alpha, and the study's learned values by column (N3351).
+// - A run's explanation (the run's view, C6): each of its people who has not left - the HRS and band before the run,
+//   the same now, and now without it. Held to the run asked for. Polled with the live trace
+//   (simulations/useRunPoll.js): the server counts no poll as activity.
+// - The scoring model (the page, C5; the run's view, C6): today's constants by their names in constants.py (BANDS as
+//   each band's lower bound - N3350), the organisation's mode and alpha, and the study's learned values by column
+//   (N3351).
 import { aNumber, aRecord, aText, aTime, asShaped, listOf, noneOr, numbers, req } from "./api.js";
 
 const t = (tid) => `/api/v1/tenants/${tid}`;
@@ -36,6 +40,16 @@ const explanationShaped = (x) => aRecord(x) && aTime(x.live_at)
   && MODES.includes(x.mode) && noneOr(x.risk_floor, aNumber) && BANDS.includes(x.band);
 export const getExplanation = async (tid, eid) => asShaped(
   await req(`${t(tid)}/dashboard/employees/${eid}/explanation`), (x) => explanationShaped(x) && x.employee_id === eid);
+
+// --- a run's explanation (GET .../sim/runs/{id}/explanation, RunExplanationOut) ---
+const isNone = (v) => v === null || v === undefined;
+const personScored = (p) => aText(p.employee_id) && numbers(p, ["hrs_now", "hrs_without_run", "run_share"])
+  && BANDS.includes(p.band_now)
+  // before the run: a score with its band, or neither (a run not sent yet)
+  && (isNone(p.hrs_before) ? isNone(p.band_before) : aNumber(p.hrs_before) && BANDS.includes(p.band_before));
+const runExplained = (x) => aRecord(x) && noneOr(x.started_at, aTime) && listOf(personScored)(x.people);
+export const getRunExplanation = async (tid, id) => asShaped(
+  await req(`${t(tid)}/sim/runs/${id}/explanation`), (x) => runExplained(x) && x.run_id === id);
 
 // --- the scoring model (GET .../scoring/model, ScoringModelOut) ---
 const aTable = (v) => aRecord(v) && Object.values(v).every(aNumber);
