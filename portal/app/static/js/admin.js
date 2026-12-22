@@ -1279,6 +1279,13 @@ const Adm = (() => {
   }
 
 
+  // A field that holds a stored secret, and the one right before it, are no sign-in's (F-c, TS-5): the administrator's
+  // own sign-in is on this same address, and Chrome filled the password it keeps for it into the webhook's header value
+  // and the e-mail address into the header's name - the service token and the tenant ID alike, with no tenant ID saved -,
+  // and a Save stored both. The secret's autocomplete, "new-password", is what stops Chrome; these are for the password
+  // managers that read their own attribute alone, as on the console's Claude key.
+  const NO_SIGN_IN='spellcheck="false" autocapitalize="off" data-1p-ignore="" data-lpignore="true" data-bwignore=""';
+
   async function ticketing(lead=''){
     const here=onPage();
     let cfg, logs; try{ [cfg,logs]=await Promise.all([api('/api/portal/admin/ticket-config'),api('/api/portal/admin/tickets')]); }
@@ -1293,8 +1300,8 @@ const Adm = (() => {
         <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="tEnabled" ${cfg.enabled?'checked':''} style="width:auto"> Enabled</label>
         <label for="tUrl">Webhook URL</label><input id="tUrl" value="${App.esc(cfg.webhook_url||'')}" placeholder="https://your-org.atlassian.net/.../hooks/...">
         <div class="formgrid">
-          <div><label for="tHName">Auth header name (optional)</label><input id="tHName" value="${App.esc(cfg.auth_header_name||'')}" placeholder="Authorization"></div>
-          <div><label for="tHVal">Auth header value ${cfg.auth_header_set?'(set - leave blank to keep)':''}</label><input id="tHVal" type="password" placeholder="${cfg.auth_header_set?'------':'Bearer ...'}"></div>
+          <div><label for="tHName">Auth header name (optional)</label><input id="tHName" autocomplete="off" ${NO_SIGN_IN} value="${App.esc(cfg.auth_header_name||'')}" placeholder="Authorization"></div>
+          <div><label for="tHVal">Auth header value ${cfg.auth_header_set?'(set - leave blank to keep)':''}</label><input id="tHVal" type="password" autocomplete="new-password" ${NO_SIGN_IN} placeholder="${cfg.auth_header_set?'------':'Bearer ...'}"></div>
         </div>
         <label for="tLabel">System label</label><input id="tLabel" value="${App.esc(cfg.system_label||'Jira')}">
         <div class="spacer"></div>
@@ -1352,8 +1359,8 @@ const Adm = (() => {
         <p class="muted small">The portal URL/tenant were set from your admin sign-in. The service token below authenticates the portal's own background automation - generate it in PhishAwareness under Manage &rarr; Integration (rotate "Portal service token") and paste it here.</p>
         <div class="formgrid">
           <div><label for="sUrl">PhishAwareness URL</label><input id="sUrl" value="${App.esc(s.pa_base_url||'')}"></div>
-          <div><label for="sTid">Tenant ID</label><input id="sTid" value="${App.esc(s.pa_tenant_id||'')}"></div>
-          <div><label for="sToken">Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
+          <div><label for="sTid">Tenant ID</label><input id="sTid" autocomplete="off" ${NO_SIGN_IN} value="${App.esc(s.pa_tenant_id||'')}"></div>
+          <div><label for="sToken">Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" autocomplete="new-password" ${NO_SIGN_IN} placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
           <div><label for="sCode">Your code</label><input id="sCode" autocomplete="one-time-code" aria-describedby="sCode-hint sCode-error">
             <p class="small field-error" id="sCode-error"></p></div>
         </div>
