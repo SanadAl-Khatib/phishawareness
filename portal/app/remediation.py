@@ -21,7 +21,7 @@ import threading
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import object_session
 
 from app import leavers, sessions, ticket
@@ -119,8 +119,21 @@ def _active_assignment(db, user, module_id):
             .first())
 
 
+def _hold(db, user) -> None:
+    """One look at what a person has open, and one gift after it, at a time: a
+    no-op UPDATE of their row as the first write (as sessions.lock_subject:
+    SQLite's write lock; another database: the row's), kept until the caller
+    commits. A sync that met the end of somebody's onboarding gave the same
+    module twice, because both looked before either wrote (the final security
+    review, py-8; N3801). Where a person's sessions are held too, they come
+    first (_changes_hands, leavers)."""
+    db.execute(update(m.PortalUser).where(m.PortalUser.id == user.id).values(id=m.PortalUser.id)
+               .execution_options(synchronize_session=False))
+
+
 def assign(db, user, module, reason) -> m.Assignment:
     """Assign a module unless the user already has it open (idempotent)."""
+    _hold(db, user)
     existing = _active_assignment(db, user, module.id)
     if existing:
         return existing
@@ -395,8 +408,12 @@ def _mend_onboarding(db, user, now: datetime, res: dict) -> None:
     module was active): the active ones are given now. None there is: they
     wait, and the sync's answer says so - nobody is called trained who had no
     training. An onboarding module counts whatever it was given for: the
-    page gives one by hand as "manual"."""
+    page gives one by hand as "manual". The person is held before the look
+    (_hold), and the end asked for again: another request may have made it."""
     if user.onboarded_at or user.status not in (m.STATUS_ONBOARDING, m.STATUS_FLAGGED):
+        return
+    _hold(db, user)
+    if db.execute(select(m.PortalUser.onboarded_at).where(m.PortalUser.id == user.id)).scalar() is not None:
         return
     given = db.execute(select(m.Assignment.status, m.Assignment.completed_at)
                        .join(m.Module, m.Module.id == m.Assignment.module_id)
@@ -629,7 +646,10 @@ def _fresh_failure(before: tuple[int, int | None, str], user, *,
 def _remediate(db, user, res: dict | None = None) -> None:
     """A fresh failure: the next remediation module on the ladder, the status
     REMEDIATION. A second one at the same sync (its signal and its floor
-    write's answer) finds that module open - the same one, said once."""
+    write's answer) finds that module open - the same one, said once. The
+    person is held before the ladder is asked, so two looks at one moment
+    choose one after the other."""
+    _hold(db, user)
     mod = _next_remediation_module(db, user)
     if mod:
         assign(db, user, mod, m.REASON_FAILURE)

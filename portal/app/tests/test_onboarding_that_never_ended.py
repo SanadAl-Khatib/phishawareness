@@ -202,6 +202,52 @@ def test_the_others_are_left_as_they_are(client, fake_pa, floors, case):
     assert _given() == given and _ann().onboarded_at == before and floors == []
 
 
+# --- two looks at one moment (py-8's rule, for this look too) ------------------------------------
+@pytest.mark.parametrize("meanwhile", ["ended", "given"])
+def test_what_another_request_did_meanwhile_is_seen(client, fake_pa, floors, file_db, monkeypatch, meanwhile):
+    """The person is held before the sync looks at their onboarding, so it sees what another request saved
+    while it asked PhishAwareness: an end that was made, or a module an administrator gave by hand."""
+    _onboarding(active=meanwhile == "ended")
+    uid = make_employee(fake_pa, ANN)
+    ended = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    if meanwhile == "ended":
+        _all_done()
+    _onboarding(active=True)
+    real, seen = rem._hold, []
+
+    def hold(db, user):
+        if not seen:                                        # the other request is a moment faster
+            seen.append(1)
+            with dbm.SessionLocal() as other:
+                if meanwhile == "ended":
+                    other.get(m.PortalUser, uid).onboarded_at = ended
+                    other.get(m.PortalUser, uid).status = m.STATUS_ACTIVE
+                else:
+                    module = m.Module(key="our-own", title="Our own", kind=m.KIND_ONBOARDING, lesson_html="x")
+                    other.add(module)
+                    other.flush()
+                    other.add(m.Assignment(user_id=uid, module_id=module.id, reason=m.REASON_MANUAL))
+                other.commit()
+        real(db, user)
+    monkeypatch.setattr(rem, "_hold", hold)
+    actions = _actions(_sync())
+    assert seen and not [a for a in actions if a.startswith("onboarding")]
+    if meanwhile == "ended":
+        assert (_ann().onboarded_at, _ann().status) == (ended, m.STATUS_ACTIVE)
+    else:
+        assert _given() == [("manual", "assigned")]
+
+
+def test_nobody_who_is_through_is_held(client, fake_pa, monkeypatch):
+    """The hold is the database's one write lock: a sync takes it for who still has an onboarding, not for
+    all."""
+    make_employee(fake_pa, ANN)
+    _set(status=m.STATUS_ACTIVE, onboarded_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    fake_pa.emps[ANN]["risk_floor"] = 35.0
+    monkeypatch.setattr(rem, "_hold", lambda db, user: pytest.fail("held"))
+    assert _actions(_sync()) == []
+
+
 def test_somebody_without_a_score_yet_is_helped_too(client, fake_pa, floors):
     """A new person has no score before PhishAwareness's first recompute (py-1): they are who this is for."""
     make_employee(fake_pa, ANN)
