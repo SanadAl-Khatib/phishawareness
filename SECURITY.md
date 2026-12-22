@@ -1363,6 +1363,9 @@ must send nothing a person typed, whatever the answer.
       no daily summary is sent, nothing older than 90 days is deleted, no
       organisation's scores are recomputed at night and the backend's `-wal`
       is not emptied (a deleted row's bytes can stand in it).
+- [ ] Leave the portal's automatic sync on (`PORTAL_AUTO_SYNC_SECONDS`, 300 by
+      default). At 0 it runs only when an administrator presses Sync, and people
+      who left the organisation keep their portal account until then.
 - [ ] Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy's
       address for both apps, so the sign-in watch sees the client's network -
       never `*` (any client could then choose its address: the network and

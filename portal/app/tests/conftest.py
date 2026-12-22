@@ -15,6 +15,8 @@ os.environ["PORTAL_DATABASE_URL"] = "sqlite://"
 os.environ.setdefault("PORTAL_SECRET_KEY", "test-only-portal-jwt-key-0123456789abcdef")
 # tests never call Have I Been Pwned; the tests of that check fake its opener
 os.environ["PORTAL_PASSWORD_BREACH_CHECK"] = "local"
+# nor does the automatic sync (on by default): tests call run_auto_sync or rem.sync_all
+os.environ["PORTAL_AUTO_SYNC_SECONDS"] = "0"
 # the upkeep job's thread never runs on its own in a test: tests call run_once
 os.environ["PORTAL_UPKEEP"] = "0"
 # nor the registries' file (Phase 7b): test_country_refresh.py fakes its server;

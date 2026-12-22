@@ -45,7 +45,7 @@ tool and never touches lure generation, delivery, or credential capture.
 | Admin auth | **Delegated** to PhishAwareness `/auth/verify` (password + authenticator code, one call) | Admins reuse their PA login and two-step sign-in (set up in the console); it starts a portal admin session there (never a console one), whose token the portal keeps encrypted and re-checks before every change and at most once a minute for reading (a sign-in ended there changes nothing here while PhishAwareness answers; reading follows within a minute. While PhishAwareness does not answer, a change goes on for up to 5 minutes after its last good answer, then is refused; for 15 s after a check it did not answer, a change does not ask again) |
 | PA client | `httpx`, per-tenant service token (header) | Section 7 |
 | Front end | Single-page app (vanilla JS), served by the portal: `static/js/core.js`, `employee.js`, `admin.js`, `start.js` in that order; `js/theme.js` in `<head>`; the style sheet `css/portal.css`; its own fonts (`static/fonts/`). `static/app.js` only reloads a page a browser kept from before Phase 8 (it asks for that file), once | Employee + admin in one app, no build step. The layout, the keyboard, the theme, the messages and installing: section 2a |
-| Automation | Optional background sync loop (`PORTAL_AUTO_SYNC_SECONDS`) | Every 300 s when not set, 0 turns it off |
+| Automation | Background sync loop (`PORTAL_AUTO_SYNC_SECONDS`, every 300 s; 0 = off) | Runs the policy of section 4. It is also how the portal hears that somebody left |
 
 The portal deliberately reuses the backend's Python 3.12 virtual environment, so
 there is nothing extra to install and the whole stack still starts from one

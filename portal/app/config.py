@@ -87,8 +87,10 @@ class Settings:
     ONBOARDING_FLOOR = float(os.getenv("PORTAL_ONBOARDING_FLOOR", "35"))
     INPERSON_AFTER_DAYS = int(os.getenv("PORTAL_INPERSON_AFTER_DAYS", "30"))
 
-    # Background auto-sync loop (0 = disabled; the launcher sets e.g. 300).
-    AUTO_SYNC_SECONDS = int(os.getenv("PORTAL_AUTO_SYNC_SECONDS", "0"))
+    # The automatic sync, every so many seconds (0 = off): how the portal hears
+    # that somebody left the organisation. Off, they keep their account until an
+    # administrator presses Sync (the final review's po-auth-5).
+    AUTO_SYNC_SECONDS = int(os.getenv("PORTAL_AUTO_SYNC_SECONDS", "300"))
     # The upkeep job (app/upkeep.py, Phase 7a): the employees' delayed sign-in
     # emails, the administrators' alerts through PhishAwareness and the 90-day
     # cleanup of sign-in records, in the app's own background thread. On unless

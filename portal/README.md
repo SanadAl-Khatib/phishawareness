@@ -73,7 +73,7 @@ in-app **Settings** screen. See `.env.example`.
 | `PA_BASE_URL` | `http://127.0.0.1:8000` | PhishAwareness API base |
 | `PORTAL_ONBOARDING_FLOOR` | 35 | Baseline HRS pushed after onboarding |
 | `PORTAL_INPERSON_AFTER_DAYS` | 30 | Days elevated before in-person + ticket |
-| `PORTAL_AUTO_SYNC_SECONDS` | 300 | Seconds between two background syncs; 0 turns them off |
+| `PORTAL_AUTO_SYNC_SECONDS` | 300 | How often the portal asks PhishAwareness about everybody. At 0 it asks only when an administrator presses Sync, and people who left keep the portal until then |
 
 ## Tests
 
