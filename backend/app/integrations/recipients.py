@@ -275,12 +275,13 @@ def _on_record(db, target: m.CampaignTarget, events: list[dict]) -> dict[str, fl
 
 def _new(ev: dict, on_record: dict[str, float], once: Collection[str]) -> bool:
     """Would this event change what is `on_record`? A flag (or a kind in `once`) not yet there, a stay
-    longer than the longest so far, any other kind always."""
+    longer than the longest so far - and than 0 s: a script's may be below it, and a stay told without its
+    seconds is none, which _raise_longest cannot store (N3738) -, any other kind always."""
     kind = ev["type"]
     if kind not in on_record:
         return True
     if kind == "dwell":
-        return (ev.get("seconds") or 0) > on_record[kind]
+        return (ev.get("seconds") or 0) > max(on_record[kind], 0)
     return kind not in _FLAG_EVENTS and kind not in once
 
 

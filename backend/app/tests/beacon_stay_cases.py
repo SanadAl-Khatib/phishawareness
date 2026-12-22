@@ -32,6 +32,7 @@ from app.integrations import beacon, recipients
 from app.main import app
 from app.scoring.service import load_tenant_inputs
 from app.tests.accounts import headers_for
+from app.tests.gophish_race_cases import Told
 from app.tests.landing_race_cases import BEACON, TOKEN, _person
 
 T = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
@@ -335,6 +336,44 @@ def a_stay_that_waited_is_dated_when_it_came() -> None:
         _expect(_rows(cid), want)
 
 
+NONE = {"type": "dwell"}        # a stay told without its seconds: a stay of none
+
+
+def a_stay_of_none_is_not_longer_than_a_scripts_below_zero() -> None:
+    """A script that measures end minus start may send a little less than 0 - the events API takes any number.
+    A stay of none, or of 0 s, told by the beacon beside it adds nothing, and the rest of its post is stored;
+    the first real one is a row of the beacon's own."""
+    script = SCRIPTS[0]
+    tid, cid, rid = _person(local_run=False)
+    _put(cid, (-0.2, T), metadata=script)
+    _post(tid, rid, _day(1), {"type": "field_focus"}, NONE)
+    _post(tid, rid, _day(2), NONE)
+    _post(tid, rid, _day(2), _stay(0))
+    _expect((_whole(cid), _audits(tid)), ([(-0.2, T, script)], [1]))
+    with base.SessionLocal() as s:
+        _expect([x.occurred_at for x in s.query(m.InteractionEvent).filter_by(
+            campaign_id=cid, event_type=m.EventType.field_focus)], [_day(1)])
+    _post(tid, rid, _day(3), _stay(4))
+    _expect((_whole(cid), _audits(tid)), ([(-0.2, T, script), (4.0, _day(3), OURS)], [1, 1]))
+
+
+def a_stay_of_none_that_waited_stops_neither_the_click_nor_the_sync() -> None:
+    """The same post, come before GoPhish had reported the rid: the webhook that brings the click, or the
+    sync, applies what waited - each answered 500, and stored nothing, for as long as it waited."""
+    script = SCRIPTS[0]
+    for told_by, answer in (("deliver", (200, "recorded")), ("sync", (1, 0))):
+        t = Told(known=False)
+        with base.SessionLocal() as s:
+            s.add(m.InteractionEvent(tenant_id=t.tid, campaign_id=t.cid, employee_id=t.eid, value=-0.2,
+                                     event_type=m.EventType.dwell, occurred_at=T, event_metadata=script))
+            s.commit()
+        _post(t.tid, t.rid, datetime.now(timezone.utc), NONE)
+        _expect(t.signals(), (None, ["dwell"], 1))
+        with t.listed():
+            _expect(getattr(t, told_by)(), answer)
+        _expect((t.signals(), _whole(t.cid)), ((t.rid, ["clicked", "dwell"], 0), [(-0.2, T, script)]))
+
+
 # --- what a post costs --------------------------------------------------------------------------------------
 @contextmanager
 def _watched():
@@ -426,6 +465,8 @@ CASES = [fifty_growing_stays_in_one_post_are_one_row, growing_stays_over_many_po
          a_stay_of_another_writer_is_never_changed,
          each_writers_stay_is_raised_on_its_own_side_of_ten_seconds,
          nobody_elses_stay_and_no_other_campaigns_is_touched, a_stay_that_waited_is_dated_when_it_came,
+         a_stay_of_none_is_not_longer_than_a_scripts_below_zero,
+         a_stay_of_none_that_waited_stops_neither_the_click_nor_the_sync,
          a_post_costs_the_same_after_one_stay_and_after_five_hundred,
          every_kind_at_once_costs_one_read_and_one_write_a_kind_at_most,
          stays_of_a_person_not_known_yet_wait_as_one]
