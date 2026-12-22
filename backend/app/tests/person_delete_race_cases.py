@@ -213,6 +213,66 @@ def a_second_delete_of_them_at_once_finds_them_gone():
         _holds(person, at_once(person.delete, person.delete, moment), ((200, person.id), NOT_THERE))
 
 
+# --- the portal's two writes about them: the baseline floor and the in-person mark -------------------------
+PORTAL_TOKEN = "person-delete-portal-token-0123456789"
+WRITES = {"risk-floor": ({"value": 25}, "portal_set_risk_floor"),
+          "inperson-flag": ({"on": True, "reason": "Stuck High"}, "portal_set_inperson_flag")}
+
+
+def _portal(person: Person, what: str):
+    """The portal's write about them, to be called: its answer, and the person in it."""
+    with base.SessionLocal() as s:
+        s.get(m.Tenant, person.tid).portal_service_token = PORTAL_TOKEN
+        s.commit()
+    path = f"/api/v1/tenants/{person.tid}/portal/employees/{person.id}/{what}"
+    return lambda: _said(_client().post(path, headers={"X-Portal-Token": PORTAL_TOKEN}, json=WRITES[what][0]),
+                         "employee_id")
+
+
+def _written(person: Person, what: str) -> int:
+    with base.SessionLocal() as s:
+        return s.query(m.AuditLog).filter_by(tenant_id=person.tid, action=WRITES[what][1]).count()
+
+
+def a_portals_write_as_its_person_is_deleted_finds_them_gone():
+    """The portal has read the person when the delete comes, and ends before the write: 404, nothing kept."""
+    for what in WRITES:
+        _, person = _told()
+        _holds(person, at_once(_portal(person, what), person.delete, ("INSERT INTO audit_log", "UPDATE")),
+               (NOT_THERE, (200, person.id)))
+        _expect(_written(person, what), 0)
+
+
+def a_portals_write_whose_person_is_deleted_right_after_it_finds_them_gone():
+    """Deleted between the write's commit and its answer - for the floor, before the scores are stored again:
+    the write was made, and there is nobody to answer about."""
+    for what in WRITES:
+        _, person = _told()
+        gone: list = []
+
+        def committed(_session, person=person, gone=gone):
+            if wrote and not gone:
+                gone.append(None)                    # once: the delete below commits too
+                other = threading.Thread(target=lambda: gone.append(person.delete()))
+                other.start()
+                other.join(WAIT)
+        ask = _portal(person, what)
+        with _after("UPDATE employees", lambda: None) as wrote:
+            event.listen(base.SessionLocal, "after_commit", committed)
+            try:
+                answer = ask()
+            finally:
+                event.remove(base.SessionLocal, "after_commit", committed)
+        _holds(person, (answer, gone[-1]), (NOT_THERE, (200, person.id)))
+        _expect(_written(person, what), 1)
+
+
+def a_portals_write_beside_no_delete_answers_the_person():
+    for what in WRITES:
+        _, person = _told()
+        _expect((_portal(person, what)(), _written(person, what)), ((200, person.id), 1))
+
+
 def a_person_of_another_organisation_is_not_found_and_stays():
     """Asked for by the organisation in the path and the id together."""
     told, person = _told()
@@ -235,6 +295,9 @@ CASES = [a_delete_as_a_webhook_stores_their_event_takes_it_too,
          a_delete_and_their_campaigns_delete_at_once_take_turns,
          a_delete_as_their_campaigns_link_is_changed_waits_for_the_edit,
          a_second_delete_of_them_at_once_finds_them_gone,
+         a_portals_write_as_its_person_is_deleted_finds_them_gone,
+         a_portals_write_whose_person_is_deleted_right_after_it_finds_them_gone,
+         a_portals_write_beside_no_delete_answers_the_person,
          a_person_of_another_organisation_is_not_found_and_stays]
 
 

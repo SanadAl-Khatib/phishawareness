@@ -49,6 +49,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.accounts import sessions, sign_in_watch, trusted_countries
 from app.countries import UNKNOWN, is_code
@@ -211,6 +212,25 @@ class InPersonFlagIn(BaseModel):
     reason: str | None = Field(default=None, max_length=300)
 
 
+def _person(db, tenant_id: str, employee_id: str) -> m.Employee:
+    """The person of the organisation, as they are now (read again when this session holds them already: a
+    commit expires nothing) - 404 when there is none."""
+    e = db.query(m.Employee).populate_existing().filter_by(tenant_id=tenant_id, id=employee_id).first()
+    if not e:
+        raise HTTPException(404, "employee not found")
+    return e
+
+
+def _written(db) -> None:
+    """The write about a person committed - or their 404 and nothing kept, when the roster's delete of them
+    ended since they were read: the write found no row (Phase 9c, F-d; N3529's rule for a campaign's edit)."""
+    try:
+        db.commit()
+    except StaleDataError:
+        db.rollback()
+        raise HTTPException(404, "employee not found") from None
+
+
 def _employee_by_email(db, tenant_id: str, email: str):
     """The roster record for a (normalised) email - the portal's join key."""
     return db.query(m.Employee).filter_by(tenant_id=tenant_id, email=email).first()
@@ -244,23 +264,21 @@ def portal_set_risk_floor(tenant_id: str, employee_id: str, body: RiskFloorIn,
                           tenant: m.Tenant = Depends(require_portal_token)):
     """Set (or clear, value=null) an employee's baseline HRS floor. The floor
     only ever RAISES a score and is superseded once real behaviour scores
-    higher. Re-folds the tenant's cached scores so the console shows it now."""
-    e = (db.query(m.Employee)
-         .filter_by(tenant_id=tenant_id, id=employee_id).first())
-    if not e:
-        raise HTTPException(404, "employee not found")
+    higher. Re-folds the tenant's cached scores so the console shows it now.
+    Someone the roster's delete removes meanwhile is not found, as one never
+    there - before the floor is written, or before the answer is read (F-d)."""
+    e = _person(db, tenant_id, employee_id)
     e.risk_floor = body.value
     _audit(db, tenant_id, "portal_set_risk_floor",
            {"employee_id": employee_id, "value": body.value})
-    db.commit()
+    _written(db)
     # re-fold the floor into the cached scores (score_tenant_from_db applies it). Its read moment comes after
     # the floor's commit (N3080): scores read later - another writer's, stored first - hold the floor, and
     # persist_scores leaves them; the answer is the person's stored row either way
     read_at = m._now()
     emp_scores, camp_scores = score_tenant_from_db(db, tenant_id)
     persist_scores(db, tenant_id, emp_scores, camp_scores, read_at=read_at)
-    db.refresh(e)
-    return _signal(db, tenant_id, e)
+    return _signal(db, tenant_id, _person(db, tenant_id, employee_id))
 
 
 # --- write: in-person awareness mark ------------------------------------
@@ -272,11 +290,9 @@ def portal_set_inperson_flag(tenant_id: str, employee_id: str,
     """Raise or clear the 'needs in-person security awareness' mark. Set when
     a user is stuck High/Critical past the org's tolerance; the portal also
     raises an external ticket. `inperson_since` is stamped on first raise and
-    preserved until cleared, so 'how long flagged' is measurable."""
-    e = (db.query(m.Employee)
-         .filter_by(tenant_id=tenant_id, id=employee_id).first())
-    if not e:
-        raise HTTPException(404, "employee not found")
+    preserved until cleared, so 'how long flagged' is measurable. Someone
+    deleted meanwhile is not found, as at the floor's write."""
+    e = _person(db, tenant_id, employee_id)
     if body.on:
         e.needs_inperson_awareness = True
         e.inperson_reason = body.reason
@@ -288,9 +304,8 @@ def portal_set_inperson_flag(tenant_id: str, employee_id: str,
         e.inperson_since = None
     _audit(db, tenant_id, "portal_set_inperson_flag",
            {"employee_id": employee_id, "on": body.on, "reason": body.reason})
-    db.commit()
-    db.refresh(e)
-    return _signal(db, tenant_id, e)
+    _written(db)
+    return _signal(db, tenant_id, _person(db, tenant_id, employee_id))
 
 
 # --- write: a high-risk event on an employee's portal sign-in (Phase 7a, N12) --------
