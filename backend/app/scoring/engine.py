@@ -240,7 +240,7 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
             f"dwelled >{C.DWELL_THRESHOLD_SECONDS}s on the landing page")
     if "field_focus" in types:
         add("field_focus", "focused a credential field")
-    if "typed_no_submit" in types and "submitted" not in types:
+    if "typed_no_submit" in types and C.SCORES_ONLY_WITHOUT.get("typed_no_submit") not in types:
         add("typed_no_submit", "typed credentials without submitting")
 
     breached = False

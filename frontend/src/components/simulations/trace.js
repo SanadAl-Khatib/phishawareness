@@ -45,8 +45,8 @@ export function signals(vector, p) {
 }
 
 // The depth in points, of the most an email of this vector can come to: every step once, but for the typing - it scores
-// only while the form is not sent (engine.score_campaign). Pinned to constants.py by the test. (The engine's own
-// penetration ratio counts both, so it never reaches 1.)
+// only while the form is not sent (constants.SCORES_ONLY_WITHOUT). Held to constants.vector_max_depth - what the "reached
+// N%" of a person's details is of - by the test here and by the backend's (test_deepest_depth.py).
 const MOST = { form: 57, link: 17 };
 export function pointsOf(vector, p) {
   const most = vector === "link_only" ? MOST.link : MOST.form;

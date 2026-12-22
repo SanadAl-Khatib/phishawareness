@@ -18,7 +18,10 @@
 
 By hand (scoring/constants.py): opened 2, clicked 15, a stay above 10 s 5, a credential field focused 5, typed
 without sending 10, the form sent 30 (then the typing scores nothing); reported after engaging: the depth x
-0.4; reported alone: 0. A credential_harvest page reaches 2 + 15 + 5 + 5 + 10 + 30 = 67, a link_only run 17.
+0.4; reported alone: 0. The deepest one person goes on a credential_harvest page is 2 + 15 + 5 + 5 + 30 = 57 -
+the typing's 10 or the form's 30, never both (H-d) -, in a link_only run 2 + 15 = 17: the ratio is the depth
+of that. To 3 digits: 2 / 57 = 0.0351, 8.8 / 57 = 0.1544, 15 / 57 = 0.2632, 17 / 57 = 0.2982, 22 / 57 =
+0.3860, 22.8 / 57 = 0.4, 25 / 57 = 0.4386, 37 / 57 = 0.6491, 57 / 57 = 1.
 """
 from __future__ import annotations
 
@@ -102,12 +105,12 @@ def _of(trace, who):
 
 # --- the signals and the depth ------------------------------------------------------------------------------
 def test_each_persons_signals_with_their_times_and_the_engines_depth(client, acme, operator):
-    """* Ann: opened, clicked, stays of 11, 42 and 30 s, focused, typed, sent: 2 + 15 + 5 + 5 + 30 = 57, of 67
-      0.851 (the typing scores nothing once the form is sent).
+    """* Ann: opened, clicked, stays of 11, 42 and 30 s, focused, typed, sent: 2 + 15 + 5 + 5 + 30 = 57, all
+      of the 57 (the typing scores nothing once the form is sent): 1.
     * Bob: reported alone: 0.
-    * Cy: opened, clicked, a stay of 10 s (not above it), focused, then reported: 22 x 0.4 = 8.8, 0.131.
+    * Cy: opened, clicked, a stay of 10 s (not above it), focused, then reported: 22 x 0.4 = 8.8, 0.154.
     * Di: sent the run and nothing more: 0.
-    * Ed: clicked and typed, never opened: 25, 0.373 - his opened_at null (decision 22: the click is no
+    * Ed: clicked and typed, never opened: 25, 0.439 - his opened_at null (decision 22: the click is no
       open)."""
     names = ["Ann Lee", "Bob Ray", "Cy Dunn", "Di Fox", "Ed Moss"]
     ann, bob, cy, di, ed = people = [person(acme, name) for name in names]
@@ -125,20 +128,20 @@ def test_each_persons_signals_with_their_times_and_the_engines_depth(client, acm
     sent = {**NOTHING, "sent_at": T}
     assert _of(got, ann) == {**sent, "opened_at": _at(5), "clicked_at": _at(9), "field_focus_at": _at(12),
                              "typed_at": _at(51), "submitted_at": _at(60), "longest_stay_s": 42,
-                             "compromise_depth": 57, "penetration_ratio": 0.851}
+                             "compromise_depth": 57, "penetration_ratio": 1}
     assert _of(got, bob) == {**sent, "reported_at": _at(7)}
     assert _of(got, cy) == {**sent, "opened_at": _at(1), "clicked_at": _at(2), "field_focus_at": _at(3),
                             "reported_at": _at(30), "longest_stay_s": 10, "compromise_depth": 8.8,
-                            "penetration_ratio": 0.131}
+                            "penetration_ratio": 0.154}
     assert _of(got, di) == sent
     assert _of(got, ed) == {**sent, "clicked_at": _at(4), "typed_at": _at(8), "compromise_depth": 25,
-                            "penetration_ratio": 0.373}
+                            "penetration_ratio": 0.439}
 
 
 def test_the_demos_flow_each_signal_shows_at_the_next_poll(client, acme, operator, monkeypatch):
     """The real writers, one after the other - the inbox's Open, the message's link, the beacon's three, the
     form's post, the inbox's Report: 2; + 15; + 5 for the field; + 5 for 11 s and 10 for the typing; the form
-    sent + 30, the typing then nothing: 57; reported after it all: x 0.4 = 22.8, of 67 0.34."""
+    sent + 30, the typing then nothing: 57; reported after it all: x 0.4 = 22.8, of 57 0.4."""
     clock = [T]
     for module in (sim_runs, sim_landing, beacon):
         monkeypatch.setattr(module, "_now", lambda: clock[0])
@@ -164,17 +167,17 @@ def test_the_demos_flow_each_signal_shows_at_the_next_poll(client, acme, operato
     line = {**NOTHING, "sent_at": T}
     assert _of(_trace(client, acme, run, operator), ann) == line
     for seconds, act, told in (
-        (5, lambda: inbox("open"), {"opened_at": _at(5), "compromise_depth": 2, "penetration_ratio": 0.03}),
+        (5, lambda: inbox("open"), {"opened_at": _at(5), "compromise_depth": 2, "penetration_ratio": 0.035}),
         (9, lambda: browser.get(message["link"]),
-         {"clicked_at": _at(9), "compromise_depth": 17, "penetration_ratio": 0.254}),
+         {"clicked_at": _at(9), "compromise_depth": 17, "penetration_ratio": 0.298}),
         (12, lambda: tells({"type": "field_focus"}),
-         {"field_focus_at": _at(12), "compromise_depth": 22, "penetration_ratio": 0.328}),
+         {"field_focus_at": _at(12), "compromise_depth": 22, "penetration_ratio": 0.386}),
         (20, lambda: tells({"type": "dwell", "seconds": 11}, {"type": "typed_no_submit"}),
-         {"longest_stay_s": 11, "typed_at": _at(20), "compromise_depth": 37, "penetration_ratio": 0.552}),
+         {"longest_stay_s": 11, "typed_at": _at(20), "compromise_depth": 37, "penetration_ratio": 0.649}),
         (25, lambda: browser.post(message["link"]),
-         {"submitted_at": _at(25), "compromise_depth": 57, "penetration_ratio": 0.851}),
+         {"submitted_at": _at(25), "compromise_depth": 57, "penetration_ratio": 1}),
         (40, lambda: inbox("report"),
-         {"reported_at": _at(40), "compromise_depth": 22.8, "penetration_ratio": 0.34}),
+         {"reported_at": _at(40), "compromise_depth": 22.8, "penetration_ratio": 0.4}),
     ):
         clock[0] = _at(seconds)
         assert act().status_code in (200, 202), told
@@ -243,7 +246,7 @@ def test_the_depth_is_what_a_recompute_then_stores(client, acme, operator):
     scored = {who: (cs.compromise_depth, cs.penetration_ratio) for who, cs in scored}
     assert set(scored) == set(people[:3])                    # Di was sent it and did nothing: no score at all
     traced = {p["employee_id"]: (p["compromise_depth"], p["penetration_ratio"]) for p in got["people"]}
-    assert traced == {**scored, people[3]: (0, 0), left: (15, 0.224)}
+    assert traced == {**scored, people[3]: (0, 0), left: (15, 0.263)}
 
 
 def test_each_person_is_scored_on_the_tier_and_vector_the_scores_use(client, acme, operator, monkeypatch):
@@ -288,7 +291,7 @@ def test_an_event_of_a_kind_this_version_does_not_know_is_left_out(client, acme,
     with base.engine.begin() as c:
         c.execute(text("UPDATE interaction_events SET event_type = 'hovered' WHERE event_type = 'opened'"))
     assert _of(_trace(client, acme, run, operator), ann) == {
-        **NOTHING, "sent_at": T, "clicked_at": _at(3), "compromise_depth": 15, "penetration_ratio": 0.224}
+        **NOTHING, "sent_at": T, "clicked_at": _at(3), "compromise_depth": 15, "penetration_ratio": 0.263}
 
 
 def test_a_person_who_left_stays_and_one_removed_is_left_out(client, acme, operator):

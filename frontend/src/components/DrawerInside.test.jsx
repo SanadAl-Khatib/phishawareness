@@ -93,6 +93,20 @@ describe("(b) the ladder says, stage by stage, which stages were reached", () =>
     expect(block("Parcel notice").querySelector(".ladder-caption").textContent).toBe("link onlydepth 30 - reached 50%");
   });
 
+  // the user's answer of 22 December (H-d): all there is to do on a sign-in page is 57 points of 57 - the server's share 1,
+  // no more 0.851 - and 15 + 5 + 5 + 10 = 35 of 57 its 0.614
+  test("a person who went all the way reached 100%, one who typed and did not send 61%", async () => {
+    const all = { ...CAMPAIGN("c3", "Gift card", "credential_harvest", ["submitted the fake form"]),
+      compromise_depth: 57, penetration_ratio: 1 };
+    const typed = { ...CAMPAIGN("c4", "Payslip", "credential_harvest", ["typed credentials without submitting"]),
+      compromise_depth: 35, penetration_ratio: 0.614 };
+    const dialog = await drawer({ [PERSON_READ]: { body: { ...PERSON, campaigns: [all, typed] } } });
+    const caption = (name) => within(dialog).getByText(name).closest(".camp-item").querySelector(".ladder-caption");
+    await within(dialog).findByText("Gift card");
+    expect(caption("Gift card").textContent).toBe("credential harvestdepth 57 - reached 100%");
+    expect(caption("Payslip").textContent).toBe("credential harvestdepth 35 - reached 61%");
+  });
+
   test("the list looks as the ladder did: no marker, no indent, no gap above or below", () => {
     const ladder = declsOf(outside(), ".ladder");
     expect(ladder).toMatch(/list-style:\s*none/);

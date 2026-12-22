@@ -15,7 +15,10 @@ By hand, from scoring/constants.py and engine.py (never from an output):
   the depth (CD)  opened 2, clicked 15, a stay above 10 s 5, a credential field focused 5, typed and not sent
                   10, the form sent 30 (the typing then nothing); reported after engaging: x 0.4; reported
                   without: 0
-  the ratio       CD / 67, the deepest a credential_harvest page goes: 2 + 15 + 5 + 5 + 10 + 30
+  the ratio       CD / 57, the deepest one person goes on a credential_harvest page: 2 + 15 + 5 + 5 + 30 - the
+                  typing's 10 or the form's 30, never both (H-d). To 3 digits: 2 / 57 = 0.0351, 6 / 57 =
+                  0.1053, 15 / 57 = 0.2632, 17 / 57 = 0.2982, 20 / 57 = 0.3509, 22 / 57 = 0.3860, 27 / 57 =
+                  0.4737, 37 / 57 = 0.6491, 57 / 57 = 1
   r               CD x 1.0 / 1.3 / 1.6 at Tier 1 / 2 / 3 (the HRS), x 1.4 / 1.2 / 1.0 (the Susceptibility
                   Index); reported without engaging: -10 (the HRS), 0 (the index)
   w               0.5 ** (age in days / 180): 0.5 for the campaign made 180 days before T; 1 for the run - the
@@ -241,7 +244,7 @@ def _drawer(got):
 # --- the demo ----------------------------------------------------------------------------------------------
 def test_the_demo_from_the_create_to_recompute(console, clock, acme):
     """180 days before: "Autumn", Tier 1. Ann clicked and focused the password field: 15 + 5 = 20, r 20.0 (the
-    index's 28.0), 0.299 of 67. Bob went all the way: 2 + 15 + 5 + 5 + 30 = 57, r 57.0 (79.8). Cy did nothing.
+    index's 28.0), 0.351 of 57. Bob went all the way: 2 + 15 + 5 + 5 + 30 = 57, r 57.0 (79.8). Cy did nothing.
     The Recompute of that day: 20.0 Low, 57.0 High, 0.0 Low - their mean 25.7.
 
     The run, Tier 2, step by step in the test: Ann goes all the way, Bob reports it, Cy does nothing, Di - new
@@ -254,7 +257,7 @@ def test_the_demo_from_the_create_to_recompute(console, clock, acme):
       26.6.
     * Cy - nothing scored: 0.0. Of the two campaigns only sent, the one of 180 days ago counts as ignored, the
       one of two minutes ago not yet (7 days).
-    * Di - CD 15 x 0.4 = 6, r 6 x 1.3 = 7.8 (the index 6 x 1.2 = 7.2), 0.09 of 67: 7.8, Low; before 0.0.
+    * Di - CD 15 x 0.4 = 6, r 6 x 1.3 = 7.8 (the index 6 x 1.2 = 7.2), 0.105 of 57: 7.8, Low; before 0.0.
     The mean (65.1 + 20.4 + 0 + 7.8) / 4 = 23.3; the run's mean depth over the three it scored (57 + 0 + 6) /
     3 = 21."""
     ann, bob, cy = (person(acme, name) for name in ("Ann Lee", "Bob Ray", "Cy Dunn"))
@@ -309,29 +312,29 @@ def test_the_demo_from_the_create_to_recompute(console, clock, acme):
     # (seconds after T, what happens, whose line of the trace moves, what it then says)
     for seconds, act, who, says in (
         (30, inbox_says(ann, "open"), ann,
-         {"opened_at": 30, "compromise_depth": 2, "penetration_ratio": 0.03}),
+         {"opened_at": 30, "compromise_depth": 2, "penetration_ratio": 0.035}),
         (35, opens_the_link(ann), ann,                          # and the page's own "clicked" stores nothing
-         {"clicked_at": 35, "compromise_depth": 17, "penetration_ratio": 0.254}),
+         {"clicked_at": 35, "compromise_depth": 17, "penetration_ratio": 0.298}),
         (38, page_tells(ann, FOCUS), ann,
-         {"field_focus_at": 38, "compromise_depth": 22, "penetration_ratio": 0.328}),
+         {"field_focus_at": 38, "compromise_depth": 22, "penetration_ratio": 0.386}),
         (45, page_tells(ann, _stay(10)), ann,                   # another tab: 10 s is not above 10
          {"longest_stay_s": 10}),
         (51, page_tells(ann, _stay(11)), ann,
-         {"longest_stay_s": 11, "compromise_depth": 27, "penetration_ratio": 0.403}),
+         {"longest_stay_s": 11, "compromise_depth": 27, "penetration_ratio": 0.474}),
         (64, page_tells(ann, _stay(24), TYPING), ann,           # typed, and away again
-         {"longest_stay_s": 24, "typed_at": 64, "compromise_depth": 37, "penetration_ratio": 0.552}),
+         {"longest_stay_s": 24, "typed_at": 64, "compromise_depth": 37, "penetration_ratio": 0.649}),
         (70, sends_the_form, ann,                               # + 30, and the typing's 10 no more
-         {"submitted_at": 70, "compromise_depth": 57, "penetration_ratio": 0.851}),
+         {"submitted_at": 70, "compromise_depth": 57, "penetration_ratio": 1}),
         (71, page_tells(ann, _stay(31)), ann,
          {"longest_stay_s": 31}),
         (80, inbox_says(bob, "report"), bob,
          {"reported_at": 80}),
         (90, opens_the_link(di), di,                            # never opened, as far as the inbox knows
-         {"clicked_at": 90, "compromise_depth": 15, "penetration_ratio": 0.224}),
+         {"clicked_at": 90, "compromise_depth": 15, "penetration_ratio": 0.263}),
         (94, page_tells(di, _stay(4)), di,
          {"longest_stay_s": 4}),
         (100, inbox_says(di, "report"), di,
-         {"reported_at": 100, "compromise_depth": 6, "penetration_ratio": 0.09}),
+         {"reported_at": 100, "compromise_depth": 6, "penetration_ratio": 0.105}),
     ):
         clock.now = _at(seconds)
         act()
@@ -366,14 +369,14 @@ def test_the_demo_from_the_create_to_recompute(console, clock, acme):
     whole = [OPENED, CLICKED, STAYED, FOCUSED, SUBMITTED]
     drawers = {who: console.person(who) for who in people}
     assert _drawer(drawers[ann]) == (65.1, "High", 54.9, [
-        ("Winter check", 2, 57, 74.1, 68.4, 0.851, False, whole),
-        ("Autumn", 1, 20, 20, 28, 0.299, False, [CLICKED, FOCUSED])])
+        ("Winter check", 2, 57, 74.1, 68.4, 1, False, whole),
+        ("Autumn", 1, 20, 20, 28, 0.351, False, [CLICKED, FOCUSED])])
     assert _drawer(drawers[bob]) == (20.4, "Low", 26.6, [
-        ("Autumn", 1, 57, 57, 79.8, 0.851, False, whole),
+        ("Autumn", 1, 57, 57, 79.8, 1, False, whole),
         ("Winter check", 2, 0, -10, 0, 0, True, [PROTECTIVE])])
     assert _drawer(drawers[cy]) == (0.0, "Low", 0.0, [])
     assert _drawer(drawers[di]) == (7.8, "Low", 7.2, [
-        ("Winter check", 2, 6, 7.8, 7.2, 0.09, True, [CLICKED, PARTIAL])])
+        ("Winter check", 2, 6, 7.8, 7.2, 0.105, True, [CLICKED, PARTIAL])])
     assert drawers[ann]["summary"] == ("HRS 65.1/100 (High); susceptibility 55/100 across 2 campaign(s). "
                                        "Most damaging: Tier-2 credential_harvest (depth 57).")
     assert drawers[cy]["summary"] == "No campaigns scored yet; 1 ignored."
@@ -395,7 +398,7 @@ def test_the_demo_from_the_create_to_recompute(console, clock, acme):
 # --- Tier 3, with and without a manager --------------------------------------------------------------------
 def test_a_tier_3_run_with_and_without_a_manager(console, clock, acme):
     """Eli's manager is Mia, on the roster; Finn has none on file. Each is sent the draft of their own kind -
-    Eli the run's own, from Mia; Finn the Tier 2 one, from its sender role - and both do the same: 57 of 67.
+    Eli the run's own, from Mia; Finn the Tier 2 one, from its sender role - and both do the same: 57 of 57.
     The same depth weighs by the tier each was sent: Eli's 57 x 1.6 = 91.2, Critical (the index 57 x 1.0);
     Finn's 57 x 1.3 = 74.1, High (57 x 1.2 = 68.4) - the gate's worked example (3.7 (5)). Their first
     campaign: 0.0 before it, and all of the HRS is its share. Mia, not in the run, is scored on nothing."""
@@ -423,7 +426,7 @@ def test_a_tier_3_run_with_and_without_a_manager(console, clock, acme):
         visit.tells(_stay(12))
         visit.sends_the_form()
     did = {**QUIET, "sent_at": T, "opened_at": did_at, "clicked_at": did_at, "field_focus_at": did_at,
-           "submitted_at": did_at, "longest_stay_s": 12, "compromise_depth": 57, "penetration_ratio": 0.851}
+           "submitted_at": did_at, "longest_stay_s": 12, "compromise_depth": 57, "penetration_ratio": 1}
     assert console.trace(run) == ("running", did_at, {eli: did, finn: did})
 
     clock.now = _at(60)
@@ -433,9 +436,9 @@ def test_a_tier_3_run_with_and_without_a_manager(console, clock, acme):
     assert console.recompute() == (3, 2)
     whole = [OPENED, CLICKED, STAYED, FOCUSED, SUBMITTED]
     assert _drawer(console.person(eli)) == (91.2, "Critical", 57, [
-        ("Board pack", 3, 57, 91.2, 57, 0.851, False, whole)])
+        ("Board pack", 3, 57, 91.2, 57, 1, False, whole)])
     assert _drawer(console.person(finn)) == (74.1, "High", 68.4, [
-        ("Board pack", 2, 57, 74.1, 68.4, 0.851, False, whole)])
+        ("Board pack", 2, 57, 74.1, 68.4, 1, False, whole)])
     assert _drawer(console.person(mia)) == (0.0, "Low", 0.0, [])
     assert _recomputed(acme, run, [eli, finn]) == _weighed(explained)
 
@@ -445,7 +448,7 @@ def test_a_tier_3_run_with_and_without_a_manager(console, clock, acme):
 def test_after_the_end_the_links_and_the_beacon_record_nothing(console, clock, acme, how, status):
     """Gus opened the message and its link before the end; his page is still open after it. Then nothing more
     is recorded, of him or of Hana - not by the page's beacon, its form, a link opened again or for the first
-    time, nor the inbox -, and Recompute scores what was there: Gus 2 + 15 = 17 of 67 (0.254), r 17 x 1.3 =
+    time, nor the inbox -, and Recompute scores what was there: Gus 2 + 15 = 17 of 57 (0.298), r 17 x 1.3 =
     22.1, Low (the index 17 x 1.2 = 20.4); Hana, only sent it, nothing."""
     gus, hana = person(acme, "Gus Hale"), person(acme, "Hana Ito")
     run = console.sent("Stopped early", 2, [gus, hana])
@@ -476,13 +479,13 @@ def test_after_the_end_the_links_and_the_beacon_record_nothing(console, clock, a
         [("sent", "simulation", None)])
     assert console.trace(run) == (status, _at(50), {
         gus: {**QUIET, "sent_at": T, "opened_at": _at(30), "clicked_at": _at(35), "compromise_depth": 17,
-              "penetration_ratio": 0.254},
+              "penetration_ratio": 0.298},
         hana: {**QUIET, "sent_at": T}})
     explained = console.explained(run)
     assert explained == {gus: (0.0, "Low", 22.1, "Low", 0.0, 22.1, 2, 17, 22.1, None),
                          hana: (0.0, "Low", 0.0, "Low", 0.0, 0.0, 2, 0, 0, None)}
     assert console.recompute() == (2, 1)
     assert _drawer(console.person(gus)) == (22.1, "Low", 20.4, [
-        ("Stopped early", 2, 17, 22.1, 20.4, 0.254, False, [OPENED, CLICKED])])
+        ("Stopped early", 2, 17, 22.1, 20.4, 0.298, False, [OPENED, CLICKED])])
     assert _drawer(console.person(hana)) == (0.0, "Low", 0.0, [])
     assert _recomputed(acme, run, [gus, hana]) == _weighed(explained)

@@ -34,6 +34,13 @@ CD_POINTS = {
     "chatbot_disclosure": 15,    # disclosed a secret / OTP in the chatbot
 }
 
+# Kinds that exclude each other: the first scores only where the second did not
+# happen, so one person's depth never has the points of both - typing without
+# sending the form, and sending it. The rule is stated here alone: the engine
+# (score_campaign) and vector_max_depth, the deepest a person can reach, both
+# read it (Phase 9c, H-d).
+SCORES_ONLY_WITHOUT = {"typed_no_submit": "submitted"}
+
 DWELL_THRESHOLD_SECONDS = 10     # dwell must exceed this to score
 CHATBOT_TURN_CAP = 30            # max total points from chatbot turns
 CD_CAP = 100                     # a single campaign cannot exceed this depth
@@ -136,15 +143,15 @@ VECTOR_REACHABLE_EVENTS = {
 
 
 def vector_max_depth(vector: str) -> float:
-    """Deepest compromise depth reachable for a given (concrete) vector."""
+    """Deepest compromise depth one person can reach in a campaign of a given
+    (concrete) vector: of two kinds that exclude each other, the larger."""
     events = VECTOR_REACHABLE_EVENTS.get(vector)
     if not events:
         # Fallback: treat unknown/mixed as full reachable depth.
         return float(CD_CAP)
-    total = 0.0
-    for ev in events:
-        if ev == "chatbot_turn":
-            total += CHATBOT_TURN_CAP        # turns cap, not single-turn value
-        else:
-            total += CD_POINTS[ev]
-    return float(min(total, CD_CAP))
+    # the chatbot's turns: their cap, not a single turn's value
+    points = {ev: CHATBOT_TURN_CAP if ev == "chatbot_turn" else CD_POINTS[ev] for ev in events}
+    for kind, other in SCORES_ONLY_WITHOUT.items():
+        if kind in points and other in points:
+            del points[min(kind, other, key=points.get)]
+    return float(min(sum(points.values()), CD_CAP))

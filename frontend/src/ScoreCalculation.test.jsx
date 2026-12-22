@@ -291,7 +291,9 @@ describe("the page, from the scoring model read", () => {
         + "reads a person's band rising as a failure, so it gives them its \"failure\" modules.",
     ]);
     // as the engine and a local run's create have them
-    expect(engine()).toContain("\n    if \"typed_no_submit\" in types and \"submitted\" not in types:\n");
+    expect(constantsPy()).toContain('\nSCORES_ONLY_WITHOUT = {"typed_no_submit": "submitted"}\n');
+    expect(engine()).toContain('\n    if "typed_no_submit" in types and '
+      + 'C.SCORES_ONLY_WITHOUT.get("typed_no_submit") not in types:\n');
     expect(read("backend", "app", "api", "sim_schemas.py"))
       .toContain("\nLOCAL_VECTORS = (\"credential_harvest\", \"link_only\")\n");
   });

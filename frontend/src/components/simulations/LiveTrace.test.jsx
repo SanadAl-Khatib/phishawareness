@@ -26,7 +26,7 @@ const [ANA, BEN, CY] = PEOPLE;
 const at = (minute) => `2026-12-22T06:${minute}Z`;
 const DOWN = { status: 500, body: { detail: "The database is down." } };
 const ALL = traced(ANA, { opened_at: at("16:10"), clicked_at: at("16:24"), longest_stay_s: 24, field_focus_at: at("16:31"),
-  typed_at: at("16:48"), submitted_at: at("17:03"), compromise_depth: 57, penetration_ratio: 0.851 });
+  typed_at: at("16:48"), submitted_at: at("17:03"), compromise_depth: 57, penetration_ratio: 1 });
 
 function drawn(run, answer, routes = {}) {
   signIn(MANAGER);
@@ -69,19 +69,29 @@ describe("one person's signals (trace.js)", () => {
         words: "Typed without sending", note: "" });
     });
 
-  // the most a run of each vector can come to (truth-1): every step once, but for the typing - it scores only while the
-  // form is not sent, so the two never add up
+  // the most a run of each vector can come to (truth-1): every step once, but of two kinds that exclude each other the
+  // larger - typing scores only while the form is not sent. The rule is constants.vector_max_depth's, read from the one
+  // table it reads (H-d): what a person's details say they reached is of the same figure. (test_deepest_depth.py holds
+  // MOST to the function itself.)
   test("the depth is said in points, of the most its email can come to - by the engine's constants", () => {
     const constants = backend("scoring", "constants.py");
     const points = Object.fromEntries([.../\nCD_POINTS = \{([^}]*)\}/.exec(constants)[1].matchAll(/"(\w+)": (\d+),/g)]
       .map(([, step, n]) => [step, Number(n)]));
     const reachable = (vector) => [...new RegExp(`\n {4}"${vector}": \\[([^\\]]*)\\]`).exec(constants)[1]
       .matchAll(/"(\w+)"/g)].map(([, step]) => step);
+    const pairs = [.../\nSCORES_ONLY_WITHOUT = \{([^}]*)\}/.exec(constants)[1].matchAll(/"(\w+)": "(\w+)"/g)]
+      .map(([, kind, other]) => [kind, other]);
+    expect(pairs).toEqual([["typed_no_submit", "submitted"]]);
+    expect(constants).toContain("\n            del points[min(kind, other, key=points.get)]\n");
+    const smaller = ([kind, other]) => (points[kind] <= points[other] ? kind : other);
     for (const vector of ["credential_harvest", "link_only"]) {
-      const most = reachable(vector).filter((s) => s !== "typed_no_submit").reduce((sum, s) => sum + points[s], 0);
+      const steps = reachable(vector);
+      const out = pairs.filter((pair) => pair.every((s) => steps.includes(s))).map(smaller);
+      const most = steps.filter((s) => !out.includes(s)).reduce((sum, s) => sum + points[s], 0);
       expect(pointsOf(vector, traced(ANA)).most).toBe(most);
     }
-    expect(backend("scoring", "engine.py")).toContain('if "typed_no_submit" in types and "submitted" not in types:');
+    expect(backend("scoring", "engine.py")).toContain('if "typed_no_submit" in types '
+      + 'and C.SCORES_ONLY_WITHOUT.get("typed_no_submit") not in types:');
     const said = (vector, more) => pointsOf(vector, traced(ANA, more));
     expect(said("credential_harvest", { compromise_depth: 57 })).toEqual({ most: 57, share: 100,
       words: "57 of at most 57 points" });
@@ -126,7 +136,7 @@ describe("one person's signals (trace.js)", () => {
 describe("the trace beside the inbox", () => {
   test("the person chosen, each signal with its time, and the depth; everyone else a line each", async () => {
     const answer = trace(SENT, [ALL, traced(BEN, { opened_at: at("18:31"), reported_at: at("18:52") }),
-      traced(CY, { clicked_at: at("19:06"), longest_stay_s: 31, compromise_depth: 20, penetration_ratio: 0.299 })]);
+      traced(CY, { clicked_at: at("19:06"), longest_stay_s: 31, compromise_depth: 20, penetration_ratio: 0.351 })]);
     drawn(SENT, { body: answer });
     await waitFor(() => expect(shownFor()).toBe("Ana Lima"));
     expect(steps(true)).toEqual([["Sent", localClock(SENT.sent_at)], ["Opened", localClock(at("16:10"))],
@@ -218,7 +228,7 @@ describe("as it comes", () => {
   test("a signal shows with the next poll, and so does the depth", async () => {
     vi.useFakeTimers();
     drawn(SENT, [{ body: trace(SENT, [traced(ANA)]) },
-      { body: trace(SENT, [traced(ANA, { clicked_at: at("16:24"), compromise_depth: 15, penetration_ratio: 0.224 })]) }]);
+      { body: trace(SENT, [traced(ANA, { clicked_at: at("16:24"), compromise_depth: 15, penetration_ratio: 0.263 })]) }]);
     await wait(0);
     expect(steps(true)).toEqual([["Sent", localClock(SENT.sent_at)]]);
     expect(depth()).toBe("0");

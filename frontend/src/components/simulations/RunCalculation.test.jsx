@@ -29,13 +29,14 @@ const [ANA, BEN, CY] = PEOPLE;
 const C = MODEL.constants;
 const at = (minute) => `2026-12-22T06:${minute}Z`;
 const DOWN = { status: 500, body: { detail: "The database is down." } };
-// the three people of test/explanation.js's RUN_SCORES, each with the depth the engine gives their events
+// the three people of test/explanation.js's RUN_SCORES, each with the depth the engine gives their events and its share
+// of the 57 a sign-in page can come to: 57 / 57 = 1, 6.8 / 57 = 0.1193
 const ANA_SENT = traced(ANA, { opened_at: at("16:10"), clicked_at: at("16:24"), longest_stay_s: 24,
   field_focus_at: at("16:31"), typed_at: at("16:48"), submitted_at: at("17:03"), compromise_depth: 57,
-  penetration_ratio: 0.851 });
+  penetration_ratio: 1 });
 const BEN_REPORTED = traced(BEN, { opened_at: at("18:31"), reported_at: at("18:52") });
 const CY_REPORTED = traced(CY, { opened_at: at("19:02"), clicked_at: at("19:06"), reported_at: at("19:40"),
-  compromise_depth: 6.8, penetration_ratio: 0.101 });
+  compromise_depth: 6.8, penetration_ratio: 0.119 });
 const ALL = [ANA_SENT, BEN_REPORTED, CY_REPORTED];
 
 function drawn(run = SENT, routes = {}) {
@@ -80,8 +81,9 @@ describe("what a person's events come to (calculation.js)", () => {
       ["clicked", "+15", ""], ["stay", "+5", ""], ["focus", "+5", ""],
       ["typed", "0", "the form was sent instead"], ["submitted", "+30", ""]]);
     expect(work(ANA_SENT)).toMatchObject({ sum: "2 + 15 + 5 + 5 + 30", depth: 57, rule: null });
-    expect(backend("scoring", "engine.py")).toContain('\n    if "typed_no_submit" in types and "submitted" not in '
-      + 'types:\n        add("typed_no_submit", ');
+    expect(backend("scoring", "engine.py")).toContain('\n    if "typed_no_submit" in types and '
+      + 'C.SCORES_ONLY_WITHOUT.get("typed_no_submit") not in types:\n        add("typed_no_submit", ');
+    expect(backend("scoring", "constants.py")).toContain('\nSCORES_ONLY_WITHOUT = {"typed_no_submit": "submitted"}\n');
   });
 
   test("a stay adds nothing up to the threshold the server scores by", () => {

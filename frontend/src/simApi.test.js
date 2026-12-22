@@ -287,7 +287,7 @@ describe("the live trace (GET .../sim/runs/{id}/trace, TraceOut)", () => {
   const ALL = traced(PEOPLE[0], { opened_at: "2026-12-22T06:16:10Z", clicked_at: "2026-12-22T06:16:20Z",
     longest_stay_s: 24, field_focus_at: "2026-12-22T06:16:30Z", typed_at: "2026-12-22T06:16:35Z",
     submitted_at: "2026-12-22T06:16:44Z", reported_at: "2026-12-22T06:18:00Z", compromise_depth: 22.8,
-    penetration_ratio: 0.34 });
+    penetration_ratio: 0.4 });
 
   test("every answer the backend gives is read: each signal, none of them, nobody, each status", async () => {
     const answers = [trace(SENT, [ALL, traced(PEOPLE[1])]), trace(HALTED, []), trace(COMPLETED), trace(RUN)];

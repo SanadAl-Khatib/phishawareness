@@ -70,12 +70,13 @@ UNKNOWN_COUNTS = {"bounced": 5, "error_sending": 1}
 
 # By hand (scoring/constants.py; engine.score_campaign, score_employee), the server's default blend of alpha
 # 0.5 (the organisations set no override); every campaign sent and scored at T weighs 1 (no decay); a
-# credential harvest reaches depth 2 + 15 + 5 + 5 + 10 + 30 = 67:
+# credential harvest reaches depth 2 + 15 + 5 + 5 + 30 = 57 (typing without sending 10, or sending 30: H-d):
 # * Ann clicked Winter: depth 15 - risk 15 x 1.0 = 15.0 (severity), 15 x 1.4 = 21.0 (susceptibility),
-#   penetration 15/67 = 0.224; she clicked Spring and submitted: depth 15 + 30 = 45 - risk 45.0 and 63.0,
-#   penetration 0.672. Average (15 + 45) / 2 = 30.0, peak 45.0: 0.5 x 45.0 + 0.5 x 30.0 = 37.5 - Moderate (25
-#   to 49); susceptibility (21 + 63) / 2 = 42.0; org risk 37.5 x 1.0 (no seniority); 2 campaigns scored, both
-#   engaged. Her Summer holds only a "bounced": counted, a third campaign scored at risk 0 - 32.5 and 28.0.
+#   penetration 15/57 = 0.263; she clicked Spring and submitted: depth 15 + 30 = 45 - risk 45.0 and 63.0,
+#   penetration 45/57 = 0.789. Average (15 + 45) / 2 = 30.0, peak 45.0: 0.5 x 45.0 + 0.5 x 30.0 = 37.5 -
+#   Moderate (25 to 49); susceptibility (21 + 63) / 2 = 42.0; org risk 37.5 x 1.0 (no seniority); 2 campaigns
+#   scored, both engaged. Her Summer holds only a "bounced": counted, a third campaign scored at risk 0 - 32.5
+#   and 28.0.
 # * Bo only reported Winter: the protective credit, risk -10.0 on 1 of weight - clamped at 0: 0.0, Low; 1
 #   campaign scored, none engaged. His Spring holds only an "error_sending": counted, 2 campaigns scored.
 # * Cy has no known event: "No campaigns scored yet." - 0.0, Low; counted, his Summer's "bounced" would be 1.
@@ -88,8 +89,8 @@ SUMMARIES = {ANN: "HRS 37.5/100 (Moderate); susceptibility 42/100 across 2 campa
              CY: "No campaigns scored yet."}
 # (campaign, person): (depth, severity risk, susceptibility risk, penetration, reported, breached, reasons)
 CAMPAIGN_SCORES = {
-    ("Winter", ANN): (15.0, 15.0, 21.0, 0.224, False, False, ["clicked the link"]),
-    ("Spring", ANN): (45.0, 45.0, 63.0, 0.672, False, False, ["clicked the link", "submitted the fake form"]),
+    ("Winter", ANN): (15.0, 15.0, 21.0, 0.263, False, False, ["clicked the link"]),
+    ("Spring", ANN): (45.0, 45.0, 63.0, 0.789, False, False, ["clicked the link", "submitted the fake form"]),
     ("Winter", BO): (0.0, -10.0, 0.0, 0.0, True, False,
                      ["reported the simulation without engaging with it (protective)"]),
 }

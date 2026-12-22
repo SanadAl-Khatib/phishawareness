@@ -104,8 +104,9 @@ describe("the ladder and the engine's reasons", () => {
 
   test("typing and sending are alternatives: the engine gives a reason for typing only when the form is not sent, so "
     + "the Type rung is dark once it is", () => {
-    expect(engine()).toContain('\n    if "typed_no_submit" in types and "submitted" not in types:\n'
-      + '        add("typed_no_submit", ');
+    expect(engine()).toContain('\n    if "typed_no_submit" in types and '
+      + 'C.SCORES_ONLY_WITHOUT.get("typed_no_submit") not in types:\n        add("typed_no_submit", ');
+    expect(constants()).toContain('\nSCORES_ONLY_WITHOUT = {"typed_no_submit": "submitted"}\n');
     const before = [steps().clicked, steps().field_focus];
     expect(lit("credential_harvest", [...before, steps().typed_no_submit]).reached).toEqual(["Click", "Focus", "Type"]);
     expect(lit("credential_harvest", [...before, steps().submitted]).reached).toEqual(["Click", "Focus", "Submit"]);

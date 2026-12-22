@@ -56,12 +56,13 @@ Critical 75-100). CD is the sum of the stages a target reached
 Same behaviour, but clicking a *convincing* Tier-3 lure already reads Moderate,
 while clicking an obvious Tier-1 lure stays Low.
 
-**Example B - a full credential submit** (CD = 2+15+5+5+10+30 = 67):
+**Example B - a full credential submit** (CD = 2+15+5+5+30 = 57; the typing's 10
+count only while the form is not sent):
 
 | | Tier 1 | Tier 2 | Tier 3 |
 |---|:---:|:---:|:---:|
-| Severity `r = 67 x t` (cap 100) | 67.0 (High) | 87.1 (Critical) | **100 (Critical)** |
-| Susceptibility `r = 67 x t` (cap 100) | **93.8 (Critical)** | 80.4 (Critical) | 67.0 (High) |
+| Severity `r = 57 x t` | 57.0 (High) | 74.1 (High) | **91.2 (Critical)** |
+| Susceptibility `r = 57 x t` | **79.8 (Critical)** | 68.4 (High) | 57.0 (High) |
 
 A full compromise is serious on any tier (severity), but on the
 **susceptibility** view the *Tier-1* failure is the loudest alarm.
@@ -127,7 +128,7 @@ can go. Tier is independent of vector - it scales whatever depth was reached.
 | Vector | Reachable stages | Deepest CD | Notes |
 |--------|------------------|:----------:|-------|
 | `link_only` | opened, clicked | 17 | Awareness/click-rate only; no credential surface. |
-| `credential_harvest` | opened, clicked, dwell, field_focus, typed_no_submit, submitted | 67 | Full behavioural ladder; the beacon lights the middle rungs. |
+| `credential_harvest` | opened, clicked, dwell, field_focus, typed_no_submit or submitted | 57 | Full behavioural ladder; the beacon lights the middle rungs. |
 | `attachment_download` | opened, clicked, download | 32 | Models malware-delivery style lures. |
 | `chatbot` | opened, clicked, chatbot_turn (<=30), chatbot_disclosure | 62 | Conversational/social-engineering channel. |
 | `mixed` | resolved per target to a concrete vector before scoring | - | Each recipient gets one of the above (`effective_tier`/`assigned_vector`). |
@@ -166,14 +167,15 @@ can go. Tier is independent of vector - it scales whatever depth was reached.
 
 ## 7. Per-vector Compromise-Depth breakdown
 
-The penetration ratio's denominator (`vector_max_depth`) is the sum of the CD
-points for exactly the stages that vector can reach. Making the arithmetic
-explicit:
+The penetration ratio's denominator (`vector_max_depth`) is the deepest CD one
+person can reach: the sum of the points for exactly the stages that vector can
+reach, where typing without sending (10) and sending the form (30) exclude each
+other, so the larger of the two counts. Making the arithmetic explicit:
 
 | Vector | opened 2 | clicked 15 | dwell 5 | field_focus 5 | typed 10 | submitted 30 | download 15 | chatbot_turn <=30 | chatbot_disc 15 | **Max CD** |
 |---|:--:|:--:|:--:|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
 | `link_only` | ✓ | ✓ | | | | | | | | **17** |
-| `credential_harvest` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | **67** |
+| `credential_harvest` | ✓ | ✓ | ✓ | ✓ | or submitted | ✓ | | | | **57** |
 | `attachment_download` | ✓ | ✓ | | | | | ✓ | | | **32** |
 | `chatbot` | ✓ | ✓ | | | | | | ✓ | ✓ | **62** |
 
@@ -192,18 +194,21 @@ surface via the standard ingestion endpoint.
 
 `penetration_ratio = depth_reached / vector_max_depth` (0-1). It answers "how
 far did they go relative to how far this lure *could* take them" - orthogonal to
-severity (absolute danger).
+severity (absolute danger). A person's details show it as "reached N%", from the
+scores saved at the last Recompute (or the nightly one). Shares saved while a
+credential lure's maximum still counted both the typing and the sent form (67)
+follow at the next one; no depth, HRS or band changes with them.
 
 | Scenario | Stages reached | depth | vector max | penetration |
 |---|---|:--:|:--:|:--:|
-| Credential lure, clicked + dwelled + focused, no submit | 2+15+5+5 | 27 | 67 | **0.40** |
-| Credential lure, full submit | 2+15+5+5+10+30 | 67 | 67 | **1.00** |
+| Credential lure, clicked + dwelled + focused, no submit | 2+15+5+5 | 27 | 57 | **0.47** |
+| Credential lure, full submit | 2+15+5+5+30 | 57 | 57 | **1.00** |
 | Link-only lure, clicked | 2+15 | 17 | 17 | **1.00** |
 | Attachment lure, opened + clicked, no download | 2+15 | 17 | 32 | **0.53** |
 
 Note the contrast in rows 2-3: a link-only click *maxes* penetration (1.00) yet
 carries low absolute severity (`r = 17 x tier`), while a credential submit also
-reaches 1.00 but with far higher severity (`r = 67 x tier`). Penetration
+reaches 1.00 but with far higher severity (`r = 57 x tier`). Penetration
 measures *thoroughness within a vector*; severity/HRS measures *danger*. Both are
 reported so an operator can tell "went all the way on a weak lure" from "went all
 the way on a dangerous one".
