@@ -165,7 +165,7 @@ class Settings:
     # Per-IP request cap per minute on the auth endpoints (0 = disabled;
     # set e.g. 30 in production to blunt credential brute-forcing).
     # Requests/minute: sign-in per address; lesson heartbeats + exam answers
-    # per person. Unset = 60 in production, off elsewhere; 0 disables (M14).
+    # per person. Unset = 60, off in development alone (N3768); 0 disables (M14).
     RATE_LIMIT_PER_MINUTE = (int(os.environ["PORTAL_RATE_LIMIT_PER_MINUTE"])
                              if os.getenv("PORTAL_RATE_LIMIT_PER_MINUTE") else None)
     # Internal hosts the ticketing webhook may reach (public ones always
@@ -201,7 +201,7 @@ class Settings:
     def rate_limit(self) -> int:
         if self.RATE_LIMIT_PER_MINUTE is not None:
             return self.RATE_LIMIT_PER_MINUTE
-        return 60 if self.is_production() else 0
+        return 0 if self.is_development() else 60
 
     def _published_fernet(self, value: str) -> bool:
         value = (value or "").strip()

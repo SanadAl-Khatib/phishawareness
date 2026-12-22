@@ -40,10 +40,10 @@ def is_only_tenant(tenant) -> bool:
 def shared_credential_allowed(tenant) -> bool:
     """May this tenant be authenticated by the server-wide GoPhish webhook
     secret / beacon token? Those authenticate every tenant without its own,
-    so in production only on a single-tenant install - with several, one
-    organisation's GoPhish or landing page could post into another's
-    (audit M14)."""
-    return not settings.is_production() or is_only_tenant(tenant)
+    so outside development only on a single-tenant install - with several,
+    one organisation's GoPhish or landing page could post into another's
+    (audit M14; any ENV but a named development one - N3768)."""
+    return settings.is_development() or is_only_tenant(tenant)
 
 
 def unreadable_secret(what: str) -> str:

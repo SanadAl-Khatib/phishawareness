@@ -3,8 +3,8 @@ Lightweight rate limiting per address for login (with first-run setup and the
 account pages), the public landing-page beacon, the GoPhish webhook and the
 local runs' landing route, each with its own budget - an IPv6 caller by its
 network, not its address (address_budgets). Fixed 60-second window,
-in-memory, dependency-free. On by default in production (login 60/min,
-audit M14), off elsewhere unless RATE_LIMIT_PER_MINUTE is set. Behind a
+in-memory, dependency-free. On by default (login 60/min, audit M14),
+off in development alone (N3768) unless RATE_LIMIT_PER_MINUTE is set. Behind a
 reverse proxy, uvicorn must trust its X-Forwarded-For (FORWARDED_ALLOW_IPS),
 or every client shares the proxy's address. For multi-node deployments swap
 the in-memory store for Redis - the middleware boundary stays the same.

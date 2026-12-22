@@ -255,7 +255,7 @@ def ingest_beacon(
     if token:
         if not hmac.compare_digest((batch.token or "").encode(), token.encode()):
             raise HTTPException(401, _BAD_TOKEN)
-    elif settings.is_production():
+    elif not settings.is_development():
         # Fail closed in production: never accept unsigned beacon posts there,
         # nor the shared token on an install hosting several organisations.
         log.warning("beacon refused: tenant %s has no beacon token of its own", tenant_id)

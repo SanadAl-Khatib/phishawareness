@@ -173,7 +173,7 @@ def link_problem(tenant, gophish_id: str) -> tuple[int, str] | None:
     there are other organisations (C4 follow-up)."""
     conn = connection(tenant)
     if conn.problem:
-        if settings.is_production() and not is_only_tenant(tenant):
+        if not settings.is_development() and not is_only_tenant(tenant):
             return 409, conn.problem
         return None
     if not (gophish_id.isascii() and gophish_id.isdigit()):

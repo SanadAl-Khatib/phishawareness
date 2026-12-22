@@ -152,8 +152,8 @@ class Settings:
     # SameSite=Lax and the CSRF cookie is host-only, so a console on another host
     # cannot work (serve the built console on the API's host). Never "*".
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-    # Per-IP/minute cap on login and the public beacon. Unset: 60 in
-    # production, off elsewhere (audit M14); 0 always disables.
+    # Per-IP/minute cap on login and the public beacon. Unset: 60, off in
+    # development alone (audit M14; N3768); 0 always disables.
     RATE_LIMIT_PER_MINUTE: int | None = (
         int(os.environ["RATE_LIMIT_PER_MINUTE"]) if os.getenv("RATE_LIMIT_PER_MINUTE") else None)
     # Max upload size (MB) for CSV import; guards against memory exhaustion.
@@ -314,7 +314,7 @@ class Settings:
     def rate_limit(self) -> int:
         if self.RATE_LIMIT_PER_MINUTE is not None:
             return self.RATE_LIMIT_PER_MINUTE
-        return 60 if self.is_production() else 0
+        return 0 if self.is_development() else 60
 
 
 settings = Settings()

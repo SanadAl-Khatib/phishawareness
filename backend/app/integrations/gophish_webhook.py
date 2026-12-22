@@ -169,7 +169,7 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     if secret:
         if not verify_signature(secret, body, x_gophish_signature):
             raise HTTPException(401, _BAD_SIGNATURE)
-    elif settings.is_production():
+    elif not settings.is_development():
         # Fail closed in production: never accept unsigned webhooks there,
         # nor the shared secret on an install hosting several organisations.
         log.warning("webhook refused: tenant %s has no webhook secret of its own", tenant_id)

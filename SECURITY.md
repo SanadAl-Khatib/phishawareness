@@ -897,10 +897,15 @@ must send nothing a person typed, whatever the answer.
   server it was saved for: a new scheme, host or port without a new header value
   deletes it.
 
-**Fail-closed in production**
+**Fail-closed outside development**
 - The GoPhish webhook and the landing beacon **reject unsigned/untokened
-  requests in production** (they stay permissive only in development, where no
-  secret is configured).
+  requests** under every `ENV` that is not a development one (`development`,
+  `dev`, `local` or `test`), so also under `staging` or a mistyped `production`.
+  In development they stay permissive as long as no secret is configured. The
+  sign-in limit's default (60 a minute) follows the same list in both apps
+  (N3768). The `Secure` and `__Host-` cookies, HSTS and the hidden `/docs` still
+  need `production` itself, because a browser would not keep those cookies from
+  a staging server on plain http.
 
 
 ## 5. Residual & accepted risks
