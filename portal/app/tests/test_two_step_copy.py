@@ -24,12 +24,14 @@ HEADER = "# A deliberate copy of backend/{path} - test_two_step_copy.py keeps th
 _BACKEND_IMPORTS = (
     "from app.accounts import sessions, totp\n"
     "from app.accounts.setup import ALPHABET, LENGTH  # recovery codes look like setup codes\n"
+    "from app.crypto import CryptoError\n"
     "from app.db import models as m\n"
     "from app.timeutil import as_utc\n")
 _PORTAL_IMPORTS = (
     "from app import models as m\n"
     "from app import sessions\n"
     "from app.accounts import totp\n"
+    "from app.crypto import CryptoError\n"
     "from app.timeutil import as_utc\n")
 # the backend's setup-code alphabet: the portal has no setup codes, so it is
 # written out here (test_the_recovery_code_alphabet_is_the_backends)
@@ -55,7 +57,7 @@ COPIES = [
          + "TRIES_PER_SIGN_IN = 5 ", 1),
         ("sessions.lock_person(db, user_id)", "sessions.lock_subject(db, sessions.EMPLOYEE, user_id)", 6),
         ("first (sessions.lock_person)", "first (sessions.lock_subject)", 1),
-        ("m.UserTotp", "m.PortalUserTotp", 19),
+        ("m.UserTotp", "m.PortalUserTotp", 20),
         ("m.RecoveryCode", "m.PortalRecoveryCode", 12),
     ]),
     ("app/tests/test_totp.py", "app/tests/test_totp.py", [

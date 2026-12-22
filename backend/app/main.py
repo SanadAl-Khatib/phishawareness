@@ -25,9 +25,10 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.accounts import passwords, upkeep
+from app.accounts import mfa, passwords, upkeep
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
+from app.api import two_step
 from app.api.audit_context import AuditContextMiddleware
 from app.api.manage import router as manage_router
 from app.api.ratelimit import RateLimitMiddleware
@@ -241,6 +242,14 @@ async def _step_refused(request: Request, exc: StepRefused):
     if exc.forget:
         clear_pending_cookies(request, response)
     return response
+
+
+@app.exception_handler(mfa.Unreadable)
+async def _two_step_unreadable(request: Request, exc: mfa.Unreadable):
+    """A code was typed, and the account's authenticator key cannot be read
+    here (N3760): wherever a code is asked for, the step's refusal with the
+    way back - never a 500. Nothing was checked, counted or ended."""
+    return await _step_refused(request, two_step.unreadable(exc))
 
 
 @app.exception_handler(OtherAccount)

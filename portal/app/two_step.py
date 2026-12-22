@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 
 WRONG_CODE = "That code is not right. Type the code your authenticator app shows now."
 LOCKED = "Too many wrong codes for this account - codes are not checked again for a while."
+UNREADABLE = ("Your two-step sign-in cannot be read on this server - ask an administrator to reset it. "
+              "One of your recovery codes still signs you in.")
 
 
 def locked(refused: mfa.Locked, notices=()) -> StepRefused:
@@ -27,6 +29,18 @@ def locked(refused: mfa.Locked, notices=()) -> StepRefused:
     wait = max(1, int((refused.until - mfa._now()).total_seconds()))
     return StepRefused(429, LOCKED, "locked", headers={"Retry-After": str(wait)}, notices=notices,
                        until=refused.until.isoformat())
+
+
+def unreadable(refused: mfa.Unreadable) -> StepRefused:
+    """403: the account's authenticator key was saved under an encryption key
+    this server does not have, so its codes cannot be checked (N3760) - a
+    lost portal/.env, or a database brought to another machine. No try is
+    counted, and a sign-in goes on: a recovery code still completes it. The log
+    names the account and the setting, never a value."""
+    log.error("the authenticator key of employee %s cannot be read (%s): its codes cannot be checked - list "
+              "the old key in PORTAL_ENCRYPTION_OLD_KEYS, or reset its two-step sign-in (Employees)",
+              refused.user_id, refused.why)
+    return StepRefused(403, UNREADABLE, "two_step_unreadable")
 
 
 def refuse(refusal: StepRefused) -> StepRefused:
