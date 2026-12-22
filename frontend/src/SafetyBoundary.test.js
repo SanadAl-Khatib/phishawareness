@@ -61,6 +61,11 @@ test("... and its safety properties are true of the schema: secrets there are, w
     expect(flat(read(file)), file).not.toMatch(/in-browser HIBP/);
     expect(flat(read(file)), file).toMatch(/no page (?:of|in) this repository (?:makes|asks)/);
   }
+  // ... nor the comments where an event comes in: they named an HIBP result that nothing here works out
+  for (const file of ["backend/app/api/schemas.py", "backend/app/integrations/gophish_webhook.py"]) {
+    expect(read(file), file).toMatch(/\n +breached(?:: Optional\[bool\] = None|=None,) +# [^\n]*leak/);
+    expect(read(file), file).not.toMatch(/HIBP/);
+  }
 });
 
 test("the tier definitions and the prompt name each other", () => {

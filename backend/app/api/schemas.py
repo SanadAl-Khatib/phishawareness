@@ -33,7 +33,7 @@ class EventIn(BaseModel):
     employee_id: str
     event_type: str
     value: Optional[float] = None          # dwell seconds, etc.
-    breached: Optional[bool] = None        # only for `submitted` (HIBP result)
+    breached: Optional[bool] = None        # only for `submitted`: known from a leak, its sender says
     occurred_at: Optional[datetime] = None
     event_metadata: Optional[dict] = None
 

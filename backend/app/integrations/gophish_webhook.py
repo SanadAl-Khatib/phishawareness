@@ -268,7 +268,7 @@ def _store(db: Session, campaign: m.Campaign, employee: m.Employee, rid: str | N
     db.add(m.InteractionEvent(
         tenant_id=tenant_id, campaign_id=campaign.id, employee_id=employee.id,
         event_type=event_type, value=None,
-        breached=None,  # HIBP determination is out-of-band; never from GoPhish
+        breached=None,  # GoPhish says nothing of a leaked password, and no page here checks one
         occurred_at=occurred_at,
         # metadata records provenance only - NEVER the submitted form data
         event_metadata={"source": "gophish", "gophish_rid": rid,
