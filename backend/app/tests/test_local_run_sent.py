@@ -91,14 +91,14 @@ def _sends():
 
 def _state(run_id):
     """What a send leaves: the campaign's status, the run's sent_at and sent_by, its messages, the send's
-    audit rows."""
+    audit rows, and the campaign's date - "made" while it is the create's (N3660)."""
     with base.SessionLocal() as s:
-        row = s.get(m.SimRun, run_id)
-        return (s.get(m.Campaign, run_id).status.value, row.sent_at, row.sent_by, len(messages(run_id)),
-                len(_sends()))
+        row, campaign = s.get(m.SimRun, run_id), s.get(m.Campaign, run_id)
+        return (campaign.status.value, row.sent_at, row.sent_by, len(messages(run_id)), len(_sends()),
+                "made" if campaign.created_at == row.created_at else campaign.created_at)
 
 
-NOT_SENT = ("draft", None, None, 0, 0)
+NOT_SENT = ("draft", None, None, 0, 0, "made")
 
 
 def _not_approved(*groups):
@@ -778,7 +778,7 @@ def test_a_second_send_stores_nothing(client, acme, operator):
     first = _state(run["id"])
     r = send(client, acme, run["id"], auth)
     assert (r.status_code, r.json()) == (409, {"detail": sim_runs.SENT_ONCE.format(status="running")})
-    assert _state(run["id"]) == first == ("running", first[1], first[2], 2, 1)
+    assert _state(run["id"]) == first == ("running", first[1], first[2], 2, 1, first[1])
 
 
 def test_a_run_whose_own_row_says_sent_is_not_sent_again_whatever_its_status_says(client, acme, operator):

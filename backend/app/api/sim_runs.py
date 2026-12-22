@@ -38,7 +38,9 @@ content: an attempt Claude refused, or one that failed, is no draft of it (the m
 
 R3 - the send (decisions 2, 4, 42; SR-04, SR-05; N3109): POST /sim/runs/{id}/send, with the "authorised"
 tick, puts each person's message, in our fixed frame (frame()), into the demo inbox - nothing leaves this PC -
-and records each person's "sent" event (source "simulation"; Phase 9c, D1 - _record_sent).
+and records each person's "sent" event (source "simulation"; Phase 9c, D1 - _record_sent). It dates the run's
+campaign at its own moment: what the scores count a campaign's age from (service.load_tenant_inputs), so a
+run made days ahead of its send is as old as its send (N3660) - when it was made stays sim_runs.created_at.
 Every person needs the approved draft of their kind - the run's own, or the Tier 2 draft for a Tier 3 run's
 person with no manager on file at the send - each kind's NEWEST draft (of those with content - N3325),
 approved, for the run's vector and the kind's tier; the refusal names who. Each of them passes the output
@@ -1055,6 +1057,7 @@ def send_run(tenant_id: str, run_id: str, body: ss.SendIn, db: Session = Depends
                             **frame(sent.content, e.full_name, profile.sending_domain, sender)))
     _record_sent(db, campaign, [e for _, e in people], now)
     campaign.status = m.CampaignStatus.running
+    campaign.created_at = now            # its age counts from its send, not from its create (N3660)
     _audit(db, tenant_id, user.email, "send_sim_run",
            {"run": campaign.id, "people": sorted(e.id for _, e in people),
             "drafts": {kind.value: d.id for kind, d in taken.items()}})

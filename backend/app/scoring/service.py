@@ -329,7 +329,7 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
             continue
         tier, vector = scored_as(camp, targets.get((cid, emp_id)), employees_by_id[emp_id])
         ctx = CampaignContext(campaign_id=cid, tier=tier, vector=vector,
-                              campaign_date=camp.created_at)
+                              campaign_date=camp.created_at)      # a local run's: its send (sim_runs, N3660)
         groups[(emp_id, cid)] = (ctx, events)
 
     return TenantScoringInputs(aggregation=agg, blend_alpha=alpha,
