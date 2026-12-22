@@ -741,6 +741,7 @@ def test_a_draft_that_lands_after_the_run_was_sent_is_not_kept(client, acme, ope
     changes this test's "no audit row" for Claude - design call N3496). The simulated draft sent nothing."""
     auth, account = operator
     run = a_run(client, acme, auth)
+    claude.answers = [message(model=OPUS)]              # not the model asked: the record names both
     if use == "claude":
         claude.during = _sent_meanwhile(run["id"])
     else:
@@ -755,7 +756,7 @@ def test_a_draft_that_lands_after_the_run_was_sent_is_not_kept(client, acme, ope
     assert rows(run["id"]) == [] and audits() == []
     if use == "claude":
         assert today()[0] == 1                       # the call was made: it stays counted (its settle stands)
-        assert audits(NOT_KEPT) == [(acme, account["email"], {        # the mock's default answer: Opus's
+        assert audits(NOT_KEPT) == [(acme, account["email"], {
             "run": run["id"], "kind": "main", "use": "claude", "provider": "anthropic", "status": "ready",
             "model_asked": SONNET, "model_served": OPUS, "rescued": False,
             "cost_micro_usd": 1_000 * 4 + 500 * 20, "why": "sent"})]
@@ -925,6 +926,7 @@ def test_a_run_gone_at_its_drafts_hold_is_not_found(client, acme, operator, clau
     auth, account = operator
     source_id = _approved_claude_draft(client, acme, auth)
     run = a_run(client, acme, auth)
+    claude.answers = [message(model=OPUS)]              # not the model asked: the record names both
 
     def delete(conn, cursor, statement, parameters, context, executemany):
         if statement.lstrip().startswith("UPDATE sim_runs SET created_by"):
