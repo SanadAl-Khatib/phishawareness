@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { NOT_RESENT, UNREAD_CHANGE, listOrganisations } from "../api.js";
 import { getAIProvider, isSimulated, removeAIKey, sampleDraft, saveAIProvider, testAIKey } from "../aiApi.js";
 import { holdSecret } from "../away.js";
-import { FAILURES, NOT_READY, modelName, notReady, redFlagsLine, took, usd } from "../draftWords.js";
+import { FAILURES, NOT_READY, UNANSWERED, modelName, notReady, redFlagsLine, took, usd } from "../draftWords.js";
 import { STORED_SECRET, useLatest } from "../hooks.js";
 import { orgLabels } from "../orgNames.js";
 import { localDateTime } from "../time.js";
@@ -262,7 +262,8 @@ export default function AIProvider() {
     try {
       const t = await testAIKey();
       setTested(t.ok ? { ok: `Claude answered in ${took(t.ms)} with ${nameOf(t.model)}.`, failed: "" }
-        : { ok: "", failed: `The test reached Anthropic and failed (${t.status}): ${failure(t.status)}` });
+        : { ok: "", failed: `The test ${UNANSWERED.includes(t.status) ? "" : "reached Anthropic and "}failed `
+          + `(${t.status}): ${failure(t.status)}` });
       reread();
     } catch (ex) {
       setTested(ex.code === UNREAD_CHANGE ? { ok: ex.message, failed: "" } : { ok: "", failed: ex.message });

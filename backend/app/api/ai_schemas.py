@@ -124,7 +124,7 @@ class AIKeyTestIn(BaseModel):
 
 
 class AIKeyTestOut(BaseModel):
-    """A Test call that reached Anthropic: whether Claude answered (any 200 answer), how long the call took,
+    """A Test call that was sent: whether Claude answered (any 200 answer), how long the call took,
     the model asked and the status word - "ok", or the failure's kind (errors.py: authentication,
     overloaded, timeout, ...) - never the key or the API's text."""
     ok: bool

@@ -589,6 +589,38 @@ describe("Test", () => {
       + `(authentication): ${failureKinds().authentication}`));
   });
 
+  // R11's browser run without internet (F-d, item 4): "The test reached Anthropic and failed (network): Claude could not
+  // be reached". Which kinds had an answer of Anthropic's is errors.py's: not this PC's own (`sent=False`), nor the two
+  // failures of the SDK that carry no HTTP status - no connection, and no answer in time, where nobody knows
+  const unanswered = () => {
+    const text = backend("ai", "errors.py");
+    const word = (name) => new RegExp(`\\n${name} = "([a-z_]+)"`).exec(text)[1];
+    const own = [...text.matchAll(/\n {4}([A-Z_]+): Kind\((?:(?!Kind\()[\s\S])*?sent=False\)/g)].map(([, name]) => name);
+    const noStatus = [...text.matchAll(/return AIError\((\w+), retries_taken=/g)].map(([, name]) => name);
+    return { own: own.map(word), noStatus: noStatus.map(word) };
+  };
+
+  test("no internet: the test failed and why - never that it reached Anthropic", async () => {
+    const { user } = await shown({ [TEST]: { body: { ok: false, ms: 2100, model: "claude-opus-5-5",
+                                                     status: "network" } } });
+    await click(user, tryIt(), "Test");
+    await waitFor(() => expect(alertOf(tryIt()).textContent).toBe(
+      "The test failed (network): Claude could not be reached - check this PC's internet connection."));
+  });
+
+  test("each kind of failure: \"reached Anthropic\" exactly when Anthropic answered", async () => {
+    const { own, noStatus } = unanswered();
+    expect([own, noStatus]).toEqual([["no_key", "key_unreadable", "environment", "busy"], ["timeout", "network"]]);
+    const kinds = Object.keys(failureKinds());
+    const { server, user } = await shown();
+    for (const kind of kinds) {
+      server.on(TEST, { body: { ok: false, ms: 140, model: "claude-opus-5-5", status: kind } });
+      await click(user, tryIt(), "Test");
+      const said = [...own, ...noStatus].includes(kind) ? "The test failed" : "The test reached Anthropic and failed";
+      await waitFor(() => expect(alertOf(tryIt()).textContent).toBe(`${said} (${kind}): ${failureKinds()[kind]}`));
+    }
+  });
+
   test("the failure kinds' sentences are errors.py's", () => {
     expect(FAILURES).toEqual(failureKinds());
   });

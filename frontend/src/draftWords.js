@@ -24,6 +24,9 @@ export const FAILURES = {
   network: "Claude could not be reached - check this PC's internet connection.",
   answer: "Claude's answer could not be read.",
 };
+// the kinds with no answer of Anthropic's: this PC's own, before anything is sent, no connection, and no answer in time -
+// where nobody knows whether it was reached (errors.py, pinned by the view's test) - so none says that it was (F-d)
+export const UNANSWERED = ["no_key", "key_unreadable", "environment", "busy", "network", "timeout"];
 // claude.py's reasons a draft that came back is not ready (MAX_TOKENS, OTHER_STOP, NO_TEXT, NOT_JSON) - pinned
 export const NOT_READY = {
   max_tokens: "Claude stopped at its token limit before the draft was finished.",
