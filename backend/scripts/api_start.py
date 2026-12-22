@@ -5,11 +5,11 @@ app.main:app` runs it, once this process has made sure that it is the only one.
     Run by run_api.bat, from backend/:   .venv\\Scripts\\python.exe scripts\\api_start.py --port 8000
 
 What is given goes to uvicorn as it is. An API that finds its port taken ends - but only after the app's
-whole start, which brings the database to the newest migration and, while there is no super administrator, puts
-a new setup code in the place of the one the running API's window shows: that one was then refused. So the port
-is asked before the app is loaded. An API that is still starting does not answer yet: this process has the
-operating system's lock on LOCK for as long as it runs, as the demo's API has its own (demo_api.py). It goes
-with the process: closing the window, Ctrl+C or a crash ends both, and the next start works.
+whole start, which brings the database to the newest migration and, while there is no super administrator,
+puts a new setup code in the place of the one the running API's window shows: that one was then refused. So
+the port is asked before the app is loaded. An API that is still starting does not answer yet: this process
+has the operating system's lock on LOCK for as long as it runs, as the demo's API has its own (demo_api.py).
+It goes with the process: closing the window, Ctrl+C or a crash ends both, and the next start works.
 
 Exit status: 1 = not started, and it says why; else uvicorn's own.
 """

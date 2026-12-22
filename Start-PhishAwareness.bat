@@ -46,14 +46,16 @@ if errorlevel 1 goto TAKEN
 
 REM --- 3. start GoPhish (delivery tool) if it sits beside the project ---
 echo [i] Starting GoPhish (optional - only needed for live campaigns)...
-start "GoPhish" cmd /k "%~dp0run_gophish.bat"
+start "GoPhish" /d "%~dp0." cmd /k .\run_gophish.bat
 
 REM --- 4. start the API and the Web app, each in its own window ---
-start "PhishAwareness API" cmd /k "%~dp0run_api.bat"
-start "PhishAwareness Web" cmd /k "%~dp0run_web.bat"
+REM     The folder is given to start (/d), never to cmd: cmd reads its line once more, and an
+REM     ampersand or a name in percent signs in the folder's path would break it there.
+start "PhishAwareness API" /d "%~dp0." cmd /k .\run_api.bat
+start "PhishAwareness Web" /d "%~dp0." cmd /k .\run_web.bat
 
 REM --- 4b. start the Awareness & Remediation Portal (separate service) ---
-start "Remediation Portal" cmd /k "%~dp0run_portal.bat"
+start "Remediation Portal" /d "%~dp0." cmd /k .\run_portal.bat
 
 REM --- 5. open the apps in the browser once the servers are up ---
 echo [i] Waiting for the web servers to come up...

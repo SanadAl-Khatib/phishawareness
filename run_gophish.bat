@@ -12,7 +12,7 @@ if not defined GPDIR (
 )
 cd /d "%GPDIR%"
 echo Starting GoPhish from:
-echo   %GPDIR%
+echo   "%GPDIR%"
 echo Admin UI: https://127.0.0.1:3333  (accept the self-signed certificate warning)
 echo.
 gophish.exe

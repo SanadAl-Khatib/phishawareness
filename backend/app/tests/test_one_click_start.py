@@ -2,8 +2,9 @@
 four .bat files it opens in windows of their own, and what they run from backend/scripts.
 
 - It asks its ports first, and starts nothing when one is taken (scripts-2). The API's own script asks again
-  and holds a lock while it runs: a second API ends before the app's start, which would put a new setup code in
-  the place of the one the first API's window shows.
+  and holds a lock while it runs: a second API ends before the app's start, which would put a new setup code
+  in the place of the one the first API's window shows.
+- Its windows start whatever the project's folder is called (scripts-9), and so does setup.bat.
 
 The launcher itself is never run here: it installs software and opens windows. Its text is read, as
 test_install_scripts.py reads it, and single lines of it are run in cmd in scratch folders, on stand-ins."""
@@ -24,6 +25,7 @@ from app.tests.test_demo_start import _free_port, _setup_with, _until, _window
 BACKEND = Path(__file__).resolve().parents[2]
 ROOT = BACKEND.parent
 LAUNCHER = "Start-PhishAwareness.bat"
+windows = pytest.mark.skipif(os.name != "nt", reason="cmd.exe")
 
 
 def _load(name):
@@ -164,3 +166,76 @@ def test_an_api_that_cannot_have_its_lock_does_not_start(install):
     told = _run(_api(install, _free_port()))
     assert told.returncode == 1 and "api.lock" in told.stderr and "Traceback" not in told.stderr
     assert not (install / "install.db").exists() and os.listdir(install / "api.lock") == []
+
+
+# --- the folder it is in ------------------------------------------------------------------------------------
+# what a folder may be called: each of the last four stopped something before (scripts-9)
+FOLDERS = ["with space (1)", "R&D x", "a %ODDNAME% b", "up^caret", "O'Brien"]
+
+
+@pytest.fixture(params=FOLDERS)
+def folder(request, tmp_path, monkeypatch):
+    """A folder of that name; ODDNAME is a variable that is set."""
+    monkeypatch.setenv("ODDNAME", "elsewhere")
+    made = tmp_path / request.param
+    made.mkdir()
+    return made
+
+
+def _bat(path, lines):
+    path.write_bytes("\r\n".join(["@echo off", *lines, ""]).encode("ascii"))
+
+
+def _run_bat(folder, name, **env):
+    """Run from its own folder, as from a prompt there: only what the file does with its path counts."""
+    return subprocess.run(["cmd", "/d", "/c", f".\\{name}"], cwd=folder, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=120, env={**os.environ, **env})
+
+
+@windows
+def test_the_launchers_windows_find_their_files_whatever_the_folder_is_called(folder):
+    """Its own four start lines, without the windows (/b /wait, and cmd /c, which reads its line as /k does),
+    on stand-ins. With an "&" in the path each window started nothing, and the launcher said "Running"."""
+    starts = [line for line in _lines(LAUNCHER) if line.startswith('start "') and " cmd /k " in line]
+    files = [re.search(r"run_\w+\.bat", line)[0] for line in starts]
+    assert files == ["run_gophish.bat", "run_api.bat", "run_web.bat", "run_portal.bat"]
+    for name in files:
+        _bat(folder / name, ['cd /d "%~dp0."', f'echo {name} in "%CD%"'])
+    _bat(folder / "starts.bat", [re.sub(r'^start ("[^"]+")', r"start \1 /b /wait", line)
+                                 .replace(" cmd /k ", " cmd /c ") for line in starts])
+    # with this variable set, cmd takes no program from the folder it is in unless the name says so (".\")
+    for more in ({}, {"NoDefaultCurrentDirectoryInExePath": "1"}):
+        run = _run_bat(folder, "starts.bat", **more)
+        assert run.stderr == "" and run.stdout.splitlines() == [f'{name} in "{folder}"' for name in files]
+
+
+@windows
+def test_setup_asks_for_the_administrator_whatever_the_folder_is_called(folder):
+    """setup.bat's own line, without the administrator (no UAC prompt in a test), on a stand-in for setup.ps1.
+    It starts PowerShell itself: Windows starts a .bat as administrator through `cmd /C "<path>"`, which an
+    "&" in the path stops. The copy ends when it is started a second time: the line as it was started
+    setup.bat itself, and not elevated that never ends."""
+    lines = _lines("setup.bat")
+    [at] = [i for i, line in enumerate(lines) if "-Verb RunAs" in line]
+    asks = [lines[at - 1], lines[at].replace("-Verb RunAs", "-NoNewWindow -Wait")]
+    _bat(folder / "setup.bat", ["if defined ASKED_ONCE exit /b", "set ASKED_ONCE=1",
+                                *(asks if lines[at - 1].startswith("set ") else asks[1:])])
+    (folder / "setup.ps1").write_text("[Console]::Out.Write('setup in ' + $PSScriptRoot)\r\n",
+                                      encoding="ascii")
+    run = _run_bat(folder, "setup.bat")
+    assert run.stderr == "" and run.stdout == f"setup in {folder}"
+    assert "-FilePath (Join-Path $PSHOME 'powershell.exe')" in lines[at]
+    assert lines[at + 1:at + 4] == ["exit /b", "", ":ELEVATED"]
+
+
+@windows
+def test_gophish_is_found_whatever_the_folder_is_called(folder):
+    """run_gophish.bat, but for the program itself. Its line that names the folder ran what stands after an
+    "&" there as a command."""
+    (folder / "project").mkdir()
+    (folder / "gophish-v1").mkdir()
+    lines = _lines("run_gophish.bat")
+    lines[_at(lines, "gophish.exe")] = 'echo started in "%CD%"'
+    _bat(folder / "project" / "run_gophish.bat", lines[1:-2])
+    run = _run_bat(folder / "project", "run_gophish.bat")
+    assert run.stderr == "" and f'started in "{folder / "gophish-v1"}"' in run.stdout.splitlines()

@@ -51,7 +51,8 @@ test("as the README and the launchers run them: the console by npm run dev, the 
   // the one-click launcher starts the backend, the console and the portal, each in a window of its own
   const all = read("Start-PhishAwareness.bat");
   for (const launcher of ["run_api.bat", "run_web.bat", "run_portal.bat"]) {
-    expect(all, launcher).toMatch(new RegExp(`\\r\\nstart "[^"]+" cmd /k "%~dp0${launcher.replace(".", "\\.")}"\\r\\n`));
+    expect(all, launcher).toMatch(new RegExp(
+      `\\r\\nstart "[^"]+" /d "%~dp0\\." cmd /k \\.\\\\${launcher.replace(".", "\\.")}\\r\\n`));
   }
   expect(all).not.toMatch(/docker/i);
   expect(read("run_api.bat")).toMatch(/\r\ncd \/d "%~dp0backend"\r\n/);
