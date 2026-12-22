@@ -14,6 +14,9 @@ POST /api/v1/tenants/{tid}/sim/runs/{id}/approve - body {draft: id} - answers `R
 * Never an approval the send then refuses (F-b): a draft written for another tier or vector than the run's -
   only a hand edit parts them (R7) - is refused with its own sentence (design call N3578), and so is a ready
   draft of an earlier output gate that today's refuses or would change (N3579).
+* A new draft or a kept copy is the newest of its kind also when the PC's clock was put back since the last
+  one (H-b, the final review's rundata-2; design call N3693): dated after it, under the run's hold - so the
+  approval, the send and the page agree on it.
 * `approved_by` is the approver's email; one audit row: who approved which draft (CP-08). The answer shows
   each draft in our frame as one person of the run will receive it (its preview).
 * The managers approve - the creator among them (decision 42 (1)); department viewers 403.
@@ -29,6 +32,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event, func
 
 import app.db.base as base
+from app.ai import drafting
 from app.api import sim_runs
 from app.db import models as m
 from app.main import app
@@ -97,6 +101,70 @@ def audits(action="approve_sim_run_draft") -> list[tuple]:
 
 def a_run(client, tid, auth, people=None, **kw) -> dict:
     return make_run(client, tid, auth, people or [person(tid, "Ann Lee")], **kw)
+
+
+# --- a new draft is the newest of its kind, whatever the clock says (N3693) ---------------------------------
+NEW_DRAFTS = ["simulated", "claude", "kept"]
+
+
+def _another(client, tid, auth, run_id, use) -> dict:
+    """A draft made by `use` through the route - for "kept", a copy of an earlier run's -: the run."""
+    body = {"use": use}
+    if use == "kept":
+        body["draft"] = draft(a_run(client, tid, auth, name="Autumn check")["id"], provider="anthropic")
+    r = post_draft(client, tid, run_id, auth, **body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.parametrize("use", NEW_DRAFTS)
+def test_a_draft_written_after_the_clock_was_put_back_is_the_newest(client, acme, operator, use):
+    """An approved draft dated two minutes ahead of the clock - what a clock put back two minutes since leaves
+    behind: the new one is after it, its kind is not approved again (SR-04), it can be approved, and the send
+    takes it."""
+    auth, _ = operator
+    ann = person(acme, "Ann Lee")
+    run = a_run(client, acme, auth, [ann])
+    ahead = datetime.now(timezone.utc) + timedelta(minutes=2)
+    before = draft(run["id"], at=ahead)
+    shown = [(d["id"], d["status"]) for d in _another(client, acme, auth, run["id"], use)["drafts"]]
+    assert shown[0] == (before, "approved") and [status for _, status in shown] == ["approved", "ready"]
+    new = shown[1][0]
+    assert row(new).created_at == ahead + timedelta(microseconds=1)
+    r = send(client, acme, run["id"], auth)
+    assert r.status_code == 409 and r.json()["detail"].startswith(sim_runs.NOT_APPROVED.split("{who}")[0])
+    r = approve(client, acme, run["id"], auth, new)
+    assert r.status_code == 200, r.text
+    r = send(client, acme, run["id"], auth, drafts=[new])
+    assert r.status_code == 200, r.text
+    assert messages(run["id"])[ann]["draft_id"] == new
+
+
+@pytest.mark.parametrize("use", NEW_DRAFTS)
+def test_two_drafts_of_one_moment_stand_in_the_order_they_were_made(client, acme, operator, monkeypatch, use):
+    """This PC's clock steps about every 2 ms (N3497): of two drafts of one step the later was the newest by
+    its id alone, one time in two."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)
+    monkeypatch.setattr(drafting, "_now", lambda: T0)
+    made = [_another(client, acme, auth, run["id"], use)["drafts"][-1]["id"] for _ in range(4)]
+    assert len(set(made)) == 4
+    assert [row(d).created_at for d in made] == [T0 + timedelta(microseconds=n) for n in range(4)]
+
+
+@pytest.mark.parametrize("use", NEW_DRAFTS)
+def test_a_draft_is_dated_by_the_clock_otherwise(client, acme, operator, monkeypatch, use):
+    """After an older draft of its kind, and whatever the date of the other kind's."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)
+    draft(run["id"], at=T0 - timedelta(days=1))
+    draft(run["id"], "tier2_fallback", at=T0 + timedelta(days=1))
+    other = a_run(client, acme, auth, name="Another run")
+    draft(other["id"], at=T0 + timedelta(days=1))
+    monkeypatch.setattr(drafting, "_now", lambda: T0)
+    drafts = _another(client, acme, auth, run["id"], use)["drafts"]
+    assert [d["kind"] for d in drafts] == ["main", "main", "tier2_fallback"]
+    assert row(drafts[1]["id"]).created_at == T0
 
 
 # --- one draft, a ready one, the newest of its kind, once ---------------------------------------------------

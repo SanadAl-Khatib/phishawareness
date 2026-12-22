@@ -27,6 +27,9 @@ request - the eighth adversarial check's re-1 and re-2; design calls N3490-N3492
   waits its turn - no deadlock on Postgres, no 500; and a delete that comes as the copy asks for the
   campaign's row ends first - the run's 404.
 
+And two drafts of one kind at once, the clock put back between them: the one kept last is the newest (H-b, the
+final review's rundata-2; design call N3693).
+
 Each case makes its own organisation, people and run (the Postgres database is shared and outlives a run),
 and puts the install's AI provider row back as it found it. Claude is the tests' mock HTTP client
 (client.new_http_client - K2's guard); the key is a made-up value; the caps' clock is on a day of its own,
@@ -38,14 +41,15 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from unittest import mock
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, event, select, text
 
 import app.db.base as base
-from app.ai import caps, client
+from app.ai import caps, client, drafting
 from app.api import sim_runs
 from app.api.manage import campaigns as manage_campaigns
 from app.api.security import CurrentUser
@@ -404,7 +408,42 @@ def a_kept_copy_whose_run_manage_deletes_before_its_hold_is_not_found():
     assert _audits(tid, "draft_sim_run") == 0
 
 
+# --- the draft kept last is the newest (H-b; N3693) ---------------------------------------------------------
+def two_drafts_of_one_kind_at_once_the_one_kept_last_is_the_newest():
+    """Two simulated drafts of one run, the clock put back two minutes between them; the second request comes
+    as the first is about to hold the run's row. On Postgres it is stored first, on SQLite it waits for the
+    first's commit: whichever is kept last is dated after the other, for the date is taken under the hold."""
+    tid, people = _organisation()
+    auth, _ = signed_in(tid, "operator")
+    run_id = _run(tid, people, auth)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    clock, other, threads = [now + timedelta(minutes=2), now], {}, []
+
+    def second():
+        other["answer"] = _post(tid, run_id, auth, {"use": "simulated"})
+
+    def comes():
+        threads.append(threading.Thread(target=second))
+        threads[0].start()
+        _waits_or_ends(threads[0])
+    with mock.patch.object(drafting, "_now", lambda: clock.pop(0)):
+        with _before("UPDATE sim_runs SET created_by", comes):
+            r = _post(tid, run_id, auth, {"use": "simulated"})
+        threads[0].join(3 * WAIT)
+    assert (r.status_code, other["answer"].status_code, clock) == (200, 200, []), (r.text, clock)
+    with base.SessionLocal() as s:
+        kept = [d.created_at for d in s.query(m.AIDraft).filter_by(campaign_id=run_id)
+                .order_by(m.AIDraft.created_at)]
+        last = (s.query(m.AuditLog).filter_by(tenant_id=tid, action="draft_sim_run")
+                .order_by(m.AuditLog.created_at.desc()).first().detail["draft"])
+        newest = (s.query(m.AIDraft).filter_by(campaign_id=run_id)
+                  .order_by(m.AIDraft.created_at.desc()).first())
+    assert kept == [now + timedelta(minutes=2), now + timedelta(minutes=2, microseconds=1)], kept
+    assert newest.id == last, "the draft kept last is not the newest"
+
+
 CASES = [two_approvals_at_once_approve_once, two_claude_drafts_of_one_run_at_once_write_one,
+         two_drafts_of_one_kind_at_once_the_one_kept_last_is_the_newest,
          a_draft_landing_after_the_runs_send_is_not_kept,
          a_draft_stored_as_manage_deletes_its_run_is_not_found,
          a_kept_copy_whose_source_manage_deletes_is_not_on_offer,

@@ -857,7 +857,7 @@ def _copy_kept(db: Session, campaign: m.Campaign, user: CurrentUser, source: m.A
     Its content passes the output gate as it is now (design call N3494, re-4 - the gate has changed since some
     kept drafts were approved), stored as the gate leaves it; one the gate refuses: 409, nothing stored. In
     one transaction, the run's row held first (N3465), then the source read again and held (gone with its run
-    meanwhile: 422 - N3491, re-2), with its audit row."""
+    meanwhile: 422 - N3491, re-2), with its audit row; the newest of its kind (drafting.made_at)."""
     try:
         content = gate.check(dict(source.content))
     except gate.GateFailed:
@@ -870,7 +870,8 @@ def _copy_kept(db: Session, campaign: m.Campaign, user: CurrentUser, source: m.A
         model_asked=source.model_asked, model_served=source.model_served, usage=list(source.usage or []),
         cost_micro_usd=0, stop_reason=source.stop_reason, content=content,
         events_used=list(source.events_used or []), kept_from_id=source.id,
-        kept_from_at=source.kept_from_at or source.created_at, created_by=user.email)
+        kept_from_at=source.kept_from_at or source.created_at,
+        created_at=drafting.made_at(db, campaign.id, source.kind), created_by=user.email)
     db.add(copy)
     db.flush()
     _audit(db, campaign.tenant_id, user.email, "draft_sim_run", _draft_audit(copy, "kept"))

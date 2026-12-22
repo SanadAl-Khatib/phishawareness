@@ -23,7 +23,8 @@ N3128; K6's caps - 5.5).
    before that read or between it and the INSERT, whose foreign key then fails -: RunGone, nothing stored; it
    carries the draft's Outcome, so that the caller can record what a call made was asked, served and paid -
    N3577) and runs `then(db, row)` before it commits - the caller's own reads and audit row (R2's "who
-   generated what"); a `then` that raises stores nothing.
+   generated what"); a `then` that raises stores nothing. Dated last, once `then` has held the run's row: the
+   newest of its kind, whatever the clock says (`made_at`).
 
 `use`: CLAUDE, or SIMULATED - the simulated provider (simulated.py), asked for by name, never used silently
 (decision 15): no key read, nothing reserved, nothing sent - also while AI_DRAFTS is off; stored with provider
@@ -43,9 +44,10 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -179,6 +181,25 @@ def _still_there(db: Session, tenant_id: str, campaign_id: str) -> bool:
                                                   r.tenant_id == tenant_id)).first() is not None
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def made_at(db: Session, campaign_id: str, kind: m.DraftKind, but: str | None = None) -> datetime:
+    """When a draft of `kind` stored now is said to be made: now - and always after the run's newest of that
+    kind (`but`: the draft itself, when it is stored already). A new draft is the newest of its kind (SR-04)
+    for the approval, the send and the page, which all go by this date; the clock alone did not hold that:
+    put back since the last draft, or in one step with it (about 2 ms), the older one stayed the newest - the
+    new one could not be approved, and the send took the old (the final review's rundata-2; design call
+    N3693). To be asked under the hold of the run's row (sim_runs._hold_unsent), where every store of a
+    draft comes: no other is stored between this and the commit."""
+    d = m.AIDraft
+    newest = db.execute(select(func.max(d.created_at)).where(d.campaign_id == campaign_id, d.kind == kind,
+                                                             d.id != but if but else True)).scalar()
+    now = _now()
+    return now if newest is None else max(now, newest + timedelta(microseconds=1))
+
+
 def _store(db: Session, *, tenant_id: str, campaign_id: str, kind: str, built: prompt.Prompt, actor: str,
            outcome: Outcome, then: Callable[[Session, m.AIDraft], None] | None) -> str:
     try:
@@ -196,6 +217,7 @@ def _store(db: Session, *, tenant_id: str, campaign_id: str, kind: str, built: p
         db.flush()
         if then is not None:
             then(db, row)
+        row.created_at = made_at(db, campaign_id, row.kind, but=row.id)
         db.commit()
         return row.id
     except IntegrityError:
