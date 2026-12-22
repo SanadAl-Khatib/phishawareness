@@ -79,6 +79,34 @@ describe("the runs", () => {
     expect(server.sent(RUNS_READ)).toHaveLength(2);
   });
 
+  // stale information (the thirteenth check's SM-10)
+  test("Back reads what a new run needs again too: a number lowered meanwhile is the form's", async () => {
+    const { user } = drawn({ [RUNS_READ]: { body: [row(RUN)] }, [RUN_READ()]: { body: RUN },
+      [CONTEXT_READ]: [{ body: CONTEXT }, { body: { ...CONTEXT, per_run_cap: 2 } }] });
+    await user.click(await screen.findByRole("button", { name: "Open" }));
+    await screen.findByRole("heading", { level: 2, name: RUN.name });
+    await user.click(button("Back to the runs"));
+    await user.click(await screen.findByRole("button", { name: NEW }));
+    expect(await screen.findByText(/^At most 2 people a run/)).toBeInTheDocument();
+  });
+
+  test("a list that answers late never replaces a newer one", async () => {
+    const held = deferred();
+    const { server, user } = drawn({ [RUNS_READ]: [{ body: [row(RUN)] }], [RUN_READ()]: { body: RUN } });
+    const back = async (answer) => {
+      await user.click(await screen.findByRole("button", { name: "Open" }));
+      await screen.findByRole("heading", { level: 2, name: RUN.name });
+      server.on(RUNS_READ, answer);
+      await user.click(button("Back to the runs"));
+    };
+    await back(() => held.promise);
+    await back({ body: [row(SENT)] });
+    expect(await screen.findByRole("row", { name: /Payroll check.*running/ })).toBeInTheDocument();
+    held.resolve({ body: [row(RUN)] });
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    expect(screen.getByRole("row", { name: /Payroll check.*running/ })).toBeInTheDocument();
+  });
+
   test("a run that cannot be read: why, and Try again", async () => {
     const { user } = drawn({ [RUNS_READ]: { body: [row(RUN)] },
       [RUN_READ()]: [{ status: 404, body: { detail: "run not found" } }, { body: RUN }] });

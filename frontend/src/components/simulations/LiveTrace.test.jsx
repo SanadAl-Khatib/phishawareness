@@ -259,6 +259,18 @@ describe("as it comes", () => {
     expect(live().getByText("live")).toBeInTheDocument();
   });
 
+  test("no answer at all for 10 s: said, not called live - and the trace stays", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    drawn(SENT, () => { reads += 1; return reads === 1 ? { body: trace(SENT, [ALL]) } : new Promise(() => {}); });
+    await wait(POLL_MS + 10_000);
+    expect(live().getByText("not up to date")).toBeInTheDocument();
+    expect(panel()).toHaveTextContent("The server has not answered for 10 seconds: the trace is as it was last read, and "
+      + "goes on when it does.");
+    expect(live().queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(depth()).toBe("57");
+  });
+
   test("a refusal that ends the poll: said, and Try again asks again", async () => {
     vi.useFakeTimers();
     drawn(SENT, [{ status: 403, body: { detail: "Not allowed." } }, { body: trace(SENT, [ALL]) }]);

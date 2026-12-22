@@ -44,7 +44,7 @@ export default function RunLive({ tenantId, run, onStale }) {
   const [chosen, setChosen] = useState(null);              // {id, name}: the person; null until the inbox is read
   const [busy, setBusy] = useState("");                    // "open:<message id>" or "report:<message id>"
   const [note, setNote] = useState(NOTHING);
-  const { answers, failed, live, ask } = useRunPoll({ tenantId, run, more: MORE, onEnded: onStale });
+  const { answers, failed, late, live, ask } = useRunPoll({ tenantId, run, more: MORE, onEnded: onStale });
 
   const read = useCallback(() => {
     const current = latest();
@@ -109,8 +109,8 @@ export default function RunLive({ tenantId, run, onStale }) {
                    running={running} busy={busy} note={note}
                    onOpen={(m) => standIn("open", openMessage, m)}
                    onReport={(m) => standIn("report", reportMessage, m)} />
-        <LiveTrace run={run} trace={trace} running={running} live={live} failed={failed.trace} onAsk={ask}
-                   person={person} name={name} onChoose={choose} />
+        <LiveTrace run={run} trace={trace} running={running} live={live} late={late} failed={failed.trace}
+                   onAsk={ask} person={person} name={name} onChoose={choose} />
       </div>
       <RunCalculation tenantId={tenantId} run={run} trace={trace} explanation={answers.explanation}
                       failed={failed} running={running} live={live} onAsk={ask} person={person}

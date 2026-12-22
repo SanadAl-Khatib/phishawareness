@@ -173,6 +173,49 @@ describe("a running run", () => {
       expect(asked()).toBe(1);
     });
 
+  // api.js: a network outside the trusted countries is no end - the next request from a trusted one simply works (SM-7)
+  test("a 401 that ends nothing - the network outside the trusted countries: said, and asked again", async () => {
+    const { asked, now } = polled(SENT, [{ status: 401, body: { code: "outside_country", detail: "This network." } },
+      { body: trace(SENT) }]);
+    await wait(0);
+    expect(now()).toMatchObject({ failed: { trace: { status: 401 } }, live: true });
+    await wait(POLL_MS);
+    expect(asked()).toBe(2);
+    expect(now().failed).toEqual({});
+  });
+
+  // a server that hangs answers nothing, not even a refusal (truth-7)
+  test("no answer for 10 s: no longer live, still one request; the answer brings it back", async () => {
+    const held = deferred();
+    let reads = 0;
+    const { asked, now } = polled(SENT, () => { reads += 1; return reads === 2 ? held.promise : { body: trace(SENT) }; });
+    await wait(POLL_MS + 9_999);
+    expect(now()).toMatchObject({ live: true, late: false });
+    await wait(1);
+    expect(now()).toMatchObject({ live: false, late: true, failed: {} });
+    expect(now().answers.trace).toEqual(trace(SENT));
+    await wait(60_000);
+    expect(asked()).toBe(2);
+    held.resolve({ body: clicked("2026-12-22T06:16:20Z") });
+    await wait(0);
+    expect(now()).toMatchObject({ live: true, late: false });
+    await wait(POLL_MS);
+    expect(asked()).toBe(3);
+  });
+
+  test("... and an end meanwhile starts anew: the ended run's own read is not late", async () => {
+    let reads = 0;
+    const { now, rerender } = polled(SENT, () => { reads += 1; return reads === 1 ? new Promise(() => {})
+      : { body: trace(HALTED) }; });
+    await wait(10_000);
+    expect(now().late).toBe(true);
+    rerender({ run: HALTED });
+    expect(now().late).toBe(false);
+    await wait(20_000);
+    expect(now()).toMatchObject({ late: false, live: false });
+    expect(now().answers.trace.status).toBe("halted");
+  });
+
   test("the view gone: nothing more is asked", async () => {
     const { asked, unmount } = polled(SENT, { body: trace(SENT) });
     await wait(0);

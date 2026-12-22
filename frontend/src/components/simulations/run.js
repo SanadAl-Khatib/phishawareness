@@ -88,6 +88,6 @@ export function offeredKind(kinds, asked) {
 }
 
 // A draft is being written for the run now, by another request: its slot taken, and not stale (caps.STALE).
-const STALE_MS = 5 * 60_000;
+export const STALE_MS = 5 * 60_000;
 export const isDrafting = (run) => run.drafting_since !== null && run.drafting_since !== undefined
   && Date.now() - Date.parse(run.drafting_since) < STALE_MS;

@@ -9,11 +9,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Simulations from "../Simulations.jsx";
 import RunView from "./RunView.jsx";
-import { offeredKind, progress, shownDrafts } from "./run.js";
+import { STALE_MS, offeredKind, progress, shownDrafts } from "./run.js";
 import { APPROVE_UNREAD, DRAFT_UNREAD, SEND_UNREAD } from "../../simApi.js";
 import { FAILURES } from "../../draftWords.js";
 import { localDate, localDateTime } from "../../time.js";
-import { DRAFT, capsRefusals } from "../../test/aiProvider.js";
+import { DRAFT, backend, capsRefusals } from "../../test/aiProvider.js";
 import {
   APPROVAL, COMPLETED, CONTEXT, CONTEXT_READ, CREATE, FAILED, HALTED, KEPT, MANAGER, MESSAGES_READ, PREVIEW, REFUSED,
   ROSTER, ROSTER_READ, RUN, RUN3, RUNS_READ, RUN_READ, SENT, SIMULATED_DRAFT, TRACE_READ, TWINS, act, approved,
@@ -279,6 +279,11 @@ describe("the draft", () => {
     expect(window.hit).toBeUndefined();
   });
 
+  test("a sent run's simulated draft is still labelled so on its card", () => {
+    opened({ ...SENT, drafts: [{ ...SIMULATED_DRAFT, ...APPROVAL, preview: null }] });
+    expect(frame()).toHaveTextContent("Simulated - not written by Claude");
+  });
+
   test("the fallback's draft names both models; a sent run's is as it was written, read only", () => {
     opened({ ...SENT, drafts: [draft({ ...APPROVAL, preview: null, rescued: true, model_asked: "claude-opus-5-5",
       model_served: "claude-opus-4-8" })] });
@@ -387,6 +392,11 @@ describe("the draft", () => {
     noButton("Use the simulated draft");
   });
 
+  test("how long another request may be writing one is the server's own bound (caps.STALE)", () => {
+    const [, minutes] = /\nSTALE = timedelta\(minutes=(\d+)\)/.exec(backend("ai", "caps.py"));
+    expect(STALE_MS).toBe(Number(minutes) * 60_000);
+  });
+
   test("another request writes one now: said, with a read again - an old, stuck one is not", async () => {
     const now = { ...RUN, drafting_since: new Date(Date.now() - 60_000).toISOString() };
     const { user, unmount } = opened(now, { [RUN_READ()]: { body: ready() } });
@@ -443,6 +453,7 @@ describe("the send", () => {
   test("needs the tick: nothing is sent without it; taken back, it is needed again", async () => {
     const { server, user } = opened(approved(), { [act("send")]: { body: SENT } });
     expect(tick()).not.toBeChecked();
+    expect(tick().closest(".panel")).toHaveTextContent("in the demo inbox on this PC. Nothing is sent by email.");
     expect(button("Send to 3 people")).toBeDisabled();
     await user.click(button("Send to 3 people"));
     await user.click(tick());
@@ -608,6 +619,17 @@ describe("Halt and Complete", () => {
     await user.click(button("Halt"));
     expect(await screen.findByText(/^Completed by/)).toBeInTheDocument();
     expect(alerts()).toEqual([sentence("ENDED_ALREADY")]);
+  });
+
+  test("... and a change that then goes through clears it: the run is as that change answered it", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { user } = opened(SENT, { [act("halt")]: refusal(409, "ENDED_ALREADY"), [RUN_READ()]: DOWN,
+      [act("complete")]: { body: COMPLETED } });
+    await user.click(button("Halt"));
+    expect(await screen.findByText(/The run could not be read again/)).toBeInTheDocument();
+    await user.click(button("Complete"));
+    expect(await screen.findByText(/^Completed by/)).toBeInTheDocument();
+    expect(screen.queryByText(/The run could not be read again/)).toBeNull();
   });
 
   test("the read again failing too: said, with a way to try again", async () => {

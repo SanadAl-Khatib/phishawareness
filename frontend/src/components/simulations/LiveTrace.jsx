@@ -1,6 +1,7 @@
 import React from "react";
 import { Icon } from "../icons.jsx";
 import { pointsOf, signals, whenOf } from "./trace.js";
+import { LATE_MS } from "./useRunPoll.js";
 
 // The live trace of a sent run (Phase 9c, R10-c; R9; decision 23 (1)): what the people did, as it comes. The person
 // chosen - here or in the demo inbox beside it -, large: the depth, and each signal in the order it comes, lit as it
@@ -60,8 +61,9 @@ export function State({ running, live, failed }) {
 }
 
 // `trace`: the last answer (none yet: undefined); `running`: it still comes; `live`: it is asked again by itself;
-// `failed`: why the last read failed; `person`: the employee_id chosen, `name`: theirs in the inbox
-export default function LiveTrace({ run, trace, running, live, failed, onAsk, person, name, onChoose }) {
+// `late`: the server has not answered for a while; `failed`: why the last read failed; `person`: the employee_id
+// chosen, `name`: theirs in the inbox
+export default function LiveTrace({ run, trace, running, live, late, failed, onAsk, person, name, onChoose }) {
   const people = trace?.people || [];
   const one = people.find((p) => p.employee_id === person);
   return (
@@ -85,8 +87,11 @@ export default function LiveTrace({ run, trace, running, live, failed, onAsk, pe
           </ul>
         )}
         {/* one place for both, so a poll that fails and the next that does not move nothing on the page */}
-        <p className={`trace-foot${failed ? " failed" : ""}`}>
-          {failed ? (
+        <p className={`trace-foot${failed || late ? " failed" : ""}`}>
+          {late ? (
+            `The server has not answered for ${LATE_MS / 1000} seconds: the trace is as it was last read, and goes on `
+              + "when it does."
+          ) : failed ? (
             <>
               The trace could not be read{live ? " just now" : ""}: {failed.message}{" "}
               {live ? "It is asked again by itself."

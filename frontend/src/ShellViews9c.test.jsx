@@ -13,9 +13,11 @@ import { describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import * as api from "./api.js";
 import { fakeServer, sections, signIn } from "./test/server.js";
-import { MODEL, MODEL_READ, noExplanation } from "./test/explanation.js";
+import { MODEL, MODEL_READ, calculated, noExplanation } from "./test/explanation.js";
 import { GET as AI_STATUS_READ, STATUS as AI_STATUS } from "./test/aiProvider.js";
-import { CONTEXT, CONTEXT_READ, RUNS_READ } from "./test/simRuns.js";
+import {
+  CONTEXT, CONTEXT_READ, MESSAGES, MESSAGES_READ, RUNS_READ, RUN_READ, SENT, TRACE_READ, row, trace,
+} from "./test/simRuns.js";
 
 vi.mock("./components/EmployeeDrawer.jsx", async () => {
   const { createElement: h } = await import("react");
@@ -87,6 +89,26 @@ describe("the three views (N3116)", () => {
     expect(window.location.hash).toBe("#/aiprovider");
     expect(await screen.findByRole("heading", { level: 2, name: "Status" })).toBeInTheDocument();
   });
+});
+
+// the thirteenth check's SM-8: only the view's key (App.jsx) takes one organisation's run off the screen
+test("a run open in one organisation leaves the screen when the address opens another: none of its people, and none of "
+  + "it asked for there", async () => {
+  const theirs = Object.fromEntries(Object.entries({ ...READS, [CONTEXT_READ]: { body: CONTEXT }, [RUNS_READ]: { body: [] } })
+    .map(([key, answer]) => [key.replace("/tenants/t1/", "/tenants/t2/"), answer]));
+  const { server, user } = await console_({ role: "super_admin", tenant_id: null, email: "root@example.test" }, {
+    "GET /api/v1/organisations": { body: [...ORGS, { ...ORGS[0], id: "t2", name: "Fabrikam" }] }, ...theirs,
+    [RUNS_READ]: { body: [row(SENT)] }, [RUN_READ()]: { body: SENT }, [MESSAGES_READ()]: { body: MESSAGES },
+    [TRACE_READ()]: { body: trace(SENT) }, ...calculated(SENT) });
+  await screen.findByRole("heading", { level: 1, name: "Organisations" });
+  window.location.hash = "#/simulations?org=t1";
+  await user.click(await screen.findByRole("button", { name: "Open", description: /Payroll check/ }));
+  expect(await screen.findByText("to Ana Lima")).toBeInTheDocument();
+  window.location.hash = "#/simulations?org=t2";
+  await waitFor(() => expect(screen.queryByText("to Ana Lima")).toBeNull());
+  expect(await screen.findByText(/No runs yet/)).toBeInTheDocument();
+  expect(screen.queryByText(SENT.name)).toBeNull();
+  expect(server.requests.filter((r) => r.path.startsWith("/api/v1/tenants/t2/") && r.path.includes(SENT.id))).toEqual([]);
 });
 
 describe("the drawer's onCalculation (TR-08)", () => {
