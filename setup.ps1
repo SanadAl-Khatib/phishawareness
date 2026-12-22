@@ -66,6 +66,10 @@ if ($existing) {
     Write-Host "Already present: $($existing.Name)" -ForegroundColor Green
 } else {
     $ver  = 'v0.12.1'
+    # The SHA-256 GoPhish publishes for this version's file: the table at the foot of its release notes,
+    # https://github.com/gophish/gophish/releases/tag/v0.12.1 (33,689,015 bytes; read on 22 Dec 2026).
+    # Another version has another one: change both. '' = the file is not checked, and that is said.
+    $sha256 = 'e6936b8a472c730dcb0da64024d82341806869af666fad10f8639e7f85b1b7e6'
     $name = "gophish-$ver-windows-64bit"
     $url  = "https://github.com/gophish/gophish/releases/download/$ver/$name.zip"
     $dest = Join-Path $Parent $name
@@ -84,6 +88,16 @@ if ($existing) {
         New-Item -ItemType Directory -Path $tmp | Out-Null
         Write-Host "Downloading $name ..." -ForegroundColor Yellow
         Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+        if ($sha256) {
+            $came = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
+            if ($came -ne $sha256) {
+                throw "what arrived is not the file GoPhish published: its SHA-256 is $came, not $sha256. " +
+                      "It was removed and nothing was unpacked. (If you set another version in setup.ps1, " +
+                      "set that version's SHA-256 beside it.)"
+            }
+        } else {
+            Write-Host "The download was not checked: setup.ps1 has no SHA-256 for GoPhish $ver." -ForegroundColor Yellow
+        }
         Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tmp 'unpacked')
         for ($try = 1; ; $try++) {                         # a virus scanner may still have a new file open
             try { Move-Item -LiteralPath (Join-Path $tmp 'unpacked') -Destination $dest; break }

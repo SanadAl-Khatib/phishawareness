@@ -9,12 +9,15 @@ four .bat files it opens in windows of their own, what they run from backend/scr
   .env counts for uvicorn (docs-2).
 - What was installed in part is installed again (scripts-5), and what failed to install is never called
   installed (scripts-6).
+- Of GoPhish only the published file is unpacked (scripts-7).
 
 The launcher itself is never run here: it installs software and opens windows. Its text is read, as
 test_install_scripts.py reads it, and single lines of it are run in cmd in scratch folders, on stand-ins."""
+import hashlib
 import importlib.util
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -449,11 +452,17 @@ def test_a_console_that_could_not_be_installed_is_not_started(web, monkeypatch):
     assert run.returncode == 1 and "npm run dev" not in run.stdout and "[ERROR]" in run.stdout
 
 
-def _setup_gophish(folder, download, **more):
-    """setup.ps1's GoPhish step in `folder`, beside its project; `download` stands for the file it fetches."""
+def _sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _setup_gophish(folder, download, sha256="the download's"):
+    """setup.ps1's GoPhish step in `folder`, beside its project; `download` stands for the file it fetches,
+    `sha256` for the hash in the script (None: the script's own)."""
     lines = _between("setup.ps1", 'Step "GoPhish', "# ------")
-    for old, new in more.items():
-        lines = [re.sub(rf"^(\s*\${old}\s*=) '[^']*'", rf"\1 '{new}'", line) for line in lines]
+    if sha256 is not None:
+        given = _sha256(download) if sha256 == "the download's" else sha256
+        lines = [re.sub(r"^(\s*\$sha256\s*=) '[^']*'", rf"\1 '{given}'", line) for line in lines]
     fetch = ("function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) "
              f"{{ Copy-Item -LiteralPath '{download}' -Destination $OutFile }}")
     run = _run_ps1(folder, [fetch, f"$Parent = '{folder / 'beside'}'", *lines])
@@ -561,3 +570,34 @@ def test_the_portal_is_not_started_when_its_packages_were_refused(tmp_path, refu
     run = _run_bat(tmp_path, "run_portal.bat")
     assert ("the portal starts" in run.stdout, "[ERROR]" in run.stdout) == (not refused, bool(refused))
     assert not refused or run.returncode == 1
+
+
+# --- what arrived in place of GoPhish -----------------------------------------------------------------------
+@windows
+def test_a_gophish_that_is_not_the_published_file_is_never_unpacked(beside, tmp_path):
+    """scripts-7: every Python and npm package is held to its hash, and the one ready-made program was not:
+    whatever arrived was put beside the project by an elevated setup and run at every start."""
+    given = _sha256(tmp_path / "download.zip")
+    said = _setup_gophish(tmp_path, tmp_path / "download.zip", sha256=None)      # the script's own: GoPhish's
+    assert "skipped" in said and "GoPhish ready" not in said and os.listdir(beside) == []
+    assert f"its SHA-256 is {given}, not {_published_gophish()}" in said
+    assert "removed" in said and "nothing was unpacked" in said and "another version" in said
+    # the file the hash is of, however it is written; and one nobody gave a hash for, which is said
+    said = _setup_gophish(tmp_path, tmp_path / "download.zip", sha256=given.upper())
+    assert "GoPhish ready" in said and "not checked" not in said and os.listdir(beside) == [GOPHISH]
+    shutil.rmtree(beside / GOPHISH)
+    said = _setup_gophish(tmp_path, tmp_path / "download.zip", sha256="")
+    assert "GoPhish ready" in said and "was not checked" in said
+
+
+def _published_gophish():
+    [line] = [line for line in _lines("setup.ps1") if re.match(r"\s*\$sha256\s*=", line)]
+    return re.search(r"'([^']*)'", line)[1]
+
+
+def test_the_hash_is_the_one_gophish_publishes_for_that_version():
+    """The table at the foot of GoPhish's release notes for v0.12.1, gophish-v0.12.1-windows-64bit.zip."""
+    text = "\n".join(_lines("setup.ps1"))
+    assert _published_gophish() == "e6936b8a472c730dcb0da64024d82341806869af666fad10f8639e7f85b1b7e6"
+    assert re.search(r"\$ver\s*= 'v0\.12\.1'", text)
+    assert "github.com/gophish/gophish/releases/tag/v0.12.1" in text          # where it can be read again
