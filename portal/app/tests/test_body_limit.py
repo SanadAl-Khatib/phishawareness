@@ -117,8 +117,10 @@ def test_a_database_that_cannot_say_who_it_is_leaves_the_answer_to_the_route(cli
             raise OperationalError("SELECT", {}, Exception("database is locked"))
         return real(*args, **kwargs)
     monkeypatch.setattr(security.sessions, "find", busy_once)
-    r = ask(app, UPLOAD, body=b"--cut--\r\n", headers={**multipart(0)[0], **who})
+    form = b"--cut--\r\n"
+    r = ask(app, UPLOAD, body=form, headers={**multipart(0)[0], **who})
     assert len(asked) == 2 and r.status == 422            # signed in after all: the form is what is wrong
+    assert r.taken == len(form)                           # ... and it was read, not left out
 
 
 def test_the_session_is_not_used_by_the_look(client, fake_pa):
