@@ -178,10 +178,16 @@ curl -X POST https://<host>/api/v1/tenants/<TID>/events \
 `campaign_id`/`employee_id` are this platform's own internal IDs (the same
 ones from `/manage/campaigns` and `/manage/employees`), not GoPhish's numeric
 IDs - same join convention as everywhere else in this guide. Send one event per
-occurrence, and nothing else: your script must send nothing a person typed. You
-may attach `event_metadata`, to say where an event came from. A field in it with
-a credential's name (`app/api/schemas.py` lists them) is refused, however deep it
-stands, but a text under any other name is kept as sent.
+occurrence, and nothing else: your script must send nothing a person typed.
+
+You may attach `event_metadata`, to say where an event came from. A field in it
+is refused when its name is or holds a credential's word (`app/api/schemas.py`
+lists them), however deep it stands: `password`, `user_password`, `smsOTP`. That
+refuses harmless names with such a word too, as `token_count` and `card_id`: give
+yours a name without one. Data more than 6 levels deep (the metadata itself is
+the first), or with more than 200 names and list entries, is refused as well. A
+refusal is a 422 that says why, and none of the request's events is stored. A
+text under any other name is kept as sent.
 
 | `event_type`          | Meaning                                    | Points toward Compromise Depth |
 |------------------------|--------------------------------------------|:---:|

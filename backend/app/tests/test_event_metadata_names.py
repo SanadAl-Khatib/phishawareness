@@ -104,6 +104,7 @@ def test_each_word_is_refused_alone_and_held_by_a_name(client, acme, word):
     ("loginpwd", "pwd"), ("usercredentials", "credential"), ("accessToken", "token"), ("APIToken", "token"),
     ("smsOTP", "otp"), ("oTp", "otp"), ("user_tOKEN", "token"), ("cardNumber", "card"),
     ("mfaCode", "mfa_code"), ("the MFA code", "mfa_code"),
+    ("token_count", "token"), ("card_id", "card"),      # harmless, and refused too: the documents say so
     ("client_secret", "secret"), ("\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44", "password")])
 def test_a_name_that_holds_a_word_is_refused_however_it_is_written(client, acme, name, word):
     _refused(client, acme, {"source": "chatbot", name: TYPED}, word)

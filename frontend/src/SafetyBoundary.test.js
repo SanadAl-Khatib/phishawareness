@@ -9,6 +9,7 @@ import { flat, isThere, number, one, part, read, words } from "./test/documents.
 
 const RUNS = "backend/app/api/sim_runs.py";
 const README = "README.md";
+const SCHEMAS = "backend/app/api/schemas.py";
 // an .env.example, each line's leading "#" taken off and the lines joined
 const comments = (path) => flat(read(path).replace(/^#/gm, ""));
 // one bullet of a document, from its bold name to the next bullet at the margin
@@ -66,7 +67,7 @@ test("what a target types: what our own ways in keep is code, and what a script 
   expect(scope).toContain("the form is sent empty");
   // a script of one's own: the endpoint keeps what it attaches, but for the names refused
   expect(read("backend/app/api/routes.py")).toContain("event_metadata=ev.event_metadata");
-  const refused = words("backend/app/api/schemas.py", "_FORBIDDEN_KEYS");
+  const refused = words(SCHEMAS, "_FORBIDDEN_KEYS");
   for (const name of ["password", "otp", "token"]) {
     expect(refused).toContain(name);
     expect(scope, name).toContain(`\`${name}\``);
@@ -74,10 +75,39 @@ test("what a target types: what our own ways in keep is code, and what a script 
   const guide = part("docs/GoPhish_Integration.md", "## 6. ");
   expect(guide).not.toContain("no free-text content is accepted");
   for (const [text, where] of [[scope, README], [guide, "the guide"], [bulletOf("SECURITY.md", "Validation:"), "SECURITY.md"]]) {
-    // at every depth: the endpoint's own test holds it (H-b, beside _no_credentials)
-    expect(text, where).toMatch(/[Ff]ields? (?:in it )?with a credential's name .{0,60}(?:is|are) refused, however deep (?:it stands|they stand)/);
+    expect(text, where).toMatch(/name is or holds a credential's word \([^)]*\)(?: is refused)?, however deep it stands/);
     expect(text, where).toMatch(/under (?:any )?other names? (?:is|are) kept as sent/);
     expect(text, where).toMatch(/must (?:never send anything|send nothing) a person typed/);
+  }
+});
+
+// ... and the author of such a script can work with what the three say (N3712): which names are refused, harmless ones too,
+// and how much is read - the rule of schemas.py since 617aea8
+test("a script's own data: the names refused and how much of it is read, as the endpoint takes them", () => {
+  const rule = (name) => one(SCHEMAS, new RegExp(`\\ndef ${name}\\(([\\s\\S]*?)\\n\\n\\n`));
+  // "is or holds": a name's own words, and the long ones anywhere in it ...
+  expect(rule("_credential_word")).toContain('\n    held = [w for w in sorted(_FORBIDDEN_KEYS) if f"_{w}_" in words] '
+    + "or _ANYWHERE.findall(name.lower())\n    return held[0] if held else None");
+  // ... "however deep it stands": of every name, down to the bounds, past which nothing passes unread
+  expect(one(SCHEMAS, /\n {4}def _no_credentials\(([\s\S]*?)\n\n\n/)).toMatch(/\n {8}for name in _names_in\(v or \{\}\):\n {12}if word := _credential_word\(name\):\n {16}raise ValueError\(/);
+  const names = rule("_names_in");
+  expect(names).toContain("\n    for _ in range(METADATA_LEVELS):\n        items += sum(map(len, level))\n"
+    + "        if items > METADATA_ITEMS:\n            raise ValueError(METADATA_TOO_MUCH)\n");
+  expect(names).toMatch(/\n {4}if level:\n {8}raise ValueError\(METADATA_TOO_MUCH\)$/);
+  const most = new RegExp(`[Mm]ore than ${number(SCHEMAS, "METADATA_LEVELS")} levels deep.{0,50} more than `
+    + `${number(SCHEMAS, "METADATA_ITEMS")} names and list entries`);
+  // the names given as examples, each refused by the endpoint's own test for the word it holds
+  const tried = read("backend/app/tests/test_event_metadata_names.py");
+  const examples = { user_password: "password", smsOTP: "otp", token_count: "token", card_id: "card" };
+  for (const [text, where] of [[part(README, "## Scope & the safety boundary"), README],
+    [part("docs/GoPhish_Integration.md", "## 6. "), "the guide"], [bulletOf("SECURITY.md", "Validation:"), "SECURITY.md"]]) {
+    for (const [name, word] of Object.entries(examples)) {
+      expect(text, where).toContain(`\`${name}\``);
+      expect(words(SCHEMAS, "_FORBIDDEN_KEYS")).toContain(word);
+      expect(tried).toContain(`("${name}", "${word}")`);
+    }
+    expect(text, where).toMatch(/harmless names/);
+    expect(text, where).toMatch(most);
   }
 });
 

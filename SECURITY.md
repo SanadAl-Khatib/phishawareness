@@ -690,9 +690,12 @@ still hold).
   "Deleted data in the SQLite files". Postgres is not changed.
 - **Validation:** Pydantic models enforce types, enums, and length caps
   throughout. In the data a script may attach to an event (`event_metadata`),
-  a field with a credential's name (`password`, `otp`, `token`, ...) is
-  refused, however deep it stands; a text under any other name is kept as
-  sent, so a script must send nothing a person typed. A text
+  a field whose name is or holds a credential's word (`password`, `otp`,
+  `token`, `card`, ...) is refused, however deep it stands: `user_password`,
+  `smsOTP`, and harmless names such as `token_count` and `card_id` too. Data
+  more than 6 levels deep, or with more than 200 names and list entries, is
+  refused as well. A text under any other name is kept as sent, so a script
+  must send nothing a person typed. A text
   with a NUL character (0x00) never reaches either app's database: each
   app's database layer refuses it before anything is sent - on SQLite and on
   Postgres alike (Phase 8, N1806). A request that brought the NUL - in its
