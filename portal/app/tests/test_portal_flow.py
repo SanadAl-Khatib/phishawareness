@@ -137,7 +137,7 @@ def test_stuck_elevated_escalates_inperson_and_tickets(client, fake_pa, monkeypa
         return _FakeResp(201, "ok")
 
     import app.ticket as tk
-    monkeypatch.setattr(tk.httpx, "post", fake_post)
+    monkeypatch.setattr(tk, "_post", fake_post)
     client.put("/api/portal/admin/ticket-config", headers=auth(atok),
                json={"enabled": True, "webhook_url": "https://tickets.local/hook",
                      "system_label": "Jira"})
@@ -162,7 +162,7 @@ def test_admin_overview_and_ticket_test(client, fake_pa, monkeypatch):
     assert ov["employees"] >= 1 and ov["modules"] >= 1
 
     import app.ticket as tk
-    monkeypatch.setattr(tk.httpx, "post",
+    monkeypatch.setattr(tk, "_post",
                         lambda *a, **k: _FakeResp(200, "ok"))
     client.put("/api/portal/admin/ticket-config", headers=auth(atok),
                json={"enabled": True, "webhook_url": "https://t.local/h"})
@@ -182,7 +182,7 @@ from app import pa_client as pa  # noqa: E402
 def _ticketing(client, atok, monkeypatch, status):
     import app.ticket as tk
     sent = []
-    monkeypatch.setattr(tk.httpx, "post", lambda url, json=None, headers=None, timeout=None, **kw:
+    monkeypatch.setattr(tk, "_post", lambda url, json=None, headers=None, timeout=None, **kw:
                         sent.append(json) or _FakeResp(status["code"], "x"))
     client.put("/api/portal/admin/ticket-config", headers=auth(atok),
                json={"enabled": True, "webhook_url": "https://tickets.example/hook"})

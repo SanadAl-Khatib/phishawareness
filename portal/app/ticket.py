@@ -3,12 +3,20 @@ Outbound ticket integration. The portal only SENDS a structured JSON envelope
 to a webhook the org configures (e.g. a Jira automation inbound webhook). What
 happens to the ticket afterwards is entirely the org's business - we log the
 attempt and the response, and stop there.
+
+The webhook is somebody else's server and the sync waits for it, one sync at a
+time: the whole call ends CALL_S after it began, whatever step it is at, and
+only the beginning of the answer is read (_post).
 """
 from __future__ import annotations
 
 import logging
+import socket
+import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
+import httpcore
 import httpx
 
 from app import models as m
@@ -91,6 +99,126 @@ def build_inperson_payload(user, days: int, reason: str) -> dict:
     }
 
 
+# --- the call: an end, and a size (the final review's po-app-3) ----------------------------
+CALL_S = 15.0            # the whole call: the connection, TLS, the request, the answer
+READ_S = 10.0            # one silence within it
+ANSWER_BYTES = 4096      # of the answer, as sent: its first 300 characters are kept
+_clock = time.monotonic
+
+
+class _Left:
+    """The time left of one call. httpx's timeout is each single operation's:
+    a byte every few seconds starts it again, and a name's every address has
+    the whole of it."""
+
+    def __init__(self, seconds: float):
+        self._end = _clock() + seconds
+
+    def __call__(self, timeout: float | None, over: type[Exception]) -> float:
+        """How long the next operation may take: `timeout`, or what is left
+        when that is less; raises `over` once nothing is."""
+        left = self._end - _clock()
+        if left <= 0:
+            raise over("the whole call took too long")
+        return left if timeout is None else min(timeout, left)
+
+
+class _Stream(httpcore.NetworkStream):
+    """A connection whose every read, write and TLS handshake is held to the time left."""
+
+    def __init__(self, stream: httpcore.NetworkStream, left: _Left):
+        self._stream, self._left = stream, left
+
+    def read(self, max_bytes, timeout=None):
+        return self._stream.read(max_bytes, self._left(timeout, httpcore.ReadTimeout))
+
+    def write(self, buffer, timeout=None):
+        self._stream.write(buffer, self._left(timeout, httpcore.WriteTimeout))
+
+    def close(self):
+        self._stream.close()
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        return _Stream(self._stream.start_tls(ssl_context, server_hostname,
+                                              self._left(timeout, httpcore.ConnectTimeout)), self._left)
+
+    def get_extra_info(self, info):
+        return self._stream.get_extra_info(info)
+
+
+class _Backend(httpcore.NetworkBackend):
+    """httpcore's own connections, held to the time left - the addresses of a
+    name tried one after the other out of the same time."""
+
+    def __init__(self, left: _Left, real: httpcore.NetworkBackend | None = None):
+        self._left, self._real = left, real or httpcore.SyncBackend()
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        try:
+            found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise httpcore.ConnectError(str(exc)) from exc
+        failed: Exception = httpcore.ConnectError("the name has no address")
+        for address in dict.fromkeys(entry[4][0] for entry in found):
+            try:
+                return _Stream(self._real.connect_tcp(
+                    address, port, timeout=self._left(timeout, httpcore.ConnectTimeout),
+                    local_address=local_address, socket_options=socket_options), self._left)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                failed = exc
+        raise failed
+
+
+class _Transport(httpx.HTTPTransport):
+    """httpx's own transport - the host is the one check_webhook_url judged,
+    the certificate checked as always - over connections with an end. Its
+    constructor takes no network backend, so the pool is made here."""
+
+    def __init__(self, left: _Left):
+        self._pool = httpcore.ConnectionPool(ssl_context=httpx.create_ssl_context(trust_env=False),
+                                             network_backend=_Backend(left))
+
+
+@dataclass(frozen=True)
+class Answer:
+    status_code: int
+    text: str
+
+
+def _post(url: str, *, json: dict, headers: dict) -> Answer:
+    """POST the ticket: the answer's status and the beginning of its text.
+    Raises httpx's errors when no status came. No redirects, and no proxy from
+    the environment: a proxy would resolve names check_webhook_url could not
+    see."""
+    with httpx.Client(transport=_Transport(_Left(CALL_S)), timeout=READ_S, follow_redirects=False,
+                      trust_env=False) as client:
+        with client.stream("POST", url, json=json,
+                           headers={"Accept-Encoding": "identity", **headers}) as answer:
+            return Answer(answer.status_code, _beginning(answer))
+
+
+def _beginning(answer: httpx.Response) -> str:
+    """The first ANSWER_BYTES of the answer as they were sent, as text. The
+    status line has said what became of the ticket: a body that is slow or cut
+    short changes nothing about it. Never unpacked - a few KB can hold any
+    size."""
+    raw = b""
+    try:
+        for part in answer.iter_raw():
+            raw += part
+            if len(raw) >= ANSWER_BYTES:
+                break
+    except httpx.HTTPError as exc:
+        log.info("ticket: the webhook's answer (HTTP %s) broke off: %s", answer.status_code,
+                 type(exc).__name__)
+    if answer.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
+        return "(a compressed answer - not read)"
+    try:
+        return raw[:ANSWER_BYTES].decode(answer.charset_encoding or "utf-8", "replace")
+    except LookupError:                      # a character set Python does not know
+        return raw[:ANSWER_BYTES].decode("utf-8", "replace")
+
+
 def _send(db, payload: dict, event: str, user=None) -> dict:
     cfg = _cfg(db)
     row = m.TicketLog(
@@ -122,10 +250,7 @@ def _send(db, payload: dict, event: str, user=None) -> dict:
         _write(db, row, event)
         return {"ok": False, "reason": row.response_snippet}
     try:
-        # no redirects, and no proxy from the environment: a proxy would
-        # resolve names the check above could not see
-        r = httpx.post(cfg.webhook_url, json=payload, headers=headers, timeout=10.0,
-                       follow_redirects=False, trust_env=False)
+        r = _post(cfg.webhook_url, json=payload, headers=headers)
         row.status_code = r.status_code
         row.ok = 200 <= r.status_code < 300
         row.response_snippet = (r.text or "")[:300]

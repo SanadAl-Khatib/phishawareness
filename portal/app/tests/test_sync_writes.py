@@ -110,7 +110,7 @@ def test_the_sync_holds_no_write_lock_during_an_outbound_call(client, fake_pa, m
             seen.append(_other_writer())
             return SimpleNamespace(status_code=201, text="created")
         seen = []
-        monkeypatch.setattr(ticket, "httpx", SimpleNamespace(post=post))
+        monkeypatch.setattr(ticket, "_post", post)
     else:
         call, seen = _while_waiting(pa.set_inperson_flag)
         monkeypatch.setattr(pa, "set_inperson_flag", call)

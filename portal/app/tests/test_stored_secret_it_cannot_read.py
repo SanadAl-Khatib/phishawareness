@@ -161,7 +161,7 @@ def test_test_connection_and_a_sync_say_what_is_wrong(client, lost, fake_pa, mon
 def test_a_ticket_without_its_header_is_not_sent(client, lost, monkeypatch):
     """The header is what the ticketing system knows the portal by: sent without it, the person's data would
     go out to be refused. The attempt is in the ticket log, with the reason."""
-    monkeypatch.setattr(ticket.httpx, "post", lambda *a, **k: pytest.fail("sent"))
+    monkeypatch.setattr(ticket, "_post", lambda *a, **k: pytest.fail("sent"))
     with dbm.SessionLocal() as db:
         out = ticket.send_test(db)
         assert out["ok"] is False and "cannot be read" in out["reason"]
