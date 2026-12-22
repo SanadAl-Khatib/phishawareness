@@ -570,6 +570,7 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.the_local_runs_tables_their_keys_and_their_cascades,                # Phase 9c, S2
     cases.the_local_runs_downgrade_forgets_their_rids_and_drops_only_its_tables,
     cases.a_new_provider_row_starts_with_sonnet_and_a_saved_one_keeps_its_model,      # Phase 9c, F-a
+    cases.the_secrets_are_encrypted_at_the_upgrade_and_given_back_at_the_downgrade,       # N3770
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a

@@ -17,6 +17,8 @@ from app.api.security import hash_password, verify_password
 from app.db import legacy_schema
 from app.db.migrate import alembic_config
 
+BEFORE_SECRETS = "f6a7b8c9d0e1"
+SECRETS_ENCRYPTED = "a7b8c9d0e1f2"
 ACCOUNTS = "c5d6e7f8a9b0"
 ADDRESSES = "d6e7f8a9b0c1"
 SESSIONS = "e7f8a9b0c1d2"
@@ -1062,3 +1064,42 @@ def a_new_provider_row_starts_with_sonnet_and_a_saved_one_keeps_its_model(eng):
     assert started_with() == "claude-opus-5-5"
     _upgrade(eng, NEW_MODEL_DEFAULT)
     assert [r["model"] for r in stored()["ai_provider"]] == ["claude-opus-5-5"]
+
+
+# --- the final security review, critic-1: the first secret columns, there and back ---------------------------------
+def the_secrets_are_encrypted_at_the_upgrade_and_given_back_at_the_downgrade(eng):
+    """The migration that encrypts the first secret columns, on a database of before them: each text is
+    encrypted - one that only begins like an encrypted value too -, and the downgrade gives each back. A secret
+    whose text is itself one of this server's encrypted values (someone saved the copy of another
+    organisation's, N3770) stays encrypted through the downgrade: given back, the next upgrade would take it
+    for one encrypted already, and the server would open the other organisation's secret for it."""
+    from app import crypto
+    plain = {"webhook_secret": "hook-1", "ingest_token": "gAAAAAthis-is-not-a-token", "gophish_api_key": "key-1",
+             "entra_client_secret": "entra-1", "ldap_bind_password": "ldap-1"}
+
+    def held(c):
+        return dict(c.execute(text(f"SELECT {', '.join(plain)} FROM tenants WHERE id = 't1'")).mappings().one())
+
+    def read(row):
+        return {k: crypto.decrypt(v) for k, v in row.items()}
+    _upgrade(eng, BEFORE_SECRETS)
+    with eng.begin() as c:
+        _insert(c, "tenants", {"id": "t1", "name": "Acme", "created_at": _NOW, **plain})
+    _upgrade(eng, SECRETS_ENCRYPTED)
+    with eng.begin() as c:
+        first = held(c)
+        assert all(crypto.looks_encrypted(first[k]) and first[k] != v for k, v in plain.items())
+        assert read(first) == plain
+        copied = first["entra_client_secret"]                      # saved by someone as their LDAP password
+        c.execute(text("UPDATE tenants SET ldap_bind_password = :v WHERE id = 't1'"),
+                  {"v": crypto.encrypt(copied)})
+        assert read(held(c)) == {**plain, "ldap_bind_password": copied}
+    _downgrade(eng, BEFORE_SECRETS)
+    with eng.connect() as c:
+        back = held(c)
+        assert {k: v for k, v in back.items() if k != "ldap_bind_password"} == {
+            k: v for k, v in plain.items() if k != "ldap_bind_password"}
+        assert back["ldap_bind_password"] != copied
+    _upgrade(eng, SECRETS_ENCRYPTED)
+    with eng.connect() as c:
+        assert read(held(c)) == {**plain, "ldap_bind_password": copied}         # never "entra-1"

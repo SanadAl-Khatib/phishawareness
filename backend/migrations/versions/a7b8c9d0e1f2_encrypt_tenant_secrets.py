@@ -4,12 +4,11 @@ Widens the five per-tenant secret columns (webhook_secret, ingest_token,
 gophish_api_key, entra_client_secret, ldap_bind_password) from VARCHAR(N) to
 TEXT - Fernet ciphertext is longer than the plaintext it replaces, so the
 old VARCHAR caps are no longer wide enough - then encrypts any existing
-plaintext value in place using the application's own encrypt() helper.
+plaintext value in place using the application's own encrypt_stored() helper.
 
-Idempotent: a value that already looks like a Fernet token (every Fernet
-token starts with the fixed "gAAAAA" prefix) is left untouched by encrypt(),
-so re-running this migration, or running it against a database that already
-has encrypted values, is safe. ENCRYPTION_KEY must be set to the same value
+Idempotent: a value that is already one of the application's own Fernet tokens
+is left untouched by encrypt_stored(), so re-running this migration, or running
+it against a database that already has encrypted values, is safe. ENCRYPTION_KEY must be set to the same value
 the application uses, or newly-encrypted values won't decrypt later.
 
 Revision ID: a7b8c9d0e1f2
@@ -65,13 +64,19 @@ def upgrade() -> None:
         for name, _old_len in _SECRET_COLUMNS:
             batch_op.alter_column(name, type_=sa.Text(), existing_nullable=True)
 
-    from app.crypto import encrypt  # app/ is on sys.path via migrations/env.py
-    _rewrite(encrypt)
+    from app.crypto import encrypt_stored  # app/ is on sys.path via migrations/env.py
+    _rewrite(encrypt_stored)
 
 
 def downgrade() -> None:
-    from app.crypto import decrypt
-    _rewrite(decrypt)
+    from app.crypto import decrypt, encrypt_stored
+
+    def given_back(stored):
+        plain = decrypt(stored)
+        # a secret whose text is itself one of our tokens stays encrypted: the next upgrade would
+        # take it for one encrypted already, and open what is inside (N3770)
+        return stored if plain and encrypt_stored(plain) == plain else plain
+    _rewrite(given_back)
 
     with op.batch_alter_table("tenants", schema=None) as batch_op:
         for name, old_len in _SECRET_COLUMNS:

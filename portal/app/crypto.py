@@ -52,17 +52,13 @@ def looks_encrypted(value: str | None) -> bool:
 
 
 def encrypt(value: str | None) -> str | None:
+    """Encrypt a secret for storage - always: also a text that is itself one
+    of our own tokens. Such a one was stored as given, so whoever held a copy
+    of portal.db could have another secret of it opened and sent as their
+    own (the final security review, critic-1; N3770)."""
     if not value:
         return value
-    f = _fernet()
-    if looks_encrypted(value):
-        # only a real token passes through - anyone can type one's prefix
-        try:
-            f.decrypt(value.encode())
-            return value
-        except InvalidToken:
-            pass
-    return f.encrypt(value.encode()).decode()
+    return _fernet().encrypt(value.encode()).decode()
 
 
 def decrypt(value: str | None) -> str | None:

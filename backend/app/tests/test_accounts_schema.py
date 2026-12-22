@@ -50,6 +50,10 @@ def test_downgrade_keeps_only_what_the_old_schema_can_hold(eng):
     cases.downgrade_keeps_only_what_the_old_schema_can_hold(eng)
 
 
+def test_the_secrets_are_encrypted_at_the_upgrade_and_given_back_at_the_downgrade(eng):
+    cases.the_secrets_are_encrypted_at_the_upgrade_and_given_back_at_the_downgrade(eng)
+
+
 def test_a_downgraded_disabled_account_stays_disabled_after_upgrade(eng):
     cases.a_downgraded_disabled_account_stays_disabled_after_upgrade(eng)
 
