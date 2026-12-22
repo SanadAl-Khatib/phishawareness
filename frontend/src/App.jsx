@@ -459,6 +459,7 @@ function Console({ initialLink }) {
   async function linkDone(email) {
     const finished = link;
     if (session) {
+      moveOn();
       setLeaving(true);             // "Signing out": no Cancel, no sign-in until it has ended
       setSess(null);
       setSelected(null);
@@ -546,6 +547,7 @@ function Console({ initialLink }) {
     const onExpire = (e) => {
       const was = signedIn.current;
       if (!was) return;
+      scope.current += 1;           // an Export still on its way is not saved for whoever sits here next
       setSess(null);
       setSelected(null);
       setNotice("");
@@ -600,6 +602,7 @@ function Console({ initialLink }) {
   // stored profile is the other tab's now - it stays.
   function otherAccount() {
     forgetThisAccount();            // what the signed-out screen asks is no longer the old account's
+    moveOn();
     setSess(null);
     setSelected(null);
     setNotice("");
@@ -928,7 +931,7 @@ function Console({ initialLink }) {
     setExporting(true);
     setNotice("");
     try {
-      await downloadEmployeesCsv(tid);
+      await downloadEmployeesCsv(tid, () => scope.current === mine);
     } catch (e) {
       if (scope.current === mine) setNotice(`Export failed: ${e.message}`);
     } finally {

@@ -1203,7 +1203,10 @@ export const makeServiceToken = (tid, body) => req(st(tid), post(body));
 export const revokeServiceToken = (tid, id) => req(`${st(tid)}/${id}`, { method: "DELETE" });
 
 // --- CSV export (auth'd download via blob) ---
-export async function downloadEmployeesCsv(tid) {
+// `still`: are the account and the organisation it was asked for still on show? Asked once the file is here: with
+// another on show it is not saved, for neither its name nor its content says whose people it lists (the final
+// security review, screens-3)
+export async function downloadEmployeesCsv(tid, still = () => true) {
   let res;
   try {
     res = await call(`${mg(tid)}/export/employees.csv`, {});
@@ -1211,7 +1214,8 @@ export async function downloadEmployeesCsv(tid) {
     if (e.status === 401) return;          // signed out already - nothing to report
     throw e;
   }
-  saveFile("risk_scores.csv", await res.blob());   // its address let go after a minute, never at once (F4)
+  const file = await res.blob();
+  if (still()) saveFile("risk_scores.csv", file);   // its address let go after a minute, never at once (F4)
 }
 
 // --- management: integration (webhook + beacon config, secret rotation) ---
