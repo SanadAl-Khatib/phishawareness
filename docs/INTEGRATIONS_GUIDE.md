@@ -160,6 +160,12 @@ As GoPhish records sends/opens/clicks/submits, the existing **GoPhish sync** (or
 the webhook) pulls that event *metadata* in and the engine scores it - so a
 campaign you launched here shows up on the dashboards automatically.
 
+If the connection breaks after GoPhish has the launch, the console says that the
+campaign may have gone out. Do not launch it again: press **Sync now** first. A
+campaign that did go out then appears in the list. The audit log keeps who
+launched it, with its tier and vector (`gophish_launch_campaign`, `confirmed`:
+false).
+
 GoPhish starts sending as soon as it has the campaign, a moment before this
 platform has saved the link to it. What its webhook tells while the launch is
 still being saved finds no campaign here and is not stored ("unmapped" in the

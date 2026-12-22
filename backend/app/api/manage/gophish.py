@@ -86,13 +86,20 @@ def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
         raise HTTPException(404, "tenant not found")
     if body.base_url is not None:
         bu = body.base_url.strip()
+        if any(c.isspace() or not c.isprintable() for c in bu):
+            raise HTTPException(400, "base_url holds a space or a line break - enter it without")
         if bu and not bu.lower().startswith(("http://", "https://")):
             raise HTTPException(400, "base_url must be an http(s) URL")
         if bu:
             _allowed_host(bu, t)
         t.gophish_base_url = bu or None
     if body.api_key is not None:
-        t.gophish_api_key = body.api_key.strip() or None
+        key = body.api_key.strip()
+        # one that no header can carry is not saved: the error of its first use quoted it (be-data-8)
+        if not (key.isascii() and (key.isprintable() or not key)):
+            raise HTTPException(400, "The API key holds a line break or another character that no GoPhish "
+                                     "key has - copy it again, in one piece.")
+        t.gophish_api_key = key or None
     # verify_tls has no natural "empty" sentinel like the string fields
     # above, so distinguish "omitted" (leave unchanged) from "explicitly
     # sent" (set the override, `null` included) via model_fields_set.
@@ -263,6 +270,11 @@ class LaunchCampaignIn(BaseModel):
 LAUNCHED_NOT_RECORDED = ("GoPhish has launched this campaign - its number {id}, Tier {tier}, {vector} - but "
                          "it could not be recorded here. Do not launch it again: an administrator's Sync now "
                          "adds it, with its recipients.")
+# a launch GoPhish took - or may have - and did not confirm (N3781): the connection broke off, nothing came in
+# time, or what came could not be read
+LAUNCH_NOT_CONFIRMED = ("GoPhish did not confirm this launch - Tier {tier}, {vector} -, and it may have "
+                        "gone out. Do not launch it again before an administrator's Sync now shows whether "
+                        "it did.")
 RECIPIENTS_NOT_RECORDED = ("The campaign is recorded here, but its recipients could not be: an "
                            "administrator's Sync now adds them.")
 # a sync knows neither the tier nor the vector chosen at the launch, and the campaign is scored by the ones on
@@ -281,6 +293,26 @@ def _unless_as_launched(words: str, recorded: tuple, launched: tuple) -> str | N
         return None
     (as_tier, as_vector), (tier, vector) = recorded, launched
     return words.format(as_tier=as_tier, as_vector=as_vector.value, tier=tier, vector=vector.value)
+
+
+def _not_confirmed(db: Session, tenant_id: str, actor: CurrentUser, detail: dict, launched: tuple,
+                   why: _gp.GoPhishError) -> HTTPException:
+    """The answer to a launch that may have gone out: the sentence, once who launched what is on record - in
+    the log alone when the database does not take it."""
+    tier, vector = launched
+    try:
+        _audit(db, tenant_id, actor.email, "gophish_launch_campaign",
+               {**detail, "gophish_id": None, "confirmed": False, "tier": tier,
+                "attack_vector": vector.value})
+        db.commit()
+    except (SQLAlchemyError, NulInText) as e:
+        db.rollback()
+        log.error("launch in tenant %s: GoPhish did not confirm a launch - Tier %s, %s, by account %s - "
+                  "(%s), which could not be recorded (%s)", tenant_id, tier, vector.value, actor.id,
+                  one_line(why), type(e).__name__)
+    return HTTPException(502, " ".join(filter(None, [
+        LAUNCH_NOT_CONFIRMED.format(tier=tier, vector=vector.value),
+        _unless_as_launched(SYNCED_OTHERWISE, SYNCED_AS, launched)])))
 
 
 def _record_launch(db: Session, tenant_id: str, gid: str, new: m.Campaign, actor: str,
@@ -379,22 +411,24 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
                 "Update the group with 'Push group from roster' first."))
         give_back(db)           # that question took one again
 
+    launched = (body.tier, vec)
+    detail = {"name": body.name, "template": body.template, "page": body.page, "group": body.group,
+              "authorized": True, "password_capture_warning": bool(warning)}
     try:
         res = _gpa.create_campaign(t, body.model_dump())
     except _gp.GoPhishError as e:
+        if e.may_have_arrived:
+            raise _not_confirmed(db, tenant_id, user, detail, launched, e) from e
         raise _gp_error(e) from e
 
     gid = str(res.get("id")) if res.get("id") is not None else None
-    detail = {"name": body.name, "gophish_id": gid, "template": body.template,
-              "page": body.page, "group": body.group, "authorized": True,
-              "password_capture_warning": bool(warning)}
+    detail["gophish_id"] = gid
     if not gid:
         _audit(db, tenant_id, user.email, "gophish_launch_campaign", detail)
         db.commit()
         return {"gophish_id": gid, "local_campaign_id": None, "status": res.get("status"), "warning": warning}
     new = m.Campaign(tenant_id=tenant_id, name=body.name, tier=body.tier, attack_vector=vec,
                      status=m.CampaignStatus.running, external_ref=gid)
-    launched = (body.tier, vec)
     try:
         local_id, recorded = _record_launch(db, tenant_id, gid, new, user.email, detail, _gp.launched_at(res))
     except (SQLAlchemyError, NulInText) as e:

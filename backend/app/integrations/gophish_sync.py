@@ -9,6 +9,7 @@ is recorded (credentials are never stored), exactly like the webhook adapter.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -53,9 +54,11 @@ _EVENT_MAP = {
 
 
 class GoPhishError(Exception):
-    def __init__(self, message: str = "", status: int | None = None):
+    def __init__(self, message: str = "", status: int | None = None, may_have_arrived: bool = False):
         super().__init__(message)
         self.status = status            # GoPhish's HTTP status, when it answered
+        # the request was sent, and what became of it is not known: GoPhish may have done what it asks (N3781)
+        self.may_have_arrived = may_have_arrived
 
 
 class GoPhishNotConfigured(GoPhishError):
@@ -159,19 +162,53 @@ def resolve_conn(tenant):
     return c.base_url, c.api_key, c.verify_tls
 
 
+CANNOT_BE_SENT = ("the saved GoPhish address or API key holds a space, a line break or another character "
+                  "that cannot be sent - enter them again")
+NOT_IN_TIME = "GoPhish did not answer in time"
+BROKE_OFF = "the connection to GoPhish broke off before its answer was complete"
+UNREADABLE = "GoPhish's answer could not be read - check that the address is GoPhish's"
+_PROXY_LOST_IT = (502, 504)         # a proxy's, before GoPhish: it had no answer, or waited too long for one
+
+
+def ask(req, timeout, verify, words=lambda refused: refused.reason) -> bytes:
+    """One question to GoPhish: its whole answer. Whatever goes wrong is a GoPhishError - `words` gives an
+    HTTP refusal's own - and which of our sentences it is, the stage decides: urllib raises a URLError while
+    it connects and sends, anything else comes after the request was sent (may_have_arrived, N3781). No
+    sentence quotes what was sent: the refusal of a key with a line break in it quotes the whole key
+    (be-data-8)."""
+    try:
+        with outbound.open_url(req, timeout=timeout, verify=verify) as r:
+            return outbound.read_answer(r)
+    except urllib.error.HTTPError as e:
+        raise GoPhishError(f"GoPhish API error {e.code}: {words(e)}", status=e.code,
+                           may_have_arrived=e.code in _PROXY_LOST_IT) from e
+    except urllib.error.URLError as e:
+        raise GoPhishError(f"cannot reach GoPhish ({e.reason})") from e
+    except outbound.HostNotAllowed as e:
+        raise GoPhishError(str(e)) from e
+    except (http.client.InvalidURL, ValueError):            # its header or its address, before it was sent
+        raise GoPhishError(CANNOT_BE_SENT) from None
+    except TimeoutError as e:
+        raise GoPhishError(NOT_IN_TIME, may_have_arrived=True) from e
+    except outbound.AnswerTooLarge as e:
+        raise GoPhishError(f"GoPhish's answer cannot be taken: {e}", may_have_arrived=True) from e
+    except (http.client.HTTPException, OSError) as e:
+        raise GoPhishError(BROKE_OFF, may_have_arrived=True) from e
+
+
+def read_json(answer: bytes):
+    """GoPhish's answer as JSON - of a wrong address it is most often a page."""
+    try:
+        return json.loads(answer.decode())
+    except (ValueError, RecursionError) as e:
+        raise GoPhishError(UNREADABLE, may_have_arrived=True) from e
+
+
 def _get(base, key, path, verify):
     if not base or not key:
         raise GoPhishError("GoPhish base URL or API key not configured")
     req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + key})
-    try:
-        with outbound.open_url(req, timeout=20, verify=verify) as r:
-            return json.loads(outbound.read_answer(r).decode())
-    except urllib.error.HTTPError as e:
-        raise GoPhishError(f"GoPhish API error {e.code}: {e.reason}") from e
-    except urllib.error.URLError as e:
-        raise GoPhishError(f"cannot reach GoPhish ({e.reason})") from e
-    except (ValueError, TimeoutError, outbound.AnswerTooLarge) as e:
-        raise GoPhishError(str(e)) from e
+    return read_json(ask(req, 20, verify))
 
 
 def list_campaigns(tenant):

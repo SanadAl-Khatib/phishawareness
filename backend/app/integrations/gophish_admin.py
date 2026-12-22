@@ -19,7 +19,15 @@ from typing import NamedTuple
 
 from app.config import settings
 from app.integrations import outbound
-from app.integrations.gophish_sync import GoPhishError, connection, launched_at, resolve_conn
+from app.integrations.gophish_sync import (
+    UNREADABLE,
+    GoPhishError,
+    ask,
+    connection,
+    launched_at,
+    read_json,
+    resolve_conn,
+)
 from app.tenancy import is_only_tenant
 
 
@@ -41,17 +49,8 @@ def _request(base, key, method, path, body=None, verify=True):
         base + path, data=data, method=method,
         headers={"Authorization": "Bearer " + key,
                  "Content-Type": "application/json"})
-    try:
-        with outbound.open_url(req, timeout=25, verify=verify) as r:
-            raw = outbound.read_answer(r).decode()
-            return json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as e:
-        raise GoPhishError(f"GoPhish API error {e.code}: {_gophish_message(e) or e.reason}",
-                           status=e.code) from e
-    except urllib.error.URLError as e:
-        raise GoPhishError(f"cannot reach GoPhish ({e.reason})") from e
-    except (ValueError, TimeoutError, outbound.AnswerTooLarge) as e:
-        raise GoPhishError(str(e)) from e
+    answer = ask(req, 25, verify, words=lambda refused: _gophish_message(refused) or refused.reason)
+    return read_json(answer) if answer else {}
 
 
 # --- pickers (read-only): content the operator authored in GoPhish --------
@@ -149,7 +148,10 @@ def create_campaign(tenant, spec: dict):
         body["launch_date"] = spec["launch_date"]
     if spec.get("send_by_date"):
         body["send_by_date"] = spec["send_by_date"]
-    return _request(base, key, "POST", "/api/campaigns/", body, v)
+    launched = _request(base, key, "POST", "/api/campaigns/", body, v)
+    if not isinstance(launched, dict):          # taken, by whatever answered so
+        raise GoPhishError(UNREADABLE, may_have_arrived=True)
+    return launched
 
 
 def complete_campaign(tenant, campaign_id):

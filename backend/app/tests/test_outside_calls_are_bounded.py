@@ -158,8 +158,7 @@ def test_a_gophish_that_drips_is_cut_off_at_the_deadline(short, ask, slow):
     with Drip(at_once, dripped) as server:
         took, said = _took(lambda: ask(server.url.rstrip("/")))
     assert took < 2.5                                                     # Drip itself gives up after 4 s
-    # the last read may wait what is left, or none begins after the end: the words differ with it
-    assert "500" in said if slow == "an error's body" else ("longer than" in said or "timed out" in said)
+    assert ("API error 500" if slow == "an error's body" else "GoPhish did not answer in time") in said
 
 
 @ASK
