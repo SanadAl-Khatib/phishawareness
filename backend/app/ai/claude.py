@@ -42,12 +42,16 @@ worker with its send (`_send`'s `permit`): the worker has no context of its own.
 
 THE BOUND (SR-09, N3128): the whole call - the client's build, both attempts and the name lookup, which has
 no timeout of its own (accounts/breach.py) - runs in a worker of this module's own pool (WORKERS, twice the
-calls K6 lets run at once) under one overall deadline, DEADLINE_S (two attempts of 60 s, their connects and a
-margin), as breach.py's pwned_count does. Past it the caller gets the kind `timeout` (its reservation kept)
-while the worker is left to end; `on_end` - K6's in-flight slot - runs when the worker ends, whatever the
-outcome, never before. A call still waiting for a worker at its deadline is cancelled, never sent: the kind
-`busy` (N3307). Every failure is an AIError of its kind (errors.py), noted once a day with the key scrubbed;
-the SDK's own exception never leaves this module.
+calls K6 lets run at once) under one overall deadline, DEADLINE_S (two attempts of 60 s, their connects and
+a margin), as breach.py's pwned_count does. Past it the caller gets the kind `timeout` (its reservation
+kept) while the worker is left to end; `on_end` - K6's in-flight slot - runs when the worker ends, whatever
+the outcome, never before. Nothing more is sent for it by then (N3685, H-a - the final review's AI-1): the
+permit carries until when the caller waits (`until`) and that it has gone (`over` - set as `call` ends,
+however it ends), and client.built holds every attempt to it - no retry whose wait and whole attempt do not
+fit in what is left (the caller is told what Anthropic answered instead), no attempt once the caller is
+gone. So a late worker only waits for the attempt it had sent. A call still waiting for a worker at its
+deadline is cancelled, never sent: the kind `busy` (N3307). Every failure is an AIError of its kind
+(errors.py), noted once a day with the key scrubbed; the SDK's own exception never leaves this module.
 
 No database session is used here: K6 reads the key (client.key_for_call) and reserves, and gives its
 connection back before calling (K-e's no-transaction rule).
@@ -56,6 +60,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import math
 import re
 import threading
 import time
@@ -131,13 +136,20 @@ class Unreserved(RuntimeError):
 @dataclass
 class Permit:
     """What one reservation covers (N3436): max_tokens at most, a fallback or not, the prompt's bytes - and
-    one send: the request claimed for it, and the one client it is sent with (N3483)."""
+    one send: the request claimed for it, the one client it is sent with (N3483), and until when its caller
+    waits for it (N3685)."""
     max_tokens: int
     fallback: bool
     size: int
     sent: bool = False
     request: Any = None
     built: bool = False
+    until: float = math.inf        # time.monotonic() at which its caller gives up (call's deadline - N3685)
+    over: bool = False             # its caller has its answer, or has given up
+
+    def left(self) -> float:
+        """The seconds its caller still waits - nought or less once it has gone."""
+        return 0.0 if self.over else self.until - time.monotonic()
 
 
 _PERMIT: contextvars.ContextVar[Permit | None] = contextvars.ContextVar("claude_permit", default=None)
@@ -227,6 +239,8 @@ def _send(key: str, request: dict, http_client: httpx2.Client | None, started: f
             except ValueError:            # a body that is not JSON
                 raise errors.AIError(errors.ANSWER, status=raw.status_code,
                                      retries_taken=raw.retries_taken) from None
+    except client.CallerGone:
+        raise errors.AIError(errors.TIMEOUT, why="nothing more was sent - its caller had gone") from None
     except anthropic.APIError as exc:
         error = errors.from_exception(exc)
         if error is None:
@@ -243,12 +257,15 @@ def call(key: str, request: dict, *, http_client: httpx2.Client | None = None,
     the caps' permit does not cover it (N3436)."""
     permit = _claim(request)
     started = time.monotonic()
+    permit.until = started + deadline_s
     try:
         return within_deadline(partial(_send, key, request, http_client, started, permit),
                                deadline_s=deadline_s, on_end=on_end)
     except errors.AIError as error:
         errors.note(error, key=key)
         raise
+    finally:
+        permit.over = True
 
 
 def _category(details) -> str | None:

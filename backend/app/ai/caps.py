@@ -43,8 +43,12 @@ draft's `fallbacks="default"`), every run at the table's highest rates.
 THE SETTLE (N3107), on the day the call was reserved, kept with it (a call reserved at 23:59 UTC that answers
 after midnight settles on its own day): the reserved worst case leaves `reserved_micro_usd`, and
 `cost_micro_usd` keeps
-- a call with no answer (a timeout, the network, the overall deadline, a 5xx or 529, an answer that cannot be
-  read - `keeps_reservation`), or a failure of the code: the whole worst case;
+- a call with no answer (a timeout, the network, the overall deadline, an answer that cannot be read -
+  `keeps_reservation`), or a failure of the code: the whole worst case;
+- a call Anthropic answered with an error of its own (a 5xx, a 529 - `keeps_by_attempt`): one attempt's
+  worst case for each attempt made - the whole after the SDK's retry, one when it was not run (a wait too
+  long for the call, client.py; the API's own `x-should-retry: false`): no other attempt is ever sent
+  (N3686);
 - a call that never left this PC (`sent` False - every worker busy until its deadline): nothing, and its draft
   is given back - it is no draft (N3343);
 - any other: the cost measured from its usage.iterations, plus one attempt's worst case when the SDK's retry
@@ -380,9 +384,9 @@ class Caps:
             return self.worst.call, 0
         if error is not None and not error.sent:
             return 0, 1
-        if error is not None and error.keeps_reservation:
-            return self.worst.call, 0
         retried = min(max(int(getattr(outcome, "retries_taken", 0) or 0), 0), ATTEMPTS - 1)
+        if error is not None and error.keeps_reservation:
+            return (1 + retried) * self.worst.attempt if error.keeps_by_attempt else self.worst.call, 0
         return int(getattr(outcome, "cost_micro_usd", 0) or 0) + retried * self.worst.attempt, 0
 
     def _settle_day(self, db: Session, kept: int, back: int) -> None:
