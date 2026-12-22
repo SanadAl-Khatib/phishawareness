@@ -86,7 +86,8 @@ function Formula({ model }) {
         weighed as Tier 2 for a person with no manager on file. When it is added up, r counts at most{" "}
         {figure(c.CAMPAIGN_RISK_CAP)}.</P>
       <P><strong>Layer 3 - the decay.</strong> <code>w = 0.5^(age_days / {figure(c.DECAY_HALF_LIFE_DAYS)})</code>, and a
-        campaign's residual today is <code>r x w</code>.{" "}
+        campaign's residual today is <code>r x w</code>. A campaign's age counts from its date; a local run's from its
+        send.{" "}
         <code>average = sum(r x w) / max(sum(w), {figure(c.EVIDENCE_FLOOR)})</code> - the evidence floor makes a lone,
         old campaign fade; <code>peak = max(r x w)</code>; <code>blend = alpha x peak + (1 - alpha) x average</code>.
         This organisation's HRS is {MODE[model.mode]}{model.mode === "blend" ? `, alpha ${figure(model.alpha)}` : ""},

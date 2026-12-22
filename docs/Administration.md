@@ -136,7 +136,7 @@ A department viewer's dashboards are their department's: its people, their score
 reached them - those in which one of its people was targeted or has an event recorded (events can come without a
 target: sent through the events API or imported from a CSV - `POST /api/v1/tenants/{tid}/events`, `/events/csv`). The
 Overview's count of campaigns is the same; when no campaign has reached the department yet, its campaigns panel says
-so.
+so. A local run reaches them when it is sent; until then it is in none of their lists.
 
 **Campaign alerts** - the bell in the top bar, with an organisation open - lists the newest campaigns where someone
 submitted credentials (up to six) and counts the submissions that are new to you. What you were shown is kept on the
@@ -698,7 +698,9 @@ does not use port 8000, set `SIM_LANDING_BASE` in `backend/.env` to
 
 **In the rest of the console** a run is a campaign: it counts in the scores,
 the Overview, the trends and Campaign alerts, and a department viewer sees it
-there when it reached their department, but never its drafts or its inbox.
+there once it was sent to someone of their department, but never its drafts or
+its inbox. A run's age counts from its send, however long before that it was
+made.
 **Manage > Campaigns** lists it as a local run. Its status, tier, attack
 vector and GoPhish link cannot be changed there. Deleting it there deletes its
 drafts, its emails and its events. Removing a person from the roster removes

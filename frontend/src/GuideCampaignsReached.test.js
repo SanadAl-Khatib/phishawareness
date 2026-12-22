@@ -24,6 +24,21 @@ test("the guide says a department viewer's campaigns are those its people were t
   expect(guide()).not.toContain("from the landing-page beacon)");
 });
 
+// Phase 9c (N3646, Doc-f): a local run's targets are written as it is made, but it reaches nobody before its send - both
+// documents say when a viewer sees it, as the one filter of their lists has it
+test("a local run is in a department viewer's lists from its send on: the guide, SECURITY.md and the filter", () => {
+  const SAID = "A local run reaches them when it is sent; until then it is in none of their lists.";
+  const viewers = guide().slice(guide().indexOf("A department viewer's dashboards are their department's:"));
+  expect(viewers.slice(0, viewers.indexOf("**Campaign alerts**"))).toContain(SAID);
+  const security = read("SECURITY.md").replace(/\s+/g, " ");
+  expect(security).toContain(`is left out of every list and count, as if it did not exist. ${SAID}`);
+  expect(guide()).toContain("a department viewer sees it there once it was sent to someone of their department");
+  const filter = body(read("backend", "app", "api", "security.py"), "visible_campaign_filter").replace(/\s+/g, " ");
+  expect(filter).toContain("if dept_filter_for(user):");
+  expect(filter).toContain("run.sent_at.is_(None))");
+  expect(filter).toContain("~unsent.exists()]");
+});
+
 // a function of a Python file, from its `def` to the next top-level `@router`, `def` or `class`
 const body = (text, name) => {
   const at = text.indexOf(`\ndef ${name}(`);

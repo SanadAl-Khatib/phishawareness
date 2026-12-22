@@ -58,6 +58,19 @@ describe("the specification's Layer 3", () => {
     expect(spec()).not.toMatch(/90-day half-life|age_days \/ 90\b/);
   });
 
+  // Phase 9c (N3660, Doc-f): the send dates a local run's campaign, so a run made days before it is as old as its send
+  test("says from when a campaign's age counts: its date, a local run's send - as the send and the scores have it", () => {
+    const SAID = "A campaign's age counts from its date; a local run's from its send.";
+    expect(spec()).toContain(SAID);
+    expect(read("frontend", "src", "components", "ScoreCalculation.jsx").replace(/\s+/g, " ")).toContain(SAID);
+    expect(read("docs", "Administration.md").replace(/\s+/g, " ")).toContain("A run's age counts from its send, however "
+      + "long before that it was made.");
+    const runs = read("backend", "app", "api", "sim_runs.py");
+    const send = runs.slice(runs.indexOf("\ndef send_run("), runs.indexOf("\ndef _record_sent("));
+    expect(send).toMatch(/\n {4}campaign\.created_at = now\b/);
+    expect(read("backend", "app", "scoring", "service.py")).toMatch(/campaign_date=\w+\.created_at/);
+  });
+
   test("as the engine computes it, and with config.py's defaults for the headline", () => {
     const engine = read("backend", "app", "scoring", "engine.py");
     // w halves every half-life; r x w is each campaign's residual, summed over the weights' sum floored at 1 (the

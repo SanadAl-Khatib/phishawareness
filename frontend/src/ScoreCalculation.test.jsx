@@ -136,8 +136,8 @@ describe("the page, from the scoring model read", () => {
       "Layer 2 - the tier. r = CD x T, T the campaign's tier weight - for the HRS Tier 1 x1, Tier 2 x1.3, Tier 3 "
         + "x1.6; for the Susceptibility Index Tier 1 x1.4, Tier 2 x1.2, Tier 3 x1. A Tier 3 campaign is weighed as "
         + "Tier 2 for a person with no manager on file. When it is added up, r counts at most 100.",
-      "Layer 3 - the decay. w = 0.5^(age_days / 180), and a campaign's residual today is r x w. average = sum(r x w) "
-        + "/ max(sum(w), 1) - the evidence floor makes a lone, old campaign fade; peak = max(r x w); blend = alpha x "
+      "Layer 3 - the decay. w = 0.5^(age_days / 180), and a campaign's residual today is r x w. A campaign's age counts "
+        + "from its date; a local run's from its send. average = sum(r x w) / max(sum(w), 1) - the evidence floor makes a lone, old campaign fade; peak = max(r x w); blend = alpha x "
         + "peak + (1 - alpha) x average. This organisation's HRS is the blend, alpha 0.5, from 0 to 100.",
       "The Susceptibility Index is the same average over the Susceptibility Index's r: sum(r_si x w) / max(sum(w) + "
         + "w_ignored, 1), w_ignored the weight of each campaign the person was only sent, from 7 days after its "

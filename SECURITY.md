@@ -39,7 +39,8 @@ Everything an authenticated user reaches is scoped to their tenant by
 department. A departmental viewer is served only the campaigns that reached
 their department's people - one of its active people was targeted or has an
 event in it - and any other campaign is left out of every list and count, as
-if it did not exist. What an account has been shown in Campaign alerts is
+if it did not exist. A local run reaches them when it is sent; until then it is
+in none of their lists. What an account has been shown in Campaign alerts is
 kept on the server, per account and campaign (Phase 8, N1404): the
 campaign's figure of submissions as that account is served it - a number,
 never a name or an address. Each campaign of the campaigns read says the
