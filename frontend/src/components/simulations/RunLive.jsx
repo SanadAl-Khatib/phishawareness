@@ -82,11 +82,8 @@ export default function RunLive({ tenantId, run, onStale }) {
   // the people of the trace, while they are not the inbox's: the inbox is read again, once for each such answer
   const ids = (list) => (list ? list.map((x) => x.employee_id).sort().join() : null);
   const [inTrace, inInbox] = [ids(answers.trace?.people), ids(messages)];
-  const readFor = useRef(null);
   useEffect(() => {
-    if (busy || inTrace === null || inInbox === null || inTrace === inInbox || readFor.current === inTrace) return;
-    readFor.current = inTrace;
-    read();
+    if (!busy && inTrace !== null && inInbox !== null && inTrace !== inInbox) read();
   }, [busy, inTrace, inInbox, read]);
 
   const everyone = [...run.people, ...(messages || []), ...(answers.trace?.people || [])];

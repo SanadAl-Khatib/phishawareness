@@ -9,7 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Simulations from "../Simulations.jsx";
 import RunView from "./RunView.jsx";
-import { STALE_MS, offeredKind, progress, shownDrafts } from "./run.js";
+import { STALE_MS, newest, offeredKind, progress, shownDrafts, standing } from "./run.js";
 import { APPROVE_UNREAD, DRAFT_UNREAD, SEND_UNREAD } from "../../simApi.js";
 import { FAILURES } from "../../draftWords.js";
 import { localDate, localDateTime } from "../../time.js";
@@ -752,6 +752,18 @@ describe("where a run stands (run.js)", () => {
     expect(rest).toEqual([]);
     expect([part.written.id, part.failed.id]).toEqual(["b", "d-refused"]);
     expect(progress(withDrafts(REFUSED, draft({ id: "a" }))).kinds[0].failed).toBeNull();
+  });
+
+  test("what a refused request to draft stands for: the kinds with no newer draft than when it was asked", () => {
+    const kinds = (main, two) => progress(run3(main3({ id: main }), ...(two ? [second({ id: two })] : []))).kinds;
+    const both = { kind: undefined, over: newest(kinds("a", "b")) };
+    expect(standing(null, kinds("a", "b"))).toBeNull();
+    expect(standing(both, kinds("a", "b"))).toEqual({ kind: undefined });                      // every kind, as asked
+    expect(standing(both, kinds("newer", "b"))).toEqual({ kind: "tier2_fallback" });           // that one alone now
+    expect(standing(both, kinds("newer", "newer too"))).toBeNull();
+    const one = { kind: "tier2_fallback", over: newest(kinds("a")) };
+    expect(standing(one, kinds("newer"))).toEqual({ kind: "tier2_fallback" });
+    expect(standing(one, kinds("a", "b"))).toBeNull();
   });
 
   test("the kind a simulated or a kept draft is offered for", () => {
