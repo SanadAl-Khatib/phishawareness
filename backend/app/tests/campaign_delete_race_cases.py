@@ -1,0 +1,300 @@
+"""Manage's delete of a campaign at the same moment as another request that writes it (Phase 9c, D-b - the
+brief's "delete against send / halt"), shared by the SQLite tests (test_campaign_delete_races.py) and
+test_postgres.py.
+
+The delete took the events, the targets and the scores, then the campaign with what cascades from it (a
+local run's row, drafts and messages). On Postgres the others take some of the same rows the other way
+round - the send its run's row, then the targets and the campaign; the halt and the complete the run's row,
+then the campaign - so each could wait for the other: a deadlock, one of the two a 500. And an event stored
+between the delete's first statement and its last was left behind: the campaign's DELETE failed that
+event's foreign key, a 500. Now the delete holds every row it takes before its first DELETE
+(manage.campaigns._hold_for_delete), and never waits for the campaign's row while it holds another. Each
+case answers 200 or the run's 404, never a 500, and leaves nothing of the campaign.
+
+One of the two is paused right before a statement of its own; the other runs meanwhile until it ends or
+waits at a lock the first one holds; then the first goes on (local_run_draft_race_cases holds a draft or a
+kept copy against the delete the same way). Each case makes its own organisation (Postgres's database is
+shared and outlives a run)."""
+from __future__ import annotations
+
+import threading
+from contextlib import contextmanager
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import event, select
+
+import app.db.base as base
+from app.api import sim_runs
+from app.api.manage import campaigns as manage_campaigns
+from app.api.two_step import BUSY
+from app.db import models as m
+from app.main import app
+from app.tests.gophish_race_cases import STORE, Told
+from app.tests.local_run_draft_race_cases import WAIT, _before, _organisation, _run, _waits_or_ends
+from app.tests.local_runs import draft, runs_path, signed_in
+
+DELETE_CAMPAIGN = "DELETE FROM campaigns"
+GONE = (404, sim_runs.RUN_NOT_FOUND)
+
+
+def _said(r, key: str) -> tuple:
+    """An answer: its status code, and its `key` - or its refusal's words, or the text of one that is no JSON
+    (a 500)."""
+    try:
+        body = r.json()
+    except ValueError:
+        return r.status_code, r.text
+    return r.status_code, body[key] if key in body else body["detail"]
+
+
+def _client() -> TestClient:
+    return TestClient(app, raise_server_exceptions=False)       # a 500 is an answer to compare here
+
+
+class Run:
+    """A local run of two people with its draft approved - sent when `sent` - and an operator signed in."""
+
+    def __init__(self, *, sent: bool):
+        self.tid, people = _organisation()
+        self.auth, _ = signed_in(self.tid, "operator")
+        self.id = _run(self.tid, people, self.auth)
+        draft(self.id)
+        if sent:
+            assert self.ask("send") == (200, "running")
+
+    def ask(self, what: str) -> tuple:
+        """The run's own send, halt or complete: its answer, and the run's status in it."""
+        return _said(_client().post(runs_path(self.tid, f"/{self.id}/{what}"), headers=self.auth,
+                                    json={"authorized": True} if what == "send" else None), "status")
+
+    def delete(self) -> tuple:
+        return deleted(self.tid, self.id, self.auth)
+
+
+def deleted(tid: str, campaign_id: str, auth: dict) -> tuple:
+    """Manage's delete of the campaign: its answer, and the id it says it deleted."""
+    return _said(_client().delete(f"/api/v1/tenants/{tid}/manage/campaigns/{campaign_id}", headers=auth),
+                 "deleted")
+
+
+def left(campaign_id: str) -> dict:
+    """What is still stored of the campaign, by table: {table: rows} - {} when nothing is."""
+    tables = (m.InteractionEvent, m.CampaignTarget, m.CampaignScoreRow, m.SimRun, m.AIDraft, m.SimMessage)
+    with base.SessionLocal() as s:
+        rows = {t.__tablename__: len(s.scalars(select(t.campaign_id)
+                                               .where(t.campaign_id == campaign_id)).all()) for t in tables}
+        rows["campaigns"] = int(s.get(m.Campaign, campaign_id) is not None)
+    return {table: n for table, n in rows.items() if n}
+
+
+@contextmanager
+def _after(prefix: str, act):
+    """`act()` once, right after the first statement that starts with `prefix` (_before's other side): the row
+    written, its transaction still open. Yields whether it ran."""
+    done: list = []
+
+    def hook(conn, cursor, statement, parameters, context, executemany):
+        if not done and statement.lstrip().startswith(prefix):
+            done.append(True)
+            act()
+    event.listen(base.engine, "after_cursor_execute", hook)
+    try:
+        yield done
+    finally:
+        event.remove(base.engine, "after_cursor_execute", hook)
+
+
+def at_once(first, second, statement: str, pause=_before) -> tuple:
+    """`first()` paused right before its first statement that starts with `statement` (right after it:
+    `pause=_after`), while `second()` runs until it ends or waits at a lock; then the rest of the first. Both
+    answers."""
+    said: dict = {}
+
+    def go():
+        try:
+            said["second"] = second()
+        except BaseException as exc:  # noqa: BLE001 - the case shows what it was
+            said["second"] = repr(exc)
+    other = threading.Thread(target=go)
+
+    def meanwhile():
+        other.start()
+        _waits_or_ends(other)
+    with pause(statement, meanwhile) as paused:
+        answer = first()
+    assert paused, f"the first request ran no {statement!r}"
+    other.join(3 * WAIT)
+    return answer, said.get("second")
+
+
+def _holds(answers: tuple, want: tuple, campaign_id: str) -> None:
+    """Both answers as wanted, and nothing of the campaign left."""
+    assert answers == want, answers
+    assert left(campaign_id) == {}, left(campaign_id)
+
+
+def a_delete_as_the_run_is_sent_waits_for_the_send():
+    """The send holds its run's row (its claim) and is about to write its people's targets and messages."""
+    run = Run(sent=False)
+    _holds(at_once(lambda: run.ask("send"), run.delete, "INSERT INTO sim_messages"),
+           ((200, "running"), (200, run.id)), run.id)
+
+
+def a_send_as_the_run_is_deleted_finds_it_gone():
+    run = Run(sent=False)
+    _holds(at_once(run.delete, lambda: run.ask("send"), DELETE_CAMPAIGN), ((200, run.id), GONE), run.id)
+
+
+def a_delete_as_the_run_ends_waits_for_its_end():
+    """The halt, and the complete: each holds its run's row and is about to write the campaign's status."""
+    for what, status in (("halt", "halted"), ("complete", "completed")):
+        run = Run(sent=True)
+        _holds(at_once(lambda run=run, what=what: run.ask(what), run.delete, "UPDATE campaigns SET status"),
+               ((200, status), (200, run.id)), run.id)
+
+
+def an_end_as_the_run_is_deleted_finds_it_gone():
+    for what in ("halt", "complete"):
+        run = Run(sent=True)
+        _holds(at_once(run.delete, lambda run=run, what=what: run.ask(what), DELETE_CAMPAIGN),
+               ((200, run.id), GONE), run.id)
+
+
+def a_delete_as_an_event_is_stored_takes_it_too():
+    """A webhook's delivery holds its recipient's row and is about to store its event."""
+    told = Told()
+    auth, _ = signed_in(told.tid, "operator")
+    _holds(at_once(told.deliver, lambda: deleted(told.tid, told.cid, auth), STORE),
+           ((200, "recorded"), (200, told.cid)), told.cid)
+
+
+def an_event_told_as_its_campaign_is_deleted_is_not_stored():
+    told = Told()
+    auth, _ = signed_in(told.tid, "operator")
+    _holds(at_once(lambda: deleted(told.tid, told.cid, auth), told.deliver, DELETE_CAMPAIGN),
+           ((200, told.cid), (200, "ignored")), told.cid)
+
+
+def a_delete_as_the_events_api_stores_takes_it_too():
+    """The events API holds no recipient: its INSERT - made, not committed yet - has the campaign's row alone
+    (its foreign key's hold)."""
+    told = Told()
+    auth, _ = signed_in(told.tid, "operator")
+    row = {"campaign_id": told.cid, "employee_id": told.eid, "event_type": "clicked"}
+
+    def post():
+        return _said(_client().post(f"/api/v1/tenants/{told.tid}/events", headers=auth,
+                                    json={"events": [row]}), "ingested")
+    _holds(at_once(post, lambda: deleted(told.tid, told.cid, auth), STORE, _after),
+           ((200, 1), (200, told.cid)), told.cid)
+
+
+def a_delete_as_the_scores_are_computed_again_takes_them_too():
+    """A recompute has deleted the organisation's scores and is about to store the new ones - the campaign's
+    among them - under the organisation's lock."""
+    told = Told()
+    auth, _ = signed_in(told.tid, "org_admin")
+    assert told.deliver() == (200, "recorded")
+
+    def recompute():
+        return _said(_client().post(f"/api/v1/tenants/{told.tid}/recompute", headers=auth), "campaign_scores")
+    assert recompute() == (200, 1)
+    _holds(at_once(recompute, lambda: deleted(told.tid, told.cid, auth), "INSERT INTO campaign_scores"),
+           ((200, 1), (200, told.cid)), told.cid)
+
+
+def _edited(told: Told, auth: dict, change: dict):
+    """Manage's edit of the campaign, to be called: its answer, and the field it changed."""
+    path, (field,) = f"/api/v1/tenants/{told.tid}/manage/campaigns/{told.cid}", change
+    return lambda: _said(_client().patch(path, headers=auth, json=change), field)
+
+
+def a_delete_as_its_link_is_changed_waits_for_the_edit():
+    """Manage's edit of the GoPhish link has blanked its recipients' rids - it holds their rows - and is about
+    to write the campaign's: a delete that held the campaign while it waited for them would deadlock with
+    it."""
+    told = Told()
+    auth, _ = signed_in(told.tid, "operator")
+    _holds(at_once(_edited(told, auth, {"external_ref": ""}), lambda: deleted(told.tid, told.cid, auth),
+                   "UPDATE campaign_targets", _after), ((200, ""), (200, told.cid)), told.cid)
+
+
+def an_edit_as_its_campaign_is_deleted_finds_it_gone():
+    """The edit has read the campaign when the delete comes, and ends before the edit writes: 404 - for its
+    name, and for its link (which writes the recipients too)."""
+    for change in ({"name": "Renamed"}, {"external_ref": ""}):
+        told = Told()
+        auth, _ = signed_in(told.tid, "operator")
+        _holds(at_once(_edited(told, auth, change),
+                       lambda told=told, auth=auth: deleted(told.tid, told.cid, auth),
+                       "SELECT campaigns.", _after), ((404, "campaign not found"), (200, told.cid)), told.cid)
+
+
+def a_delete_right_after_an_edit_leaves_the_edit_its_answer():
+    """The campaign deleted between the edit's commit and its answer: the edit was made - 200 with what it
+    stored, never a 500 for a campaign it cannot read again."""
+    told = Told()
+    auth, _ = signed_in(told.tid, "operator")
+    said: list = []
+
+    def committed(_session):
+        if wrote and not said:
+            said.append(None)                    # once: the delete below commits too
+            other = threading.Thread(target=lambda: said.append(deleted(told.tid, told.cid, auth)))
+            other.start()
+            other.join(WAIT)
+    with _after("UPDATE campaigns SET", lambda: None) as wrote:
+        event.listen(base.SessionLocal, "after_commit", committed)
+        try:
+            answer = _edited(told, auth, {"name": "Renamed"})()
+        finally:
+            event.remove(base.SessionLocal, "after_commit", committed)
+    _holds((answer, said[-1]), ((200, "Renamed"), (200, told.cid)), told.cid)
+
+
+CASES = [a_delete_as_the_run_is_sent_waits_for_the_send, a_send_as_the_run_is_deleted_finds_it_gone,
+         a_delete_as_the_run_ends_waits_for_its_end, an_end_as_the_run_is_deleted_finds_it_gone,
+         a_delete_as_an_event_is_stored_takes_it_too, an_event_told_as_its_campaign_is_deleted_is_not_stored,
+         a_delete_as_the_events_api_stores_takes_it_too,
+         a_delete_as_the_scores_are_computed_again_takes_them_too,
+         a_delete_as_its_link_is_changed_waits_for_the_edit,
+         an_edit_as_its_campaign_is_deleted_finds_it_gone,
+         a_delete_right_after_an_edit_leaves_the_edit_its_answer]
+
+
+# --- Postgres's alone (SQLite holds nothing before the delete's first DELETE) -------------------------------
+def a_second_delete_at_once_finds_the_campaign_gone():
+    run = Run(sent=True)
+    _holds(at_once(run.delete, run.delete, DELETE_CAMPAIGN),
+           ((200, run.id), (404, "campaign not found")), run.id)
+
+
+def a_campaign_held_every_time_is_busy_and_nothing_is_deleted():
+    """The campaign's row held by another request at the delete's one try (HOLD_TRIES here: 1): it lets go
+    of all it held - the run's row can be taken - and waits; then 503 with Retry-After, everything still
+    there."""
+    run = Run(sent=True)
+    before = left(run.id)
+    answers: list = []
+
+    def go():
+        r = _client().delete(f"/api/v1/tenants/{run.tid}/manage/campaigns/{run.id}", headers=run.auth)
+        answers.append((*_said(r, "deleted"), r.headers.get("retry-after")))
+    with pytest.MonkeyPatch.context() as mp, base.SessionLocal() as other:
+        mp.setattr(manage_campaigns, "HOLD_TRIES", 1)
+        other.execute(select(m.Campaign.id).where(m.Campaign.id == run.id)
+                      .with_for_update(read=True, key_share=True)).one()
+        deleting = threading.Thread(target=go)
+        deleting.start()
+        _waits_or_ends(deleting)
+        other.execute(select(m.SimRun.campaign_id).where(m.SimRun.campaign_id == run.id)
+                      .with_for_update(nowait=True)).one()
+        other.rollback()
+        deleting.join(WAIT)
+    assert answers == [(503, BUSY, "5")], answers
+    assert left(run.id) == before, left(run.id)
+
+
+POSTGRES_CASES = [a_second_delete_at_once_finds_the_campaign_gone,
+                  a_campaign_held_every_time_is_busy_and_nothing_is_deleted]

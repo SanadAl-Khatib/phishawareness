@@ -4,8 +4,9 @@ GoPhish campaign via `external_ref`)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import case, distinct, func
+from sqlalchemy import case, distinct, func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.api import schemas as s
 from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant, _vec
@@ -18,6 +19,7 @@ from app.api.security import (
     visible_employee_ids,
 )
 from app.api.sim_guards import is_local_run, not_a_local_run, refuse_edit
+from app.api.two_step import BUSY
 from app.db import models as m
 from app.db.base import get_db
 from app.integrations.recipients import (
@@ -147,13 +149,55 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
         c.status = m.CampaignStatus(body.status)
     if body.scheduled_at is not None:
         c.scheduled_at = body.scheduled_at
-    if body.external_ref is not None and body.external_ref != c.external_ref:
-        c.external_ref = body.external_ref
-        forget_rids(db, c.id)     # they belonged to the previously linked campaign
-    _audit(db, tenant_id, user.email, "update_campaign", {"id": campaign_id})
-    db.commit()
+    # a delete of the campaign at the same moment (Phase 9c, D-b; N3529): ended before this write, the
+    # campaign is not found; and the answer is read before the commit, while the campaign's row is held
+    try:
+        if body.external_ref is not None and body.external_ref != c.external_ref:
+            c.external_ref = body.external_ref
+            forget_rids(db, c.id)     # they belonged to the previously linked campaign
+        _audit(db, tenant_id, user.email, "update_campaign", {"id": campaign_id})
+        db.flush()
+    except StaleDataError:
+        db.rollback()
+        raise HTTPException(404, "campaign not found") from None
     db.refresh(c)
-    return _campaign_out(db, c)
+    out = _campaign_out(db, c)
+    db.commit()
+    return out
+
+
+HOLD_TRIES = 5      # a delete's tries for a campaign other requests hold; then 503 "busy"
+
+
+def _hold_for_delete(db: Session, tenant_id: str, campaign_id: str) -> None:
+    """Every row a delete of the campaign takes, held before its first DELETE (Phase 9c, D-b) - 404 when the
+    campaign is gone. Postgres: without it the delete deadlocked with a local run's send, halt or complete
+    (one of the two a 500), and an event stored between its statements failed the campaign's DELETE (a 500).
+
+    The order is the run's own writes' (N3527): the organisation's row, as every roster writer, the send, the
+    sync and the recompute take it first (tenancy.lock_roster - the id selected, never the row, N2984); the
+    run's row, as the send's claim and the halt take it before the campaign's; its targets', as a landing hit,
+    a webhook and an edit of the link take theirs before the campaign's; then the campaign's - from there on
+    nothing new can refer to it.
+
+    But a draft's store or approval takes the campaign's row before the run's (sim_runs._hold_unsent, N3492),
+    so this never WAITS for that row while it holds another: held by another request, everything is let go,
+    the campaign's row waited for alone, and the whole asked again - HOLD_TRIES times, then 503 (N3528).
+    SQLite: only reads - its one writer has the database from its first DELETE on."""
+    run, t = m.SimRun.campaign_id, m.CampaignTarget
+    campaign = select(m.Campaign.id).where(m.Campaign.id == campaign_id)
+    for _ in range(HOLD_TRIES):
+        db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True)).all()
+        db.execute(select(run).where(run == campaign_id).with_for_update()).all()
+        db.execute(select(t.id).where(t.campaign_id == campaign_id).with_for_update()).all()
+        if db.execute(campaign.with_for_update(skip_locked=True)).first() is not None:
+            return
+        db.rollback()
+        there = db.execute(campaign.with_for_update()).first() is not None       # held by nothing of ours
+        db.rollback()
+        if not there:
+            raise HTTPException(404, "campaign not found")
+    raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
 
 
 @router.delete("/campaigns/{campaign_id}")
@@ -163,6 +207,7 @@ def delete_campaign(tenant_id: str, campaign_id: str,
     c = db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).first()
     if not c:
         raise HTTPException(404, "campaign not found")
+    _hold_for_delete(db, tenant_id, campaign_id)
     # remove dependent rows, then the campaign - a local run's row, drafts and messages go with it in this
     # same step, by the database's cascades (Phase 9c, R7; decision 43 (1))
     db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()

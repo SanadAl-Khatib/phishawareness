@@ -2112,3 +2112,15 @@ def test_manages_campaign_figures_on_postgres(client, case):
     """Phase 9c, D3: a campaign's sends apart from its events and a person's dwell counted once, as Postgres
     counts them."""
     case()
+
+
+from app.tests import campaign_delete_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", campaign_delete_race_cases.CASES + campaign_delete_race_cases.POSTGRES_CASES,
+                         ids=lambda case: case.__name__)
+def test_a_campaigns_delete_and_another_write_of_it_at_once_on_postgres(client, case):
+    """Phase 9c, D-b: Manage's delete holds every row it takes before its first DELETE - the organisation's,
+    the run's, the targets', then the campaign's, which it never waits for while it holds another - so it
+    never deadlocks with the run's send, halt or complete, and no event is stored between its statements."""
+    case()
