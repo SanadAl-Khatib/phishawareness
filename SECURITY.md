@@ -30,7 +30,8 @@ in with regression tests (`backend/app/tests/test_security.py`,
 | Portal admin | **Delegated**: the portal server checks the password and the authenticator's code (one call, one answer whichever is wrong) at the backend's `/auth/verify`, which starts a separate portal admin session; the portal keeps its token server-side (encrypted, never in the browser), re-checks it at most once a minute for reading and before every change (any method but GET / HEAD / OPTIONS - so a sign-in ended there changes nothing here from that moment while PhishAwareness answers; reading follows within a minute. While PhishAwareness does not answer, a change goes on for up to 5 minutes after its last good answer, then is refused (503); and for 15 s after a check it did not answer, a change does not ask again) (ended there -> ended here; role and organisation from the answer, which must be about the same account) and refuses after 5 minutes without an answer; the token goes only to the PhishAwareness the session came from | The single connected org |
 | An organisation's scripts | Service token (`Authorization: Bearer pa_svc_...`) - per organisation, scoped, revocable | Only the endpoints of its scopes, for its own organisation |
 | GoPhish server | HMAC-signed webhook | Post event *metadata* for one tenant |
-| Landing page beacon | Shared ingest token | Post event *metadata* for one tenant |
+| Landing page beacon | Shared ingest token | Post event *metadata* for one tenant - for a local run's link, only while that run is running |
+| A local run's link (`/sim/l?rid=...`, Phase 9c) | The link's own random id, and only from a browser on the computer that runs the backend | Record the click and the sent form of that one person in that one running run. It reads nothing back |
 | The two services to each other | Per-tenant service token over REST (`X-Portal-Token`) | The `/portal` signal surface only |
 
 Everything an authenticated user reaches is scoped to their tenant by
@@ -57,6 +58,14 @@ log - the account's own reading state, as its last-seen time is. The rows
 go with their account, their campaign and their organisation, and when what
 the account is served changes - a departmental viewer's department, or a
 role to or from departmental viewer.
+
+**Open the console on `localhost`, never on `127.0.0.1`** (Phase 9c). A
+browser keeps cookies by host name, not by port. A local run's landing page
+answers on the computer's own address only (`127.0.0.1` or `[::1]`), so a
+console opened on `localhost` never sends it the console's cookies. A
+request that brings one all the same (the console was opened on
+`127.0.0.1`) gets the "This was a phishing simulation" page, and nothing is
+recorded.
 
 The measurement core **never stores credentials** - by construction
 there is no password/secret column on the event path, and the ingestion
@@ -511,6 +520,68 @@ endpoints actively reject credential-shaped fields.
   a country for a test on one machine (development only - refused in
   production). The super administrator is never checked (no organisation), and
   neither are service tokens (`pa_svc_`): the check is about people's sign-ins.
+- **Claude, the AI provider (Phase 9c):** the emails of an organisation's
+  local runs (below) may be drafted by Claude, Anthropic's model. Every call
+  goes through one package, `backend/app/ai`. *The key* is one for the whole
+  install. The super administrator saves it on the console's AI provider page;
+  every endpoint behind that page (`/api/v1/ai-provider`) is open to that role
+  alone. Saving or removing the key, and changing which organisations may use
+  Claude, each need the administrator's own authenticator code; the model and
+  the caps are saved without one. The key is write-only: no answer, log line
+  or audit entry holds it, and the page says only whether a key is set, when
+  and by whom. It is stored encrypted under `ENCRYPTION_KEY` and re-keyed with
+  the other secrets. Its column (`models.AIKeySecret`) decrypts only in the
+  one read made for a call and refuses every other, so the page opens even
+  when the key cannot be read. It is not accepted while `ENCRYPTION_KEY` is a
+  value published with PhishAwareness. Only an API key's form is accepted -
+  `sk-ant-api`, two digits and a dash, or `sk-ant-usr-`, then 80 to 300
+  letters, digits, dashes or underscores - so that an OAuth token or an Admin
+  key pasted by mistake is refused, never quoted back. *The call* goes to
+  `https://api.anthropic.com` and nowhere else: the address is fixed in the
+  code, a redirect is not followed, and the `ANTHROPIC_*` variables of the
+  server's environment are ignored, except `ANTHROPIC_CUSTOM_HEADERS`, which
+  stops every call while it is set. A call ends for the person who asked after
+  150 seconds at most, and no database transaction is open meanwhile. What is
+  sent is in section 5. *What comes back* is untrusted text. Before a draft is
+  kept, `backend/app/ai/gate.py` takes web and email addresses, phone numbers,
+  HTML, template braces and invisible characters out of it, and stores a draft
+  that is then incomplete or too long as failed. The console draws a draft as
+  text, never as HTML, and the one link of an email is ours, never Claude's.
+  *The caps* are taken before a call is sent: at most two calls at once and
+  one draft at a time for a run; 50 drafts and 5 US dollars a UTC day on a new
+  install, the Test button and sample drafts counted too. A call's worst case
+  is reserved first and then settled to the cost worked out from the answer's
+  token counts. Three failures in a row stop the calls for five minutes.
+  `AI_DRAFTS=off` stops every call; a value that is neither on nor off is
+  taken as off, the safe side for a switch that spends money and sends data
+  out.
+- **Local runs (Phase 9c):** a local run is a small phishing exercise whose
+  emails go to a demo inbox in the console; no email leaves the server. The
+  organisation's administrators, its operators and the super administrator
+  make, approve, send and end one; a departmental viewer is refused (403) on
+  every endpoint of a run, and another organisation's run is answered as not
+  found. The super administrator must have allowed the organisation first. A
+  run takes at most 10 active people of that organisation, each with an
+  address on a reserved domain (`.example`, `.test`, `.invalid`,
+  `.localhost`), which no real mailbox has; this is checked when the run is
+  made and again when it is sent. Nothing is sent before a person has approved
+  the draft each recipient gets and has ticked that the run is authorised.
+  Each recipient's link carries an id of 128 random bits. *The landing page*
+  (`/sim/l`) answers 404, as an unknown address does, unless the request comes
+  from the computer the backend runs on, names that computer's own address
+  (`127.0.0.1` or `[::1]`, never `localhost`) and carries no header a proxy
+  adds. A request that brings a cookie of a console session, or a form that
+  carries anything, records nothing. Its pages are fixed files: no text of a
+  draft is ever put on them, their form fields have no name, so that a sent
+  form is empty, and their content security policy runs only their own
+  scripts, by a nonce made for each answer. The page's script never reads what
+  is typed. A link records only while its run is running: **Halt** and
+  **Complete** end that for good. The other ways to a campaign refuse a local
+  run: a GoPhish link, a change of its status, tier or vector in Manage, and
+  events sent through the API or a CSV file. Each step is on the audit log:
+  the run made, each draft with who asked for it and which model wrote it, the
+  approval, the send with its people, the halt or completion, each open and
+  report pressed in the inbox, and each event of the landing page.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
   session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
@@ -554,14 +625,17 @@ endpoints actively reject credential-shaped fields.
 - **Inbound ingestion:** the GoPhish webhook is HMAC-verified (timing-safe); the
   landing beacon is token-gated. Both store **metadata only**, discard any
   submitted form payload, and reject credential-shaped fields. Both are behind
-  the per-IP rate limiter.
+  the per-IP rate limiter. A local run's landing page (Phase 9c, above) records
+  a click and a sent form itself, on the server; the public beacon still
+  refuses "submitted", and records nothing for a local run that is not running.
 - **Secrets:** integration secrets (webhook/beacon/GoPhish/Entra/LDAP/portal
   service token) are stored write-only - status is exposed as a boolean,
   values are shown once at most (on rotate), and never logged (audit records
   booleans). Every one of these is also **encrypted at rest** with Fernet -
   the six backend Tenant columns (`webhook_secret`, `ingest_token`,
   `gophish_api_key`, `entra_client_secret`, `ldap_bind_password`,
-  `portal_service_token`; `backend/app/crypto.py`) and the portal's own
+  `portal_service_token`; `backend/app/crypto.py`), the install's Claude key
+  (`ai_provider.api_key`, Phase 9c) and the portal's own
   `Setting.pa_service_token` and `TicketConfig.auth_header_value`
   (`portal/app/crypto.py`) - so a database dump or backup never exposes
   these in the clear, not just the API responses. The portal has no
@@ -1120,6 +1194,62 @@ endpoints actively reject credential-shaped fields.
   sessions last - and they count in the summary's number as any question
   that brings no answer does (FX127, N639). One account's daily cap is not
   among them: it refuses a question before the lookup takes it.
+- **Claude and the local runs - what remains (Phase 9c).** (1) Anthropic as a
+  processor, where the super administrator has set a Claude key and allowed an
+  organisation: for each draft, Anthropic (a US company) receives that
+  organisation's name, industry and language, the chosen events' titles,
+  descriptions, tags and dates, the tier, the attack vector and the run's
+  department. The platform never sends it a person's name, email address,
+  phone, office, start date, projects, job title or scores, a manager's name
+  or role, the profile's key contacts or sending domain, the traced link or
+  its id (an event's text: see (2)). Like any HTTPS service it also sees the
+  server's own address, and the client library names its version, the
+  operating system and the Python version. The Test button and a sample draft
+  send no organisation's data. The request pins no processing region. A draft
+  that one Claude model declines may be passed by Anthropic to another of its
+  models. Anthropic deletes API inputs and outputs automatically within 30
+  days, except where it needs them longer to enforce its Usage Policy, to
+  comply with the law or under another agreement; content its automated trust
+  and safety systems flag as violating that policy is kept for up to 2 years,
+  and the scores they gave it for up to 7 (its privacy centre, article
+  7996866: `https://privacy.claude.com`; read on 22 December 2026 - check it
+  again, as it can change). By default it does not train its models on what
+  its commercial products, the API among them, receive or answer (article
+  7996868, read the same day). The operator checks their own data-protection
+  duties and reads Anthropic's usage policy
+  (`https://www.anthropic.com/legal/aup`) before setting a key; removing the
+  key, unticking the organisation or `AI_DRAFTS=off` stops it from the next
+  call on. (2) The platform does not search an event's text for names:
+  addresses and phone numbers are taken out of it before it is sent, but a
+  person's name written in an event's title or description would go to
+  Anthropic. Today only the demo seed writes events, all made up; whoever adds
+  others must keep people out of them. (3) Every copy of the database holds
+  the Claude key, encrypted under this install's `ENCRYPTION_KEY`: a backup,
+  the `.pre-<revision>-<time>.bak` a migration keeps, the demo's kept copy
+  (`demo/phishawareness-demo.kept.db`) and the copies set aside beside it.
+  Protect each as you protect `backend/.env`, which holds the key that opens
+  them. Removing the Claude key leaves it in the copies made before; revoking
+  it in the Claude Console is what retires it. (4) The output check is a list
+  of rules, not a proof: an address written in a way the rules do not know can
+  stay in a draft, as text and never as a link. The approval is the last
+  check, by a person who has read the draft. (5) The caps' day is the UTC day.
+  The spend is an estimate, from token counts and a price table in the code;
+  the Claude Console shows the real figure and can hold a monthly spend limit
+  of its own. A call cut off by a crash or a stop of the server keeps its
+  worst case reserved until midnight UTC, so less may be left for that day
+  than the real spend would leave. The breaker's count is kept in memory and
+  starts again with the server. (6) A local run works only on the computer
+  that runs the backend. In the Docker setup, and behind a reverse proxy, its
+  landing page answers 404, so no run can be followed there. A proxy on the
+  same computer that passes the backend's own address as the host and adds no
+  header of its own is not recognised: it would open the page to whoever
+  reaches the proxy and holds a link. (7) A link stands for its person,
+  whoever opens it: a colleague at the same computer, or a program that opens
+  links, records that person's click. The demo inbox's Open and Report are
+  pressed by a manager in the person's place, and the audit log names the
+  manager. (8) A run's messages hold each person's first name, and in a Tier 3
+  run their manager's name and address, readable in the database as the roster
+  is. They are kept until the run or the person is deleted.
 - **Pages given back by the browser - what remains (Phase 8, G1).** (1) The
   browser's own pictures of a page - the swipe-back preview (Chrome on
   Android, Safari), the tab strip's, the tab switcher's and the system's app
@@ -1197,6 +1327,11 @@ endpoints actively reject credential-shaped fields.
       `PORTAL_COUNTRY_DATA_DIR`) on persistent storage; with a lookup service,
       HTTPS to `api.ipinfo.io` and its token kept like the other secrets - and
       the data-protection check first (§5).
+- [ ] Claude (Phase 9c), where a key is set: outbound HTTPS from the backend
+      to `api.anthropic.com`; the data-protection check and Anthropic's usage
+      policy first (§5); a monthly spend limit in the Claude Console; every
+      copy of the database kept as safe as `backend/.env`. Where Claude is not
+      wanted: `AI_DRAFTS=off` in the backend's environment.
 - [ ] A working **mail** setup for both apps: the alerts, the "This wasn't
       me" reset link and the daily summary are emails.
 - [ ] Use a managed database (Postgres) and back it up; keep the audit log.

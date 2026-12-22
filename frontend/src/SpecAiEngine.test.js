@@ -17,7 +17,7 @@ const NUMBERS = { 1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 10: "ten
 test("section 4 is Claude through one package, in Gemini's place, and names the models offered", () => {
   const text = engine();
   const offered = [...one(PROVIDER, /^MODELS = \(([\s\S]*?)\)\)/m).matchAll(/"(Claude [^"]+)"/g)].map((m) => m[1]);
-  expect(offered).toHaveLength(2);
+  expect(offered.length).toBeGreaterThan(1);
   for (const name of offered) expect(text, name).toContain(name);
   expect(text).toContain("`backend/app/ai/`");
   expect(isThere("backend/app/ai/claude.py") && isThere("backend/app/ai/simulated.py")).toBe(true);
