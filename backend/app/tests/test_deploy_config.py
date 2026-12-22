@@ -296,3 +296,48 @@ def test_database_copies_and_journals_are_never_committed():
                 "backend/..env.0123abcd.tmp/.env", "portal/..env.0123abcd.tmp/.env"):
         run = subprocess.run(["git", "check-ignore", "-q", "--no-index", rel], cwd=repo)
         assert run.returncode == 0, f"{rel} is not git-ignored"
+
+
+# --- what the example files say -----------------------------------------------------------------------------
+def test_every_setting_an_example_file_sets_is_read():
+    """Final security review, docs-9: ACCESS_TOKEN_EXPIRE_MINUTES=480 stood in backend/.env.example and
+    nothing read it. An operator who set 60 believed that a stolen session ended after an hour."""
+    import re
+    root = Path(__file__).resolve().parents[3]
+    readers = {"backend": root / "backend" / "app", "portal": root / "portal" / "app"}
+    for folder, app in readers.items():
+        example = (root / folder / ".env.example").read_text(encoding="utf-8")
+        code = "\n".join(path.read_text(encoding="utf-8") for path in app.rglob("*.py")
+                         if "tests" not in path.parts)
+        names = re.findall(r"^(\w+)=", example, re.M)
+        assert names and [name for name in names if f'"{name}"' not in code] == [], folder
+    compose = COMPOSE.read_text(encoding="utf-8")
+    names = re.findall(r"^(\w+)=", (root / ".env.example").read_text(encoding="utf-8"), re.M)
+    assert names and [name for name in names if "${" + name + ":" not in compose] == []
+
+
+def test_the_example_file_says_how_long_a_session_lasts():
+    """Fixed in the code, and said where the setting that did nothing stood."""
+    from datetime import timedelta
+
+    from app.accounts import sessions
+    assert (sessions.IDLE, sessions.ABSOLUTE) == (timedelta(minutes=30), timedelta(hours=8))
+    example = (Path(__file__).resolve().parents[2] / ".env.example").read_text(encoding="utf-8")
+    assert ("# A sign-in ends after 30 minutes without use, and after 8 hours in any case. Both are\n"
+            "# fixed in the code; no setting changes them.\n") in example
+
+
+def test_the_example_file_says_the_words_use_alembic_takes():
+    """scripts-11: "Set to any value", and `on` was taken as not set: the app then migrated the database its
+    operator wanted to migrate by hand."""
+    import os
+    import subprocess
+    import sys
+    backend = Path(__file__).resolve().parents[2]
+    ask = "from app.config import settings; print(settings.USE_ALEMBIC)"
+    taken = {word: subprocess.run([sys.executable, "-c", ask], cwd=backend, capture_output=True, text=True,
+                                  env={**os.environ, "USE_ALEMBIC": word}, timeout=60).stdout.strip()
+             for word in ("1", "true", "yes", "on", "")}
+    assert taken == {"1": "True", "true": "True", "yes": "True", "on": "False", "": "False"}
+    example = (backend / ".env.example").read_text(encoding="utf-8")
+    assert "Set to 1, true or yes when an" in example and "any value when" not in example
