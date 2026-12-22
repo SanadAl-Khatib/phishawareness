@@ -19,8 +19,9 @@ export const SIMULATED_RUN = "A run is a small phishing exercise on made-up peop
 export const names = (people) => people.map((p) => p.full_name).join(", ");
 
 // People of one name in a run are told apart by a number after it - "Dana Khalil (1)", "(2)" - the same wherever they
-// are shown: by their ids' order, as the server orders a run (name, then id). `all`: whom they are numbered among, so
-// that one keeps the number when the other is gone from a list. As the page reads: two names a space apart are one.
+// are shown: by their ids' order, as the server orders a run (name, then id). `all`: whom they are numbered among -
+// everyone the page has seen in the run (RunView.jsx) -, so that one keeps the number when the other is gone. As the page
+// reads: two names a space apart are one.
 const plain = (name) => name.trim().replace(/\s+/g, " ");
 export function numbered(list, all = list) {
   return list.map((p) => {

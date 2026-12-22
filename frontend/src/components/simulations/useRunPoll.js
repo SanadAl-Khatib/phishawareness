@@ -19,8 +19,9 @@ import { getTrace } from "../../simApi.js";
 // - A round with no answer for LATE_MS - a server that hangs - is told as `late`, and is waited for still.
 // - `ask()`: at once - after an Open, so that it shows now; while a round is on its way, right after it.
 // - What was asked for a status the run no longer has, or a view that is gone, is never drawn (hooks.js useLatest).
-// Answers {answers: {trace, ...}, failed: {trace, ...}, late, live, ask} - `live`: another round comes by itself, and
-// none is late.
+// Answers {answers: {trace, ...}, failed: {trace, ...}, late, live, atEnd, ask} - `live`: another round comes by itself,
+// and none is late; `atEnd`: the last round answered was asked of the ended run, or its trace told the end - what is in
+// `answers` is of the run as it ended, but for what `failed` names (N3655).
 export const POLL_MS = 2_500;
 export const LATE_MS = 10_000;
 const NOTHING_CHANGES_IT = [401, 403, 404];
@@ -30,7 +31,7 @@ const NO_MORE = {};
 
 export function useRunPoll({ tenantId, run, more = NO_MORE, onEnded }) {
   const latest = useLatest();
-  const [state, setState] = useState({ answers: {}, failed: {}, stopped: false, late: false });
+  const [state, setState] = useState({ answers: {}, failed: {}, stopped: false, late: false, atEnd: false });
   const given = useRef(null);
   given.current = { more, onEnded };
   const start = useRef(null);                              // starts a round of the poll that is on now
@@ -67,7 +68,7 @@ export function useRunPoll({ tenantId, run, more = NO_MORE, onEnded }) {
       const of = (status, key) => Object.fromEntries(names.map((name, i) => [name, came[i]])
         .filter(([, r]) => r.status === status).map(([name, r]) => [name, r[key]]));
       setState((was) => ({ answers: { ...was.answers, ...of("fulfilled", "value") }, failed: of("rejected", "reason"),
-                           stopped, late: false }));
+                           stopped, late: false, atEnd: !running || ended }));
       // the longest wait any of the round's reads was told
       const told = Math.max(...came.map((r) => r.reason?.retryAfter || 0)) * 1000;
       if (wanted) timer = setTimeout(round, again ? 0 : Math.max(POLL_MS, told));
@@ -89,6 +90,6 @@ export function useRunPoll({ tenantId, run, more = NO_MORE, onEnded }) {
   }, [tenantId, id, running, latest]);
 
   const ask = useCallback(() => { start.current?.(); }, []);
-  return { answers: state.answers, failed: state.failed, late: state.late,
+  return { answers: state.answers, failed: state.failed, late: state.late, atEnd: state.atEnd,
            live: running && !state.stopped && !state.late, ask };
 }

@@ -24,21 +24,23 @@ import { useRunPoll } from "./useRunPoll.js";
 //   trace has other people than it - once for each such answer, and never while an Open or a Report is on its way: the
 //   read would take their answer's place -, and a refusal about an email that is gone is said at
 //   the inbox's top, with their name.
+// - `remember`: RunView's list of everyone the page has seen in the run, those given to it added: people of one name are
+//   numbered among them, so that one keeps the number - and is named with it - when the other, or they, are gone.
 // - While it runs it is what is watched: it comes to the top of the window when it appears - the run just sent, or a
 //   running one opened -, and never again by itself. Not when it appears because a press was refused, the run running
 //   already (`below`): the head, which says so, is what comes to the top then (RunHead.jsx).
 const MORE = { explanation: getRunExplanation };
 
-export default function RunLive({ tenantId, run, onStale, below }) {
+export default function RunLive({ tenantId, run, remember, onStale, below }) {
   const latest = useLatest();
   const box = useRef(null);
   const watched = useRef(false);                           // brought to the top, or left under the head: once
   const [messages, setMessages] = useState(null);
   const [error, setError] = useState("");
-  const [chosen, setChosen] = useState(null);              // {id, name}: the person; null until the inbox is read
+  const [chosen, setChosen] = useState(null);              // the person's employee_id; null until the inbox is read
   const [busy, setBusy] = useState("");                    // "open:<message id>" or "report:<message id>"
   const [note, setNote] = useState(NOTHING);
-  const { answers, failed, late, live, ask } = useRunPoll({ tenantId, run, more: MORE, onEnded: onStale });
+  const { answers, failed, late, live, atEnd, ask } = useRunPoll({ tenantId, run, more: MORE, onEnded: onStale });
 
   const read = useCallback(() => {
     const current = latest();
@@ -46,7 +48,7 @@ export default function RunLive({ tenantId, run, onStale, below }) {
     getMessages(tenantId, run.id).then((all) => {
       if (!current()) return;
       setMessages(all);
-      setChosen((c) => c || (all.length ? { id: all[0].employee_id, name: all[0].full_name } : null));
+      setChosen((c) => c || (all.length ? all[0].employee_id : null));
     }).catch((e) => current() && setError(e.message));
   }, [tenantId, run.id, latest]);
   useEffect(() => { read(); }, [read]);
@@ -84,32 +86,31 @@ export default function RunLive({ tenantId, run, onStale, below }) {
     if (!busy && inTrace !== null && inInbox !== null && inTrace !== inInbox) read();
   }, [busy, inTrace, inInbox, read]);
 
-  const everyone = [...run.people, ...(messages || []), ...(answers.trace?.people || [])];
+  const everyone = remember([...(messages || []), ...(answers.trace?.people || [])]);
   const inbox = messages && numbered(messages, everyone);
   const trace = answers.trace && { ...answers.trace, people: numbered(answers.trace.people, everyone) };
   const all = inbox?.length ? inbox : trace?.people || [];
-  const person = chosen ? chosen.id : all[0]?.employee_id;
+  const person = chosen || all[0]?.employee_id;
   const one = all.find((x) => x.employee_id === person);
   const signs = trace?.people.find((p) => p.employee_id === person);
-  const name = one?.full_name || signs?.full_name || chosen?.name;
-  const choose = (id) => setChosen({ id, name: all.find((x) => x.employee_id === id)?.full_name });
+  const name = numbered(everyone).find((x) => x.employee_id === person)?.full_name;
   // ended as soon as the trace says so: the run's own read, asked for then, says who ended it
   const running = run.status === "running" && (answers.trace?.status || "running") === "running";
   return (
     <>
       <div className="sim-live" ref={box}>
         <DemoInbox messages={inbox} error={error} onReload={() => !busy && read()} person={person} name={name}
-                   onChoose={choose}
+                   onChoose={setChosen}
                    opened={one?.opened_at || signs?.opened_at} reported={one?.reported_at || signs?.reported_at}
                    running={running} busy={busy} note={note}
                    onOpen={(m) => standIn("open", openMessage, m)}
                    onReport={(m) => standIn("report", reportMessage, m)} />
         <LiveTrace run={run} trace={trace} running={running} live={live} late={late} failed={failed.trace}
-                   onAsk={ask} person={person} name={name} onChoose={choose} />
+                   atEnd={atEnd} onAsk={ask} person={person} name={name} onChoose={setChosen} />
       </div>
       <RunCalculation tenantId={tenantId} run={run} trace={trace} explanation={answers.explanation}
-                      failed={failed} running={running} live={live} onAsk={ask} person={person}
-                      onChoose={choose} />
+                      failed={failed} running={running} live={live} late={late} atEnd={atEnd} onAsk={ask}
+                      person={person} onChoose={setChosen} />
     </>
   );
 }

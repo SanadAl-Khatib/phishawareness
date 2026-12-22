@@ -12,14 +12,14 @@ import App from "../../App.jsx";
 import Simulations from "../Simulations.jsx";
 import RunView from "./RunView.jsx";
 import { STAY_SCORES_ABOVE_S, pointsOf, signals, whenOf } from "./trace.js";
-import { POLL_MS } from "./useRunPoll.js";
+import { LATE_MS, POLL_MS } from "./useRunPoll.js";
 import { localClock, localDate } from "../../time.js";
 import { backend } from "../../test/aiProvider.js";
 import {
   COMPLETED, CONTEXT, CONTEXT_READ, HALTED, MANAGER, MESSAGES, MESSAGES_READ, PEOPLE, RUN, RUNS_READ, RUN_READ, SENT,
   TRACE_READ, act as change, message, ready, row, standIn, trace, traced,
 } from "../../test/simRuns.js";
-import { calculated } from "../../test/explanation.js";
+import { RUN_EXPLANATION_READ, calculated, explainedRun } from "../../test/explanation.js";
 import { deferred, fakeServer, signIn } from "../../test/server.js";
 
 const [ANA, BEN, CY] = PEOPLE;
@@ -350,6 +350,59 @@ describe("as it comes", () => {
     expect(server.sent(TRACE_READ())).toHaveLength(2);
     expect(server.sent(RUN_READ())).toHaveLength(0);
     expect(depth()).toBe("57");
+  });
+
+  // the fourteenth check's ST-3: someone sends the form just before Halt - "as it ended" is said over figures read after
+  // the end alone, on the trace and on the calculation under it
+  describe("Halt pressed here, and the last read", () => {
+    const calculation = () => screen.getByRole("heading", { name: "The calculation" }).closest(".panel");
+    const states = () => [panel(), calculation()].map((p) => p.querySelector(".panel-head").lastElementChild.textContent);
+    const before = trace(SENT, [traced(ANA, { clicked_at: at("16:24"), compromise_depth: 15 })]);
+    async function halted(last, scores = {}) {
+      vi.useFakeTimers();
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      drawn(SENT, [{ body: before }, last, { body: trace(HALTED, [ALL]) }],
+        { [change("halt")]: { body: HALTED }, ...scores });
+      await wait(0);
+      expect(states()).toEqual(["live", "live"]);
+      act(() => screen.getByRole("button", { name: "Halt" }).click());
+      await wait(0);
+      expect(screen.getByText(/^Halted by/)).toBeInTheDocument();
+    }
+
+    test("answers: until then it is being read, then both are as it ended", async () => {
+      const last = deferred();
+      await halted(() => last.promise);
+      expect(states()).toEqual(["reading how it ended", "reading how it ended"]);
+      expect(depth()).toBe("15");
+      last.resolve({ body: trace(HALTED, [ALL]) });
+      await wait(0);
+      expect(states()).toEqual(["as it ended", "as it ended"]);
+      expect(depth()).toBe("57");
+    });
+
+    test("fails for the trace: neither is as it ended - the calculation's steps are the trace's - until it is read again",
+      async () => {
+        await halted(DOWN);
+        expect(states()).toEqual(["not up to date", "not up to date"]);
+        expect(panel()).toHaveTextContent("The trace could not be read: The database is down.");
+        act(() => live().getByRole("button", { name: "Try again" }).click());
+        await wait(0);
+        expect(states()).toEqual(["as it ended", "as it ended"]);
+        expect(depth()).toBe("57");
+      });
+
+    test("fails for the scores: the calculation alone is not up to date", async () => {
+      await halted({ body: trace(HALTED, [ALL]) }, { [RUN_EXPLANATION_READ()]: [{ body: explainedRun(SENT) }, DOWN] });
+      expect(states()).toEqual(["as it ended", "not up to date"]);
+    });
+
+    test("is not answered for 10 s: neither is as it ended", async () => {
+      await halted(() => new Promise(() => {}));
+      await wait(LATE_MS);
+      expect(states()).toEqual(["not up to date", "not up to date"]);
+      expect(panel()).toHaveTextContent("The server has not answered for 10 seconds");
+    });
   });
 
   test.each([["halted", HALTED], ["completed", COMPLETED]])("a %s run opened: read once", async (_, run) => {

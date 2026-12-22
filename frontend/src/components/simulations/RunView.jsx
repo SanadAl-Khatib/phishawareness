@@ -40,6 +40,7 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
   const [picked, setPicked] = useState(null);              // the events ticked; null: as they come (below)
   const heading = useRef(null);
   const back = useRef(null);
+  const seen = useRef(new Map());                          // everyone the page has seen in this run, by their id
 
   const read = useCallback(() => {
     const current = latest();
@@ -123,7 +124,12 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
     );
   }
 
-  const shown = { ...run, people: numbered(run.people) };  // (RunLive numbers its own: whom the trace still has)
+  // whom people of one name are numbered among: those `list` adds, and everyone since the page opened - gone or not
+  const remember = (list) => {
+    for (const p of list) seen.current.set(p.employee_id, { employee_id: p.employee_id, full_name: p.full_name });
+    return [...seen.current.values()];
+  };
+  const shown = { ...run, people: numbered(run.people, remember(run.people)) };     // (RunLive numbers its own)
   const { kinds, missing, step } = progress(shown);
   const unsent = run.status === "draft";
   const sendable = step === "send" || step === "missing";
@@ -140,7 +146,7 @@ export default function RunView({ tenantId, id, made = null, context, onBack }) 
       <RunHead run={shown} step={step} missing={missing} heading={heading} busy={busy} note={line} moved={moved}
                stale={readErr} onHalt={halt} onComplete={complete} onRead={again} />
       {/* once it is sent: its demo inbox and what comes of it (RunLive.jsx) */}
-      {!unsent && <RunLive tenantId={tenantId} run={run} onStale={again} below={Boolean(moved)} />}
+      {!unsent && <RunLive tenantId={tenantId} run={run} remember={remember} onStale={again} below={Boolean(moved)} />}
       {draftable && (
         <DraftStep run={shown} kinds={kinds} missing={missing} context={context} chosen={chosen} onChoose={setPicked}
                    busy={busy} note={line} refused={offer} onClaude={claude} onDraft={draft} onRead={again} />

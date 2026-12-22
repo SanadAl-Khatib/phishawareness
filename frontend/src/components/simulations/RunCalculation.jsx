@@ -175,9 +175,9 @@ function Everyone({ people, weights, scores, chosen, onChoose }) {
 }
 
 // `trace`, `explanation`: the poll's last answers (none yet: undefined); `failed`: why the last read of each failed, by
-// its name; `running`, `live`, `onAsk`, `person`, `onChoose`: as the live trace has them
-export default function RunCalculation({ tenantId, run, trace, explanation, failed, running, live, onAsk, person,
-                                         onChoose }) {
+// its name; `running`, `live`, `late`, `atEnd`, `onAsk`, `person`, `onChoose`: as the live trace has them
+export default function RunCalculation({ tenantId, run, trace, explanation, failed, running, live, late, atEnd, onAsk,
+                                         person, onChoose }) {
   const latest = useLatest();
   const [model, setModel] = useState(null);
   const [modelErr, setModelErr] = useState("");
@@ -197,7 +197,7 @@ export default function RunCalculation({ tenantId, run, trace, explanation, fail
     <div className="panel">
       <div className="panel-head">
         <h2>The calculation</h2>
-        <State running={running} live={live} failed={failed.trace || why} />
+        <State running={running} live={live} late={late} failed={failed.trace || why} atEnd={atEnd} />
       </div>
       <div className="panel-body">
         {modelErr ? (

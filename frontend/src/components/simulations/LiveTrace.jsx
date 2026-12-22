@@ -54,23 +54,27 @@ function Line({ person: p, run, chosen, onChoose }) {
   );
 }
 
-export function State({ running, live, failed }) {
-  if (!running) return <span className="tag">as it ended</span>;
-  return live && !failed ? <span className="chip band-Low"><span className="dot" />live</span>
-    : <span className="chip band-High"><span className="dot" />not up to date</span>;
+// How current what a panel draws is. "As it ended" is said over figures read after the end alone (`atEnd`): Halt pressed,
+// what is shown is from before it until that read has answered, and stays so when it fails or is late (N3655)
+export function State({ running, live, late, failed, atEnd }) {
+  if (failed || late || (running && !live)) {
+    return <span className="chip band-High"><span className="dot" />not up to date</span>;
+  }
+  if (running) return <span className="chip band-Low"><span className="dot" />live</span>;
+  return <span className="tag">{atEnd ? "as it ended" : "reading how it ended"}</span>;
 }
 
 // `trace`: the last answer (none yet: undefined); `running`: it still comes; `live`: it is asked again by itself;
-// `late`: the server has not answered for a while; `failed`: why the last read failed; `person`: the employee_id
-// chosen, `name`: theirs in the inbox
-export default function LiveTrace({ run, trace, running, live, late, failed, onAsk, person, name, onChoose }) {
+// `late`: the server has not answered for a while; `failed`: why the last read failed; `atEnd`: it was read after the
+// end; `person`: the employee_id chosen, `name`: theirs, in the run or gone from it
+export default function LiveTrace({ run, trace, running, live, late, failed, atEnd, onAsk, person, name, onChoose }) {
   const people = trace?.people || [];
   const one = people.find((p) => p.employee_id === person);
   return (
     <div className="panel">
       <div className="panel-head">
         <h2>Live trace</h2>
-        <State running={running} live={live} failed={failed} />
+        <State running={running} live={live} late={late} failed={failed} atEnd={atEnd} />
       </div>
       <div className="panel-body">
         {!trace && !failed && <p className="center-msg"><span className="spinner" />Reading the trace...</p>}

@@ -309,6 +309,26 @@ describe("a person removed from the run meanwhile", () => {
   });
 });
 
+// the fourteenth check's ST-8: picked, then gone from every list - their name, and who is left to pick
+test("a person picked of two, then removed: both the inbox and the trace name them, and the one left is offered in each",
+  async () => {
+    const run = { ...SENT, people: [ANA, BEN] };
+    const polled = deferred();
+    const { user } = drawn(run, { [TRACE_READ()]: () => polled.promise,
+      [MESSAGES_READ()]: [{ body: MESSAGES.slice(0, 2) }, { body: MESSAGES.slice(0, 1) }] });
+    await mail();
+    await pick(user, "Ben Okoro");
+    polled.resolve({ body: trace(run, [traced(ANA)]) });
+    expect(await inbox().findByText("Ben Okoro is no longer in this run. Choose whose email to read.")).toBeInTheDocument();
+    const part = (name) => within(screen.getByRole("heading", { name }).closest(".panel"));
+    expect(part("Live trace").getByText("Ben Okoro is no longer in this run.")).toBeInTheDocument();
+    for (const box of [inbox(), part("Live trace"), part("The calculation")]) {
+      expect(box.getByRole("button", { name: /^Ana Lima/ })).toHaveAttribute("aria-pressed", "false");
+    }
+    await user.click(part("The calculation").getByRole("button", { name: "Ana Lima" }));
+    expect((await mail()).getByText("to Ana Lima")).toBeInTheDocument();
+  });
+
 // two people of one name in a run (model-1): numbered everywhere on the page, the same number for the same person
 describe("two people of one name", () => {
   test("each is told apart: the inbox, the email, the trace, the people - and the one pressed for is the one meant",
@@ -340,6 +360,51 @@ describe("two people of one name", () => {
       [TRACE_READ()]: { body: trace(run, [TWINS[0], TWINS[2]].map((p) => traced(p))) } });
     await waitFor(() => expect([...document.querySelectorAll(".trace-name")].map((el) => el.textContent)).toEqual(
       ["Ana Lima", "Dana Khalil (2)"]));
+  });
+});
+
+// ... and whoever is gone, for good: numbered among everyone the page has seen in the run (the fourteenth check's ST-4, ST-9)
+describe("one of two people of one name removed", () => {
+  const run = { ...SENT, people: TWINS };
+  const [ana, one, two] = TWINS;
+  const names = (selector) => [...document.querySelectorAll(selector)].map((el) => el.textContent);
+  const lists = () => ({ inbox: names(".who-pick button"), trace: names(".trace-name"),
+    calculation: names(".calc-people .name-btn"),
+    people: within(screen.getByRole("heading", { name: "The people" }).closest(".panel")).getAllByRole("rowheader")
+      .map((th) => th.textContent) });
+  const both = ["Ana Lima", "Dana Khalil (1)", "Dana Khalil (2)"];
+  const left = ["Ana Lima", "Dana Khalil (2)"];
+
+  test("gone from the messages and the trace: the other keeps the number in the inbox, the trace and the calculation",
+    async () => {
+      drawn(run, { [MESSAGES_READ()]: { body: [ana, two].map((p) => message(p)) },
+        [TRACE_READ()]: { body: trace(run, [ana, two].map((p) => traced(p))) } });
+      await waitFor(() => expect(lists()).toEqual({ inbox: left, trace: left, calculation: left, people: both }));
+    });
+
+  test("... and from the run, read again after an Open refused: the other is still (2) everywhere, the one gone (1)",
+    async () => {
+      const after = { ...run, people: [ana, two] };
+      const { user } = drawn(run, { [RUN_READ()]: { body: after }, [standIn("open", one)]: refusal(404, "MESSAGE_NOT_FOUND"),
+        [MESSAGES_READ()]: [{ body: TWINS.map((p) => message(p)) }, { body: [ana, two].map((p) => message(p)) }],
+        [TRACE_READ()]: [{ body: trace(run, TWINS.map((p) => traced(p))) }, { body: trace(run, [ana, two].map((p) => traced(p))) }] });
+      await mail();
+      await waitFor(() => expect(lists()).toEqual({ inbox: both, trace: both, calculation: both, people: both }));
+      await pick(user, "Dana Khalil (1)");
+      await user.click(button("Open"));
+      await waitFor(() => expect(lists()).toEqual({ inbox: left, trace: left, calculation: left, people: left }),
+        { timeout: 4000 });
+      expect(alerts()).toEqual(["Nothing was recorded for Dana Khalil (1): message not found."]);
+      expect(inbox().getByText("Dana Khalil (1) is no longer in this run. Choose whose email to read.")).toBeInTheDocument();
+    }, 10_000);
+
+  test("the first of them, whom nobody picked: named with the number", async () => {
+    const two2 = { ...SENT, people: [one, two] };
+    drawn(two2, { [MESSAGES_READ()]: [{ body: [one, two].map((p) => message(p)) }, { body: [message(two)] }],
+      [TRACE_READ()]: { body: trace(two2, [traced(two)]) } });
+    expect(await inbox().findByText("Dana Khalil (1) is no longer in this run. Choose whose email to read."))
+      .toBeInTheDocument();
+    expect(names(".who-pick button")).toEqual(["Dana Khalil (2)"]);
   });
 });
 

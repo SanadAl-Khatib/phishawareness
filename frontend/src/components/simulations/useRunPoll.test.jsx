@@ -6,7 +6,7 @@
 // view is gone, is never drawn. Fake timers; only fetch is replaced.
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { useRunPoll, POLL_MS } from "./useRunPoll.js";
+import { LATE_MS, useRunPoll, POLL_MS } from "./useRunPoll.js";
 import { req } from "../../api.js";
 import { COMPLETED, HALTED, MANAGER, PEOPLE, SENT, TRACE_READ, trace, traced } from "../../test/simRuns.js";
 import { deferred, fakeServer, signIn } from "../../test/server.js";
@@ -216,6 +216,20 @@ describe("a running run", () => {
     expect(now().answers.trace.status).toBe("halted");
   });
 
+  // the run halted here while a round is on its way, which never answers (the fourteenth check's ST-7): that round is not
+  // late for the ended run - 10 s later, or ever
+  test("... and one given up at the end is never late after it", async () => {
+    let reads = 0;
+    const { now, rerender } = polled(SENT, () => { reads += 1; return reads === 1 ? new Promise(() => {})
+      : { body: trace(HALTED) }; });
+    await wait(4_000);
+    rerender({ run: HALTED });
+    await wait(0);
+    expect(now()).toMatchObject({ late: false, atEnd: true });
+    await wait(LATE_MS * 3);
+    expect(now()).toMatchObject({ late: false, atEnd: true });
+  });
+
   test("the view gone: nothing more is asked", async () => {
     const { asked, unmount } = polled(SENT, { body: trace(SENT) });
     await wait(0);
@@ -261,6 +275,32 @@ describe("a run that has ended", () => {
       expect(now().live).toBe(false);
       expect(onEnded).toHaveBeenCalledTimes(1);
     });
+
+  // `atEnd` (the fourteenth check's ST-3): what is drawn was read once the run had ended - never so before that read
+  test("what was read is of the ended run only once a round asked after its end, or telling it, has answered", async () => {
+    const last = deferred();
+    const { now, rerender } = polled(SENT, [{ body: trace(SENT) }, () => last.promise]);
+    await wait(0);
+    expect(now().atEnd).toBe(false);
+    rerender({ run: HALTED });
+    await wait(1_000);
+    expect(now()).toMatchObject({ atEnd: false, late: false });
+    last.resolve({ body: trace(HALTED) });
+    await wait(0);
+    expect(now().atEnd).toBe(true);
+  });
+
+  test("... told by the poll it is at once, and stays so while the run and it are read again", async () => {
+    let reads = 0;
+    const { now, rerender } = polled(SENT, () => { reads += 1; return reads < 3 ? { body: trace(reads === 1 ? SENT : HALTED) }
+      : new Promise(() => {}); });
+    await wait(POLL_MS);
+    expect(now().atEnd).toBe(true);
+    rerender({ run: HALTED });
+    await wait(0);
+    expect(reads).toBe(3);
+    expect(now().atEnd).toBe(true);
+  });
 
   test("ended on this page: read once more as it ended - an answer asked for before that is never drawn", async () => {
     const held = deferred();
