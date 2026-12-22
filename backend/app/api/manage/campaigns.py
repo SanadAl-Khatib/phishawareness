@@ -28,6 +28,7 @@ from app.api.security import (
 from app.api.sim_guards import is_local_run, not_a_local_run, refuse_edit
 from app.db import models as m
 from app.db.base import get_db
+from app.db.narrowed import of_tenant
 from app.integrations.recipients import (
     MIXED_GOPHISH_ERROR,
     MIXED_GOPHISH_NOTICE,
@@ -200,10 +201,11 @@ def delete_campaign(tenant_id: str, campaign_id: str,
         raise HTTPException(404, "campaign not found")
     _hold_for_delete(db, tenant_id, campaign_id)
     # remove dependent rows, then the campaign - a local run's row, drafts and messages go with it in this
-    # same step, by the database's cascades (Phase 9c, R7; decision 43 (1))
-    db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
-    db.query(m.CampaignTarget).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
-    db.query(m.CampaignScoreRow).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
+    # same step, by the database's cascades (Phase 9c, R7; decision 43 (1)). Searched by the campaign, never
+    # by the organisation (N3725; roster.delete_employee)
+    for of in (m.InteractionEvent, m.CampaignTarget, m.CampaignScoreRow):
+        db.query(of).filter(of_tenant(of.tenant_id, tenant_id),
+                            of.campaign_id == campaign_id).delete(synchronize_session=False)
     # a statement, not the ORM's delete of the object: that one took every event and target left that names
     # the campaign, another organisation's too (N3726)
     db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).delete(synchronize_session=False)

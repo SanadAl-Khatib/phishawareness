@@ -13,8 +13,10 @@ database other tests share (Postgres's).
 """
 from __future__ import annotations
 
+import re
+
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 import app.db.base as base
 from app.db import models as m
@@ -128,6 +130,36 @@ def another_organisations_person_and_campaign_are_not_found():
     assert (acme.rows(), beta.rows()) == before
 
 
+def every_delete_names_the_organisation_and_answers_no_row():
+    """The DELETEs as the driver is given them: each names the organisation - on SQLite, but for the person's
+    and the campaign's own row, which goes by its id, as no term an index is searched by (db/narrowed.py), on
+    Postgres plainly - and none asks for the rows it took (RETURNING), which the ORM adds to a condition it
+    cannot work out itself."""
+    acme = Organisation("Acme (I-b: the statements)")
+    sent = []
+
+    def before(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("DELETE"):
+            values = parameters.values() if isinstance(parameters, dict) else parameters
+            sent.append((re.sub(r"%\(\w+\)s", "?", statement), tuple(values)))
+    event.listen(base.engine, "before_cursor_execute", before)
+    try:
+        assert acme.delete("employees", acme.ann).status_code == 200
+        assert acme.delete("campaigns", acme.run).status_code == 200
+    finally:
+        event.remove(base.engine, "before_cursor_execute", before)
+
+    def said(table, column, which):
+        plus = "+" if base.engine.dialect.name == "sqlite" and column != "id" else ""
+        return (f"DELETE FROM {table} WHERE {plus}{table}.tenant_id = ? AND {table}.{column} = ?",
+                (acme.tid, which))
+    want = [*(said(table.__tablename__, "employee_id", acme.ann) for table in OF_PERSON),
+            said("employees", "id", acme.ann),
+            *(said(table.__tablename__, "campaign_id", acme.run) for table in OF_CAMPAIGN),
+            said("campaigns", "id", acme.run)]
+    assert sent == want, sent
+
+
 def _betas_row_stays(what: str, table) -> None:
     acme, beta = Organisation(f"Acme (I-b: {what})"), Organisation(f"Beta (I-b: {what})")
     if what == "employees":
@@ -152,7 +184,8 @@ def a_row_of_betas_that_names_acmes_campaign_is_never_taken(table) -> None:
 
 CASES = [a_persons_delete_takes_theirs_and_nothing_else,
          a_campaigns_delete_takes_its_own_and_nothing_else,
-         another_organisations_person_and_campaign_are_not_found]
+         another_organisations_person_and_campaign_are_not_found,
+         every_delete_names_the_organisation_and_answers_no_row]
 NAMED = [(a_row_of_betas_that_names_acmes_person_is_never_taken, table) for table in OF_PERSON] + [
     (a_row_of_betas_that_names_acmes_campaign_is_never_taken, table) for table in OF_CAMPAIGN]
 IDS = [f"{'person' if case is NAMED[0][0] else 'campaign'}-{table.__tablename__}" for case, table in NAMED]

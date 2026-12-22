@@ -1,5 +1,6 @@
-"""The organisation as a condition of a read that is narrowed already - to some people, or to one campaign
-(Phase 9c, chat 72: the fourteenth adversarial check's backend-1; the manager's N3661)."""
+"""The organisation as a condition of a read, or a DELETE, that is narrowed already - to some people, or to
+one campaign (Phase 9c, chat 72: the fourteenth adversarial check's backend-1; the manager's N3661. The
+deletes and a draft's department: chat 73, the last check's py-1; N3725)."""
 from __future__ import annotations
 
 from sqlalchemy import ColumnElement
@@ -27,7 +28,8 @@ def _unary_plus(element, compiler, **kw):
 
 
 def of_tenant(column, tenant_id: str) -> ColumnElement[bool]:
-    """`column` (a tenant_id) is this organisation - for a read that also names its people or its campaign.
+    """`column` (a tenant_id) is this organisation - for a read, or a DELETE, that also names its people or
+    its campaign.
 
     SQLite has no statistics here: the application never runs ANALYZE. Given `tenant_id = ?` and `employee_id
     IN (...)`, or `campaign_id = ?`, it takes the index that starts with tenant_id and walks every row of the
@@ -36,5 +38,8 @@ def of_tenant(column, tenant_id: str) -> ColumnElement[bool]:
     optimizer's overview: 'Disqualifying WHERE Clause Terms Using Unary-"+"'), so the people or the campaign
     are searched by and the organisation is asked of each row found. Never for a read of the whole
     organisation: there its index is the right one. Postgres has statistics, and no unary + of a text: it is
-    sent the plain condition."""
+    sent the plain condition.
+
+    In a DELETE say `synchronize_session=False`: the ORM cannot work this condition out for the objects it
+    holds, and would have the database return the id of every row deleted instead."""
     return _NoIndexTerm(column) == tenant_id

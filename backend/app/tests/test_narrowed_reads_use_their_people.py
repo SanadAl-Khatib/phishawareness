@@ -9,6 +9,11 @@ these reads, and is no longer a term an index may be searched by (db/narrowed.py
 Held on the statements these reads really send: captured as the engine gives them to the driver, with their
 values, and put to EXPLAIN QUERY PLAN. A plan here depends on the schema alone - there are no statistics -, so
 it is the one a large organisation gets.
+
+And the statements of Manage's two deletes and a draft's read of its run's department (chat 73, I-b: the last
+check's py-1, N3725): a person's delete walked the organisation's targets four times, its events and its
+scores once each, with the database's write lock held - every other writer, a sign-in's too, waited for it.
+Whose rows a delete may take: delete_own_rows_cases.
 """
 from __future__ import annotations
 
@@ -20,6 +25,7 @@ from sqlalchemy import event, inspect, select
 from sqlalchemy.dialects import postgresql, sqlite
 
 import app.db.base as base
+from app.ai import prompt
 from app.db import models as m
 from app.db.narrowed import of_tenant
 from app.main import app
@@ -55,12 +61,13 @@ def run(client):
     return tid, auth, run_id, people
 
 
-def _selects(act):
-    """The SELECTs `act` sends, with their values, as the driver is given them."""
+def _selects(act, kinds=("SELECT",)):
+    """The SELECTs `act` sends - or the statements of `kinds` -, with their values, as the driver is given
+    them."""
     seen = []
 
     def before(conn, cursor, statement, parameters, context, executemany):
-        if statement.lstrip().upper().startswith("SELECT"):
+        if statement.lstrip().upper().startswith(kinds):
             seen.append((statement, parameters))
 
     event.listen(base.engine, "before_cursor_execute", before)
@@ -111,6 +118,52 @@ def test_no_narrowed_read_searches_by_the_organisation_alone(client, run, read):
     steps = [step for step in _steps(_selects(lambda: _get(client, auth, url))) if step[0] in tables]
     assert {table for table, _ in steps} == tables                     # it reads each of them
     assert [step for step in steps if step[1] in ("", "tenant_id=?")] == []
+
+
+# each delete, and the tables it takes from; the runs' rows and messages go by the database's cascades, whose
+# steps SQLite's plan of a DELETE names too
+DELETES = {
+    "a person's": ("/employees/{who}", {EVENTS, TARGETS, SCORES, "employee_scores", PEOPLE, "sim_messages"}),
+    "a campaign's": ("/campaigns/{run}", {EVENTS, TARGETS, SCORES, "campaigns", "sim_messages", "sim_runs"}),
+}
+
+
+@pytest.mark.parametrize("which", DELETES)
+def test_no_statement_of_a_delete_searches_by_the_organisation_alone(client, run, which):
+    """The select that holds the targets, sent three times, and each DELETE."""
+    tid, auth, run_id, people = run
+    path, tables = DELETES[which]
+    url = f"/api/v1/tenants/{tid}/manage" + path.format(run=run_id, who=people[0])
+
+    def delete():
+        assert client.delete(url, headers=auth).status_code == 200
+    sent = _selects(delete, ("SELECT", "DELETE"))
+    steps = [step for step in _steps(sent) if step[0] in tables]
+    assert {table for table, _ in steps} == tables
+    assert [step for step in steps if step[1] in ("", "tenant_id=?")] == []
+
+
+def test_a_drafts_department_is_read_by_its_run(run):
+    """The people of a run whose people were picked (prompt._shared_department)."""
+    tid, _, run_id, _ = run
+    with base.SessionLocal() as s:
+        steps = _steps(_selects(lambda: prompt.context_for_run(s, tid, run_id)))
+    steps = [step for step in steps if step[0] in (TARGETS, PEOPLE, "campaigns", "sim_runs")]
+    assert {table for table, _ in steps} == {TARGETS, PEOPLE, "campaigns", "sim_runs"}
+    assert [step for step in steps if step[1] in ("", "tenant_id=?")] == []
+
+
+def test_a_drafts_department_is_its_own_peoples_alone(run):
+    """Beta's row that names Acme's run, and Acme's that names Beta's person: neither is one of its people."""
+    tid, _, run_id, _ = run
+    beta = organisation("Beta")
+    for of, who in ((beta, person(tid, "Cy Dunn", department="Sales")),
+                    (tid, person(beta, "Di Eve", department="Legal"))):
+        with base.SessionLocal() as s:
+            s.add(m.CampaignTarget(tenant_id=of, campaign_id=run_id, employee_id=who, effective_tier=2,
+                                   assigned_vector=m.AttackVector.credential_harvest))
+            s.commit()
+            assert prompt.context_for_run(s, tid, run_id).department == "Finance"
 
 
 def test_the_whole_organisations_read_keeps_its_plan(run):

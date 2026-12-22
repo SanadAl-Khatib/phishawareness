@@ -27,6 +27,7 @@ from app.api.schemas import _FORBIDDEN_KEYS
 from app.api.security import CurrentUser, dept_filter_for, enforce_tenant
 from app.db import models as m
 from app.db.base import NulInText, _holds_nul, get_db
+from app.db.narrowed import of_tenant
 from app.tenancy import lock_roster
 
 router = APIRouter()
@@ -133,14 +134,15 @@ def delete_employee(tenant_id: str, employee_id: str,
     # or deadlock with this delete -, their targets, then theirs. No event of theirs is stored from there on.
     t = m.CampaignTarget
     person = select(m.Employee.id).where(m.Employee.tenant_id == tenant_id, m.Employee.id == employee_id)
-    hold_for_delete(db, tenant_id, person, select(t.id).where(t.tenant_id == tenant_id,
+    # Searched by the person, never by the organisation (N3725): SQLite walked all of its targets, events and
+    # scores for one person's, and every other writer waits until this commits.
+    hold_for_delete(db, tenant_id, person, select(t.id).where(of_tenant(t.tenant_id, tenant_id),
                                                               t.employee_id == employee_id),
                     "employee not found")
-    db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
     # their local runs' messages go with their targets, by the database's cascade (Phase 9c, R7; decision 44)
-    db.query(m.CampaignTarget).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
-    db.query(m.CampaignScoreRow).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
-    db.query(m.EmployeeScoreRow).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
+    for of in (m.InteractionEvent, t, m.CampaignScoreRow, m.EmployeeScoreRow):
+        db.query(of).filter(of_tenant(of.tenant_id, tenant_id),
+                            of.employee_id == employee_id).delete(synchronize_session=False)
     # a statement, not the ORM's delete of the object: that one took every event left that names the person,
     # another organisation's too (N3726)
     db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).delete(synchronize_session=False)

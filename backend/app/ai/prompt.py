@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 
 from app.ai import gate, schema
 from app.db import models as m
+from app.db.narrowed import of_tenant
 
 OPEN, CLOSE = "<data>", "</data>"
 
@@ -355,8 +356,8 @@ def _shared_department(db: Session, tenant_id: str, campaign_id: str) -> str | N
     """The one department the run's people are in now - None when they are in more than one (N3119)."""
     e, t = m.Employee, m.CampaignTarget
     found = db.execute(select(e.department).distinct().join(t, t.employee_id == e.id)
-                       .where(t.campaign_id == campaign_id, t.tenant_id == tenant_id,
-                              e.tenant_id == tenant_id)
+                       .where(t.campaign_id == campaign_id, of_tenant(t.tenant_id, tenant_id),
+                              of_tenant(e.tenant_id, tenant_id))
                        .limit(2)).scalars().all()
     return found[0] if len(found) == 1 else None
 
