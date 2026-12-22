@@ -390,6 +390,7 @@ spec.loader.exec_module(gen)
 folder, ports, held = Path(sys.argv[1]), sys.argv[2:4], sys.argv[4]
 gen.APPS = tuple(replace(app, env_file=folder / f"{{app.name}}.env", port=int(port))
                  for app, port in zip(gen.APPS, ports))
+gen.LOCK_WAIT_S = 120                            # not the script's 21 minutes: a test that fails ends too
 real = getattr(gen, held, None)
 
 def hold(*args):

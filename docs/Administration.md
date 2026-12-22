@@ -378,8 +378,9 @@ links - open the console).
   device (one email).
 - *The client's address* decides "a new network": behind a reverse proxy set
   `FORWARDED_ALLOW_IPS` to the proxy's address (where: `SECURITY.md`, section
-  6), or every request comes from the proxy's network. A request with no usable address goes on as from a
-  known network (nothing to compare) - the log says so once. In development, `127.0.0.1` and `::1` are different
+  6), or every request comes from the proxy's network. A request with no usable
+  address goes on as from a known network (nothing to compare) - the log says so
+  once. In development, `127.0.0.1` and `::1` are different
   networks, and the browser's device emulation is a different browser.
 - *Mail* must work: the alerts, the "This wasn't me" link and the summary are
   emails (development: the dev outbox). An email the mail server refuses is
