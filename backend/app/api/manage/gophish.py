@@ -247,28 +247,45 @@ class LaunchCampaignIn(BaseModel):
 
 
 # what GoPhish launched and the database did not take (N3694): the launch has gone out either way
-LAUNCHED_NOT_RECORDED = ("GoPhish has launched this campaign - its number {id} - but it could not be "
-                         "recorded here. Do not launch it again: an administrator's Sync now adds it, with "
-                         "its recipients.")
+LAUNCHED_NOT_RECORDED = ("GoPhish has launched this campaign - its number {id}, Tier {tier}, {vector} - but "
+                         "it could not be recorded here. Do not launch it again: an administrator's Sync now "
+                         "adds it, with its recipients.")
 RECIPIENTS_NOT_RECORDED = ("The campaign is recorded here, but its recipients could not be: an "
                            "administrator's Sync now adds them.")
+# a sync knows neither the tier nor the vector chosen at the launch, and the campaign is scored by the ones on
+# record (Phase 9c, I-b; N3727). The console's Campaigns page shows them; only the API's edit changes them
+SYNCED_AS = (2, m.AttackVector.credential_harvest)      # what gophish_sync.sync_tenant gives a new one
+_CHANGE = "change that to Tier {tier}, {vector} through the API"
+SYNCED_OTHERWISE = ("Sync now gives it Tier {as_tier}, {as_vector}: " + _CHANGE
+                    + " afterwards - the console's Campaigns page cannot.")
+RECORDED_OTHERWISE = ("This campaign was on record here already, as Tier {as_tier}, {as_vector}: " + _CHANGE
+                      + " - the console's Campaigns page cannot.")
 
 
-def _record_launch(db: Session, tenant_id: str, gid: str, new: m.Campaign, actor: str, detail: dict) -> str:
+def _unless_as_launched(words: str, recorded: tuple, launched: tuple) -> str | None:
+    """`words`, with the tier and the vector on record and those launched - None when they are the same."""
+    if recorded == launched:
+        return None
+    (as_tier, as_vector), (tier, vector) = recorded, launched
+    return words.format(as_tier=as_tier, as_vector=as_vector.value, tier=tier, vector=vector.value)
+
+
+def _record_launch(db: Session, tenant_id: str, gid: str, new: m.Campaign, actor: str,
+                   detail: dict) -> tuple[str, tuple]:
     """The campaign GoPhish has just launched on record - the one linked to it already (a sync was the
     quicker), or `new` - with the launch's audit row, committed before anything that depends on its people:
-    its id. Under the lock the sync takes for each campaign (tenancy.lock_roster), so the two never make
-    two."""
+    its id, and the tier and the vector it is on record with. Under the lock the sync takes for each campaign
+    (tenancy.lock_roster), so the two never make two."""
     lock_roster(db, tenant_id)
     local = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=gid).first()
     if local is None:
         local = new
         db.add(local)
         db.flush()
-    local_id = local.id
+    local_id, recorded = local.id, (local.tier, local.attack_vector)
     _audit(db, tenant_id, actor, "gophish_launch_campaign", detail)
     db.commit()
-    return local_id
+    return local_id, recorded
 
 
 def _record_launched_to(db: Session, tenant_id: str, campaign_id: str, results: list) -> None:
@@ -359,13 +376,20 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
         return {"gophish_id": gid, "local_campaign_id": None, "status": res.get("status"), "warning": warning}
     new = m.Campaign(tenant_id=tenant_id, name=body.name, tier=body.tier, attack_vector=vec,
                      status=m.CampaignStatus.running, external_ref=gid)
+    launched = (body.tier, vec)
     try:
-        local_id = _record_launch(db, tenant_id, gid, new, user.email, detail)
+        local_id, recorded = _record_launch(db, tenant_id, gid, new, user.email, detail)
     except (SQLAlchemyError, NulInText) as e:
         db.rollback()
-        log.error("launch in tenant %s: GoPhish launched campaign %s, which could not be recorded (%s)",
-                  tenant_id, one_line(gid), type(e).__name__)
-        raise HTTPException(503, LAUNCHED_NOT_RECORDED.format(id=gid)) from e
+        # no audit row was written: who launched it, and as what, is in this line alone
+        log.error("launch in tenant %s: GoPhish launched campaign %s - Tier %s, %s, by account %s - which "
+                  "could not be recorded (%s)", tenant_id, one_line(gid), body.tier, vec.value, user.id,
+                  type(e).__name__)
+        raise HTTPException(503, " ".join(filter(None, [
+            LAUNCHED_NOT_RECORDED.format(id=gid, tier=body.tier, vector=vec.value),
+            _unless_as_launched(SYNCED_OTHERWISE, SYNCED_AS, launched)]))) from e
+    warning = " ".join(filter(None, [
+        warning, _unless_as_launched(RECORDED_OTHERWISE, recorded, launched)])) or None
     try:
         _record_launched_to(db, tenant_id, local_id, res.get("results") or [])
     except (SQLAlchemyError, NulInText) as e:
