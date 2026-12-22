@@ -459,7 +459,7 @@ def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
     notices = list(watched.notices)
     if how == mfa.BY_RECOVERY_CODE:
         notices.append(_recovery_code_used(db, user, app, family=session.ua_family,
-                                           network=session.ip_prefix))
+                                           network=session.ip_prefix, ip=session.ip, ua=session.ua))
     return notices, watched.device
 
 
@@ -468,16 +468,18 @@ RECOVERY_CODE_STOPPED = "A recovery code was used up on a sign-in that was stopp
 
 
 def _recovery_code_used(db: Session, user: m.User, app: str, *, family: str | None,
-                        network: str | None, stopped: bool = False) -> mailer.Mail:
+                        network: str | None, ip: str | None, ua: str | None,
+                        stopped: bool = False) -> mailer.Mail:
     """A recovery code signed `user` in - or was spent on a sign-in Block
     stopped (`stopped`, N284): on the record, and - once the caller has
     committed - a notice to the account (no link; decision "Email"). A
     stopped sign-in has words of its own - no "signed in", the Block email's
     "if this was you" - and `stopped` in the record's detail (FX17, the
-    silent-failure review's F4, N434)."""
+    silent-failure review's F4, N434). `ip`, `ua`: who typed it - the portal's
+    server calls for its administrator, so the record says it itself (N3764)."""
     left = mfa.recovery_codes_left(db, user.id)
-    db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email, action="recovery_code_used",
-                      detail={"app": app, "left": left, **({"stopped": True} if stopped else {})}))
+    two_step.record(db, user, "recovery_code_used", ip=ip, user_agent=ua, app=app, left=left,
+                    **({"stopped": True} if stopped else {}))
     return templates.security_notice(
         user.email, headline=RECOVERY_CODE_STOPPED if stopped else RECOVERY_CODE_USED,
         facts=[("Tried to sign in to" if stopped else "Signed in to",
@@ -512,7 +514,8 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
                     refusal.more["recovery_used"] = True         # on the page too (C1, N645)
                     refusal.notices += (_recovery_code_used(
                         db, user, "console", family=sessions.ua_family(request.headers.get("user-agent")),
-                        network=sessions.ip_prefix(client_ip(request)), stopped=True),)
+                        network=sessions.ip_prefix(client_ip(request)), ip=client_ip(request),
+                        ua=request.headers.get("user-agent"), stopped=True),)
             else:
                 token, session = _promote(db, request, row)
                 notices, device = _signed_in(db, user, session, "console", how, device_value(request),
@@ -977,7 +980,7 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
                     refusal.more["recovery_used"] = True         # the portal says it (C1, N645)
                     notices.append(_recovery_code_used(db, user, "portal_admin",
                                                        family=sessions.ua_family(ua), network=network,
-                                                       stopped=True))
+                                                       ip=ip, ua=ua, stopped=True))
             else:
                 # unproved: the caller is the portal server - its network is no admin's (review S2, N124)
                 token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin, ip=ip, ua=ua,
@@ -1203,7 +1206,8 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
              for x in to]
     now = sessions._now()
     record = m.AuditLog(id=str(uuid.uuid4()), tenant_id=tenant.id, actor=user.email, action=WIDER_ACTION,
-                        created_at=now, detail={
+                        created_at=now, ip=user.session.ip, user_agent=user.session.ua,   # not the portal's
+                        detail={
                             "employee": body.employee, "scope": body.scope, "countries": body.countries,
                             "until": body.until.isoformat(), "stopped_from": body.stopped_from,
                             "admins": len(to)})
