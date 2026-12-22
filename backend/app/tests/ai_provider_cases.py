@@ -30,8 +30,10 @@ TEST = f"{URL}/test"              # K7
 SAMPLE = f"{URL}/sample"
 NOW = datetime(2026, 12, 19, 9, 30, tzinfo=timezone.utc)
 OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-5"
+OPUS_56, SONNET_56 = "claude-opus-5-6", "claude-sonnet-5-6"         # offered since 22 Dec 2026 (F-a, N3541)
 # as the screen offers them: the default - the user's choice of 20 Dec 2026 - first (F-a, N3535)
-MODELS = [{"id": SONNET, "name": "Claude Sonnet 5.5"}, {"id": OPUS, "name": "Claude Opus 5.5"}]
+MODELS = [{"id": SONNET, "name": "Claude Sonnet 5.5"}, {"id": SONNET_56, "name": "Claude Sonnet 5.6"},
+          {"id": OPUS, "name": "Claude Opus 5.5"}, {"id": OPUS_56, "name": "Claude Opus 5.6"}]
 CAPS = {"per_run_cap": 10, "daily_draft_cap": 50, "daily_cost_cap_cents": 500}      # a new row's
 
 

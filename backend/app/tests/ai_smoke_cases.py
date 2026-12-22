@@ -32,7 +32,8 @@ ANSWER = {"subject": "Your staff portal password expires on Friday", "sender_rol
           "greeting": "Hello,", "paragraphs": ["Our records show that your password expires this week."],
           "button_label": "Keep my access", "sign_off": "Thank you, IT Service Desk"}
 USAGE = {"input_tokens": 1_000, "output_tokens": 500}
-MEASURED = {"claude-opus-5-5": 1_000 * 4 + 500 * 20, "claude-sonnet-5-5": 1_000 * 2 + 500 * 10}
+MEASURED = {"claude-opus-5-5": 1_000 * 4 + 500 * 20, "claude-sonnet-5-5": 1_000 * 2 + 500 * 10,
+            "claude-opus-5-6": 1_000 * 4 + 500 * 20, "claude-sonnet-5-6": 1_000 * 2 + 500 * 10}
 
 
 def message(*, stop="end_turn", model=SONNET, usage=None, stop_details=None, content=None) -> dict:

@@ -8,13 +8,16 @@ plan's:
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": <the answer's schema>}},
         betas=["server-side-fallback-2026-07-01"], fallbacks="default")
 
-- no `thinking` (Claude Opus 5.5 always thinks; `disabled` is a 400), no sampling parameter (a 400 on API
-  version 2026-10-21, which 2.x sends), no prefill (one user message, by construction), no tool choice;
+- no `thinking` (Claude Opus 5.5 and both 5.6 models always think; `disabled` is a 400), no sampling
+  parameter (a 400 on API version 2026-10-21, which 2.x sends), no prefill (one user message, by
+  construction), no tool choice;
 - the raw answer's `retries_taken` - whether the SDK's one retry ran - goes to K6's settle (SR-03);
 - the stop reason is read BEFORE the text (`read`): `refusal` - refused, `stop_details.category` kept (a
-  short word, else "other") and logged; `max_tokens` - failed; `end_turn` - the first text block parsed as
-  JSON and returned as it is: the output gate is K-e's, nothing is gated here; any other stop, an answer with
-  no text, a text that is not JSON - failed (N3308). A body that is no message at all is the kind `answer`.
+  short word, else "other") and logged; `max_tokens` - failed; `end_turn` - the last text block parsed as
+  JSON (N3542: on the 5.6 models an earlier one may hold unfinished JSON) and returned as it is: the output
+  gate is K-e's, nothing is gated here; any other stop - the 5.6 models' `schema_enforcement_failed`, an
+  answer that never matched the schema, among them -, an answer with no text, a text that is not JSON -
+  failed (N3308). A body that is no message at all is the kind `answer`.
 - `response.model` is the model that served; a `fallback_message` entry in `usage.iterations` marks a rescued
   draft (unless the whole chain refused); the cost is cost.py's sum over the iterations.
 
@@ -273,8 +276,8 @@ def read(called: Called, *, model_asked: str) -> Drafted:
         return failed(failure=MAX_TOKENS)
     if stop != "end_turn":
         return failed(failure=OTHER_STOP)
-    text = next((block.text for block in message.content or [] if getattr(block, "type", None) == "text"),
-                None)
+    texts = [block.text for block in message.content or [] if getattr(block, "type", None) == "text"]
+    text = texts[-1] if texts else None
     if not isinstance(text, str):
         return failed(failure=NO_TEXT)
     try:

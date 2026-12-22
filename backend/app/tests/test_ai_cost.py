@@ -1,9 +1,10 @@
 """Phase 9c, K5 (PLAN_PHASE9C_BUILD.md 5.4's cost): a draft's estimated cost, in millionths of a US dollar.
 
-- The price table in code, per million tokens: Claude Opus 5.5 $4 / $20, Claude Sonnet 5.5 $2 / $10, and the
-  models a "default" fallback may serve - Claude Opus 4.8 and Claude Opus 5 $5 / $25, Claude Sonnet 5 $2 / $10
-  (the claude-api reference's table agrees). $X per million tokens is X millionths of a dollar a token, so
-  every cost is a whole number.
+- The price table in code, per million tokens: Claude Opus 5.5 and 5.6 $4 / $20, Claude Sonnet 5.5 and 5.6
+  $2 / $10 (the 5.6 models' overview pages, read 22 Dec 2026 - F-a, N3541), and the other models a "default"
+  fallback may serve - Claude Opus 4.8 and Claude Opus 5 $5 / $25, Claude Sonnet 5 $2 / $10 (the claude-api
+  reference's table agrees). $X per million tokens is X millionths of a dollar a token, so every cost is a
+  whole number.
 - A model not in the table is priced at the table's highest rates ($5 / $25) and said once a (UTC) day.
 - A draft's cost is the sum over `usage.iterations`, each attempt at its own model's rates: a `message` entry
   at the model it names, else the model asked; a `fallback_message` entry at the model that served it - the
@@ -23,7 +24,7 @@ import pytest
 from anthropic._models import construct_type
 from anthropic.types.beta import BetaUsage
 
-from app.ai import cost
+from app.ai import cost, provider
 from app.logging_config import LOGGER_NAME
 
 DAY = datetime(2026, 12, 19, 9, 30, tzinfo=timezone.utc)
@@ -50,6 +51,7 @@ def lines(monkeypatch, caplog):
 # --- the table --------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("model, input_rate, output_rate", [
     ("claude-opus-5-5", 4, 20), ("claude-sonnet-5-5", 2, 10),
+    ("claude-opus-5-6", 4, 20), ("claude-sonnet-5-6", 2, 10),
     ("claude-opus-4-8", 5, 25), ("claude-opus-5", 5, 25), ("claude-sonnet-5", 2, 10),
 ])
 def test_the_price_table(model, input_rate, output_rate, lines):
@@ -77,6 +79,31 @@ def test_cache_reads_at_the_input_rate_and_cache_writes_at_twice_it():
     attempt = cost.Attempt("message", OPUS, 100, 10, cache_creation_input_tokens=500,
                            cache_read_input_tokens=1_000)
     assert cost.attempt_cost(attempt) == 8_600
+
+
+# the models each offered one may fall back to (platform.claude.com, "Fallback models" - Permitted fallback
+# models, read 22 Dec 2026): "default" serves one of them, whichever the refusal's category names
+FALLBACKS = {"claude-opus-5-6": ("claude-opus-5-5", "claude-opus-5", "claude-opus-4-8"),
+             "claude-opus-5-5": ("claude-opus-5", "claude-opus-4-8"),
+             "claude-sonnet-5-6": ("claude-sonnet-5-5", "claude-sonnet-5"),
+             "claude-sonnet-5-5": ("claude-sonnet-5",)}
+
+
+def test_every_model_a_fallback_may_serve_has_a_price_of_its_own():
+    assert set(FALLBACKS) == {model for model, _ in provider.MODELS}
+    assert {name for names in FALLBACKS.values() for name in names} | set(FALLBACKS) == set(cost.PRICES)
+
+
+@pytest.mark.parametrize("asked, served", [(a, b) for a, names in FALLBACKS.items() for b in names])
+def test_the_worst_case_reserved_covers_each_model_and_its_rescue(asked, served):
+    """One attempt that uses all it may: the asked model writes its whole max_tokens (thinking is part of it),
+    declines, and the fallback - reading the request and that partial - writes its own whole max_tokens."""
+    size, most = 12_000, 8_000
+    first, rescue = cost.PRICES[asked], cost.PRICES[served]
+    prompt = size + 2_000                                                # a token a byte, and the framing
+    spent = (prompt * first.input + most * first.output
+             + (prompt + most) * rescue.input + most * rescue.output)
+    assert spent <= cost.worst_case(size, max_tokens=most, attempts=1, fallback=True).call
 
 
 # --- a model not in the table -----------------------------------------------------------------------------

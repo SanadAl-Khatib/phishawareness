@@ -1,8 +1,9 @@
 """The install's AI provider as the code knows it, with no call to it (Phase 9c, K3-K4 -
 PLAN_PHASE9C_BUILD.md 5.3 and 5.5).
 
-`MODELS`: the models the super administrator may choose (decision 6, the user's "Opus 5.5 + Sonnet 5.5"),
-the first the default - the one a new row starts with (models.AI_DEFAULT_MODEL). `DEFAULTS`: the form as it
+`MODELS`: the models the super administrator may choose (decision 6, the user's "Opus 5.5 + Sonnet 5.5"; the
+5.6 of each since 22 Dec 2026, the user's yes - F-a, N3541: both take the draft's request as it is), the
+first the default - the one a new row starts with (models.AI_DEFAULT_MODEL). `DEFAULTS`: the form as it
 stands before any save - read from the model's own column defaults, so the two never differ.
 
 `BOUNDS`: each cap's lowest and highest value (N3106) - people per run 1 to PER_RUN_CEILING (10, a ceiling
@@ -40,7 +41,9 @@ from app.logging_config import get_logger
 log = get_logger(__name__)
 
 MODELS = (("claude-sonnet-5-5", "Claude Sonnet 5.5"),      # the default (the user's choice; F-a, N3535)
-          ("claude-opus-5-5", "Claude Opus 5.5"))
+          ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+          ("claude-opus-5-5", "Claude Opus 5.5"),
+          ("claude-opus-5-6", "Claude Opus 5.6"))          # its account keeps 30 days of data, else a 400
 CAPS = ("per_run_cap", "daily_draft_cap", "daily_cost_cap_cents")
 PER_RUN_CEILING = 10                  # people a run reaches at most, whatever the cap says (decision 7)
 BOUNDS = {"per_run_cap": (1, PER_RUN_CEILING), "daily_draft_cap": (1, 200),

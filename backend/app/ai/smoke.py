@@ -4,9 +4,9 @@ PLAN_PHASE9C_BUILD.md 5.6; decision 38, N3104; design calls N3375, N3376). What 
 
 `key_test_request(model)`: the Test call's request - one tiny Messages call: the saved model, TEST_MAX_TOKENS
 max_tokens and one user message, NOTHING else (no system prompt, no beta, no fallback, no thinking setting -
-Claude Opus 5.5 always thinks, and `disabled` is a 400: its answer may well stop at max_tokens, and any 200
-answer passes). Sent by claude.call, so under the overall deadline and with the SDK's one retry - never again
-by the route.
+Claude Opus 5.5 and both 5.6 models always think, and `disabled` is a 400: the answer may well stop at
+max_tokens, and any 200 answer passes). Sent by claude.call, so under the overall deadline and with the
+SDK's one retry - never again by the route.
 
 `SAMPLE`: the sample draft's FIXED made-up context, in this code - a fictional organisation and one event of
 its, the run's department, Tier 2 and credential_harvest (a local run's commonest pair). No real brand,

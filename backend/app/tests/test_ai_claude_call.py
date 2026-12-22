@@ -7,7 +7,7 @@ refusals by category; the fallback" and "one overall deadline"; SR-03, SR-09, N3
   choice.
 - The raw answer's `retries_taken` says whether the SDK's one retry ran (SR-03).
 - The stop reason before the text: `refusal` - refused, its category kept and logged; `max_tokens` - failed;
-  `end_turn` - the first text block parsed as JSON and returned as it is (the output gate is K-e's); any other
+  `end_turn` - the last text block parsed as JSON and returned as it is (the output gate is K-e's); any other
   stop, no text, a text that is not JSON - failed. An answer that is no message at all: the kind `answer`.
 - The model that served; a `fallback_message` iteration marks a rescued draft, priced over both attempts.
 - Each error kind raised as an AIError (never the SDK's own), noted once; a timeout.
@@ -30,13 +30,14 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx2
 import pytest
 
-from app.ai import claude, cost, errors
+from app.ai import claude, cost, errors, schema
 from app.db import models as m
 from app.logging_config import LOGGER_NAME
 from app.tests.ai_provider_cases import holds_any, made_up_key
 from eval import claude_guard
 
 OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-5"
+OPUS_56, SONNET_56 = "claude-opus-5-6", "claude-sonnet-5-6"      # offered since F-a (N3541)
 SYSTEM = "The fixed system prompt (K-e's)."
 USER = '<data>{"organisation": "Example Org"}</data>'
 SCHEMA = {"type": "object", "properties": {"subject": {"type": "string"}}, "required": ["subject"],
@@ -103,16 +104,28 @@ def heard(monkeypatch, caplog):
 
 
 # --- the request ------------------------------------------------------------------------------------------
-def test_the_request_carries_exactly_the_plans_parameters():
+@pytest.mark.parametrize("model", [SONNET, OPUS, SONNET_56, OPUS_56])
+def test_the_request_carries_exactly_the_plans_parameters(model):
+    """The same for every model offered: nothing any of them refuses (their migration guides' "Request
+    requirements": no thinking off or budget, no sampling parameter, no prefill, no forced tool choice)."""
     mock = Mock()
-    draft(mock, model=SONNET)
+    draft(mock, model=model)
     (request,) = mock.requests
     assert mock.body() == {
-        "model": SONNET, "max_tokens": 8000, "system": SYSTEM,
+        "model": model, "max_tokens": 8000, "system": SYSTEM,
         "messages": [{"role": "user", "content": USER}],
         "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
         "fallbacks": "default"}
     assert request.headers.get_list("anthropic-beta") == ["server-side-fallback-2026-07-01"]
+
+
+def test_the_answers_schema_has_only_json_schemas_own_keywords():
+    """A keyword that is not JSON Schema's (`nullable`, `x-order`) is a 400 on the 5.6 models."""
+    def keywords(node):
+        yield from node
+        for one in [*node.get("properties", {}).values(), *([node["items"]] if "items" in node else [])]:
+            yield from keywords(one)
+    assert set(keywords(schema.SCHEMA)) == {"type", "properties", "required", "additionalProperties", "items"}
 
 
 def test_the_request_as_built():
@@ -141,13 +154,20 @@ def test_the_raw_answer_says_whether_the_sdks_retry_ran():
 
 
 # --- the stop reason first ----------------------------------------------------------------------------------
-def test_end_turn_the_first_text_block_parsed_as_json_and_returned_as_it_is():
+def test_end_turn_the_last_text_block_parsed_as_json_and_returned_as_it_is():
+    """The last one (F-a, N3542 - the 5.6 models' migration guides: "Read JSON from the last text block. An
+    earlier block can hold unfinished JSON"); an answer without tools of an earlier model has one."""
     drafted = draft(Mock())
     assert (drafted.status, drafted.content, drafted.stop_reason, drafted.failure) == (
         m.DraftStatus.ready.value, DRAFT, "end_turn", None)
     later = Mock(message(content=[{"type": "text", "text": json.dumps({"first": 1})},
                                   {"type": "text", "text": json.dumps({"second": 2})}]))
-    assert draft(later).content == {"first": 1}
+    assert draft(later).content == {"second": 2}
+    cut = Mock(message(model=SONNET_56, content=[
+        {"type": "thinking", "thinking": "", "signature": "sig"},
+        {"type": "text", "text": '{"subject": "Your pa'},
+        {"type": "text", "text": json.dumps(DRAFT)}]))
+    assert draft(cut, model=SONNET_56).content == DRAFT
     odd = Mock(message(content=[{"type": "text", "text": json.dumps([1, "two", {"subject": 3}])}]))
     assert draft(odd).content == [1, "two", {"subject": 3}]            # as it is: the gate is K-e's
 
@@ -170,6 +190,9 @@ def test_a_refusal_without_a_category():
     ("pause_turn", None, "stop_reason"),
     ("tool_use", None, "stop_reason"),
     ("model_context_window_exceeded", None, "stop_reason"),
+    ("schema_enforcement_failed", None, "stop_reason"),              # the 5.6 models' (N3542): never used
+    ("schema_enforcement_failed", [], "stop_reason"),
+    ("schema_enforcement_failed", [{"type": "text", "text": '{"subject": "Your pa'}], "stop_reason"),
     (None, None, "stop_reason"),
     ("end_turn", [{"type": "thinking", "thinking": "", "signature": "s"}], "no_text"),
     ("end_turn", [], "no_text"),
@@ -180,6 +203,14 @@ def test_every_other_ending_fails(stop, content, failure):
     drafted = draft(Mock(message(stop=stop, content=content)))
     assert (drafted.status, drafted.content, drafted.stop_reason, drafted.failure) == (
         m.DraftStatus.failed.value, None, stop, failure)
+
+
+def test_an_answer_that_never_matched_the_schema_is_billed_as_its_usage_says():
+    """It is billed and reports its usage: 1,000 x 4 + 3,000 x 20 on Claude Opus 5.6."""
+    drafted = draft(Mock(message(stop="schema_enforcement_failed", model=OPUS_56, content=[],
+                                 usage={"input_tokens": 1_000, "output_tokens": 3_000})), model=OPUS_56)
+    assert (drafted.status, drafted.stop_reason, drafted.cost_micro_usd, drafted.model_served) == (
+        m.DraftStatus.failed.value, "schema_enforcement_failed", 64_000, OPUS_56)
 
 
 @pytest.mark.parametrize("stop", ["refusal", "max_tokens"])

@@ -45,7 +45,9 @@ from app.tests.ai_provider_cases import (
     CAPS,
     NOW,
     OPUS,
+    OPUS_56,
     SONNET,
+    SONNET_56,
     URL,
     Console,
     audit,
@@ -196,13 +198,14 @@ def test_a_cap_out_of_its_bounds_or_not_a_whole_number_is_refused(install, cap, 
     assert _form() is None and _saved() == []
 
 
-@pytest.mark.parametrize("model", [SONNET, OPUS])
+@pytest.mark.parametrize("model", [SONNET, OPUS, SONNET_56, OPUS_56])
 def test_each_model_offered_is_saved(install, model):
     saved_row(model=OPUS if model == SONNET else SONNET)
     assert Console(install["root"]).put(model=model).json()["model"] == model
 
 
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-opus-4-8", "", "CLAUDE-SONNET-5-5"])
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-opus-4-8", "", "CLAUDE-SONNET-5-5",
+                                   "claude-sonnet-5-6-20261221", "claude-fable-5-2"])
 def test_a_model_not_offered_is_refused(install, model):
     r = Console(install["root"]).put(model=model)
     assert r.status_code == 422 and [e["loc"][-1] for e in r.json()["detail"]] == ["model"], r.text

@@ -1,8 +1,9 @@
 """A call's estimated cost, in millionths of a US dollar (Phase 9c, K5 - PLAN_PHASE9C_BUILD.md 5.4's cost).
 
-`PRICES`: the price table, in code - US dollars per million tokens, input and output: the two models offered
-(Claude Opus 5.5 $4 / $20, Claude Sonnet 5.5 $2 / $10) and the models a "default" fallback may serve (Claude
-Opus 4.8 and Claude Opus 5 $5 / $25, Claude Sonnet 5 $2 / $10). $X per million tokens is X millionths of a
+`PRICES`: the price table, in code - US dollars per million tokens, input and output: the models offered
+(Claude Opus 5.5 and 5.6 $4 / $20, Claude Sonnet 5.5 and 5.6 $2 / $10) and the other models a "default"
+fallback may serve (Claude Opus 4.8 and Claude Opus 5 $5 / $25, Claude Sonnet 5 $2 / $10; a 5.6 model's may
+serve its 5.5 too - N3541). $X per million tokens is X millionths of a
 dollar a token, so every cost is a whole number. Thinking is billed as output: it is in `output_tokens`.
 
 `price(model)`: a model's rates; a model not in the table at the table's HIGHEST rates (the dearest input and
@@ -46,7 +47,9 @@ class Price:
 PRICES: dict[str, Price] = {
     "claude-opus-5-5": Price(4, 20),
     "claude-sonnet-5-5": Price(2, 10),
-    "claude-opus-4-8": Price(5, 25),          # the models a "default" fallback may serve
+    "claude-opus-5-6": Price(4, 20),
+    "claude-sonnet-5-6": Price(2, 10),
+    "claude-opus-4-8": Price(5, 25),          # the other models a "default" fallback may serve
     "claude-opus-5": Price(5, 25),
     "claude-sonnet-5": Price(2, 10),
 }

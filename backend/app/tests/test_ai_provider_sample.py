@@ -45,7 +45,18 @@ from app.main import app
 from app.tests import ai_provider_cases as cases
 from app.tests import ai_smoke_cases as smoke_cases
 from app.tests.accounts import sign_in
-from app.tests.ai_provider_cases import NOW, OPUS, SAMPLE, SONNET, Console, audit, holds_any, made_up_key
+from app.tests.ai_provider_cases import (
+    NOW,
+    OPUS,
+    OPUS_56,
+    SAMPLE,
+    SONNET,
+    SONNET_56,
+    Console,
+    audit,
+    holds_any,
+    made_up_key,
+)
 from app.tests.ai_smoke_cases import (
     ANSWER,
     MEASURED,
@@ -167,7 +178,11 @@ def test_the_request_is_the_clients_own_draft_on_the_fixed_context(keyed, claude
 
 
 @pytest.mark.parametrize(("saved", "named", "asked"), [(SONNET, None, SONNET), (OPUS, None, OPUS),
-                                                       (SONNET, OPUS, OPUS), (OPUS, SONNET, SONNET)])
+                                                       (SONNET, OPUS, OPUS), (OPUS, SONNET, SONNET),
+                                                       (SONNET, SONNET_56, SONNET_56),
+                                                       (SONNET, OPUS_56, OPUS_56),
+                                                       (SONNET_56, None, SONNET_56),
+                                                       (OPUS_56, None, OPUS_56)])
 def test_the_model_is_the_one_named_else_the_saved_one(keyed, claude, saved, named, asked):
     set_provider(model=saved)
     claude.answers = [message(model=asked)]
