@@ -22,10 +22,11 @@ drawing - by Vitest. The continuous integration runs these tests on every pull
 request and every push to the main branch (`.github/workflows/ci.yml`).
 
 - **axe-core on every screen**, in both palettes, as each is drawn: every view
-  and dialog of the console - the sign-in card, the Overview, People, Trends,
-  Manage's five tabs, To review, Account, Organisations, a department viewer's
-  views, Campaign alerts, Search, the dialogs, a person's details, the phone's
-  open drawer and the folded rail (`frontend/src/AxeEveryScreen.test.jsx`;
+  and dialog of the console as it was before Phase 9c (section 3) - the sign-in
+  card, the Overview, People, Trends, Manage's five tabs, To review, Account,
+  Organisations, a department viewer's views, Campaign alerts, Search, the
+  dialogs, a person's details, the phone's open drawer and the folded rail
+  (`frontend/src/AxeEveryScreen.test.jsx`;
   filled with data, and the signed-out screens: `frontend/src/AxeFilled.test.jsx`);
   every screen of the portal's page - the start page, the sign-in cards and
   their steps, an account link's page, the employee's pages and a lesson, the
@@ -350,6 +351,12 @@ the screen reader in the console as built instead - the eighth look's confirm
 
 ## 3. What was not tested
 
+- **The screens of Phase 9c** (as they stand on 22 December 2026). Not checked
+  for accessibility at all, neither by a test nor by a look, are these: in the
+  console, the AI provider page, the Simulations page with a run's demo inbox,
+  live trace and calculation, the page "How this score is calculated", and the
+  part "How this score adds up" of a person's details; and a local run's landing
+  page and its teaching page. Their accessibility is Phase 10's.
 - **A screen reader in a person's hands.** No test or look put one in a person's
   hands, on either app. Only the eighth look ran a screen reader - NVDA 2026.3,
   with no voice, its keys sent by the browser's developer tools, in Chrome, on

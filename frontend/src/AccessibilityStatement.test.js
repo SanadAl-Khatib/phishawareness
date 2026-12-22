@@ -611,6 +611,42 @@ test("its date is never earlier than its last look, the day its reviews run to, 
   }
 });
 
+// Phase 9c, Doc5 (the user's A1 of 19 December: "All of it to Phase 10"): what 9c drew is not checked, and the
+// statement says so where it lists what was not tested - and beside "every view and dialog", which was written before
+// it. Each screen it names is in the code under that name; the day a test of the two axe suites opens one of the three
+// pages, or draws the drawer's new part, this fails until the statement follows
+test("the screens of Phase 9c are named as not checked - and no axe test opens one of them", () => {
+  const text = statement().replace(/\s+/g, " ");
+  const missing = text.slice(text.indexOf("## 3. What was not tested"), text.indexOf("## 4. Known limits"));
+  const said = missing.slice(missing.indexOf("- **The screens of Phase 9c**"));
+  expect(missing).toContain("- **The screens of Phase 9c** (as they stand on 22 December 2026).");
+  const pages = read("frontend", "src", "App.jsx");
+  const drawn = (name) => read("frontend", "src", "components", ...name.split("/"));
+  for (const name of ["AI provider", "Simulations", "How this score is calculated"]) {
+    expect(pages, name).toContain(`name: "${name}"`);
+    expect(said, name).toContain(name);
+  }
+  for (const [part, file, heading] of [["demo inbox", "simulations/DemoInbox.jsx", "Demo inbox"],
+    ["live trace", "simulations/LiveTrace.jsx", "Live trace"],
+    ["calculation", "simulations/RunCalculation.jsx", "The calculation"]]) {
+    expect(drawn(file), file).toContain(`<h2>${heading}</h2>`);
+    expect(said, part).toContain(part);
+  }
+  expect(drawn("ScoreExplanation.jsx")).toContain(">How this score adds up</h3>");
+  expect(said).toContain('"How this score adds up"');
+  for (const page of ["sim_landing.html", "sim_teaching.html"]) {
+    expect(existsSync(join(repo, "backend", "app", "static", page)), page).toBe(true);
+  }
+  expect(said).toContain("a local run's landing page and its teaching page");
+  expect(said).toContain("Their accessibility is Phase 10's.");
+  expect(text).toContain("every view and dialog of the console as it was before Phase 9c (section 3) -");
+  for (const suite of ["AxeEveryScreen.test.jsx", "AxeFilled.test.jsx"]) {
+    const axeSuite = read("frontend", "src", suite);
+    expect(axeSuite, suite).not.toMatch(/#\/(simulations|calculation|aiprovider)/);
+    expect(axeSuite, suite).toContain("`Couldn't load how this score adds up: ${NOT_EXPLAINED}`");
+  }
+});
+
 test("both guides and the README's list of documents lead to it", () => {
   const link = "`docs/ACCESSIBILITY.md`";
   expect(read("docs", "Administration.md")).toContain(link);
