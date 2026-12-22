@@ -91,6 +91,10 @@ not see Claude write.
 - If the question "Still there?" comes up, press **Stay signed in**.
 - Press **AI provider**, then **Test**, once. If Claude does not answer, the
   session still works: read part 4 again.
+- Use the browser you rehearsed with: Brave or Microsoft Edge. The sign-in page
+  of step 7 was tried in both on 22 December 2026, in Brave with its strictest
+  blocking of trackers too. An add-on that stops scripts can still keep the page
+  from telling what Dana does: switch it off.
 - Make the browser fill the screen (the F11 key). **Dark mode**, at the bottom
   of the menu, changes between dark and light: choose what reads better on the
   projector.
@@ -255,6 +259,13 @@ It never sees what she typed: the form arrives empty."
 
 *If the number is 52,* the page was left before 10 seconds were over. Nothing
 is wrong. Say so and go on.
+
+*If the number is 47,* the browser stopped the page's script. Only the open, the
+click and the sent form arrived, and the score of step 9 will be lower too. You
+can go on like this. To put it right, let the browser run the page's script: in
+Brave, press the lion beside the address and switch its protection off for this
+page. Then press the button in Dana's email again, count to twelve, click once
+in **Work email**, type nothing, and close the tab. The number goes up to 57.
 
 *If "This was a phishing simulation" comes at once,* without the sign-in page:
 see part 5.

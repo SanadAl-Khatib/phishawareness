@@ -249,6 +249,11 @@ test("the points of steps 7 to 9 are the scoring model's", () => {
   expect(step(7)).toContain(`*If the number is ${depth - points.dwell_over_threshold},* the page was left before `
     + `${stay} seconds were over.`);
   expect(step(7)).toContain(`only when it is longer than ${stay} seconds`);
+  // the page's script stopped by the browser (9c's rehearsal): what the server records by itself is left
+  const alone = points.opened + points.clicked + points.submitted;
+  expect(step(7)).toContain(`*If the number is ${alone},* the browser stopped the page's script`);
+  expect(step(7)).toContain(`The number goes up to ${depth}.`);
+  expect(part(GUIDE, "## 2. Just before the session")).toMatch(/Use the browser you rehearsed with: Brave or Microsoft Edge/);
   expect(guide()).toContain(`multiplied by ${one(CONSTANTS, /\nREPORTED_AFTER_CLICK_MULTIPLIER = ([\d.]+)/)}`);
   expect(step(11)).toContain(`After ${number(CONSTANTS, "DECAY_HALF_LIFE_DAYS")} days it weighs half.`);
 });

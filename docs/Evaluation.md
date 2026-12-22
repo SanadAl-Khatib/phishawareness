@@ -265,6 +265,10 @@ These are small, friendly runs, and the figures say no more than that:
   cleaner of the two.
 - One of run 1's clicks was a test request, not a person's click.
 - In both, one tester drove one browser on one PC, by a script.
+- The browser of both runs let the page's script run. One set to block trackers
+  strictly did not, the same day: the stay, the field and the typing were
+  missing, and nothing said so. Since then a local run's page holds its script
+  itself, and Brave and Microsoft Edge stop nothing of it.
 - An open and a report are buttons of the demo inbox, so the figures say nothing
   about how well an open is seen in a real mailbox.
 - Nothing here went through GoPhish: its email, its landing pages, its webhook
@@ -275,6 +279,12 @@ Open-tracking is inherently noisy (image proxies and security scanners
 inflate opens; blocked images suppress them), so `opened` precision/recall
 will be the weakest and should be reported with that caveat. Click/submit
 are far more reliable and matter more to the score.
+
+The stay, the field focus and the typing come from a script in the visitor's
+browser. A browser that blocks trackers can stop it on a GoPhish page, where it
+is a file of its own and often tells another site (`docs/GoPhish_Integration.md`,
+section 5), and nothing says so. There the recall of these three depends on the
+browsers people use, and a measured compromise depth is a lower bound.
 
 ## 4. E3 - Email realism
 

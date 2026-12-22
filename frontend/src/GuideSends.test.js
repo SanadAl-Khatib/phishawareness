@@ -120,6 +120,16 @@ test("beacon.js on a GoPhish page: what it tells, when, and that the hosted copy
   }
 });
 
+test("a tracker blocker on a GoPhish page: the measured depth is a lower bound, in the guide and in the evaluation's limits", () => {
+  for (const text of [part(GUIDE, "## 5. Event mapping"), part("docs/Evaluation.md", "## 3. ")]) {
+    expect(text).toMatch(/blocks trackers/);
+    expect(text).toMatch(/\blower bound\b/);
+  }
+  // why: there the script is a file of that name, and it tells by sendBeacon first
+  expect(read("instrumentation/README.md")).toMatch(/<script src="[^"]*\/beacon\.js" defer>/);
+  expect(read("instrumentation/beacon.js")).toMatch(/navigator\.sendBeacon\(url, [^\n]*\n\s+return;/);
+});
+
 test("a launch from the console: what GoPhish tells before it is saved is unmatched until a sync", () => {
   const launch = one("backend/app/api/manage/gophish.py", /\ndef gophish_launch_campaign\(([\s\S]*?)\n\ndef /);
   // GoPhish is asked first, the linked campaign saved after its answer

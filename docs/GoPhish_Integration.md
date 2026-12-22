@@ -141,6 +141,16 @@ at another tab early lost them. Your GoPhish landing pages load the file
 from where you host it: copy the new file there. An old copy goes on
 working, with the old rule.
 
+**A browser that blocks trackers can keep these three from you, and nothing
+says so.** Tried in Brave on 22 December 2026: set to block trackers
+aggressively, it never asks for a file called `beacon.js`. At its standard
+setting too, it drops what the script tells when the page stands on another
+site than this platform. The click and the sent form come from GoPhish itself
+and are not touched. So on a GoPhish page a stay, a field or typing that is
+missing may still have happened, and the measured depth is a lower bound. A
+local run's page holds the script inside itself and tells the server it came
+from: there nothing was stopped.
+
 Download and chatbot events come from neither: POST them to the standard
 ingestion endpoints (`/tenants/{tid}/events` or `/events/csv`) under the
 same event-type names (section 6), and they score the same.

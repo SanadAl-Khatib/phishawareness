@@ -95,6 +95,20 @@ test("... what counts as a credential field is beacon.js's own rule, not a passw
   for (const id of fields) expect(id).toMatch(new RegExp(rule.join("|")));
 });
 
+test("... a browser that stops the page's script: what is missing, that nothing says so, and what is recorded all the same", () => {
+  const points = one("backend/app/scoring/constants.py", /\nCD_POINTS = \{([\s\S]*?)\n\}/);
+  const of = (name) => Number(points.match(new RegExp(`"${name}": (\\d+)`))[1]);
+  const all = of("opened") + of("clicked") + of("dwell_over_threshold") + of("field_focus") + of("submitted");
+  const left = all - of("dwell_over_threshold") - of("field_focus");
+  expect(sims()).toContain(`a depth of ${left} instead of ${all}`);
+  expect(sims()).toMatch(/nothing on the screen says so/);
+  // the click and the form are the route's own, whatever the browser lets run
+  expect(read("backend/app/api/sim_landing.py")).toContain('[{"type": "clicked"}]');
+  expect(read("backend/app/api/sim_landing.py")).toContain('[{"type": "submitted"}]');
+  expect(sims()).toContain("the page holds its script itself");
+  expect(read("backend/app/static/sim_landing.html")).not.toMatch(/<script[^>]*\bsrc=/);
+});
+
 test("... where a run works: this computer alone, the console on localhost; the demo's files are there", () => {
   const text = sims();
   expect(text).toContain("`http://localhost:5173`");
@@ -145,6 +159,8 @@ test("the beacon's own README says when the stay and the typing are told, and wh
   expect(readme).toContain("the seconds the page was shown");
   expect(readme).toMatch(/A local run \(Phase 9c\) needs none of the steps below/);
   expect(readme).toContain("`backend/app/static/beacon.js`");
+  expect(readme).toContain("the backend serves its own landing page with the script inside it");
+  expect(readme).toMatch(/A browser that blocks trackers can stop this script/);
   expect(read("backend/app/static/beacon.js")).toBe(read("instrumentation/beacon.js"));
 });
 

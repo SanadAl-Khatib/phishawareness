@@ -692,6 +692,15 @@ or sent. A credential field is not only a password field: it is also any field
 whose name, id or autocomplete holds one of these words (pass, pwd, otp,
 secret, user, email, login or account). Both fields of the landing page count.
 
+**If a browser stops the page's script:** the click and the sent form are
+recorded by the server itself, whatever the browser does. How long the page was
+shown, the field and the typing come from the page's script. A browser or an
+add-on that stops it leaves these three out, and nothing on the screen says so:
+someone who did all of it and sent the form gets a depth of 47 instead of 57.
+A tracker blocker finds no file of ours to stop, because the page holds its
+script itself: on 22 December 2026 everything arrived from Brave, at its
+standard and at its strictest blocking of trackers, and from Microsoft Edge.
+
 **Where it works.** Only on the computer that runs the backend, with the
 console opened on `http://localhost:5173`, never on `http://127.0.0.1:5173`: a
 browser would then send the console's cookies to the landing page, which

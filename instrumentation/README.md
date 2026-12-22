@@ -19,9 +19,13 @@ what make the compromise-depth ladder meaningful:
 - **`example_landing.html`** - a ready sign-in page wired to the beacon. Its
   inputs have no `name` attribute, so its form posts an *empty* body.
 
+A browser that blocks trackers can stop this script, or what it tells, and
+nothing says so (`docs/GoPhish_Integration.md`, section 5): a stay, a field focus
+or typing that is missing may still have happened.
+
 A local run (Phase 9c) needs none of the steps below: the backend serves its
-own landing page with its own copy of the beacon, `backend/app/static/beacon.js`,
-kept byte for byte the same as this one. There the platform makes each person's
+own landing page with the script inside it, from its own copy,
+`backend/app/static/beacon.js`, kept byte for byte the same as this one. There the platform makes each person's
 `rid` itself, records a sent form on the server, and takes events only while the
 run is running (`docs/Administration.md`, "Simulations").
 
