@@ -214,9 +214,14 @@ def deadline(per_read: float) -> fetch.Deadline:
 
 
 def open_url(req: urllib.request.Request, timeout: float, verify: bool):
-    """urlopen for integration calls: allowlisted host, no redirects, the whole answer under one deadline
-    (the country downloads' opener, app/countries/fetch.py). Read it with read_answer."""
+    """urlopen for integration calls: allowlisted host, and as open_checked."""
     check_url(req.full_url)
+    return open_checked(req, timeout, verify)
+
+
+def open_checked(req: urllib.request.Request, timeout: float, verify: bool = True):
+    """A call whose host the caller has checked: no redirects, the whole answer under one deadline (the
+    country downloads' opener, app/countries/fetch.py). Read it with read_answer."""
     ctx = ssl.create_default_context()
     if not verify:
         ctx.check_hostname = False

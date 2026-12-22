@@ -11,6 +11,7 @@ User.Read.All or Directory.Read.All (admin-consented).
 """
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import urllib.error
@@ -31,8 +32,15 @@ _SELECT = "id,displayName,mail,userPrincipalName,department,jobTitle,officeLocat
 # following a `@odata.nextLink` URL taken from Graph's own response body,
 # not one we constructed - validating scheme+host here (for every outbound
 # call, not just pagination) means a malformed or compromised response can
-# never redirect this integration to an arbitrary host/scheme.
+# never redirect this integration to an arbitrary host/scheme. A redirect one
+# of them answers with is refused (outbound.open_checked), and the directory id
+# an administrator types is a part of a path and nothing else (DIRECTORY_ID):
+# with these three, no other host is ever asked (N3773).
 _ALLOWED_HOSTS = {"graph.microsoft.com", "login.microsoftonline.com"}
+
+DIRECTORY_ID = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
+NOT_A_DIRECTORY = ("The Entra directory (tenant) id is the directory's id, like "
+                   "00000000-0000-0000-0000-000000000000, or one of its domain names, like contoso.com.")
 
 
 class EntraError(Exception):
@@ -69,31 +77,42 @@ def connection(tenant) -> EntraConn:
     return EntraConn(**c.values, source=c.source, problem=c.problem, unreadable=c.unreadable)
 
 
-def _http(req: urllib.request.Request, what: str):
+def is_directory_id(value: str) -> bool:
+    return DIRECTORY_ID.fullmatch(value) is not None
+
+
+def _http(req: urllib.request.Request, what: str) -> dict:
+    """One question to Microsoft and its answer, a JSON object. Whatever goes wrong is an EntraError, whose
+    words never quote what was sent (the token, the secret)."""
     _ensure_allowed_url(req.full_url)
     try:
-        # Scheme/host validated by _ensure_allowed_url() immediately above -
-        # only https://graph.microsoft.com and https://login.microsoftonline.com
-        # can ever reach this call.
-        with urllib.request.urlopen(req, timeout=25) as r:  # nosec B310
-            raw = r.read().decode()
-            return json.loads(raw) if raw else {}
+        with outbound.open_checked(req, timeout=25) as r:
+            answer = json.loads(outbound.read_answer(r).decode() or "{}")
     except urllib.error.HTTPError as e:
         detail = ""
         try:
-            detail = e.read().decode()[:300]
+            detail = outbound.read_error(e).decode()[:300]
         except Exception:
             pass
         raise EntraError(f"{what} error {e.code}: {detail or e.reason}") from e
     except urllib.error.URLError as e:
         raise EntraError(f"cannot reach {what} ({e.reason})") from e
-    except (ValueError, TimeoutError) as e:
-        raise EntraError(str(e)) from e
+    except TimeoutError as e:
+        raise EntraError(f"{what} did not answer in time") from e
+    except (http.client.HTTPException, OSError) as e:
+        raise EntraError(f"{what} broke the connection off, or sent too much ({type(e).__name__})") from e
+    except ValueError as e:
+        raise EntraError(f"{what}'s answer could not be read") from e
+    if not isinstance(answer, dict):
+        raise EntraError(f"{what}'s answer could not be read")
+    return answer
 
 
 def _token(tid, cid, sec):
     if not (tid and cid and sec):
         raise EntraError("Azure AD connection is not configured")
+    if not is_directory_id(tid):            # saved before the rule, or the server's own setting
+        raise EntraError(NOT_A_DIRECTORY)
     data = urllib.parse.urlencode({
         "client_id": cid, "client_secret": sec,
         "scope": "https://graph.microsoft.com/.default",
@@ -102,7 +121,10 @@ def _token(tid, cid, sec):
     req = urllib.request.Request(
         f"{LOGIN}/{tid}/oauth2/v2.0/token", data=data,
         headers={"Content-Type": "application/x-www-form-urlencoded"})
-    return _http(req, "Microsoft login")["access_token"]
+    token = _http(req, "Microsoft login").get("access_token")
+    if not token:
+        raise EntraError("Microsoft login sent no access token")
+    return token
 
 
 def fetch_users(tenant, limit=None):

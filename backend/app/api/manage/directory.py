@@ -56,7 +56,10 @@ def set_entra_config(tenant_id: str, body: EntraConfigIn,
     if t is None:
         raise HTTPException(404, "tenant not found")
     if body.tenant_id is not None:
-        t.entra_tenant_id = body.tenant_id.strip() or None
+        directory = body.tenant_id.strip()
+        if directory and not _entra.is_directory_id(directory):
+            raise HTTPException(400, _entra.NOT_A_DIRECTORY)
+        t.entra_tenant_id = directory or None
     if body.client_id is not None:
         t.entra_client_id = body.client_id.strip() or None
     if body.client_secret is not None:
