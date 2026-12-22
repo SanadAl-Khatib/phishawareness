@@ -28,8 +28,8 @@ from sqlalchemy.orm import Session
 
 from app import models as m
 from app import pa_client as pa
+from app import policy_files, sessions, ticket, two_step
 from app import remediation as rem
-from app import sessions, ticket, two_step
 from app.accounts import mfa, networks, sign_in_watch, trusted_countries
 from app.config import settings
 from app.countries import NAMES, country_of, is_code, lookup, name_of, refresh
@@ -72,7 +72,7 @@ from app.upkeep import SETTING_GONE_AFTER
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
 log = logging.getLogger(__name__)
 
-_POLICY_DIR = os.path.join("data", "policies")
+_POLICY_DIR = policy_files.FOLDER
 _MAX_POLICY_BYTES = 15 * 1024 * 1024   # 15 MB cap on an uploaded policy doc
 _ALLOWED_POLICY_EXT = {".pdf", ".doc", ".docx", ".txt", ".md", ".rtf",
                        ".odt", ".html", ".htm"}
@@ -946,7 +946,8 @@ def _policy_row(db, p) -> dict:
             "requires_ack": p.requires_ack,
             "triggers_remediation": p.triggers_remediation,
             "remediation_module_key": p.remediation_module_key,
-            "file_name": p.file_name, "active": p.active,
+            "file_name": p.file_name, "file_available": policy_files.available(p),
+            "active": p.active,
             "acks": acks, "of_users": users,
             "created_at": p.created_at.isoformat() if p.created_at else None}
 

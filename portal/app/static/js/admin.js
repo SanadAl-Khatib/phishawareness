@@ -1136,7 +1136,7 @@ const Adm = (() => {
       <div class="card">
         <h1 id="policies-h">Policies</h1>
         ${pols.length? `${App.scrollBox({by:'policies-h'})}<table><thead><tr><th>Title</th><th>Ver</th><th>Ack'd</th><th>Remediation</th><th>Active</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-          ${pols.map(p=>`<tr><th scope="row"><span id="apol-${App.esc(p.id)}">${App.esc(p.title)}</span>${p.file_name?` <span class="pill">file</span>`:''}</th><td>${App.esc(p.version)}</td>
+          ${pols.map(p=>`<tr><th scope="row"><span id="apol-${App.esc(p.id)}">${App.esc(p.title)}</span>${p.file_name?` <span class="pill">${p.file_available===false?'file missing':'file'}</span>`:''}</th><td>${App.esc(p.version)}</td>
             <td>${p.acks}/${p.of_users}</td><td>${p.triggers_remediation?'yes':'no'}</td>
             <td>${p.active?'yes':'<span class="muted">no</span>'}</td>
             <td>${p.active&&canConfigure()?`<button type="button" class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivatePolicy" data-args='["${p.id}"]' aria-describedby="apol-${App.esc(p.id)}">Retire</button>`:''}</td></tr>`).join('')}

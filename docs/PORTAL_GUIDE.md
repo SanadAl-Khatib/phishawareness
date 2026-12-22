@@ -336,6 +336,13 @@ obligation for every employee until they explicitly agree. Publishing a policy
 can also **trigger remediation** (assign a chosen module to everyone), which is
 the "org uploads a new document -> everyone re-trains" flow.
 
+An uploaded document is downloaded from the policy's card, before and after the
+employee agrees to it. When its file is not on the server any more, the card
+says so and nobody can agree to it (the server refuses that too), and the
+administrators' list marks it **file missing**: retire it and upload the
+document again. The files lie in `data/policies/` under the folder the portal
+is started from (`portal/`) - copy that folder together with `portal.db`.
+
 
 ---
 

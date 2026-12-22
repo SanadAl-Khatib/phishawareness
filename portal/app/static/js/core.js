@@ -192,8 +192,9 @@ const App = (() => {
   // `pressed`: the control whose click (or form) started the request - start.js marks it for the click's own moment
   // (pressing); a refusal of it is said under that control too (fail - the re-review's A-1), so it goes with the
   // request, also when the request goes again after the code.
+  // `file`: the answer is a document to save - it comes back as a Blob; a refusal as every other's.
   async function api(path, {method='GET', body=null, form=null, quiet=false, asTab=true, csrf=null, as=null,
-                            pause=true, oneTimeCode=false, pressed=pressedNow}={}){
+                            pause=true, oneTimeCode=false, file=false, pressed=pressedNow}={}){
     const admin=path.startsWith('/api/portal/admin/');
     const asked=epoch;
     const place=++sentPlace;          // its place among the requests sent (FX68's twin)
@@ -205,6 +206,7 @@ const App = (() => {
     if(form){ opt.body=form; }
     else if(body!=null){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
     let r; try{ r=await fetch(path,opt); }catch(e){ if(e && typeof e==='object') e.pressed=pressed; throw e; }
+    if(file && r.ok){ const blob=await r.blob(); if(asked===epoch) wentThrough(place); return blob; }
     const txt=await r.text();
     let data; try{ data=txt?JSON.parse(txt):{}; }catch(e){ data={detail:txt}; }
     if(!r.ok){
@@ -240,14 +242,14 @@ const App = (() => {
         // step-up's code has had its time used: not sent (N125)
         if(confirms!==before){
           if(oneTimeCode) throw notResent();
-          return api(path, {method, body, form, quiet, asTab, csrf, as, pressed});
+          return api(path, {method, body, form, quiet, asTab, csrf, as, file, pressed});
         }
-        // a plain read may be the one asked again when the tab is shown (FX16 - shownAgain)
-        const probe = method==='GET' && !oneTimeCode ? {path, opt} : null;
+        // a plain read may be the one asked again when the tab is shown (FX16 - shownAgain, which reads JSON)
+        const probe = method==='GET' && !oneTimeCode && !file ? {path, opt} : null;
         await paused(admin?'admin':'employee', msg, probe);
         if(probe && probe.data!==undefined) return probe.data;       // its own answer, got when the tab was shown
         if(oneTimeCode) throw notResent();
-        return api(path, {method, body, form, quiet, asTab, csrf, as, pressed});
+        return api(path, {method, body, form, quiet, asTab, csrf, as, file, pressed});
       }
       // an end (or another account) said for a sign-in the tab has left meanwhile
       // - signed out, or another sign-in since: nothing more is said about it,
@@ -756,14 +758,18 @@ const App = (() => {
       `Made on ${day(new Date().toISOString())}. Earlier codes of this account no longer work.`, '',
       ...codes, '', 'Each code signs you in once when you cannot use your authenticator app.',
       'Keep this file somewhere safe - not on the phone that has the app.', ''].join('\r\n');
-    const url=URL.createObjectURL(new Blob([text],{type:'text/plain'}));
+    saveFile(CODES_FILE, new Blob([text],{type:'text/plain'}));
+  }
+  // A file the page hands to the browser to save: the recovery codes, a policy's document
+  function saveFile(name, blob){
+    const url=URL.createObjectURL(blob);
     const a=document.createElement('a');
-    a.href=url; a.download=CODES_FILE;
+    a.href=url; a.download=name;
     document.body.appendChild(a); a.click(); a.remove();
     // a browser may fetch the file after the click - and the page cannot know
     // whether it was saved (a blocked download): it says what it did
     setTimeout(()=>URL.revokeObjectURL(url), REVOKE_AFTER_MS);
-    say(`Download started - check that ${CODES_FILE} was saved.`);
+    say(`Download started - check that ${name} was saved.`);
   }
 
   // The product's name, in one place for the page's code (the tidy step): each screen's title ends with it, the two
@@ -1927,7 +1933,7 @@ const App = (() => {
 
   return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, sayUnder, controlPressed, esc, bandClass, statusClass, toast, untoast, toastLeft, say, pressing, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, opener, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
-           downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
+           downloadCodes, saveFile, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            uncover, codesNeverShown,
            leftSignedIn, leftOver, sha256,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,

@@ -71,7 +71,7 @@ export function pressEscape({ held = true } = {}) {
 }
 
 // A fake portal server. Keys are "METHOD /path"; a value is an answer
-// {status, body, headers}, NETWORK, a list used in turn (the last one
+// {status, body, headers} (or a `file`, a Blob: a document to save), NETWORK, a list used in turn (the last one
 // repeats) or a function (request) -> answer (may be async - hold a request
 // open with deferred()). A request no route answers is recorded in
 // `unexpected` (the tests' afterEach fails on it) and answered 599.
@@ -106,10 +106,10 @@ export function portalServer(routes = {}) {
     sent(key) { return requests.filter((r) => r.key === key); },
   };
 }
-function reply({ status = 200, body = {}, headers = {} } = {}) {
+function reply({ status = 200, body = {}, headers = {}, file = null } = {}) {
   const text = status === 204 ? "" : JSON.stringify(body);
   return { ok: status >= 200 && status < 300, status, headers: new Headers(headers),
-           text: async () => text };
+           text: async () => text, blob: async () => file };
 }
 // The check of an authenticator's code (both apps' mfa.py _use_step): each
 // code's time step is taken once, and never an earlier one after a later - a

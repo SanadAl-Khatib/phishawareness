@@ -14,13 +14,14 @@ from functools import partial
 from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app import models as m
+from app import policy_files, security, sessions, two_step
 from app import remediation as rem
-from app import security, sessions, two_step
 from app.accounts import (
     devices,
     mfa,
@@ -1037,6 +1038,7 @@ def my_policies(user=Depends(current_employee), db: Session = Depends(get_db)):
         out.append({
             "id": p.id, "title": p.title, "version": p.version,
             "body_html": p.body_html, "file_name": p.file_name,
+            "file_available": policy_files.available(p),
             "requires_ack": p.requires_ack,
             "acknowledged": p.id in acked,
             "acknowledged_at": acked[p.id].isoformat() if p.id in acked else None,
@@ -1044,15 +1046,39 @@ def my_policies(user=Depends(current_employee), db: Session = Depends(get_db)):
     return out
 
 
+NO_DOCUMENT = "The document of this policy is not on the server."
+NOT_OPENED = ("The document of this policy cannot be opened, so it cannot be agreed to yet - tell your "
+              "administrator.")
+
+
+@router.get("/policies/{policy_id}/file")
+def policy_document(policy_id: str, user=Depends(current_employee), db: Session = Depends(get_db)):
+    """The document an active policy was uploaded with, as a file to save - a
+    page or a script in it is never opened as the portal's own (its type says
+    nothing, `attachment`, and the middleware's nosniff). 404 when it is not
+    there (policy_files.path_of)."""
+    p = db.query(m.Policy).filter_by(id=policy_id, active=True).first()
+    if not p or not p.file_name:
+        raise HTTPException(404, "policy not found")
+    path = policy_files.path_of(p)
+    if path is None:
+        raise HTTPException(404, NO_DOCUMENT)
+    return FileResponse(path, media_type="application/octet-stream", filename=p.file_name)
+
+
 @router.post("/policies/{policy_id}/ack")
 def ack_policy(policy_id: str, user=Depends(current_employee),
                db: Session = Depends(get_db)):
+    """"I have read and agree" - of a policy the person can read: one whose
+    uploaded document cannot be opened is not agreed to (409, N3802)."""
     p = db.query(m.Policy).filter_by(id=policy_id, active=True).first()
     if not p:
         raise HTTPException(404, "policy not found")
     existing = db.query(m.PolicyAck).filter_by(
         policy_id=policy_id, user_id=user.id).first()
     if not existing:
+        if policy_files.available(p) is False:
+            raise HTTPException(409, NOT_OPENED)
         db.add(m.PolicyAck(policy_id=policy_id, user_id=user.id))
         db.commit()
     return {"acknowledged": True, "policy_id": policy_id}

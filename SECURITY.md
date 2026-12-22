@@ -854,7 +854,10 @@ must send nothing a person typed, whatever the answer.
   and keep none, so a small file of thousands of columns can't either
   (`backend/app/api/uploads.py`).
 - Portal policy uploads are **extension-allowlisted** and the stored filename is
-  **sanitised** (basename + safe charset), preventing path traversal.
+  **sanitised** (basename + safe charset), preventing path traversal. A
+  document is given to signed-in employees alone, only from the policy folder,
+  and always as a file to save (`attachment`, `application/octet-stream`,
+  `nosniff`) - an uploaded page never opens as one of the portal's.
 
 **XSS**
 - Admin-authored **lesson / policy HTML is sanitised server-side** through an
