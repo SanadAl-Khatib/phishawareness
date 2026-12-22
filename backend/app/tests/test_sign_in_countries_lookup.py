@@ -33,18 +33,28 @@ TICKED = {"second_source": True}
 
 @pytest.fixture
 def provider(monkeypatch):
+    """The fake service. A save waits for its answer as long as it takes - 30 s at most, far past any answer
+    of the fake's: the wait ends on the answer, so a loaded PC's slow worker changes nothing (Phase 9c, F-c;
+    with the 0.5 s it was, a test failed there now and then - FX61's flake). A test that wants no answer in
+    time says so: no_answer_in_time."""
     fake = _Provider()
     monkeypatch.setattr(lookup, "_OPENER", fake)
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "test-lookup-token")
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP_DAILY_MAX", 10000)
-    monkeypatch.setattr(route, "LOOKUP_WAIT_S", 0.5)
+    monkeypatch.setattr(route, "LOOKUP_WAIT_S", 30)
     lookup.clear()
     yield fake
     if fake.gate is not None:
         fake.gate.set()
     _settle()
     lookup.clear()
+
+
+def no_answer_in_time(provider, monkeypatch):
+    """The service holds its answer back until the test's end; a save waits for it half a second."""
+    provider.gate = threading.Event()
+    monkeypatch.setattr(route, "LOOKUP_WAIT_S", 0.5)
 
 
 def _waits(monkeypatch):
@@ -61,10 +71,8 @@ def _waits(monkeypatch):
 # --- the save ---------------------------------------------------------------------------------------
 @pytest.mark.parametrize("setting", [ALERT, BLOCK])
 def test_the_services_inside_answer_saves(org, table, provider, monkeypatch, setting):
-    """FX61 (agent A's FA2 - a flake under load): the save's wait ends on its question's own answer, so this
-    test gives it a limit far past any answer (30 s) instead of the fixture's 0.5 s, which a loaded machine's
-    worker could miss. The service answers 0.6 s late here - past that 0.5 s - and its answer is taken."""
-    monkeypatch.setattr(route, "LOOKUP_WAIT_S", 30)
+    """FX61 (agent A's FA2 - a flake under load): the save's wait ends on its question's own answer. The
+    service answers 0.6 s late here, and its answer is taken."""
     answer = provider.open                               # the service answers 0.6 s late
     monkeypatch.setattr(provider, "open", lambda req, timeout=None: time.sleep(0.6) or answer(req, timeout))
     calls, _ = _waits(monkeypatch)
@@ -89,8 +97,8 @@ def test_the_saves_question_counts_on_the_savers_account(org, table, provider, m
     assert provider.requests == []
 
 
-def test_no_answer_in_time_saves_by_the_files_with_a_warning(org, table, provider):
-    provider.gate = threading.Event()
+def test_no_answer_in_time_saves_by_the_files_with_a_warning(org, table, provider, monkeypatch):
+    no_answer_in_time(provider, monkeypatch)
     started = time.monotonic()
     r = Browser(org["boss"], FR).put(org["tid"], **BLOCK, **TICKED)
     assert time.monotonic() - started >= route.LOOKUP_WAIT_S
@@ -121,7 +129,7 @@ def test_nothing_is_asked_otherwise(org, table, provider, monkeypatch, who, ip, 
 
 def test_another_writer_gets_through_while_a_save_waits(org, table, provider, monkeypatch):
     _, begun = _waits(monkeypatch)
-    provider.gate = threading.Event()
+    no_answer_in_time(provider, monkeypatch)
     boss, answers = Browser(org["boss"], FR), []
     saving = threading.Thread(
         target=lambda: answers.append(boss.put(org["tid"], **BLOCK, **TICKED).status_code))

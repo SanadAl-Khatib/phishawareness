@@ -51,4 +51,6 @@ test("a second refused organisation address in a row is said again - the line on
   expect(line()).toBe(shown);                                         // on screen: the same line, never taken away
   expect(shown.isConnected).toBe(true);
   expect(regions().filter((el) => el.textContent === REFUSED)).toHaveLength(1);    // one region says it
-});
+  // a limit of its own: its two waits may take 5 s each on a busy PC, and the runner's own limit is 5 s for the whole
+  // test (chat 71: hit under load) - what is waited for, and said, is the same
+}, 20_000);
