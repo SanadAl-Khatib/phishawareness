@@ -661,11 +661,18 @@ demo's seed writes a profile and the company's events; no page edits them.
    written again needs an approval of its own.
 4. **Send it:** tick that the run is authorised, and send. Each person's email
    goes to the demo inbox. A run is sent once.
-5. **Play it:** choose a person in the demo inbox and press Open: you stand in
+5. **Play it:** the page brings the demo inbox and the live trace to the top of
+   the window. Choose a person in the demo inbox and press Open: you stand in
    for them, and their email opens. Press the email's button, and the landing
    page opens in a new tab. Report phishing reports the email in their place.
-   Both are recorded as theirs, and the audit log names you. The live trace
-   beside the inbox shows each person's signals as they come.
+   Open and Report phishing are recorded as theirs, once each, and the audit
+   log names you. Two people of one name are numbered, (1) and (2). The live
+   trace beside the inbox shows each person's signals as they come and how deep
+   they went, in points: "57 of at most 57 points" is an email opened, its link
+   clicked, a stay that scores, a field focused and the form sent. The most is
+   17 in a Link only run, whose page has no form. **The calculation** under them
+   shows what each signal added, the tier's weight, and the person's HRS
+   before the run and now.
 6. **Bring the scores along:** press **Recompute** in the top bar, and People
    and the Overview count the run.
 7. **End it:** press **Complete** when it is done, or **Halt** to stop it at
