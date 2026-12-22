@@ -13,7 +13,7 @@ const read = (...path) => readFileSync(join(repo, ...path), "utf-8");
 test("the guide's roster import refuses a file with a NUL as the import does", () => {
   const code = read("backend", "app", "api", "manage", "roster.py");
   // the whole file is read for its first NUL before anything is applied, and refused with its row
-  expect(code).toMatch(/row = _first_nul\(raw\)\s*\n\s*if row is not None:\s*\n\s*raise HTTPException\(422, NUL_IN_HEADER if row == 1 else NUL_IN_ROW\.format\(row=row\)\)\s*\n\s*lock_roster\(/);
+  expect(code).toMatch(/row = _first_nul\(raw\)\s*\n\s*if row is not None:\s*\n\s*raise HTTPException\(422, NUL_IN_HEADER if row == 1 else NUL_IN_ROW\.format\(row=row\)\)\s*\n[\s\S]*?\n {4}lock_roster\(/);
   expect(code).toMatch(/NUL_IN_ROW = \("Row \{row\} of the file holds a NUL character \(0x00\), which cannot be imported - nothing was "/);
   expect(code).toMatch(/a file saved as UTF-16 "\s*\n\s*"has one after every letter\. Save the file as CSV UTF-8/);
   const guide = read("docs", "Administration.md").replace(/\s+/g, " ");
@@ -33,5 +33,17 @@ test("the guide's file that cannot be read as CSV is refused by both imports, as
     + "mark that is never closed, or a line that ends in a carriage return without a line feed - is refused whole too, its "
     + "row named, by this import and by the events' (`/events/csv`).");
   const security = read("SECURITY.md").replace(/\s+/g, " ");
-  expect(security).toContain("The two CSV imports read a file a row at a time, each row only as wide as it is, and keep none");
+  expect(security).toContain("The two CSV imports read a file a row at a time, each row only as wide as it is, so a small file");
+});
+
+// the final security review, be-data-5: the roster file's limits, as the import holds them
+test("the guides' limits of a roster file are the import's", () => {
+  const code = read("backend", "app", "api", "manage", "roster.py");
+  const [rows, refused, named] = ["MAX_ROWS", "MAX_REFUSED", "ERRORS_SAID"]
+    .map((name) => Number(code.match(new RegExp(`\\n${name} = ([\\d_]+)\\n`))[1].replaceAll("_", "")).toLocaleString("en-US"));
+  const guide = read("docs", "Administration.md").replace(/\s+/g, " ");
+  expect(guide).toContain(`A roster file may hold at most ${rows} rows. Rows that cannot be imported are left out and the first `
+    + `${named} are named; when there are more than ${refused} of them, the whole file is refused.`);
+  expect(read("SECURITY.md").replace(/\s+/g, " ")).toContain(`from a file of at most ${rows} rows, and checks every row before it `
+    + "takes the organisation's lock.");
 });

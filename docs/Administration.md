@@ -122,7 +122,9 @@ names its row: for row 1, the column names, it asks for the file to be saved as
 CSV UTF-8. A file that cannot be read as CSV - a cell of more than 131,072
 characters, often a quotation mark that is never closed, or a line that ends in
 a carriage return without a line feed - is refused whole too, its row named, by
-this import and by the events' (`/events/csv`).
+this import and by the events' (`/events/csv`). A roster file may hold at most
+50,000 rows. Rows that cannot be imported are left out and the first 50 are named;
+when there are more than 1,000 of them, the whole file is refused.
 
 ### Roles at a glance
 | Capability | super_admin | org_admin | operator | dept_viewer |
