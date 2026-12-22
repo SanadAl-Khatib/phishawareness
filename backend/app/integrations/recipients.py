@@ -40,6 +40,10 @@ PENDING_TTL = timedelta(hours=24)
 # each at most once per recipient and campaign.
 _FLAG_EVENTS = {"clicked", "field_focus", "typed_no_submit"}
 
+# What the landing page's script alone can tell. A link_only local run's link
+# opens the teaching page, which has no script and no form (landing_events).
+_SCRIPT_SIGNALS = {"dwell", "field_focus", "typed_no_submit"}
+
 MIXED_GOPHISH_ERROR = ("a GoPhish campaign sends one template and one landing page - "
                        "choose its real attack vector instead of 'mixed'")
 MIXED_GOPHISH_NOTICE = ("Linked to GoPhish but set to 'mixed': scored as credential "
@@ -193,21 +197,38 @@ def local_run_recording():
     for a local run since), and a status written by hand still can: a draft
     set running, or a halted or completed run put back, records nothing
     (design call N3210). A SQL clause over Campaign and SimRun - the landing
-    route's lookup and the beacon's check (records_landing) use this one."""
+    route's lookup and the beacon's check (landing_events) use this one."""
     c, r = m.Campaign, m.SimRun
     return and_(c.status == m.CampaignStatus.running, r.sent_at.is_not(None),
                 r.halted_at.is_(None), r.completed_at.is_(None))
 
 
+def landing_events(db, campaign_id: str, events: list[dict]) -> list[dict] | None:
+    """Of `events`, those recorded for this campaign's recipients: for a
+    campaign that is not a local run (no sim_runs row - a GoPhish
+    campaign's), all of them, always, as before; for a local run None unless
+    local_run_recording() holds (R5), and of a link_only one's only what its
+    page can send (the final review's s5-sec-2; design call N3692): the page
+    with our script and form is a credential_harvest run's alone
+    (sim_landing), so a stay, a field focus or typing told for any other is
+    forged and would lift the person past the most the run can reach - its
+    form's POST has the same rule (N3218). One query."""
+    c, r = m.Campaign, m.SimRun
+    row = db.execute(select(local_run_recording().label("recording"), c.attack_vector).select_from(r)
+                     .join(c, c.id == r.campaign_id).where(r.campaign_id == campaign_id)).first()
+    if row is None:
+        return events
+    if not row.recording:
+        return None
+    if row.attack_vector == m.AttackVector.credential_harvest:
+        return events
+    return [ev for ev in events if ev["type"] not in _SCRIPT_SIGNALS]
+
+
 def records_landing(db, campaign_id: str) -> bool:
     """Whether landing-page events for this campaign's recipients are
-    recorded: for a campaign that is not a local run (no sim_runs row - a
-    GoPhish campaign's), always, as before; for a local run only while
-    local_run_recording() holds (R5). One query."""
-    c, r = m.Campaign, m.SimRun
-    row = db.execute(select(local_run_recording().label("recording")).select_from(r)
-                     .join(c, c.id == r.campaign_id).where(r.campaign_id == campaign_id)).first()
-    return row is None or bool(row.recording)
+    recorded at all (landing_events)."""
+    return landing_events(db, campaign_id, []) is not None
 
 
 def hold_target(db, target: m.CampaignTarget) -> bool:
@@ -298,8 +319,8 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
     yet" (R-c-1), and a request that stores nothing - a repeat click, flag or
     form, a shorter stay - takes no lock and never waits for another writer
     (the fifth adversarial check's rd-2; design call N3440). Under the hold it
-    asks first whether the campaign's events are still recorded
-    (records_landing), whatever the caller asked before: a local run halted or
+    asks first which of the events are still recorded for the campaign
+    (landing_events), whatever the caller asked before: a local run halted or
     completed while this waited for the row stores nothing, and the answer is
     None (the ninth adversarial check's W1; design call N3575). On SQLite the
     hold is the database's write lock, so nothing is stored once an end has
@@ -320,7 +341,8 @@ def record_landing_events(db, target: m.CampaignTarget, events: list[dict],
         return 0
     if not hold_target(db, target):
         return 0
-    if not records_landing(db, target.campaign_id):
+    events = landing_events(db, target.campaign_id, events)
+    if events is None:
         return None
     stored = _on_record(db, target, events)
     added = 0

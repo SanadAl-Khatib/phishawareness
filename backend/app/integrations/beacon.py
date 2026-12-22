@@ -24,7 +24,8 @@ by a plain `email` field and accept `submitted` - so anyone could put a
     (`rid`, in the landing-page URL), which a colleague cannot guess - or,
     for a local run (Phase 9c), by OUR random per-recipient id, made when the
     run is created (decision 20), whose events are recorded only while the
-    run runs (recipients.local_run_recording - R5);
+    run runs, and only those its page can send (recipients.landing_events -
+    R5, N3692);
   * `submitted` is refused - the HMAC-signed GoPhish webhook is its only
     source;
   * the answer is the same whether or not the rid is known (no oracle), and
@@ -58,8 +59,8 @@ from app.db.base import get_db
 from app.integrations.recipients import (
     PENDING_TTL,
     compact_events,
+    landing_events,
     record_landing_events,
-    records_landing,
 )
 from app.logging_config import get_logger, one_line
 from app.tenancy import shared_credential_allowed
@@ -265,16 +266,17 @@ def ingest_beacon(
 
     # 3) the recipient this rid belongs to - or wait for GoPhish to report it;
     #    a local run's that is not running (a draft, halted or completed run):
-    #    nothing (R5). Every way the caller gets the same answer, so the
-    #    endpoint can't be used to test which rids exist.
+    #    nothing (R5); a link_only local run's: its click alone, the one thing
+    #    its page can send (N3692). Every way the caller gets the same answer,
+    #    so the endpoint can't be used to test which rids exist.
     events = [ev.model_dump(exclude_none=True) for ev in batch.events]
     target = db.query(m.CampaignTarget).filter_by(
         tenant_id=tenant_id, gophish_rid=batch.rid).first()
     if target is None:
         _queue_pending(db, tenant_id, batch.rid, events, now)
     else:
-        stored = (record_landing_events(db, target, events, now)
-                  if records_landing(db, target.campaign_id) else 0)
+        events = landing_events(db, target.campaign_id, events)
+        stored = record_landing_events(db, target, events, now) if events else 0
         if stored:
             db.add(m.AuditLog(
                 tenant_id=tenant_id, actor="landing-beacon",

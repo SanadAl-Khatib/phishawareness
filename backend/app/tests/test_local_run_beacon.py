@@ -7,6 +7,9 @@ landing-page beacon (`POST /api/v1/integrations/beacon/events`) and a local run.
   Manage's edit put back to running (until R7) - records nothing, and the answer is the same 202 as for a
   rid that records. A GoPhish campaign's rid records as before, whatever its status; an unknown rid's events
   still wait a day (beacon_pending).
+* A link_only run's page has no script and no form (H-b, the final review's s5-sec-2; design call N3692): of
+  the beacon's events its click alone is recorded - a stay, a field focus or typing for its rid answers the
+  same 202 and stores nothing, as its form's POST does (N3218). A GoPhish campaign's vector limits nothing.
 * "submitted" is still refused from the public beacon, a local run's rid included (audit C2).
 * The organisation's existence and its beacon token are read by their columns alone (N2984): with every
   OTHER secret of the organisation saved under another key, the beacon still records. Its own token
@@ -21,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from sqlalchemy import text, update
+from sqlalchemy import event, text, update
 
 import app.db.base as base
 from app.config import settings
@@ -239,7 +242,7 @@ def test_submitted_is_still_refused_for_a_local_runs_rid(client, acme, operator,
 
 
 def test_the_rule_in_one_place():
-    """recipients.records_landing: a campaign that is not a local run records; a local run only while
+    """recipients.landing_events: a campaign that is not a local run records; a local run only while
     local_run_recording() holds - the clause the landing route's lookup uses too."""
     rule = str(recipients.local_run_recording())
     for part in ("campaigns.status = ", "sim_runs.sent_at IS NOT NULL", "sim_runs.halted_at IS NULL",
@@ -259,6 +262,78 @@ def test_events_that_waited_for_a_rid_of_an_ended_run_are_dropped_unrecorded(cli
         assert recipients.apply_pending(s, target) == 0
         s.commit()
     assert _events(run["id"]) == [] and _pending(acme) == 0
+
+
+# --- a link_only run records what its page can send ---------------------------------------------------------
+SCRIPTS = [{"type": "dwell", "seconds": 60}, {"type": "field_focus"}, {"type": "typed_no_submit"}]
+
+
+@pytest.mark.parametrize("events", [*[[e] for e in SCRIPTS], SCRIPTS],
+                         ids=["a stay", "a field focus", "typing", "all three"])
+def test_a_link_only_runs_page_has_no_script_and_what_one_would_tell_is_not_recorded(
+        client, acme, operator, ann, fresh_db, events):
+    """And no lock is taken for it (N3440): nothing is written."""
+    run = sent_run(client, acme, operator, [ann], vector="link_only")
+    rid, writes = _rid(run["id"]), []
+
+    def before(conn, cursor, statement, parameters, context, executemany):
+        if not statement.lstrip().startswith("SELECT"):
+            writes.append(statement)
+    event.listen(fresh_db, "before_cursor_execute", before)
+    try:
+        r = _post(client, acme, rid, *events)
+    finally:
+        event.remove(fresh_db, "before_cursor_execute", before)
+    assert (r.status_code, r.json(), writes) == (202, ACCEPTED, [])
+    assert _events(run["id"]) == [] and _ingest_audits(acme) == 0 and _pending(acme) == 0
+
+
+def test_a_forged_post_lifts_nobody_past_a_link_only_runs_click(client, acme, operator, ann):
+    """The review's probe: the click is worth 15 x 1.3 = 19.5, Low; the forged stay, focus and typing made it
+    45.5, Moderate. Of a post that has a click beside them, the click is recorded."""
+    run = sent_run(client, acme, operator, [ann], vector="link_only")
+    assert _post(client, acme, _rid(run["id"]), *SCRIPTS, {"type": "clicked"}, *SCRIPTS).status_code == 202
+    assert _events(run["id"]) == [("clicked", {"source": "beacon"})] and _ingest_audits(acme) == 1
+    assert _post(client, acme, _rid(run["id"]), *SCRIPTS).status_code == 202
+    [line] = client.get(runs_path(acme, f"/{run['id']}/trace"), headers=operator).json()["people"]
+    assert (line["compromise_depth"], line["longest_stay_s"], line["field_focus_at"], line["typed_at"]) == (
+        15, None, None, None)
+    assert client.post(f"/api/v1/tenants/{acme}/recompute", headers=operator).status_code == 200
+    [row] = client.get(f"/api/v1/tenants/{acme}/dashboard/employees", headers=operator).json()
+    assert (row["hrs"], row["hrs_band"]) == (19.5, "Low")
+
+
+def test_the_store_itself_takes_no_scripts_signal_of_a_link_only_run(client, acme, operator, ann):
+    """Its other callers: what waited for a rid (none should, a local run's is known from its create), and the
+    demo inbox, whose Open and Report are the message's, not the page's, and are recorded."""
+    run = sent_run(client, acme, operator, [ann], vector="link_only")
+    with base.SessionLocal() as s:
+        s.add(m.BeaconPending(tenant_id=acme, gophish_rid=_rid(run["id"]),
+                              events=[{"type": "clicked"}, *SCRIPTS], received_at=datetime.now(timezone.utc)))
+        s.commit()
+        target = s.query(m.CampaignTarget).filter_by(campaign_id=run["id"]).one()
+        assert recipients.apply_pending(s, target) == 1
+        for kind in ("opened", "reported"):
+            assert recipients.record_landing_events(s, target, [{"type": kind}], T, source="inbox",
+                                                    once=(kind,)) == 1
+        s.commit()
+    assert _events(run["id"]) == [("clicked", {"source": "beacon"}), ("opened", {"source": "inbox"}),
+                                  ("reported", {"source": "inbox"})]
+
+
+def test_a_gophish_campaigns_vector_limits_nothing(client, acme, ann):
+    """Its page is GoPhish's, with our script: a link_only one's signals are recorded as before."""
+    with base.SessionLocal() as s:
+        camp = m.Campaign(tenant_id=acme, name="GoPhish's", tier=2, attack_vector=m.AttackVector.link_only,
+                          status=m.CampaignStatus.running, external_ref="42")
+        s.add(camp)
+        s.flush()
+        s.add(m.CampaignTarget(tenant_id=acme, campaign_id=camp.id, employee_id=ann, effective_tier=2,
+                               assigned_vector=m.AttackVector.link_only, gophish_rid="gpRid42"))
+        s.commit()
+        cid = camp.id
+    assert _post(client, acme, "gpRid42", *SCRIPTS).status_code == 202
+    assert [kind for kind, _ in _events(cid)] == ["dwell", "field_focus", "typed_no_submit"]
 
 
 # --- the organisation and its token, by their columns alone ------------------------------------------------

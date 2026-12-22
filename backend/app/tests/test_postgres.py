@@ -2168,7 +2168,7 @@ from app.tests import local_run_end_race_cases  # noqa: E402
 @pytest.mark.parametrize("what, how", local_run_end_race_cases.CASES)
 def test_a_run_ended_while_a_request_waited_records_nothing_on_postgres(what, how):
     """The click, the form, the beacon's events, an Open and a Report: the end committed while each waits for
-    the person's target row - READ COMMITTED's next statement, records_landing under the hold, reads the run
+    the person's target row - READ COMMITTED's next statement, landing_events under the hold, reads the run
     ended - local_run_end_race_cases."""
     local_run_end_race_cases.a_run_ended_while_a_request_waited_records_nothing(what, how)
 
