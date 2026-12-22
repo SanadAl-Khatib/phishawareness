@@ -28,7 +28,8 @@ from datetime import datetime, timezone
 
 import httpx2
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
+from sqlalchemy.exc import IntegrityError
 
 import app.db.base as base
 from app.ai import caps, drafting, errors, gate, prompt, schema, simulated
@@ -391,9 +392,48 @@ def test_a_run_deleted_during_the_call_stores_nothing_but_is_settled(run, one_co
             other.execute(text("DELETE FROM campaigns"))            # its sim_runs row goes with it (CASCADE)
             other.commit()
     spend = Spend()
-    with pytest.raises(drafting.RunGone):
+    with pytest.raises(drafting.RunGone) as gone:
         write(run, Mock(during=delete), spend=spend)
     assert drafts() == [] and spend.done() == ["reserve", "settle", "ended"]
+    _the_outcome_of_the_call(gone.value.outcome, spend)
+
+
+def _the_outcome_of_the_call(outcome, spend):
+    """RunGone's outcome is the one settled: what was asked, served and paid (N3577; the mock's answer)."""
+    assert outcome is spend.settled
+    assert (outcome.status, outcome.model_asked, outcome.model_served, outcome.rescued,
+            outcome.cost_micro_usd) == ("ready", OPUS, OPUS, False, 1_000 * 4 + 500 * 20)
+
+
+def _at_the_insert(act):
+    """`act(conn)` right before the draft's INSERT - after the store's own read of the run."""
+    def before(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().startswith("INSERT INTO ai_drafts"):
+            act(conn)
+    return before
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_an_insert_that_fails_is_the_runs_delete_only_when_the_run_is_gone(run, gone):
+    """The run deleted between the store's read of it and the INSERT (its foreign key - re-1, N3490): RunGone,
+    with the call's outcome, as when the read finds it gone; any other IntegrityError is raised as it is."""
+    def fails(conn):
+        if gone:
+            with base.SessionLocal() as other:
+                other.execute(text("DELETE FROM campaign_targets"))
+                other.execute(text("DELETE FROM campaigns"))
+                other.commit()
+        raise IntegrityError("INSERT INTO ai_drafts", {}, Exception("a constraint"))
+    spend, hook = Spend(), _at_the_insert(fails)
+    event.listen(base.engine, "before_cursor_execute", hook)
+    try:
+        with pytest.raises(drafting.RunGone if gone else IntegrityError) as raised:
+            write(run, Mock(), spend=spend)
+    finally:
+        event.remove(base.engine, "before_cursor_execute", hook)
+    assert drafts() == []
+    if gone:
+        _the_outcome_of_the_call(raised.value.outcome, spend)
 
 
 def test_then_runs_in_the_stores_transaction(run):

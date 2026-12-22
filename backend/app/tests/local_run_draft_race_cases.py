@@ -306,7 +306,12 @@ def a_draft_stored_as_manage_deletes_its_run_is_not_found():
             assert _drafts(run_id) == []
         counted = _day_drafts()
     assert _audits(tid, "draft_sim_run") == 0 and counted == 1        # Claude's call made: counted
-    assert _audits(tid, "draft_sim_run_not_kept") == 1                # ... and audited (re-5); not the other
+    with base.SessionLocal() as s:                 # ... and audited (re-5) with what it came to (N3577)
+        [row] = s.query(m.AuditLog).filter_by(tenant_id=tid, action="draft_sim_run_not_kept")
+        told = {k: row.detail[k] for k in ("status", "model_asked", "rescued", "why")}
+        assert told == {"status": "ready", "model_asked": "claude-sonnet-5-5", "rescued": False,
+                        "why": "deleted"}, row.detail
+        assert row.detail["model_served"] and row.detail["cost_micro_usd"] > 0, row.detail
 
 
 def a_kept_copy_whose_source_manage_deletes_is_not_on_offer():

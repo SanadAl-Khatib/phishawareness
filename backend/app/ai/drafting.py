@@ -19,9 +19,11 @@ N3128; K6's caps - 5.5).
    never runs outside the caps (the gap K-e left, closed by K-f: N3342); the tests may give their own. A
    refusal of the caps (caps.Refused: the switch, the breaker, a cap, a slot) goes to the caller, nothing
    reserved, sent or stored; for the simulated provider, `give_back(db)` alone;
-3. the draft stored, a new short transaction that reads the run again (gone meanwhile - its campaign deleted
-   -: RunGone, nothing stored) and runs `then(db, row)` before it commits - the caller's own reads and audit
-   row (R2's "who generated what"); a `then` that raises stores nothing.
+3. the draft stored, a new short transaction that reads the run again (gone meanwhile - its campaign deleted,
+   before that read or between it and the INSERT, whose foreign key then fails -: RunGone, nothing stored; it
+   carries the draft's Outcome, so that the caller can record what a call made was asked, served and paid -
+   N3577) and runs `then(db, row)` before it commits - the caller's own reads and audit row (R2's "who
+   generated what"); a `then` that raises stores nothing.
 
 `use`: CLAUDE, or SIMULATED - the simulated provider (simulated.py), asked for by name, never used silently
 (decision 15): no key read, nothing reserved, nothing sent - also while AI_DRAFTS is off; stored with provider
@@ -44,6 +46,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai import caps, claude, errors, gate, prompt, simulated
@@ -102,7 +105,12 @@ class Stored:
 
 
 class RunGone(LookupError):
-    """The run was deleted while its draft was being written: nothing was stored."""
+    """The run was deleted while its draft was being written: nothing was stored. `outcome`: what the draft
+    came to all the same."""
+
+    def __init__(self, outcome: Outcome):
+        super().__init__("the run was deleted while its draft was being written")
+        self.outcome = outcome
 
 
 def _ms_since(started: float) -> int:
@@ -165,13 +173,17 @@ def produce(built: prompt.Prompt, *, use: str, key: str | None = None, model: st
                         deadline_s=deadline_s, on_end=on_end)
 
 
+def _still_there(db: Session, tenant_id: str, campaign_id: str) -> bool:
+    r = m.SimRun
+    return db.execute(select(r.campaign_id).where(r.campaign_id == campaign_id,
+                                                  r.tenant_id == tenant_id)).first() is not None
+
+
 def _store(db: Session, *, tenant_id: str, campaign_id: str, kind: str, built: prompt.Prompt, actor: str,
            outcome: Outcome, then: Callable[[Session, m.AIDraft], None] | None) -> str:
     try:
-        still = db.execute(select(m.SimRun.campaign_id).where(m.SimRun.campaign_id == campaign_id,
-                                                              m.SimRun.tenant_id == tenant_id)).first()
-        if still is None:
-            raise RunGone("the run was deleted while its draft was being written")
+        if not _still_there(db, tenant_id, campaign_id):
+            raise RunGone(outcome)
         row = m.AIDraft(tenant_id=tenant_id, campaign_id=campaign_id, kind=m.DraftKind(kind), tier=built.tier,
                         vector=m.AttackVector(built.vector), provider=m.DraftProvider(outcome.provider),
                         status=m.DraftStatus(outcome.status), model_asked=outcome.model_asked,
@@ -186,6 +198,11 @@ def _store(db: Session, *, tenant_id: str, campaign_id: str, kind: str, built: p
             then(db, row)
         db.commit()
         return row.id
+    except IntegrityError:
+        db.rollback()
+        if _still_there(db, tenant_id, campaign_id):
+            raise                                   # another constraint: a fault, raised as it is (N3490)
+        raise RunGone(outcome) from None
     except BaseException:
         db.rollback()
         raise

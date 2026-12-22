@@ -88,7 +88,6 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai import caps, drafting, errors, gate, prompt
@@ -715,8 +714,11 @@ def _draft_audit(d: m.AIDraft, use: str) -> dict:
             "events": list(d.events_used or []), "kept_from": d.kept_from_id}
 
 
-# what a call to Claude came to, in its "not kept" audit row - all null when the route cannot know it (N3496)
-NOT_KNOWN = dict.fromkeys(("status", "model_asked", "model_served", "rescued", "cost_micro_usd"))
+def _came_to(call: m.AIDraft | drafting.Outcome, by_fallback: bool) -> dict:
+    """What a call to Claude came to, for its "not kept" audit row: what was asked, served and paid - `call`,
+    the draft's row as its store saw it, or K's outcome of a run deleted meanwhile (N3577)."""
+    return {"status": _value(call.status), "model_asked": call.model_asked, "model_served": call.model_served,
+            "rescued": by_fallback, "cost_micro_usd": call.cost_micro_usd}
 
 
 class _NotKept(Exception):
@@ -727,9 +729,7 @@ class _NotKept(Exception):
         super().__init__(refusal.detail)
         self.refusal = refusal
         self.why = "deleted" if refusal.status_code == 404 else "sent"
-        self.called = {"status": _value(row.status), "model_asked": row.model_asked,
-                       "model_served": row.model_served, "rescued": rescued(row),
-                       "cost_micro_usd": row.cost_micro_usd}
+        self.called = _came_to(row, rescued(row))
 
 
 def _not_kept(db: Session, tenant_id: str, run_id: str, user: CurrentUser, kind: m.DraftKind, called: dict,
@@ -770,7 +770,6 @@ def _write(db: Session, campaign: m.Campaign, user: CurrentUser, kind: m.DraftKi
     stored; each of its refusals answered with its own status and sentence, nothing sent or stored - a Claude
     call made whose draft is not kept (its run sent or deleted meanwhile) with its own audit row (re-5)."""
     run_id, tenant_id = campaign.id, campaign.tenant_id     # kept: a failed store's rollback expires the row
-    asked = drafting.model_saved(db) if body.use == drafting.CLAUDE else None    # the model the call will ask
     try:
         return drafting.write(db, tenant_id=tenant_id, campaign_id=run_id, actor=user.email,
                               kind=kind.value, use=body.use, event_ids=body.events,
@@ -778,13 +777,10 @@ def _write(db: Session, campaign: m.Campaign, user: CurrentUser, kind: m.DraftKi
     except _NotKept as not_kept:                  # its store found the run sent or gone, after the call
         _not_kept(db, tenant_id, run_id, user, kind, not_kept.called, not_kept.why)
         raise not_kept.refusal from None
-    except (IntegrityError, drafting.RunGone) as gone:
-        # the run deleted during the call (RunGone: the store's read), or between that read and its INSERT
-        # (its foreign key - re-1, N3490); any other IntegrityError is raised as it is
-        if isinstance(gone, IntegrityError) and _row_of(db, run_id) is not None:
-            raise
-        if body.use == drafting.CLAUDE:           # the call's outcome stays in drafting.write (N3496)
-            _not_kept(db, tenant_id, run_id, user, kind, {**NOT_KNOWN, "model_asked": asked}, "deleted")
+    except drafting.RunGone as gone:              # deleted during the call, or as its draft was stored (re-1)
+        call = gone.outcome
+        if call.provider == drafting.ANTHROPIC and (call.error is None or call.error.sent):
+            _not_kept(db, tenant_id, run_id, user, kind, _came_to(call, call.rescued), "deleted")
         raise HTTPException(404, RUN_NOT_FOUND) from None
     except caps.Refused as refused:
         raise HTTPException(refused.status, refused.message, headers=refused.headers or None) from None

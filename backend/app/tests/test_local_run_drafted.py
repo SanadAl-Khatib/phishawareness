@@ -40,7 +40,7 @@ from sqlalchemy import event, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 import app.db.base as base
-from app.ai import caps, drafting, errors, gate, prompt, provider, simulated
+from app.ai import caps, errors, gate, prompt, provider, simulated
 from app.ai import claude as claude_call
 from app.api import sim_runs
 from app.config import settings
@@ -784,42 +784,83 @@ def test_a_rescued_call_not_kept_says_the_model_that_served_it(client, acme, ope
         OPUS, OPUS_48, True, 1_000 * 4 + 0 * 20 + 1_000 * 5 + 500 * 25)
 
 
-def test_a_run_deleted_while_its_draft_is_written_is_not_found(client, acme, operator, claude):
-    """The run's 404, nothing stored - and the call made writes its "not kept" row (re-5): what this route
-    knows of it - the model asked (the one saved); drafting.write keeps the rest of its outcome to itself when
-    its store finds the run gone, so the status, the model that served, the rescue and the cost are null
-    (design call N3496 - the cost is counted on the day all the same)."""
-    auth, account = operator
-    run = a_run(client, acme, auth)
-
+def _deleted_meanwhile(run_id):
+    """The run deleted by another console user while its draft is being written."""
     def delete():
         with base.SessionLocal() as s:
-            s.execute(text("DELETE FROM campaign_targets WHERE campaign_id = :c"), {"c": run["id"]})
-            s.execute(text("DELETE FROM campaigns WHERE id = :c"), {"c": run["id"]})
+            s.execute(text("DELETE FROM campaign_targets WHERE campaign_id = :c"), {"c": run_id})
+            s.execute(text("DELETE FROM campaigns WHERE id = :c"), {"c": run_id})
             s.commit()
-    claude.during = delete
+    return delete
+
+
+def test_a_run_deleted_while_its_draft_is_written_is_not_found(client, acme, operator, claude):
+    """The run's 404, nothing stored - and the call made writes its "not kept" row (re-5) with what it came
+    to: drafting.RunGone carries the call's outcome (design call N3577; before F-b all but the model asked was
+    null)."""
+    auth, account = operator
+    run = a_run(client, acme, auth)
+    claude.during = _deleted_meanwhile(run["id"])
     r = post_draft(client, acme, run["id"], auth)
     assert (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND})
     with base.SessionLocal() as s:
         assert s.query(func.count(m.AIDraft.id)).scalar() == 0
     assert audits() == [] and today()[0] == 1
     assert audits(NOT_KEPT) == [(acme, account["email"], {
-        "run": run["id"], "kind": "main", "use": "claude", "provider": "anthropic", "status": None,
-        "model_asked": SONNET, "model_served": None, "rescued": None, "cost_micro_usd": None,
-        "why": "deleted"})]
+        "run": run["id"], "kind": "main", "use": "claude", "provider": "anthropic", "status": "ready",
+        "model_asked": SONNET, "model_served": OPUS, "rescued": False,        # the mock's default answer
+        "cost_micro_usd": 1_000 * 4 + 500 * 20, "why": "deleted"})]
 
 
-def test_an_integrity_error_of_anything_but_the_runs_delete_is_raised(client, acme, operator, monkeypatch):
-    """re-1 (N3490): the store's IntegrityError is the run's 404 only when the run is gone - read again; with
-    the run still there it is raised as it is (a fault, never told as another cause)."""
+def test_a_rescued_call_of_a_run_deleted_meanwhile_says_the_model_that_served_it(client, acme, operator,
+                                                                                 claude):
+    """As the row of a run sent meanwhile (above): both models, the rescue and the cost of both attempts."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)
+    usage = {"input_tokens": 1_000, "output_tokens": 500, "iterations": [
+        {"type": "message", "model": SONNET, "input_tokens": 1_000, "output_tokens": 0},
+        {"type": "fallback_message", "model": OPUS_48, "input_tokens": 1_000, "output_tokens": 500}]}
+    claude.answers = [message(model=OPUS_48, usage=usage)]
+    claude.during = _deleted_meanwhile(run["id"])
+    assert post_draft(client, acme, run["id"], auth).status_code == 404
+    ((_, _, detail),) = audits(NOT_KEPT)
+    assert (detail["model_asked"], detail["model_served"], detail["rescued"], detail["cost_micro_usd"],
+            detail["why"]) == (SONNET, OPUS_48, True, 1_000 * 2 + 0 * 10 + 1_000 * 5 + 500 * 25, "deleted")
+
+
+def test_a_call_that_never_left_this_pc_of_a_run_deleted_meanwhile_has_no_row(client, acme, operator,
+                                                                              claude, monkeypatch):
+    """No call was made, so there is none to record: the run's 404 alone (before F-b a row with nulls)."""
     auth, _ = operator
     run = a_run(client, acme, auth)
 
-    def broken(db, **kw):
-        raise IntegrityError("INSERT INTO ai_drafts", {}, Exception("another constraint"))
-    monkeypatch.setattr(drafting, "write", broken)
-    with pytest.raises(IntegrityError):
-        post_draft(client, acme, run["id"], auth, use="simulated")
+    def busy(work, *, deadline_s, on_end=None):
+        _deleted_meanwhile(run["id"])()
+        if on_end is not None:
+            on_end()
+        raise errors.AIError(errors.BUSY, why="no worker free")
+    monkeypatch.setattr(claude_call, "within_deadline", busy)
+    r = post_draft(client, acme, run["id"], auth)
+    assert (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND})
+    assert audits(NOT_KEPT) == [] and audits() == [] and today()[0] == 0
+
+
+def test_an_integrity_error_of_anything_but_the_runs_delete_is_raised(client, acme, operator, fresh_db):
+    """re-1 (N3490): the store's IntegrityError is the run's 404 only when the run is gone - read again
+    (drafting's store, since F-b); with the run still there it is raised as it is (a fault, never told as
+    another cause)."""
+    auth, _ = operator
+    run = a_run(client, acme, auth)
+
+    def broken(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().startswith("INSERT INTO ai_drafts"):
+            raise IntegrityError("INSERT INTO ai_drafts", {}, Exception("another constraint"))
+    event.listen(fresh_db, "before_cursor_execute", broken)
+    try:
+        with pytest.raises(IntegrityError):
+            post_draft(client, acme, run["id"], auth, use="simulated")
+    finally:
+        event.remove(fresh_db, "before_cursor_execute", broken)
 
 
 def test_the_send_reads_the_drafts_after_its_claim(client, acme, operator, fresh_db):
