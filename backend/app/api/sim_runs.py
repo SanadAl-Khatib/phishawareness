@@ -105,6 +105,7 @@ from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
+from app.db.narrowed import of_tenant
 from app.integrations.recipients import effective_tier, record_landing_events, records_landing
 from app.logging_config import get_logger
 from app.scoring.engine import CampaignContext, Event, score_campaign
@@ -551,7 +552,7 @@ def _run_out(db: Session, campaign: m.Campaign, run: m.SimRun) -> ss.RunOut:
     t, e = m.CampaignTarget, m.Employee
     people = (db.query(t.employee_id, e.full_name, e.department, e.manager_email, t.effective_tier)
               .join(e, e.id == t.employee_id)
-              .filter(t.tenant_id == campaign.tenant_id, t.campaign_id == campaign.id,
+              .filter(of_tenant(t.tenant_id, campaign.tenant_id), t.campaign_id == campaign.id,
                       e.tenant_id == campaign.tenant_id)
               .order_by(e.full_name, e.id).all())
     drafts = _drafts(db, campaign)
@@ -667,7 +668,7 @@ def _people(db: Session, campaign: m.Campaign) -> list[tuple[m.CampaignTarget, m
     """The run's people - its targets, each with its person - by name."""
     t, e = m.CampaignTarget, m.Employee
     return (db.query(t, e).join(e, e.id == t.employee_id)
-            .filter(t.tenant_id == campaign.tenant_id, t.campaign_id == campaign.id,
+            .filter(of_tenant(t.tenant_id, campaign.tenant_id), t.campaign_id == campaign.id,
                     e.tenant_id == campaign.tenant_id)
             .order_by(e.full_name, e.id).all())
 
@@ -1253,7 +1254,7 @@ def _events_by_person(db: Session, campaign: m.Campaign) -> dict[str, list[Event
     knows (M3: another kind's row does not load) - in one query."""
     e = m.InteractionEvent
     rows = db.execute(select(e.employee_id, e.event_type, e.value, e.breached, e.occurred_at)
-                      .where(e.tenant_id == campaign.tenant_id, e.campaign_id == campaign.id,
+                      .where(of_tenant(e.tenant_id, campaign.tenant_id), e.campaign_id == campaign.id,
                              m.known_event_kinds())
                       .order_by(e.occurred_at))
     found: dict[str, list[Event]] = {}
@@ -1306,7 +1307,8 @@ def list_runs(tenant_id: str, db: Session = Depends(get_db), user: CurrentUser =
     _require_tenant(db, tenant_id)
     c, r, t = m.Campaign, m.SimRun, m.CampaignTarget
     people = dict(db.query(t.campaign_id, func.count(t.id)).join(r, r.campaign_id == t.campaign_id)
-                  .filter(r.tenant_id == tenant_id, t.tenant_id == tenant_id).group_by(t.campaign_id))
+                  .filter(r.tenant_id == tenant_id, of_tenant(t.tenant_id, tenant_id))
+                  .group_by(t.campaign_id))
     rows = (db.query(c, r).join(r, r.campaign_id == c.id)
             .filter(r.tenant_id == tenant_id, c.tenant_id == tenant_id)
             .order_by(r.created_at.desc(), c.id.desc()).all())

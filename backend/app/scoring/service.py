@@ -15,6 +15,7 @@ from typing import Optional
 from sqlalchemy import String, func, select, type_coerce
 
 from app.config import settings
+from app.db.narrowed import of_tenant
 from app.integrations.recipients import concrete_vector, effective_tier, is_mixed
 from app.logging_config import get_logger, one_line
 from app.scoring.engine import (
@@ -272,7 +273,9 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
 
     `employee_ids` (a list of ids, or a SELECT of them) loads only those
     people: each person is scored on their own, and a trend shows one
-    person or the caller's department (database review)."""
+    person or the caller's department (database review). Then the reads go by those people, and the
+    organisation is asked of each row (db/narrowed.py; N3661); the whole organisation's go by its own
+    index."""
     from app.db.models import (
         Campaign,
         CampaignTarget,
@@ -291,16 +294,18 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
 
     campaigns = {c.id: c for c in
                  session.query(Campaign).filter_by(tenant_id=tenant_id).all()}
-    def only(q, column):
-        return q if employee_ids is None else q.filter(column.in_(employee_ids))
 
+    def only(q, tenant_column, person_column):
+        if employee_ids is None:
+            return q.filter(tenant_column == tenant_id)
+        return q.filter(of_tenant(tenant_column, tenant_id), person_column.in_(employee_ids))
+
+    ct = CampaignTarget
     targets = {(t.campaign_id, t.employee_id): t for t in
-               only(session.query(CampaignTarget).filter_by(tenant_id=tenant_id),
-                    CampaignTarget.employee_id).all()}
+               only(session.query(ct), ct.tenant_id, ct.employee_id).all()}
     # Departed people (audit M6) keep their events but drop out of scoring,
     # and so out of every dashboard and the portal's feed.
-    employees = only(session.query(Employee).filter_by(tenant_id=tenant_id, active=True),
-                     Employee.id).all()
+    employees = only(session.query(Employee).filter_by(active=True), Employee.tenant_id, Employee.id).all()
     employees_by_id = {e.id: e for e in employees}
 
     grouped: dict[tuple[str, str], list[Event]] = defaultdict(list)
@@ -311,8 +316,8 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
         _say_unknown_kinds(session, tenant_id)
     ev = InteractionEvent
     rows = only(session.query(ev.employee_id, ev.campaign_id, ev.event_type, ev.value,
-                              ev.breached, ev.occurred_at)
-                .filter(ev.tenant_id == tenant_id, known_event_kinds()), ev.employee_id).all()
+                              ev.breached, ev.occurred_at).filter(known_event_kinds()),
+                ev.tenant_id, ev.employee_id).all()
     for r in rows:
         grouped[(r.employee_id, r.campaign_id)].append(
             Event(event_type=r.event_type.value if hasattr(r.event_type, "value")

@@ -2189,3 +2189,33 @@ def test_a_store_and_a_delete_at_once_on_postgres(client, case):
     """The event of a campaign, or of a person, gone when it is stored is counted as rejected, its scores are
     left out, and everything else is stored - never a foreign key's 500 (deleted_meanwhile_race_cases)."""
     case()
+
+
+# --- Phase 9c, G-a: the reads narrowed to a run or a person (N3661) ----------------------------------------
+def test_the_reads_narrowed_to_a_run_or_a_person_answer_on_postgres():
+    """SQLite is sent the organisation of these reads behind a unary + (db/narrowed.py); Postgres, which has
+    none of a text, the plain condition: each answers, with the figures of a click - CD 15 at Tier 2, r
+    19.5."""
+    from app.tests import local_runs as lr
+    client = TestClient(app)
+    tid = lr.organisation()
+    ann = lr.person(tid, "Ann Lee")
+    auth, _ = lr.signed_in(tid, "operator")
+    run_id = lr.sent_run(client, tid, auth, [ann])["id"]
+    with base.SessionLocal() as s:
+        s.add(m.InteractionEvent(tenant_id=tid, campaign_id=run_id, employee_id=ann,
+                                 event_type=m.EventType.clicked))
+        s.commit()
+
+    def get(path):
+        r = client.get(f"/api/v1/tenants/{tid}{path}", headers=auth)
+        assert r.status_code == 200, (path, r.text)
+        return r.json()
+
+    assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=auth).status_code == 200
+    assert [p["compromise_depth"] for p in get(f"/sim/runs/{run_id}/trace")["people"]] == [15]
+    assert [(p["cd"], p["r"]) for p in get(f"/sim/runs/{run_id}/explanation")["people"]] == [(15, 19.5)]
+    assert [p["employee_id"] for p in get(f"/sim/runs/{run_id}")["people"]] == [ann]
+    assert [(r["id"], r["people"]) for r in get("/sim/runs")] == [(run_id, 1)]
+    assert [c["r"] for c in get(f"/dashboard/employees/{ann}/explanation")["campaigns"]] == [19.5]
+    assert [c["campaign_risk_severity"] for c in get(f"/dashboard/employees/{ann}")["campaigns"]] == [19.5]

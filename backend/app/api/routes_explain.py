@@ -38,6 +38,7 @@ from app.api.security import CurrentUser, dept_filter_for, enforce_tenant, requi
 from app.api.sim_runs import find_run
 from app.db import models as m
 from app.db.base import get_db
+from app.db.narrowed import of_tenant
 from app.scoring import constants as C
 from app.scoring import learned
 from app.scoring.service import load_tenant_inputs, resolve_scoring_settings, scored_as
@@ -142,7 +143,7 @@ def run_explanation(tenant_id: str, run_id: str, db: Session = Depends(get_db),
     enforce_tenant(user, tenant_id)
     campaign, run = find_run(db, tenant_id, run_id)
     t = m.CampaignTarget
-    inputs = load_tenant_inputs(db, tenant_id, select(t.employee_id).where(t.tenant_id == tenant_id,
+    inputs = load_tenant_inputs(db, tenant_id, select(t.employee_id).where(of_tenant(t.tenant_id, tenant_id),
                                                                            t.campaign_id == campaign.id))
     without = inputs.without(campaign.id)
     now = _now()

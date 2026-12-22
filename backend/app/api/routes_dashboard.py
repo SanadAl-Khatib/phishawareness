@@ -34,6 +34,7 @@ from app.api.security import (
 )
 from app.db import models as m
 from app.db.base import get_db
+from app.db.narrowed import of_tenant
 from app.scoring import constants as C
 from app.scoring.engine import band_for
 from app.scoring.service import scored_as
@@ -355,11 +356,12 @@ def employee_detail(tenant_id: str, employee_id: str,
 
     head = db.query(m.EmployeeScoreRow).filter_by(
         tenant_id=tenant_id, employee_id=employee_id).first()
-    camps = db.query(m.CampaignScoreRow).filter_by(
-        tenant_id=tenant_id, employee_id=employee_id).all()
+    # this person's rows: the organisation a condition alone, never what SQLite searches by (N3661)
+    cs, t = m.CampaignScoreRow, m.CampaignTarget
+    camps = db.query(cs).filter(of_tenant(cs.tenant_id, tenant_id), cs.employee_id == employee_id).all()
     campaigns = {c.id: c for c in db.query(m.Campaign).filter_by(tenant_id=tenant_id).all()}
-    targets = {t.campaign_id: t for t in db.query(m.CampaignTarget).filter_by(
-        tenant_id=tenant_id, employee_id=employee_id)}
+    targets = {row.campaign_id: row for row in db.query(t).filter(of_tenant(t.tenant_id, tenant_id),
+                                                                  t.employee_id == employee_id)}
 
     def cv(c):
         camp = campaigns.get(c.campaign_id)
