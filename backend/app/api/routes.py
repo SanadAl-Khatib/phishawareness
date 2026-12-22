@@ -148,28 +148,27 @@ def ingest_events(tenant_id: str, batch: s.EventBatchIn,
     # by its id alone, as Recompute checks it (F1; the rest of it: N2984)
     if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
-    return _stored(db, tenant_id, lambda: _ingest_events(db, tenant_id, batch, user))
 
-
-def _ingest_events(db: Session, tenant_id: str, batch: s.EventBatchIn, user: CurrentUser) -> s.IngestResult:
-    # Only accept references to THIS tenant's own campaigns/employees - never a local run's (Phase 9c, R7)
-    valid_campaigns = _takes_events(db, tenant_id)
-    valid_employees = {r.id for r in db.query(m.Employee.id).filter_by(tenant_id=tenant_id)}
-    n = rejected = 0
-    for ev in batch.events:
-        if ev.campaign_id not in valid_campaigns or ev.employee_id not in valid_employees:
-            rejected += 1
-            continue
-        db.add(m.InteractionEvent(
-            tenant_id=tenant_id, campaign_id=ev.campaign_id,
-            employee_id=ev.employee_id, event_type=ev.event_type,
-            value=ev.value, breached=ev.breached,
-            occurred_at=ev.occurred_at or datetime.now(timezone.utc),
-            event_metadata=ev.event_metadata))
-        n += 1
-    _audit(db, tenant_id, user.email, "ingest_events", {"count": n, "rejected": rejected})
-    db.commit()
-    return s.IngestResult(ingested=n, rejected=rejected, tenant_id=tenant_id)
+    def store() -> s.IngestResult:
+        # Only accept references to THIS tenant's own campaigns/employees - never a local run's (Phase 9c, R7)
+        valid_campaigns = _takes_events(db, tenant_id)
+        valid_employees = {r.id for r in db.query(m.Employee.id).filter_by(tenant_id=tenant_id)}
+        n = rejected = 0
+        for ev in batch.events:
+            if ev.campaign_id not in valid_campaigns or ev.employee_id not in valid_employees:
+                rejected += 1
+                continue
+            db.add(m.InteractionEvent(
+                tenant_id=tenant_id, campaign_id=ev.campaign_id,
+                employee_id=ev.employee_id, event_type=ev.event_type,
+                value=ev.value, breached=ev.breached,
+                occurred_at=ev.occurred_at or datetime.now(timezone.utc),
+                event_metadata=ev.event_metadata))
+            n += 1
+        _audit(db, tenant_id, user.email, "ingest_events", {"count": n, "rejected": rejected})
+        db.commit()
+        return s.IngestResult(ingested=n, rejected=rejected, tenant_id=tenant_id)
+    return _stored(db, tenant_id, store)
 
 
 @router.post("/tenants/{tenant_id}/events/csv", response_model=s.IngestResult)
@@ -199,40 +198,39 @@ def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.Inges
     if not required <= header_lower:
         raise HTTPException(400, f"CSV missing required columns: {sorted(required - header_lower)}")
     rows = list(reader)
-    return _stored(db, tenant_id, lambda: _store_csv_rows(db, tenant_id, rows, user))
 
+    def store() -> s.IngestResult:
+        # Only accept references to THIS tenant's own campaigns/employees, so a
+        # crafted CSV can't attach events to another tenant's rows - and never a
+        # local run's (Phase 9c, R7)
+        valid_campaigns = _takes_events(db, tenant_id)
+        valid_employees = {r.id for r in db.query(m.Employee.id).filter_by(tenant_id=tenant_id)}
 
-def _store_csv_rows(db: Session, tenant_id: str, rows: list[dict], user: CurrentUser) -> s.IngestResult:
-    # Only accept references to THIS tenant's own campaigns/employees, so a
-    # crafted CSV can't attach events to another tenant's rows - and never a
-    # local run's (Phase 9c, R7)
-    valid_campaigns = _takes_events(db, tenant_id)
-    valid_employees = {r.id for r in db.query(m.Employee.id).filter_by(tenant_id=tenant_id)}
-
-    ingested = rejected = 0
-    for row in rows:
-        try:
-            et = (row.get("event_type") or "").strip()
-            cid = (row.get("campaign_id") or "").strip()
-            eid = (row.get("employee_id") or "").strip()
-            if et not in EVENT_TYPES or cid not in valid_campaigns or eid not in valid_employees:
+        ingested = rejected = 0
+        for row in rows:
+            try:
+                et = (row.get("event_type") or "").strip()
+                cid = (row.get("campaign_id") or "").strip()
+                eid = (row.get("employee_id") or "").strip()
+                if et not in EVENT_TYPES or cid not in valid_campaigns or eid not in valid_employees:
+                    rejected += 1
+                    continue
+                val = row.get("value")
+                br = (row.get("breached") or "").strip().lower()
+                occ = (row.get("occurred_at") or "").strip()
+                db.add(m.InteractionEvent(
+                    tenant_id=tenant_id, campaign_id=cid, employee_id=eid, event_type=et,
+                    value=float(val) if val not in (None, "") else None,
+                    breached=(br in ("1", "true", "yes")) if br else None,
+                    occurred_at=datetime.fromisoformat(occ) if occ else datetime.now(timezone.utc),
+                ))
+                ingested += 1
+            except (ValueError, KeyError, TypeError):
                 rejected += 1
-                continue
-            val = row.get("value")
-            br = (row.get("breached") or "").strip().lower()
-            occ = (row.get("occurred_at") or "").strip()
-            db.add(m.InteractionEvent(
-                tenant_id=tenant_id, campaign_id=cid, employee_id=eid, event_type=et,
-                value=float(val) if val not in (None, "") else None,
-                breached=(br in ("1", "true", "yes")) if br else None,
-                occurred_at=datetime.fromisoformat(occ) if occ else datetime.now(timezone.utc),
-            ))
-            ingested += 1
-        except (ValueError, KeyError, TypeError):
-            rejected += 1
-    _audit(db, tenant_id, user.email, "ingest_csv", {"ingested": ingested, "rejected": rejected})
-    db.commit()
-    return s.IngestResult(ingested=ingested, rejected=rejected, tenant_id=tenant_id)
+        _audit(db, tenant_id, user.email, "ingest_csv", {"ingested": ingested, "rejected": rejected})
+        db.commit()
+        return s.IngestResult(ingested=ingested, rejected=rejected, tenant_id=tenant_id)
+    return _stored(db, tenant_id, store)
 
 
 # --- scoring -------------------------------------------------------------
