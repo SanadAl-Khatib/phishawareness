@@ -36,6 +36,8 @@ _FIELDS = (("uri", "ldap_uri", "LDAP_URI", "URI"),
            ("bind_dn", "ldap_bind_dn", "LDAP_BIND_DN", "bind DN"),
            ("bind_password", "ldap_bind_password", "LDAP_BIND_PASSWORD", "bind password"),
            ("base_dn", "ldap_base_dn", "LDAP_BASE_DN", "base DN"))
+SECRETS = ("ldap_bind_password",)       # what outbound.before_call reads for this connection
+_READ_S = 10            # to connect, and for each read of an answer (all of them together: outbound.ANSWER_S)
 
 
 class LdapConn(NamedTuple):
@@ -78,9 +80,15 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
                     ca_certs_file=settings.LDAP_CA_FILE or None)
     try:
         server = ldap3.Server(uri, use_ssl=use_ssl, tls=tls, get_info=ldap3.NONE,
-                              connect_timeout=10)
+                              connect_timeout=_READ_S)
         conn = ldap3.Connection(server, user=bind_dn, password=bind_pw,
-                                auto_bind=True, auto_referrals=False)
+                                auto_bind=ldap3.AUTO_BIND_NONE, auto_referrals=False)
+        # connected first, then bound: every answer from the bind to the last page is read under one deadline
+        # and one size (N3772)
+        conn.open()
+        conn.socket = outbound.BoundedSocket(conn.socket, outbound.deadline(_READ_S))
+        if not conn.bind():
+            raise LdapError(conn.last_error or "the bind was refused")
     except Exception as e:
         raise LdapError(f"cannot bind to LDAP ({e})") from e
     out = []
@@ -183,6 +191,7 @@ def sync_users(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise LdapError("tenant not found")
-    takeover = no_longer_used(entra.connection(tenant))         # its secrets read before LDAP is asked
+    caller = outbound.before_call(db, tenant, *SECRETS, *entra.SECRETS)
+    takeover = no_longer_used(entra.connection(caller))
     return upsert_roster_from_directory(
-        db, tenant_id, fetch_users(tenant), _map, "ldap-sync", "sync_ldap", "ldap", takeover=takeover)
+        db, tenant_id, fetch_users(caller), _map, "ldap-sync", "sync_ldap", "ldap", takeover=takeover)

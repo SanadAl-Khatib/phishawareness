@@ -17,18 +17,32 @@ and on-prem LDAP (audit H8, M3).
   to whatever host the redirect names.
 * TLS: verified by default except on loopback, where GoPhish's own
   self-signed admin certificate is the norm (M3).
+* One organisation's slow or endless service never holds the others up
+  (be-data-3): what a call needs is read first and the request's database
+  connection given back (before_call, N3771); a whole answer has one deadline
+  and one size (N3772).
 """
 from __future__ import annotations
 
 import ipaddress
 import socket
 import ssl
-import urllib.error
+import time
 import urllib.request
 from urllib.parse import urlsplit
 
 from app.config import settings
+from app.countries import fetch
+from app.crypto import CryptoError
+from app.db.base import give_back
 from app.tenancy import is_only_tenant
+
+# A whole answer, from its status line to its last byte - an LDAP server's from the bind to the last page -
+# may take this long, and be this large (N3772). GoPhish answers its list of campaigns with every recipient
+# and event of each: about 700 bytes a person and campaign.
+ANSWER_S = 60
+ANSWER_BYTES = 50 * 1024 * 1024
+_ERROR_BYTES = 64 * 1024        # the body of an error answer, read for its message alone
 
 _SCHEMES = {"http", "https", "ldap", "ldaps"}
 
@@ -151,18 +165,98 @@ def verify_tls_default(url: str) -> bool:
     return not is_loopback(host_of(url))
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+# --- before the call: what it needs, and the database connection back ---------------------------------------
+_PLAIN = ("id", "gophish_base_url", "gophish_verify_tls", "entra_tenant_id", "entra_client_id", "ldap_uri",
+          "ldap_bind_dn", "ldap_base_dn", "ldap_user_filter")
+
+
+class Caller:
+    """An organisation as a call to a service of its own needs it: plain values in place of its row, which
+    would lead back to the request's session - and so to a database connection - in the middle of the call
+    (tenancy.is_only_tenant asks in a short session of its own for this one). The secrets named are read
+    here. One this server cannot read says so where it is wanted, as the row's own column does (N3751); one
+    that was not named is a fault of ours, never "none set"."""
+
+    def __init__(self, tenant, secrets: tuple[str, ...]):
+        self._unreadable = {}
+        for name in _PLAIN:
+            setattr(self, name, getattr(tenant, name))
+        for name in secrets:
+            try:
+                setattr(self, name, getattr(tenant, name))
+            except CryptoError as unreadable:
+                self._unreadable[name] = str(unreadable)
+
+    def __getattr__(self, name):            # asked only for what is not set above
+        if name in vars(self).get("_unreadable", ()):
+            raise CryptoError(self._unreadable[name])
+        raise RuntimeError(f"{name} of the organisation was not read before the call")
+
+
+def before_call(db, tenant, *secrets: str) -> Caller:
+    """What the organisation's calls need - its addresses and the `secrets` named - read, and the request's
+    connection given back before anything outside is asked (base.give_back; N3771): held through the call,
+    fifteen requests that waited on one organisation's slow GoPhish were the whole pool. Whatever the route
+    decides on after the call it reads again."""
+    caller = Caller(tenant, secrets)
+    give_back(db)
+    return caller
+
+
+# --- the call ----------------------------------------------------------------------------------------------
+class AnswerTooLarge(OSError):
+    """An answer above its size (an OSError, as a reading that failed: ldap3 takes no other)."""
+
+
+def deadline(per_read: float) -> fetch.Deadline:
+    """The end of one whole answer, whose reads may each wait `per_read` seconds at most."""
+    return fetch.Deadline(ANSWER_S, per_read, time.monotonic, f"{ANSWER_S} seconds")
 
 
 def open_url(req: urllib.request.Request, timeout: float, verify: bool):
-    """urlopen for integration calls: allowlisted host, no redirects."""
+    """urlopen for integration calls: allowlisted host, no redirects, the whole answer under one deadline
+    (the country downloads' opener, app/countries/fetch.py). Read it with read_answer."""
     check_url(req.full_url)
-    handlers = [_NoRedirect()]
+    ctx = ssl.create_default_context()
     if not verify:
-        ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
-        handlers.append(urllib.request.HTTPSHandler(context=ctx))
-    return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+    req.deadline = deadline(timeout)
+    return fetch.opener(context=ctx).open(req, timeout=timeout)
+
+
+def read_answer(answer, most: int | None = None) -> bytes:
+    """The whole answer - AnswerTooLarge when it is above `most` bytes (ANSWER_BYTES)."""
+    most = ANSWER_BYTES if most is None else most
+    parts, size = [], 0
+    while part := answer.read(64 * 1024):
+        size += len(part)
+        if size > most:
+            raise AnswerTooLarge(f"the answer is larger than {most // (1024 * 1024)} MB")
+        parts.append(part)
+    return b"".join(parts)
+
+
+def read_error(answer) -> bytes:
+    """The first bytes of an error answer's body: enough for its message."""
+    return answer.read(_ERROR_BYTES)
+
+
+class BoundedSocket:
+    """A connected socket whose answers together have one deadline and one size: ldap3's, which has neither
+    (a timeout of each read is all it knows). A reading past one of them raises an OSError, on which ldap3
+    closes the connection."""
+
+    def __init__(self, sock, until: fetch.Deadline):
+        self._sock, self._until, self._left = sock, until, ANSWER_BYTES
+
+    def recv(self, size: int) -> bytes:
+        self._sock.settimeout(self._until.left())
+        data = self._sock.recv(size)
+        self._left -= len(data)
+        if self._left < 0:
+            raise AnswerTooLarge(f"the answer is larger than {ANSWER_BYTES // (1024 * 1024)} MB")
+        return data
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)

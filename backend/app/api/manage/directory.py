@@ -13,6 +13,7 @@ from app.db import models as m
 from app.db.base import get_db
 from app.integrations import entra as _entra
 from app.integrations import ldap_dir as _ldap
+from app.integrations import outbound
 
 router = APIRouter()
 
@@ -79,7 +80,7 @@ def entra_status(tenant_id: str, db: Session = Depends(get_db),
     if t is None:
         raise HTTPException(404, "tenant not found")
     shown = _entra_status_dict(db, t)
-    return {**_entra.test_connection(t), **shown}
+    return {**_entra.test_connection(outbound.before_call(db, t, *_entra.SECRETS)), **shown}
 
 
 @router.get("/integration/entra/preview")
@@ -91,7 +92,7 @@ def entra_preview(tenant_id: str, db: Session = Depends(get_db),
     if t is None:
         raise HTTPException(404, "tenant not found")
     try:
-        return {"users": _entra.preview(t, limit=15)}
+        return {"users": _entra.preview(outbound.before_call(db, t, *_entra.SECRETS), limit=15)}
     except _entra.EntraError as e:
         raise HTTPException(502, f"Entra: {e}") from e
 
@@ -188,7 +189,7 @@ def ldap_status(tenant_id: str, db: Session = Depends(get_db),
     if t is None:
         raise HTTPException(404, "tenant not found")
     shown = _ldap_status_dict(db, t)
-    return {**_ldap.test_connection(t), **shown}
+    return {**_ldap.test_connection(outbound.before_call(db, t, *_ldap.SECRETS)), **shown}
 
 
 @router.get("/integration/ldap/preview")
@@ -200,7 +201,7 @@ def ldap_preview(tenant_id: str, db: Session = Depends(get_db),
     if t is None:
         raise HTTPException(404, "tenant not found")
     try:
-        return {"users": _ldap.preview(t, limit=15)}
+        return {"users": _ldap.preview(outbound.before_call(db, t, *_ldap.SECRETS), limit=15)}
     except _ldap.LdapError as e:
         raise HTTPException(502, f"LDAP: {e}") from e
 

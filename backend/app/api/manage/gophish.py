@@ -14,10 +14,11 @@ from app.api import schemas as s
 from app.api.manage.common import _ADMIN, _MANAGE, _allowed_host, _audit, _secrets_set
 from app.api.security import CurrentUser, enforce_tenant
 from app.db import models as m
-from app.db.base import NulInText, get_db
+from app.db.base import NulInText, get_db, give_back
 from app.db.maintenance import normalise_email
 from app.integrations import gophish_admin as _gpa
 from app.integrations import gophish_sync as _gp
+from app.integrations import outbound
 from app.integrations.recipients import MIXED_GOPHISH_ERROR, is_mixed, record_recipients
 from app.logging_config import one_line
 from app.tenancy import lock_roster
@@ -33,6 +34,11 @@ router = APIRouter()
 # READ-ONLY: we list/read only. Creating, launching, or sending a campaign
 # stays an explicit action in GoPhish by design (keeps the deception trigger
 # separate from the scorer). Submitted-form payloads are never stored.
+def _caller(db, t: m.Tenant) -> outbound.Caller:
+    """The organisation for a question to its GoPhish, the request's connection given back (be-data-3)."""
+    return outbound.before_call(db, t, "gophish_api_key")
+
+
 def check_gophish_link(db, tenant_id: str, ref: str | None) -> None:
     """Refuse a manual link to a GoPhish campaign this tenant's own GoPhish
     cannot see (see gophish_admin.link_problem)."""
@@ -40,8 +46,10 @@ def check_gophish_link(db, tenant_id: str, ref: str | None) -> None:
         return
     from app.integrations import gophish_admin
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
+    if t is None:
+        raise HTTPException(404, "tenant not found")
     try:
-        problem = gophish_admin.link_problem(t, ref)
+        problem = gophish_admin.link_problem(_caller(db, t), ref)
     except _gp.GoPhishError as e:
         raise _gp_error(e) from e
     if problem:
@@ -59,7 +67,7 @@ def _gp_error(e: _gp.GoPhishError) -> HTTPException:
 def _gophish_status(db, t) -> s.GoPhishStatusOut:
     [key_set] = _secrets_set(db, t.id, m.Tenant.gophish_api_key)
     return s.GoPhishStatusOut(api_key_set=key_set, verify_tls_override=t.gophish_verify_tls,
-                              **_gp.test_connection(t))
+                              **_gp.test_connection(_caller(db, t)))
 
 
 @router.post("/integration/gophish/config", response_model=s.GoPhishStatusOut)
@@ -116,7 +124,7 @@ def gophish_campaigns(tenant_id: str, db: Session = Depends(get_db),
     if t is None:
         raise HTTPException(404, "tenant not found")
     try:
-        return _gp.list_campaigns_view(t)
+        return _gp.list_campaigns_view(_caller(db, t))
     except _gp.GoPhishError as e:
         raise _gp_error(e) from e
 
@@ -153,7 +161,7 @@ def gophish_templates(tenant_id: str, db: Session = Depends(get_db),
     if t is None:
         raise HTTPException(404, "tenant not found")
     try:
-        return _gpa.list_templates(t)
+        return _gpa.list_templates(_caller(db, t))
     except _gp.GoPhishError as e:
         raise _gp_error(e) from e
 
@@ -168,7 +176,7 @@ def gophish_pages(tenant_id: str, db: Session = Depends(get_db),
     if t is None:
         raise HTTPException(404, "tenant not found")
     try:
-        return _gpa.list_pages(t)
+        return _gpa.list_pages(_caller(db, t))
     except _gp.GoPhishError as e:
         raise _gp_error(e) from e
 
@@ -181,7 +189,7 @@ def gophish_smtp(tenant_id: str, db: Session = Depends(get_db),
     if t is None:
         raise HTTPException(404, "tenant not found")
     try:
-        return _gpa.list_smtp(t)
+        return _gpa.list_smtp(_caller(db, t))
     except _gp.GoPhishError as e:
         raise _gp_error(e) from e
 
@@ -194,7 +202,7 @@ def gophish_groups(tenant_id: str, db: Session = Depends(get_db),
     if t is None:
         raise HTTPException(404, "tenant not found")
     try:
-        return _gpa.list_groups(t)
+        return _gpa.list_groups(_caller(db, t))
     except _gp.GoPhishError as e:
         raise _gp_error(e) from e
 
@@ -224,7 +232,7 @@ def gophish_group_from_roster(tenant_id: str, body: GroupFromRosterIn,
     if not emps:
         raise HTTPException(422, "no matching employees in the roster")
     try:
-        res = _gpa.push_group_from_roster(t, body.name.strip(), emps)
+        res = _gpa.push_group_from_roster(_caller(db, t), body.name.strip(), emps)
     except _gp.GoPhishError as e:
         raise _gp_error(e) from e
     _audit(db, tenant_id, user.email, "gophish_push_group",
@@ -328,6 +336,7 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
     if is_mixed(vec):
         raise HTTPException(422, MIXED_GOPHISH_ERROR)
 
+    t = _caller(db, t)          # its row no more: GoPhish is asked three times below
     # Warn (never block) if the selected landing page captures passwords.
     warning = None
     try:
@@ -361,6 +370,7 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
             raise HTTPException(409, (
                 f"{gone} people in GoPhish group '{body.group}' have left the organisation. "
                 "Update the group with 'Push group from roster' first."))
+        give_back(db)           # that question took one again
 
     try:
         res = _gpa.create_campaign(t, body.model_dump())
@@ -426,7 +436,7 @@ def gophish_complete_campaign(tenant_id: str, gophish_id: str,
         raise HTTPException(404, "tenant not found")
     local = _linked_gophish_campaign(db, tenant_id, gophish_id)
     try:
-        res = _gpa.complete_campaign(t, gophish_id)
+        res = _gpa.complete_campaign(_caller(db, t), gophish_id)
     except _gp.GoPhishError as e:
         raise _gp_error(e) from e
     _audit(db, tenant_id, user.email, "gophish_complete_campaign",
@@ -446,7 +456,7 @@ def gophish_delete_campaign(tenant_id: str, gophish_id: str,
         raise HTTPException(404, "tenant not found")
     local = _linked_gophish_campaign(db, tenant_id, gophish_id)
     try:
-        res = _gpa.delete_campaign(t, gophish_id)
+        res = _gpa.delete_campaign(_caller(db, t), gophish_id)
     except _gp.GoPhishError as e:
         raise _gp_error(e) from e
     _audit(db, tenant_id, user.email, "gophish_delete_campaign",

@@ -25,7 +25,7 @@ def _gophish_message(e: urllib.error.HTTPError) -> str | None:
     """GoPhish's own error text ({"message": ...}) - never the raw body,
     which from a host that isn't GoPhish could be anything (audit H8)."""
     try:
-        msg = json.loads(e.read().decode()).get("message")
+        msg = json.loads(outbound.read_error(e).decode()).get("message")
     except Exception:
         return None
     return msg[:200] if isinstance(msg, str) and msg else None
@@ -41,14 +41,14 @@ def _request(base, key, method, path, body=None, verify=True):
                  "Content-Type": "application/json"})
     try:
         with outbound.open_url(req, timeout=25, verify=verify) as r:
-            raw = r.read().decode()
+            raw = outbound.read_answer(r).decode()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
         raise GoPhishError(f"GoPhish API error {e.code}: {_gophish_message(e) or e.reason}",
                            status=e.code) from e
     except urllib.error.URLError as e:
         raise GoPhishError(f"cannot reach GoPhish ({e.reason})") from e
-    except (ValueError, TimeoutError) as e:
+    except (ValueError, TimeoutError, outbound.AnswerTooLarge) as e:
         raise GoPhishError(str(e)) from e
 
 

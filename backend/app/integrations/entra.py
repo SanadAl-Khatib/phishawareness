@@ -19,6 +19,7 @@ import urllib.request
 from typing import NamedTuple
 
 from app.db import models as m
+from app.integrations import outbound
 from app.integrations.directory_sync import no_longer_used, upsert_roster_from_directory
 from app.tenancy import own_or_server
 
@@ -48,6 +49,7 @@ def _ensure_allowed_url(url: str) -> None:
 _FIELDS = (("tenant_id", "entra_tenant_id", "ENTRA_TENANT_ID", "directory (tenant) id"),
            ("client_id", "entra_client_id", "ENTRA_CLIENT_ID", "client id"),
            ("client_secret", "entra_client_secret", "ENTRA_CLIENT_SECRET", "client secret"))
+SECRETS = ("entra_client_secret",)      # what outbound.before_call reads for this connection
 
 
 class EntraConn(NamedTuple):
@@ -181,6 +183,7 @@ def sync_users(db, tenant_id):
     if tenant is None:
         raise EntraError("tenant not found")
     from app.integrations import ldap_dir  # (ldap_dir imports this module)
-    takeover = no_longer_used(ldap_dir.connection(tenant))      # its secrets read before Entra is asked
+    caller = outbound.before_call(db, tenant, *SECRETS, *ldap_dir.SECRETS)
+    takeover = no_longer_used(ldap_dir.connection(caller))
     return upsert_roster_from_directory(
-        db, tenant_id, fetch_users(tenant), _map, "entra-sync", "sync_entra", "entra", takeover=takeover)
+        db, tenant_id, fetch_users(caller), _map, "entra-sync", "sync_entra", "entra", takeover=takeover)

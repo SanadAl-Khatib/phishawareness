@@ -160,12 +160,12 @@ def _get(base, key, path, verify):
     req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + key})
     try:
         with outbound.open_url(req, timeout=20, verify=verify) as r:
-            return json.loads(r.read().decode())
+            return json.loads(outbound.read_answer(r).decode())
     except urllib.error.HTTPError as e:
         raise GoPhishError(f"GoPhish API error {e.code}: {e.reason}") from e
     except urllib.error.URLError as e:
         raise GoPhishError(f"cannot reach GoPhish ({e.reason})") from e
-    except (ValueError, TimeoutError) as e:
+    except (ValueError, TimeoutError, outbound.AnswerTooLarge) as e:
         raise GoPhishError(str(e)) from e
 
 
@@ -292,18 +292,9 @@ def sync_tenant(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise GoPhishError("tenant not found")
-    # end the read transaction before calling GoPhish: on Postgres it would
-    # sit "idle in transaction" (a connection and its snapshot) for as long as
-    # GoPhish takes to answer. Its key is read first: the column is deferred,
-    # and a detached row could not load it (N3750). Detached then - so its
-    # loaded columns survive the commit whatever the session's
-    # expire_on_commit - the tenant no longer leads connection() ->
-    # is_only_tenant() back into this session to reopen one: those reads use a
-    # short session of their own.
-    _own_key(tenant)
-    db.expunge(tenant)
-    db.commit()
-    campaigns = list_campaigns(tenant)
+    # no connection is held, and no read transaction stays open ("idle in
+    # transaction" on Postgres), for as long as GoPhish takes to answer
+    campaigns = list_campaigns(outbound.before_call(db, tenant, "gophish_api_key"))
     if not isinstance(campaigns, list):
         raise GoPhishError("unexpected GoPhish response")
 
