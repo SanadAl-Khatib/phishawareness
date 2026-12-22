@@ -6,6 +6,10 @@
 //   `SENT`, `HALTED`, `COMPLETED`; RUN3: a Tier 3 run with one person who has no manager on file (N3120).
 // - `draft({...})`: one DraftRow - Claude's, ready, with its preview; SIMULATED_DRAFT, REFUSED, FAILED.
 // - `row(run)`: the run as GET .../sim/runs lists it; ROSTER: Manage's people (GET .../manage/employees).
+// - `message(person, {...})`, MESSAGES: a sent run's messages (GET .../messages, MessageOut) - each person's own link,
+//   none opened yet; `standIn(what, person)`: the route of the inbox's Open or Report (R8).
+// - `traced(person, {...})`: one person's line of the trace (TracePersonOut), sent and nothing more; `trace(run, people)`:
+//   GET .../trace (TraceOut) - the run's status as it was read (R9).
 // - `sentence(name, values)`: a refusal of sim_runs.py's, read from the file and filled in.
 import { DRAFT, backend, pyStrings } from "./aiProvider.js";
 
@@ -70,6 +74,28 @@ export const KEPT = [{ id: "k1", kind: "main", approved_at: "2026-12-20T15:00:00
   { id: "k2", kind: "tier2_fallback", approved_at: "2026-12-19T15:00:00Z" }];
 export const row = (run) => ({ id: run.id, name: run.name, tier: run.tier, vector: run.vector, status: run.status,
                                people: run.people.length, created_at: run.created_at, sent_at: run.sent_at });
+
+// each person's own rid, 22 characters (secrets.token_urlsafe(16)), in the link sim_runs.message_link writes
+const rid = (p) => `${p.employee_id}_Rid-0123456789abcdef`.slice(0, 22);
+export const linkOf = (p) => `http://127.0.0.1:8000/sim/l?rid=${rid(p)}`;
+const first = (p) => p.full_name.split(" ")[0];
+export const message = (p, more = {}) => ({
+  id: `m-${p.employee_id}`, employee_id: p.employee_id, full_name: p.full_name, sender_name: PREVIEW.sender_name,
+  sender_address: PREVIEW.sender_address, subject: PREVIEW.subject,
+  body: { ...PREVIEW.body, greeting: `Hello ${first(p)},` }, link: linkOf(p), simulated: false, kept_from_at: null,
+  sent_at: SENT.sent_at, opened_at: null, reported_at: null, ...more,
+});
+export const MESSAGES = PEOPLE.map((p) => message(p));
+export const MESSAGES_READ = (id = "r1") => `GET ${S}/runs/${id}/messages`;
+export const standIn = (what, p, id = "r1") => `POST ${S}/runs/${id}/messages/m-${p.employee_id}/${what}`;
+export const traced = (p, more = {}) => ({
+  employee_id: p.employee_id, full_name: p.full_name, sent_at: SENT.sent_at, opened_at: null, clicked_at: null,
+  longest_stay_s: null, field_focus_at: null, typed_at: null, submitted_at: null, reported_at: null,
+  compromise_depth: 0, penetration_ratio: 0, ...more,
+});
+export const TRACE_READ = (id = "r1") => `GET ${S}/runs/${id}/trace`;
+export const trace = (run, people = run.people.map((p) => traced(p)), more = {}) => ({
+  run_id: run.id, status: run.status, as_of: "2026-12-22T06:20:00Z", people, ...more });
 
 const person = (id, full_name, department, more = {}) => ({ id, full_name, department, job_title: "Clerk",
   email: `${id}@contoso.example`, manager_email: null, seniority_level: "Staff", active: true, ...more });

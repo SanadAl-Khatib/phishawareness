@@ -6,13 +6,15 @@
 import { describe, expect, test } from "vitest";
 import { UNREAD_CHANGE } from "./api.js";
 import {
-  APPROVE_UNREAD, COMPLETE_UNREAD, CREATE_UNREAD, DRAFT_UNREAD, HALT_UNREAD, SEND_UNREAD, approveDraft, completeRun,
-  createRun, draftRun, getRun, getRunContext, haltRun, listRuns, sendRun,
+  APPROVE_UNREAD, COMPLETE_UNREAD, CREATE_UNREAD, DRAFT_UNREAD, HALT_UNREAD, OPEN_UNREAD, REPORT_UNREAD, SEND_UNREAD,
+  approveDraft, completeRun, createRun, draftRun, getMessages, getRun, getRunContext, getTrace, haltRun, listRuns,
+  openMessage, reportMessage, sendRun,
 } from "./simApi.js";
 import { DRAFT, backend } from "./test/aiProvider.js";
 import {
-  COMPLETED, CONTEXT, CONTEXT_READ, CREATE, FAILED, HALTED, KEPT, MANAGER, PREVIEW, REFUSED, RUN, RUN3, RUNS_READ,
-  RUN_READ, SENT, SIMULATED_DRAFT, act, approved, draft, ready, refusal, row, sentence, withDrafts,
+  COMPLETED, CONTEXT, CONTEXT_READ, CREATE, FAILED, HALTED, KEPT, MANAGER, MESSAGES, MESSAGES_READ, PEOPLE, PREVIEW,
+  REFUSED, RUN, RUN3, RUNS_READ, RUN_READ, SENT, SIMULATED_DRAFT, TRACE_READ, act, approved, draft, linkOf, message,
+  ready, refusal, row, sentence, standIn, trace, traced, withDrafts,
 } from "./test/simRuns.js";
 import { fakeServer, signIn } from "./test/server.js";
 
@@ -187,5 +189,120 @@ describe("the changes: what each sends, and the run each answers", () => {
       message: sentence("NOT_AUTHORISED") });
     expect(sentence("NOT_AUTHORISED")).toBe("Sending needs the authorised tick - that this run is an authorised "
       + "exercise, as a GoPhish launch asks. Nothing was sent.");
+  });
+});
+
+describe("the demo inbox's messages (GET .../sim/runs/{id}/messages, MessageOut)", () => {
+  test("every message the backend gives is read, and none", async () => {
+    const all = [message(PEOPLE[0], { opened_at: "2026-12-22T06:16:10Z", reported_at: "2026-12-22T06:17:00Z" }),
+      message(PEOPLE[1], { link: null }), message(PEOPLE[2], { simulated: true }),
+      message(PEOPLE[2], { id: "m-4", kept_from_at: "2026-12-20T14:00:00Z" })];
+    signedIn({ [MESSAGES_READ()]: [{ body: all }, { body: [] }] });
+    await expect(getMessages("t1", "r1")).resolves.toEqual(all);
+    await expect(getMessages("t1", "r1")).resolves.toEqual([]);
+  });
+
+  test.each([
+    ...["id", "employee_id", "full_name", "sender_name", "sender_address", "subject"].map((k) => [`no ${k}`,
+      { [k]: null }]),
+    ["no body", { body: null }],
+    ...["greeting", "button_label", "sign_off"].map((k) => [`the body's ${k} missing`,
+      { body: { ...PREVIEW.body, [k]: undefined } }]),
+    ["the paragraphs not a list", { body: { ...PREVIEW.body, paragraphs: "one" } }],
+    ["simulated not a boolean", { simulated: "no" }], ["kept_from_at not a time", { kept_from_at: "once" }],
+    ["no sent_at", { sent_at: null }], ["opened_at not a time", { opened_at: true }],
+    ["reported_at not a time", { reported_at: "yes" }],
+  ])("%s: the whole answer is a failed read", async (_, change) => {
+    signedIn({ [MESSAGES_READ()]: { body: [MESSAGES[0], message(PEOPLE[1], change)] } });
+    await expect(getMessages("t1", "r1")).rejects.toThrow(NOT_PROPER);
+  });
+
+  // SR-14: the one link the backend writes (sim_runs.message_link: LANDING_FORM, then /sim/l?rid= and the rid's 22
+  // characters) - React 18 still renders a `javascript:` href
+  const RID = "AZaz09_-AZaz09_-AZaz09";
+  test.each([`http://127.0.0.1:8000/sim/l?rid=${RID}`, `http://127.0.0.1:1/sim/l?rid=${RID}`,
+    `http://127.0.0.1:65535/sim/l?rid=${RID}`, `http://[::1]:8000/sim/l?rid=${RID}`])("its link %s: read",
+    async (link) => {
+      expect(RID).toHaveLength(22);
+      signedIn({ [MESSAGES_READ()]: { body: [message(PEOPLE[0], { link })] } });
+      await expect(getMessages("t1", "r1")).resolves.toHaveLength(1);
+    });
+
+  test.each([
+    ["a script", "javascript:alert(1)"], ["a script with our link in it", `javascript:alert(1)//${linkOf(PEOPLE[0])}`],
+    ["a data address", "data:text/html,x"], ["https", `https://127.0.0.1:8000/sim/l?rid=${RID}`],
+    ["no port", `http://127.0.0.1/sim/l?rid=${RID}`], ["port 0", `http://127.0.0.1:0/sim/l?rid=${RID}`],
+    ["a port past the last", `http://127.0.0.1:65536/sim/l?rid=${RID}`],
+    ["a port of six digits", `http://127.0.0.1:123456/sim/l?rid=${RID}`],
+    ["another host that begins as ours", `http://127.0.0.1.evil.test:8000/sim/l?rid=${RID}`],
+    ["a dot any character", `http://127a0b0c1:8000/sim/l?rid=${RID}`],
+    ["localhost, the console's cookies' host", `http://localhost:8000/sim/l?rid=${RID}`],
+    ["our host as a user name", `http://127.0.0.1:8000@evil.test/sim/l?rid=${RID}`],
+    ["another path", `http://127.0.0.1:8000/sim/x?rid=${RID}`],
+    ["another query", `http://127.0.0.1:8000/sim/l?id=${RID}`],
+    ["something before it", ` http://127.0.0.1:8000/sim/l?rid=${RID}`],
+    ["something after it", `http://127.0.0.1:8000/sim/l?rid=${RID}&next=http://evil.test`],
+    ["a line end after it", `http://127.0.0.1:8000/sim/l?rid=${RID}\n`],
+    ["a rid of 21 characters", `http://127.0.0.1:8000/sim/l?rid=${RID.slice(1)}`],
+    ["a rid of 23 characters", `http://127.0.0.1:8000/sim/l?rid=${RID}A`],
+    ["a rid with an escape", `http://127.0.0.1:8000/sim/l?rid=%41${RID.slice(3)}`], ["not a text", 7], ["empty", ""],
+  ])("a link of another shape - %s: the whole answer refused, no link given", async (_, link) => {
+    signedIn({ [MESSAGES_READ()]: { body: [MESSAGES[0], message(PEOPLE[1], { link })] } });
+    await expect(getMessages("t1", "r1")).rejects.toThrow(NOT_PROPER);
+  });
+
+  const STANDS_IN = [["open", openMessage, OPEN_UNREAD], ["report", reportMessage, REPORT_UNREAD]];
+  test.each(STANDS_IN)("%s: sent once with an empty body and the session's proof - the message is read",
+    async (what, call) => {
+      const after = message(PEOPLE[0], { opened_at: "2026-12-22T06:16:10Z" });
+      const server = signedIn({ [standIn(what, PEOPLE[0])]: { body: after } });
+      await expect(call("t1", "r1", "m-e1")).resolves.toEqual(after);
+      expect(server.requests).toHaveLength(1);
+      expect(server.requests[0].json()).toEqual({});
+      expect(server.requests[0].headers["X-CSRF-Token"]).toBe("csrf-1");
+    });
+
+  test.each(STANDS_IN)("%s: an answer of another shape, with another link, or of another message - recorded, its answer "
+    + "unread", async (what, call, unread) => {
+    signedIn({ [standIn(what, PEOPLE[0])]: [{ body: { ...MESSAGES[0], subject: null } },
+      { body: { ...MESSAGES[0], link: "javascript:alert(1)" } }, { body: MESSAGES[1] }] });
+    for (let i = 0; i < 3; i += 1) {
+      await expect(call("t1", "r1", "m-e1")).rejects.toMatchObject({ code: UNREAD_CHANGE, message: unread });
+    }
+  });
+
+  test("a refusal is the server's own sentence", async () => {
+    signedIn({ [standIn("open", PEOPLE[0])]: refusal(409, "ENDED_SO_NOT_RECORDED") });
+    await expect(openMessage("t1", "r1", "m-e1")).rejects.toMatchObject({ status: 409,
+      message: "This run was halted or completed already, and an ended run records nothing. Nothing was recorded." });
+  });
+});
+
+describe("the live trace (GET .../sim/runs/{id}/trace, TraceOut)", () => {
+  const ALL = traced(PEOPLE[0], { opened_at: "2026-12-22T06:16:10Z", clicked_at: "2026-12-22T06:16:20Z",
+    longest_stay_s: 24, field_focus_at: "2026-12-22T06:16:30Z", typed_at: "2026-12-22T06:16:35Z",
+    submitted_at: "2026-12-22T06:16:44Z", reported_at: "2026-12-22T06:18:00Z", compromise_depth: 22.8,
+    penetration_ratio: 0.34 });
+
+  test("every answer the backend gives is read: each signal, none of them, nobody, each status", async () => {
+    const answers = [trace(SENT, [ALL, traced(PEOPLE[1])]), trace(HALTED, []), trace(COMPLETED), trace(RUN)];
+    signedIn({ [TRACE_READ()]: answers.map((body) => ({ body })) });
+    for (const answer of answers) await expect(getTrace("t1", "r1")).resolves.toEqual(answer);
+  });
+
+  test.each([
+    ["another run's", trace({ ...SENT, id: "r9" })], ["a status the platform has not", trace(SENT, [], { status: "on" })],
+    ["no as_of", trace(SENT, [], { as_of: null })], ["the people not a list", trace(SENT, null, { people: {} })],
+    ["not a record", []],
+    ...[["no employee_id", { employee_id: null }], ["no name", { full_name: 7 }],
+      ...["sent_at", "opened_at", "clicked_at", "field_focus_at", "typed_at", "submitted_at", "reported_at"]
+        .map((k) => [`${k} not a time`, { [k]: true }]),
+      ["the stay not whole seconds", { longest_stay_s: 1.5 }], ["the depth a text", { compromise_depth: "15" }],
+      ["no depth", { compromise_depth: null }], ["no ratio", { penetration_ratio: null }],
+      ["a ratio above 1", { penetration_ratio: 1.2 }], ["a ratio below 0", { penetration_ratio: -0.1 }],
+    ].map(([name, change]) => [name, trace(SENT, [traced(PEOPLE[1]), { ...ALL, ...change }])]),
+  ])("%s: a failed read", async (_, body) => {
+    signedIn({ [TRACE_READ()]: { body } });
+    await expect(getTrace("t1", "r1")).rejects.toThrow(NOT_PROPER);
   });
 });
