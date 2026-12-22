@@ -38,7 +38,7 @@ from app.db import get_db
 from app.mail import templates
 from app.outbound import HostNotAllowed, check_webhook_url
 from app.routes_employee import NEEDS_APPROVAL
-from app.sanitize import MAX_HTML, safe_video_embed, sanitize_html
+from app.sanitize import MAX_HTML, UnreadableMarkup, safe_video_embed, sanitize_html
 from app.security import (
     BUSY,
     SessionEnded,
@@ -958,6 +958,15 @@ def admin_list_policies(admin=Depends(current_admin), db: Session = Depends(get_
             db.query(m.Policy).order_by(m.Policy.created_at.desc()).all()]
 
 
+def _cleaned(text: str) -> str:
+    """The text of a policy or a lesson as it is kept - or a 422 that says what
+    is wrong with it (annex row D16)."""
+    try:
+        return sanitize_html(text)
+    except UnreadableMarkup as unreadable:
+        raise HTTPException(422, str(unreadable)) from None
+
+
 class PolicyIn(BaseModel):
     title: str
     version: str = "1.0"
@@ -971,7 +980,7 @@ class PolicyIn(BaseModel):
 def create_policy(body: PolicyIn, admin=Depends(current_org_admin),
                   db: Session = Depends(get_db)):
     p = m.Policy(title=body.title, version=body.version,
-                 body_html=sanitize_html(body.body_html),
+                 body_html=_cleaned(body.body_html),
                  requires_ack=body.requires_ack,
                  triggers_remediation=body.triggers_remediation,
                  remediation_module_key=body.remediation_module_key,
@@ -1089,7 +1098,7 @@ def create_module(body: ModuleIn, admin=Depends(current_org_admin),
                                  "or a host listed in PORTAL_VIDEO_EMBED_HOSTS")
     mod = m.Module(key=body.key, title=body.title, kind=body.kind,
                    level=body.level, description=body.description,
-                   lesson_html=sanitize_html(body.lesson_html),
+                   lesson_html=_cleaned(body.lesson_html),
                    resource_url=_http_url_or_none(body.resource_url),
                    video_embed_url=video,
                    min_seconds=body.min_seconds,
