@@ -9,6 +9,8 @@
 
 This document is the single source of truth. It supersedes anything scattered across planning chats. Every number below (scoring weights, coefficients, caps, thresholds) is intentionally tunable during build, but the *design* is fixed.
 
+**The prototype as built (December 2026).** Sections 4, 6, 10 and 12 and the adapters line of section 15 say what is built. The other sections are the design, corrected where a later phase changed it; section 4 ends with a list of where the prototype differs from sections 1, 3, 5, 7, 8 and 9.
+
 ---
 
 ## 1. What we are building
@@ -61,13 +63,31 @@ Data is uploaded/seeded per tenant (CSV/DB import). For the POC the "employees" 
 
 ---
 
-## 4. Generative AI Engine
+## 4. Generative AI Engine (as built, December 2026)
 
-- **POC model:** Google Gemini (strong writing, generous tier, good Arabic).
-- **Provider adapter:** the model sits behind a swappable adapter so Gemini / OpenAI / Anthropic / **a customer's own endpoint** are interchangeable. This *is* the "org brings its own model" story.
-- **Refusal handling:** hosted models (Gemini included) will sometimes refuse to write phishing content. We (a) use Gemini's per-category safety threshold controls, (b) frame the system prompt as an authorized, sandboxed security-training exercise, and (c) implement a retry path.
-- **Local fallback:** an Ollama-hosted open model (Llama/Mistral/Qwen) documented as the escape hatch when the hosted model refuses. This also doubles as a **selling point** - fully offline operation for air-gapped / regulated environments.
-- **What the engine generates:** the tiered email body/subject, and the live chatbot dialogue (§10). Landing-page *content* comes from cloning (§8), not the LLM.
+The design named Google Gemini as the POC model. At the instructor's request the prototype uses Claude, made by Anthropic, in its place.
+
+- **What it generates: only the email** - the subject, the sender's role, a greeting without a name, one to four paragraphs, the button's text and a sign-off, with two to five warning signs for the organisers when Claude gives them. The platform adds the person's first name, the sender line and the one link. The landing page is a fixed page of ours, and no chatbot is built (section 10).
+- **POC model:** Claude Sonnet 5.5 on a new install. The super administrator can choose Claude Opus 5.5 instead, on the console's **AI provider** page, where the install's Claude API key is saved.
+- **Provider adapter:** every call goes through one package, `backend/app/ai/`. It has two providers: Anthropic's Claude, and a simulated one that calls nobody. Another hosted model, or a customer's own endpoint, would be added there; neither is built. One key serves the whole install. A key for each organisation, the "org brings its own model" story, is future work.
+- **What Claude is given:** the organisation's name, industry and language, up to ten of its events, the tier, the attack vector and the run's department. They are sent as data, beside a fixed instruction to ignore any instruction inside them. The platform sends no person's name, address or score (`SECURITY.md`, section 5).
+- **Refusal handling:** a hosted model may decline to write a phishing email. (a) The system prompt says what the request is: an authorised, sandboxed awareness exercise on the organisation's fictional people. (b) The API's server-side fallback is on, so another Claude model may write a draft that the first one declined; the run shows which model wrote it. (c) The code reads why an answer stopped before it reads the text: a refusal is stored as refused, with its category, and an answer cut short as failed, and neither can be approved. These take the place of Gemini's safety thresholds. A request that fails on the way (no connection, a busy service) is sent once more; a refusal is not.
+- **Output check:** before a draft is kept, the rules in `backend/app/ai/gate.py` take web and email addresses, phone numbers, HTML, template braces and invisible characters out of it. A draft that is then incomplete or too long is stored as failed.
+- **Offline fallback:** the simulated provider holds one fixed English email for each tier and vector and needs no internet. It is labelled "Simulated - not written by Claude" wherever it is shown. It is offered when Claude declines, fails or is turned off, and never used by itself. A local open model (Ollama) is future work.
+- **Limits on use:** at most 10 people in a run; 50 drafts and 5 US dollars a day on a new install, which the super administrator can change; only the organisations the super administrator has allowed. `AI_DRAFTS=off` stops every call.
+
+### Where the prototype differs from the other sections
+
+A *local run* is a small exercise made on the console's **Simulations** page.
+
+| Section | The design | The prototype |
+|---|---|---|
+| 1. What we are building | Lures written for each person; cloned pages, fake portals and a chatbot | One draft for a run. Its people get the same text, each with their own first name and link; in a Tier 3 run the sender is each person's own manager, and people with no manager on file get a second, Tier 2 draft. No cloned page, fake portal or chatbot |
+| 3. Data schema | The company profile, the events and the optional fields, uploaded for each tenant | The demo seed (`backend/scripts/demo_seed.py`) writes the profile and the events; no screen or import edits them yet. Brand assets, key contacts and a person's optional fields are not used for a draft |
+| 5. Campaign model | Five vectors, audience filters, batches, jitter and a scheduler | A local run takes `credential_harvest` or `link_only`, never `attachment_download`, `chatbot` or `mixed`. It goes to one department or to picked people, at most 10, all at once when a person sends it. No batches, jitter or scheduler |
+| 7. Sending architecture | Real SMTP to a catch-all mailbox on a domain we own | A local run sends no email. Its messages go to the demo inbox, a part of the console, and its people are made up: every address is on a reserved domain (`.example`, `.test`, `.invalid`, `.localhost`). Only GoPhish reaches real mailboxes |
+| 8. Landing-page auto-cloning | Any page copied by a headless browser, with templates as a fallback | One fixed sign-in page of ours, served only to a browser on the computer that runs the backend. No cloner and no template library |
+| 9. Behavioral tracking | The username kept; a breach check in the browser; attachment and chatbot signals | The page keeps nothing that is typed: its fields have no name, so a sent form is empty. A local run records the click, the time on the page, a focused field, typing, that the form was sent, and the inbox's open and report. No username, no breach check, no attachment or chatbot signal |
 
 ---
 
@@ -95,12 +115,14 @@ The vector determines which landing experience loads and therefore which behavio
 
 ---
 
-## 6. Human review gate (revised - sample-based)
+## 6. Human review gate (as built for local runs)
 
-Per-email review does not scale (a 3,000-person campaign can't be hand-checked). The gate is:
-- **Emails:** the system generates representative **samples per tier/segment**; the admin approves the **template behaviour**, then spot-checks a random N before launch. Approval is of the pattern, not every instance.
-- **Landing pages:** **full review** - there are few (one per cloned URL), so every one is approved before it can go live.
-- No campaign launches until this approval + a final go is given. A kill switch can halt a running campaign instantly.
+- **Emails:** a run has one draft, or two in a Tier 3 run with people who have no manager on file, so each draft is read whole. An organisation administrator, an operator or the super administrator sees it as one person of the run will receive it, and approves that one draft. A draft written again needs an approval of its own. The person who made the run may approve it.
+- **The send** is refused until every person's draft is approved and the sender ticks that the run is authorised. A run is sent once.
+- **Landing page:** one fixed page, the same for every run, kept in the repository (`backend/app/static/sim_landing.html`). It is not approved run by run.
+- **Kill switch:** **Halt** ends a running run for good, and from then on its links record nothing. **Complete** does the same at a run's normal end.
+
+The design for larger campaigns is not built: samples for each tier and segment, approval of the pattern rather than of every email, a spot check of a random N before launch, and a full review of each cloned page. A GoPhish campaign's email and page are written and checked in GoPhish; its launch from the console asks for the same tick.
 
 ---
 
@@ -145,7 +167,9 @@ Admin pastes a URL; the service replicates it. As many as they want; fully autom
 
 ---
 
-## 10. The IT-support chatbot vector
+## 10. The IT-support chatbot vector (deferred - not built)
+
+**Deferred.** The team decided in December 2026 that "only the email generation is done by Claude api", so the prototype has no chatbot. The scoring engine already counts a chatbot's two signals (`chatbot_turn` and `chatbot_disclosure`), so one built later would feed the scores. The design is kept below.
 
 A fake helpdesk chat widget, LLM-driven, role-playing "IT Support" / "M365 security team." It performs live social engineering - talking the user into revealing a secret (password, MFA/OTP, security answer) through *conversation* rather than a form. Tests a deeper susceptibility than a click.
 
@@ -206,13 +230,13 @@ Store the full per-campaign event trail. Every score decomposes into plain reaso
 
 ## 12. Guardrails layer (first-class, not an afterthought)
 
-1. **Domain verification** - a tenant must prove control of a domain via DNS TXT before any simulated phishing can be sent to it. This is the control that separates an *authorized training platform* from a *phishing kit*.
-2. **Consented-inbox allowlist** (POC) - real simulated phishing only reaches inboxes on an explicit allowlist.
-3. **Human-in-the-loop** - sample-approval for emails + full review for landing pages (§6); a hard launch gate.
-4. **No real credential storage** - HIBP client-side method (§9).
-5. **Immutable audit log** - who generated what, who launched which campaign against whom, every admin action.
-6. **Data minimization + retention + tenant isolation** - employee PII scoped per tenant, encrypted at rest, with retention/deletion rules.
-7. **Kill switch** - halt any running campaign instantly.
+1. **Domain verification** (not built) - the design: a tenant proves control of a domain by a DNS TXT record before any simulated phishing is sent to it. The prototype has no such check. A local run sends no email and takes only people on reserved domains, which no real mailbox can have; a real campaign goes through GoPhish, and the operator answers for its authorisation.
+2. **Consented-inbox allowlist** (not built) - for the same reason. The console's GoPhish launch asks the operator to confirm that the recipients are authorised; it holds no list of inboxes that agreed.
+3. **Human-in-the-loop** (built) - a person approves each draft, and a send needs the "authorised" tick (section 6).
+4. **No real credential storage** (built) - the landing page's fields have no name, the server refuses a form that carries anything, and the page's script never reads what is typed.
+5. **Audit log** (built) - who made a run, who asked for each draft and which model wrote it, who approved it, who sent the run and to whom, who halted or completed it, and the changes administrators make. No screen edits an entry. The database does not enforce it: whoever administers the database could change a row.
+6. **Data minimization + retention + tenant isolation** (partly built) - Claude is given named fields only (section 4). A run's drafts and messages are deleted with the run, a person's messages with the person, and the daily counts of drafts and spend after 90 days. A run, its drafts and its messages belong to one tenant, and a request for another tenant's is answered as not found. The integration secrets and the Claude key are encrypted at rest; people's names, addresses and scores are not encrypted by the application, only by the disk or the database where those are.
+7. **Kill switch** (built) - Halt, for a local run (section 6); a GoPhish campaign is ended with Complete in the console.
 
 ---
 
@@ -241,7 +265,7 @@ Instrument for all three from day one.
 - **Database:** Postgres, `tenant_id` on every table.
 - **Frontend:** React.
 - **Scheduler:** background job runner for batched, jittered campaign sends.
-- **Adapters:** LLM provider adapter, email/SMTP adapter, landing-page cloner (Playwright).
+- **Adapters:** the LLM provider adapter is built (`backend/app/ai/`: Anthropic's Claude and the labelled simulated provider). The email/SMTP adapter for simulations and the landing-page cloner (Playwright) are not: the prototype uses the console's demo inbox and one fixed page.
 - **Packaging:** Docker - `docker compose up` starts PostgreSQL and the backend API only (`docker-compose.yml`), and the same containers run on our domain or a cloud VM. The console (`npm run dev` in `frontend/`, or `run_web.bat`) and the Awareness & Remediation Portal (`uvicorn app.main:app --port 8100` in `portal/`, or `run_portal.bat`) run outside Docker; on Windows, `Start-PhishAwareness.bat` starts the backend, the console and the portal without Docker, on SQLite by default.
 - **Prior art to study:** GoPhish (open-source phishing framework) - reuse its patterns for the boring plumbing (campaigns, tracking, landing pages); spend real effort on the novel parts (LLM personalization, deep tracking, scoring).
 
@@ -273,6 +297,10 @@ Starting point from the Capstone 1 task table - re-divide as needed once we scop
 - Outlook Phish Alert add-in (Office.js manifest, M365-admin-deployed) - report mailbox used for the POC.
 - Live multi-tenant flip.
 - Arabic demonstration (if not reached in the build window).
+- The chatbot vector (section 10).
+- A Claude key for each organisation, or a customer's own model endpoint; a local open model (Ollama) for offline use.
+- The landing-page cloner, real SMTP sending of simulations by the platform itself, and batches with a scheduler.
+- Domain verification by DNS TXT and the consented-inbox allowlist (section 12).
 
 ---
 
