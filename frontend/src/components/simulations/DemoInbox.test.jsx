@@ -50,7 +50,7 @@ describe("one person's email", () => {
       expect(m.getByText(`<${PREVIEW.sender_address}>`)).toBeInTheDocument();
       expect(m.getByText("to Ana Lima")).toBeInTheDocument();
       expect(m.getByText(localDateTime(SENT.sent_at))).toBeInTheDocument();
-      expect(m.getByText("Not opened yet.")).toBeInTheDocument();
+      expect(m.getByText("Not opened yet - press Open to open it as Ana Lima would.")).toBeInTheDocument();
       expect(m.queryByText("Hello Ana,")).toBeNull();
       expect(m.queryByRole("link")).toBeNull();
       expect(panel()).toHaveTextContent("You stand in for Ana Lima");
@@ -72,7 +72,7 @@ describe("one person's email", () => {
       expect(links[0]).toHaveAttribute("href", linkOf(ANA));
       expect(links[0]).toHaveAttribute("target", "_blank");
       expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
-      expect(m.queryByText("Not opened yet.")).toBeNull();
+      expect(m.queryByText(/^Not opened yet/)).toBeNull();
       expect(inbox().getByText(`opened ${localClock(OPENED)}`)).toBeInTheDocument();
       noButton("Open");
       expect(button("Report phishing")).toBeInTheDocument();
@@ -87,7 +87,7 @@ describe("one person's email", () => {
     await user.click(button("Report phishing"));
     expect(await inbox().findByText(`reported ${localClock(REPORTED)}`)).toBeInTheDocument();
     noButton("Report phishing");
-    expect((await mail()).getByText("Not opened yet.")).toBeInTheDocument();
+    expect((await mail()).getByText(/^Not opened yet/)).toBeInTheDocument();
     await user.click(button("Open"));
     expect(await (await mail()).findByText("Hello Ana,")).toBeInTheDocument();
     noButton("Open");
@@ -149,10 +149,10 @@ describe("what a run's state allows", () => {
     const m = await mail();
     expect(m.getByText("Hello Ana,")).toBeInTheDocument();
     expect(m.getByRole("link")).toHaveAttribute("href", linkOf(ANA));
-    expect(m.queryByText("Not opened yet.")).toBeNull();
+    expect(m.queryByText(/^Not opened yet/)).toBeNull();
     noButton("Open");
     noButton("Report phishing");
-    expect(panel()).toHaveTextContent("This run has ended: its emails can be read, and nothing more is recorded.");
+    expect(panel()).toHaveTextContent("This run has ended: nothing more is recorded.");
     expect(panel()).not.toHaveTextContent("You stand in for");
   });
 

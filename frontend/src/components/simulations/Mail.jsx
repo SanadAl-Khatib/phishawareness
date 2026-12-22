@@ -26,7 +26,7 @@ export default function Mail({ message: m, open }) {
           <FrameBody greeting={m.body.greeting} paragraphs={m.body.paragraphs} buttonLabel={m.body.button_label}
                      signOff={m.body.sign_off} link={m.link} />
         </div>
-      ) : <p className="mail-closed faint">Not opened yet.</p>}
+      ) : <p className="mail-closed faint">Not opened yet - press Open to open it as {m.full_name} would.</p>}
     </article>
   );
 }

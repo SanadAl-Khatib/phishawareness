@@ -12,8 +12,8 @@
 //   receive it (N3463; null once the run is sent) - and the kept drafts on offer. A ready or an approved draft always
 //   has its content. A run's answer is held to the run asked for.
 // - Every change answers the run as it is after it. A draft is one synchronous request - Claude writes meanwhile.
-// - The demo inbox (R10-b): a sent run's messages, one a person, each with its own traced link - the only address of the
-//   console that comes from an answer and is pressed, so it is held to the ONE shape the server writes
+// - The demo inbox (R10-b): a sent run's messages, one a person, each with its own traced link - the only address of
+//   the console that comes from an answer and is pressed, so it is held to the ONE shape the server writes
 //   (sim_runs.message_link: this PC's own landing page and a rid of 22 characters - SR-14; React 18 draws a
 //   `javascript:` address as it is). One link of another shape and the whole answer is refused: no link is drawn. None
 //   (null: a target with no rid, N3214) is a message whose button leads nowhere. Open and Report (R8) stand in for the

@@ -68,7 +68,7 @@ export default function RunHead({ run, step, missing, heading, busy, note, stale
             <button type="button" className="btn btn-xs" onClick={onRead}>Try again</button>
           </p>
         )}
-        <div className="countries-facts" style={{ marginBottom: 0 }}>
+        <div className="countries-facts run-facts">
           <p>
             {TIERS[run.tier] || `Tier ${run.tier}`}, {vectorWords(run.vector)}, for {people(run.people.length)}
             {run.department ? ` of ${run.department}` : ", picked one by one"}.

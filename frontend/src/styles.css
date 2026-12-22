@@ -1261,6 +1261,8 @@ fieldset.countries-modes legend { padding: 0; margin-bottom: 5px; font-size: 12.
 .stand-in .tag { font-size: 13px; padding: 5px 10px; }
 .mail { padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--ink-750);
   overflow-wrap: anywhere; }
+/* on paper in the light palette: the ground is a grey there */
+[data-theme="light"] .mail { background: var(--ink-800); box-shadow: var(--shadow); }
 .mail-subject { margin: 0 0 14px; font-size: 19px; font-weight: 500; line-height: 1.3; letter-spacing: -0.01em; }
 .mail.unread .mail-subject { font-weight: 600; }
 .mail-head { display: flex; align-items: flex-start; gap: 12px; font-size: 13.5px; line-height: 1.45; }
@@ -1268,10 +1270,61 @@ fieldset.countries-modes legend { padding: 0; margin-bottom: 5px; font-size: 12.
 .mail-head time { flex: none; font-size: 12.5px; }
 .mail-who { flex: 1 1 auto; min-width: 0; }
 .mail-who strong { font-weight: 600; }
-.mail-who .mono { font-size: 12.5px; }
+.mail-who .mono { display: inline-block; font-size: 12.5px; }
 .mail-body { margin-top: 16px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 16px; line-height: 1.6; }
 .mail-body p { margin: 0 0 14px; }
 .mail-body p:last-child { margin-bottom: 0; }
 .mail-body .btn { display: inline-block; margin: 4px 0; padding: 11px 22px; font-size: 15px; font-weight: 600;
   text-decoration: none; }
 .mail-closed { margin: 16px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 14px; }
+/* ... beside its live trace (R10-c): the person chosen, large - to be read from across a room -, everyone under them */
+.sim-live { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 1000px) { .sim-live { grid-template-columns: minmax(0, 1fr); } }
+/* a run's facts on as few lines as they fit: once it runs, what is under them is what is watched */
+.run-facts { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-bottom: 0; }
+.run-facts p { margin: 0; }
+/* a signal's colour, as the Overview's funnel: a click, a submission and a report have their band's; the first two none */
+.tone-plain { --tone: var(--text-dim); }
+.tone-mid { --tone: var(--moderate); }
+.tone-hi { --tone: var(--high); }
+.tone-crit { --tone: var(--critical); }
+.tone-good { --tone: var(--low); }
+.trace-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.trace-head h3 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.trace-number { font-family: var(--mono); font-size: 40px; font-weight: 500; line-height: 1; letter-spacing: -0.03em; }
+.trace-bar { position: relative; height: 10px; margin-top: 10px; border-radius: 5px; overflow: hidden;
+  background: var(--ink-700); }
+.trace-bar > div { height: 100%; border-radius: 5px; background: var(--tone); }
+.trace-share { margin: 6px 0 14px; font-size: 12.5px; }
+.trace-steps, .trace-people { list-style: none; margin: 0; padding: 0; }
+.trace-step { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 7px 0 7px 30px;
+  font-size: 17px; line-height: 1.35; color: var(--text-faint); }
+.trace-step.on { color: var(--text); font-weight: 600; }
+/* the line that joins the steps' dots, and each dot: hollow until its signal has come */
+.trace-step::before { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+.trace-step:first-child::before { top: 50%; }
+.trace-step:last-child::before { bottom: 50%; }
+.trace-dot { position: absolute; left: 0; top: 50%; width: 16px; height: 16px; margin-top: -8px; border-radius: 50%;
+  border: 2px solid var(--field-edge); background: var(--ink-800); }
+.trace-step.on .trace-dot { border-color: var(--tone); background: var(--tone); }
+.trace-note { font-size: 13px; font-weight: 400; }
+.trace-step time { margin-left: auto; font-size: 15.5px; font-weight: 500; color: var(--text-dim); }
+.trace-people { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+.trace-line { display: grid; grid-template-columns: minmax(80px, 1fr) auto minmax(0, 1.5fr) auto; align-items: center;
+  gap: 4px 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); background: transparent;
+  color: var(--text-dim); font-size: 13.5px; text-align: left; overflow-wrap: anywhere; }
+.trace-line:hover { background: var(--ink-750); color: var(--text); }
+.trace-line[aria-pressed="true"] { background: var(--ink-700); color: var(--text); box-shadow: inset 3px 0 0 var(--brand); }
+.trace-name { font-weight: 600; color: var(--text); }
+.trace-rungs { display: inline-flex; gap: 3px; }
+.trace-rung { width: 9px; height: 16px; border-radius: 2px; background: var(--ink-600); }
+.trace-rung.on { background: var(--tone); }
+.trace-points { font-size: 15px; font-weight: 500; color: var(--text); text-align: right; min-width: 34px; }
+.trace-foot { min-height: 38px; margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-faint); }
+.trace-foot.failed { color: var(--critical-text); }
+.sim-live .field-hint { font-size: 12.5px; }
+/* a signal lights up as it comes - only for those who allow motion */
+@media (prefers-reduced-motion: no-preference) {
+  .trace-bar > div { transition: width 0.5s ease, background-color 0.5s ease; }
+  .trace-step, .trace-dot, .trace-rung { transition: color 0.4s ease, background-color 0.4s ease, border-color 0.4s ease; }
+}

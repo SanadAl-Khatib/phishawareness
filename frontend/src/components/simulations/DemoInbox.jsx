@@ -27,7 +27,9 @@ export default function DemoInbox({ messages, error, onReload, person, onChoose,
         )}
         {!messages && !error && <p className="center-msg"><span className="spinner" />Reading the inbox...</p>}
         {messages && !messages.length && (
-          <p className="center-msg">No emails are left - everyone this run was sent to has been removed from the roster.</p>
+          <p className="center-msg">
+            No emails are left - everyone this run was sent to has been removed from the roster.
+          </p>
         )}
         {message && (
           <>
@@ -40,10 +42,11 @@ export default function DemoInbox({ messages, error, onReload, person, onChoose,
             </div>
             <div className="stand-in">
               {running ? <p>You stand in for <strong>{message.full_name}</strong></p>
-                : <p>This run has ended: its emails can be read, and nothing more is recorded.</p>}
+                : <p>This run has ended: nothing more is recorded.</p>}
               <div className="section-actions">
                 {opened ? <span className="tag">opened {localClock(opened)}</span> : running && (
-                  <button type="button" className="btn btn-primary" onClick={() => onOpen(message)} aria-disabled={wait}>
+                  <button type="button" className="btn btn-primary" aria-disabled={wait}
+                          onClick={() => onOpen(message)}>
                     {busy === `open:${message.id}` ? "Opening..." : "Open"}
                   </button>
                 )}
@@ -57,12 +60,15 @@ export default function DemoInbox({ messages, error, onReload, person, onChoose,
             <Said note={note} at={message.id} />
             <Mail message={message} open={Boolean(opened) || !running} />
             {!message.link && (
-              <p className="field-hint">This email has no link: the person&apos;s own is gone, so nothing can be recorded
-                from it.</p>
+              <p className="field-hint">
+                This email has no link: the person&apos;s own is gone, so nothing can be recorded from it.
+              </p>
             )}
             {running && (
-              <p className="field-hint">Open and Report phishing are recorded as theirs, once each. The email&apos;s button
-                opens our own landing page in a new tab.</p>
+              <p className="field-hint">
+                Open and Report phishing are recorded as theirs, once each. The email&apos;s button opens our own
+                landing page in a new tab.
+              </p>
             )}
           </>
         )}
