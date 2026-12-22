@@ -24,6 +24,7 @@ from app.scoring.engine import (
     EmployeeScore,
     Event,
     Ignored,
+    cut_short,
     ignored_campaign,
     lift_to_floor,
     score_campaign,
@@ -266,10 +267,20 @@ def score_tenant_from_db(session, tenant_id: str,
 
 
 def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScoringInputs:
-    """Read what scoring needs for one tenant (five queries, whatever the
+    """Read what scoring needs for one tenant (six queries, whatever the
     number of dates it is then scored at - and for the whole organisation
-    a sixth that looks for kinds of events this version does not know,
+    a seventh that looks for kinds of events this version does not know,
     until they are said: _say_unknown_kinds, N3012).
+
+    A local run that ended - halted or completed - before IGNORED_AFTER_DAYS
+    had passed since its send is left out here for everybody who was only
+    sent it (engine.cut_short; N3691): every reader goes through this load,
+    so no score, summary, trend, explanation or what-if counts it or says
+    that it will. A trend point before the end needs no rule of its own: the
+    wait had not passed there either, so the figure is the same. A campaign
+    with no sim_runs row has no end on record and counts as ever - GoPhish's,
+    the seed's, and a local run after a downgrade and an upgrade, which drop
+    those rows.
 
     `employee_ids` (a list of ids, or a SELECT of them) loads only those
     people: each person is scored on their own, and a trend shows one
@@ -281,6 +292,7 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
         CampaignTarget,
         Employee,
         InteractionEvent,
+        SimRun,
         Tenant,
         known_event_kinds,
     )
@@ -294,6 +306,9 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
 
     campaigns = {c.id: c for c in
                  session.query(Campaign).filter_by(tenant_id=tenant_id).all()}
+    ended_at = func.coalesce(SimRun.halted_at, SimRun.completed_at)     # its one end; none: not in `ends`
+    ends = dict(session.execute(select(SimRun.campaign_id, ended_at)
+                                .where(SimRun.tenant_id == tenant_id, ended_at.is_not(None))).all())
 
     def only(q, tenant_column, person_column):
         if employee_ids is None:
@@ -335,6 +350,10 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
         tier, vector = scored_as(camp, targets.get((cid, emp_id)), employees_by_id[emp_id])
         ctx = CampaignContext(campaign_id=cid, tier=tier, vector=vector,
                               campaign_date=camp.created_at)      # a local run's: its send (sim_runs, N3660)
+        if cid in ends:
+            only_sent = ignored_campaign(events, ctx)
+            if only_sent is not None and cut_short(only_sent, ends[cid]):
+                continue
         groups[(emp_id, cid)] = (ctx, events)
 
     return TenantScoringInputs(aggregation=agg, blend_alpha=alpha,

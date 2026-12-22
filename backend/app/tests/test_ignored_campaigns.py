@@ -11,6 +11,11 @@ Susceptibility Index's own total (its weight added to the SI's denominator alone
 (7) have passed since its last send, judged against as_of: the same rule for the stored scores and for
 each trend point. The summary says how many count. A send beside any other event adds nothing.
 
+A local run that ended - halted or completed - before the 7 days had passed since the send is never counted
+for somebody who was only sent it (H-b; the user, 22 Dec 2026: "Stop counting them"; design call N3691): not
+in the index, not in "and N ignored", not in the explanation, at no later day. One still running, one that
+ended later, and a campaign with no end on record - GoPhish's, the seed's - count as said above.
+
 By hand (scoring/constants.py): a Tier 1 credential harvest clicked - depth 15, r 15 x 1.0 = 15.0 (HRS),
 15 x 1.4 = 21.0 (SI). A weight is 0.5 ** (age / 180): 1 at age 0, 0.5 at 180 days. The server's default
 blend, alpha 0.5.
@@ -24,10 +29,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 import app.db.base as base
-from app.api import routes_dashboard, sim_runs
+from app.api import routes_dashboard, routes_explain, sim_runs
 from app.db import models as m
 from app.main import app
 from app.scoring import constants as C
@@ -259,6 +264,7 @@ def client(fresh_db, monkeypatch):
     monkeypatch.setattr(sim_runs, "_now", lambda: S)
     monkeypatch.setattr(service, "datetime", _Clock)
     monkeypatch.setattr(routes_dashboard, "datetime", _Clock)
+    monkeypatch.setattr(routes_explain, "_now", lambda: _Clock.at)
     monkeypatch.setattr(_Clock, "at", S)
     return TestClient(app)
 
@@ -449,3 +455,137 @@ def test_the_explanation_of_a_person_on_the_trends_path_lists_the_run_as_ignored
         # a trend point before the send: no send yet, nothing ignored
         before = inputs.explain(org["Ann"], as_of=S - timedelta(days=1), until=S - timedelta(days=1))
         assert before.ignored == ()
+
+
+# --- a local run that ended before the 7 days (N3691) -------------------------------------------------------
+MINUTE, SECOND = timedelta(minutes=1), timedelta(seconds=1)
+# how the run ended and when, and whether it counts for the ones who were only sent it, from 7 days after
+ENDS = {"still running": (None, None, True),
+        "halted a minute after the send": ("halt", MINUTE, False),
+        "completed on day 3": ("complete", timedelta(days=3), False),
+        "halted a second before the 7 days": ("halt", WEEK - SECOND, False),
+        "completed a second before the 7 days": ("complete", WEEK - SECOND, False),
+        "completed at the 7 days": ("complete", WEEK, True),
+        "halted at the 7 days": ("halt", WEEK, True),
+        "completed on day 8": ("complete", timedelta(days=8), True)}
+# Ann's index by hand, (not counted, counted): Winter is 180 days old at day 7, weight 0.5, and 203 at day 30,
+# 0.4576; the run's campaign weighs 0.9734 and 0.8909 there: 21 x 0.5 = 10.5, / 1.4734 = 7.1; 21 x 0.4576 =
+# 9.6, / 1.3485 = 7.1. Her HRS is 15 x Winter's weight whatever the run did
+INDEX = {timedelta(days=6.99): (10.5, 10.5), WEEK: (10.5, 7.1), timedelta(days=30): (9.6, 7.1)}
+ANNS_HRS = {timedelta(days=6.99): 7.5, WEEK: 7.5, timedelta(days=30): 6.9}
+
+
+def _end(client, org: dict, monkeypatch, how: str | None, after: timedelta | None) -> None:
+    """The run ended through its own route, `after` its send."""
+    if how is None:
+        return
+    monkeypatch.setattr(sim_runs, "_now", lambda: S + after)
+    r = client.post(runs_path(org["tid"], f"/{org['run']}/{how}"), headers=org["auth"])
+    assert r.status_code == 200, r.text
+
+
+def _explained(client, org: dict, who: str, at: datetime, days: int = 0) -> dict:
+    _Clock.at = at
+    r = client.get(f"/api/v1/tenants/{org['tid']}/dashboard/employees/{org[who]}/explanation",
+                   params={"as_of_days": days}, headers=org["auth"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.parametrize("how, after, counts", ENDS.values(), ids=ENDS)
+def test_a_run_that_ended_before_the_7_days_is_never_counted_as_ignored(client, monkeypatch, how, after,
+                                                                        counts):
+    """Ann - Winter clicked - and Bo - nothing else - were sent the run and did nothing with it: what
+    Recompute stores and says, the explanation, the what-if, their trends and the portal's figure, before the
+    7 days, at them and at day 30. The HRS moves for neither."""
+    org = _organisation(client, "Acme", sent=True)
+    _end(client, org, monkeypatch, how, after)
+    for since, indexes in INDEX.items():
+        at, counted = S + since, counts and since >= WEEK
+        _recompute(client, org, at)
+        people = _stored(org)["people"]
+        assert people["Ann"][:6] == (ANNS_HRS[since], "Low", ANNS_HRS[since], 1, 1, indexes[counted]), since
+        assert ("and 1 ignored" in people["Ann"][6]) is counted, since
+        assert people["Bo"] == (0.0, "Low", 0.0, 0, 0, 0.0, "No campaigns scored yet; 1 ignored." if counted
+                                else engine.NO_CAMPAIGNS), since
+        for who, index in (("Ann", indexes[counted]), ("Bo", 0.0)):
+            told = _explained(client, org, who, at)
+            assert [(i["campaign_id"], i["counts"]) for i in told["ignored"]] == (
+                [(org["run"], counted)] if counts else []), (since, who)
+            assert told["si"] == index, (since, who)
+        assert _signals(client, org)["Ann"]["susceptibility_index"] == indexes[counted], since
+        assert _trends(client, org, at)[1][-1]["susceptibility_index"] == indexes[counted], since
+    # the what-if from day 1 of a run that has ended by then: it promises no 0 that will never come
+    if after is None or after == MINUTE:
+        told = _explained(client, org, "Ann", S + timedelta(days=1), days=30)
+        assert [i["counts"] for i in told["ignored"]] == ([True] if counts else [])
+
+
+def test_who_reacted_before_the_run_ended_is_scored_as_ever(client, monkeypatch):
+    """Ann opened the run's email within its minute - depth 2, r 2 x 1.0, the index's 2 x 1.4 = 2.8 - and Bo
+    reported it; the run halted after that: both campaigns are scored, and nothing of theirs is ignored."""
+    org = _organisation(client, "Acme", sent=True)
+    with base.SessionLocal() as s:
+        for who, kind in (("Ann", "opened"), ("Bo", "reported")):
+            s.add(m.InteractionEvent(tenant_id=org["tid"], campaign_id=org["run"], employee_id=org[who],
+                                     event_type=m.EventType(kind), occurred_at=S + SECOND,
+                                     event_metadata={"source": "inbox"}))
+        s.commit()
+    _end(client, org, monkeypatch, "halt", MINUTE)
+    _recompute(client, org, S + WEEK)
+    stored = _stored(org)
+    assert stored["campaigns"] == [("Winter", "Ann"), ("Winter", "Cy"), ("the run", "Ann"), ("the run", "Bo")]
+    # (21 x 0.5 + 2.8 x 0.9734) / 1.4734 = 9.0
+    assert (stored["people"]["Ann"][3:6], stored["people"]["Bo"][3:6]) == ((2, 1, 9.0), (1, 0, 0.0))
+    assert _explained(client, org, "Ann", S + WEEK)["ignored"] == []
+
+
+@pytest.mark.parametrize("what", ["GoPhish's, completed", "a run whose own row is gone"])
+def test_a_campaign_with_no_end_on_record_counts_as_ever(client, monkeypatch, what):
+    """GoPhish's campaigns and the seed's have a status, and no moment they ended; so has a local run after a
+    downgrade and an upgrade, which leave no sim_runs row."""
+    org = _organisation(client, "Acme", sent=True)
+    _end(client, org, monkeypatch, "complete", MINUTE)
+    with base.SessionLocal() as s:
+        if what == "a run whose own row is gone":
+            s.query(m.SimRun).delete()
+        else:
+            linked = m.Campaign(tenant_id=org["tid"], name="GoPhish's", tier=1, external_ref="77",
+                                attack_vector=m.AttackVector.credential_harvest, created_at=S,
+                                status=m.CampaignStatus.completed)
+            s.add(linked)
+            s.flush()
+            s.add(m.InteractionEvent(tenant_id=org["tid"], campaign_id=linked.id, employee_id=org["Ann"],
+                                     event_type=m.EventType.sent, occurred_at=S))
+        s.commit()
+    _recompute(client, org, S + WEEK)
+    ann = _stored(org)["people"]["Ann"]
+    assert (ann[5], "and 1 ignored" in ann[6]) == (7.1, True)
+
+
+def test_the_ends_are_read_once_whatever_the_number_of_runs_and_people(client, monkeypatch):
+    """One query of two columns for the organisation's runs that ended - never one a run or a person, and
+    another organisation's are not read."""
+    org, other = _organisation(client, "Acme", sent=True), _organisation(client, "Bolt", sent=True)
+    for one in (org, other):
+        _end(client, one, monkeypatch, "halt", MINUTE)
+    for n in range(3):
+        run = make_run(client, org["tid"], org["auth"], [org["Cy"]], name=f"Run {n}")
+        draft(run["id"])
+        assert send(client, org["tid"], run["id"], org["auth"]).status_code == 200
+    seen = []
+
+    def before(conn, cursor, statement, parameters, context, executemany):
+        if "sim_runs" in statement:
+            seen.append((statement, parameters))
+    for people in (None, [org["Ann"]]):
+        with base.SessionLocal() as s:
+            event.listen(base.engine, "before_cursor_execute", before)
+            try:
+                service.load_tenant_inputs(s, org["tid"], people)
+            finally:
+                event.remove(base.engine, "before_cursor_execute", before)
+            [(statement, parameters)] = seen
+            rows = s.connection().exec_driver_sql(statement, parameters).fetchall()
+            assert [row[0] for row in rows] == [org["run"]] and len(rows[0]) == 2
+        seen.clear()

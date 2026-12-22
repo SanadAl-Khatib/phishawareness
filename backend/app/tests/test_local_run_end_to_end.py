@@ -245,7 +245,8 @@ def _drawer(got):
 def test_the_demo_from_the_create_to_recompute(console, clock, acme):
     """180 days before: "Autumn", Tier 1. Ann clicked and focused the password field: 15 + 5 = 20, r 20.0 (the
     index's 28.0), 0.351 of 57. Bob went all the way: 2 + 15 + 5 + 5 + 30 = 57, r 57.0 (79.8). Cy did nothing.
-    The Recompute of that day: 20.0 Low, 57.0 High, 0.0 Low - their mean 25.7.
+    The Recompute of that day: 20.0 Low, 57.0 High, 0.0 Low - their mean 25.7. It was completed 7 days after
+    its send: ended earlier, it would not count as one Cy ignored (N3691).
 
     The run, Tier 2, step by step in the test: Ann goes all the way, Bob reports it, Cy does nothing, Di - new
     since - clicks and then reports. The Recompute two minutes after its create, "Autumn" at w 0.5:
@@ -270,13 +271,14 @@ def test_the_demo_from_the_create_to_recompute(console, clock, acme):
     visit.tells(FOCUS)
     visit.tells(_stay(11))
     visit.sends_the_form()
-    console.run(autumn, "complete")
     assert console.recompute() == (3, 2)
     then = console.overview()
     assert then == (3, 25.7, {"Low": 2, "High": 1}, T - HALF_LIFE)
     people_then = {who: _drawer(console.person(who)) for who in (ann, bob, cy)}
     assert {who: drawn[:2] for who, drawn in people_then.items()} == {
         ann: (20.0, "Low"), bob: (57.0, "High"), cy: (0.0, "Low")}
+    clock.now = T - HALF_LIFE + timedelta(days=7)
+    console.run(autumn, "complete")
 
     # the run made, drafted, approved and sent
     di = person(acme, "Di Fox")

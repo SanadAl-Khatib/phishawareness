@@ -343,6 +343,13 @@ def ignored_campaign(events: list[Event], ctx: CampaignContext) -> Optional[Igno
     return Ignored(ctx.campaign_id, dated, max(_as_utc(e.occurred_at) or dated for e in events))
 
 
+def cut_short(ignored: Ignored, ended_at: datetime) -> bool:
+    """Whether the campaign ended before IGNORED_AFTER_DAYS had passed since the person's last send: they
+    never had the whole wait to open or report it in, so it is not one they ignored - it counts for them
+    nowhere, at no later day (the user, 22 Dec 2026: "Stop counting them"; Phase 9c, H-b; N3691)."""
+    return _as_utc(ended_at) - ignored.sent_at < timedelta(days=C.IGNORED_AFTER_DAYS)
+
+
 # --------------------------------------------------------------------------
 # Layer 3 : decayed aggregate across a target's campaigns
 # --------------------------------------------------------------------------

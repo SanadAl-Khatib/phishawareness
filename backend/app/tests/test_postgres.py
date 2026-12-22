@@ -2257,3 +2257,23 @@ def test_a_persons_stays_on_postgres(client, case):
     """Two rows at most, a longer stay raising the longest - which Postgres, that sorts a NULL first, must
     find as SQLite does - and every reader answering as before (beacon_stay_cases)."""
     case()
+
+
+# --- Phase 9c, H-b: a local run that ended before its 7 days is no campaign anybody ignored (N3691) --------
+from app.scoring.service import load_tenant_inputs as _scoring_inputs  # noqa: E402
+
+
+@pytest.mark.parametrize("how", ["halt", "complete"])
+def test_a_run_that_ended_early_is_ignored_by_nobody_on_postgres(client, how):
+    """Its end, a timestamptz of either column, against its send's 7 days - the whole organisation's load and
+    one person's alike (test_ignored_campaigns.py has the rule's cases)."""
+    run = campaign_delete_race_cases.Run(sent=True)
+    later = datetime.now(timezone.utc) + timedelta(days=30)
+
+    def ignored():
+        with base.SessionLocal() as s:
+            loads = [_scoring_inputs(s, run.tid, people) for people in (None, run.people[:1])]
+            return [[i.counts for i in load.explain(run.people[0], later).ignored] for load in loads]
+    assert ignored() == [[True], [True]]
+    assert run.ask(how)[0] == 200
+    assert ignored() == [[], []]
