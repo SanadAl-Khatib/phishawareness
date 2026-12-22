@@ -19,7 +19,7 @@ import math
 import threading
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import object_session
 
 from app import leavers, sessions, ticket
@@ -340,6 +340,38 @@ def _standing(db, user) -> str:
     return m.STATUS_REMEDIATION if _remediation_open(db, user) else m.STATUS_ACTIVE
 
 
+# an end is only lost once the request that made it is long over: it saves the pass, then marks the person
+# onboarded and writes the floor - a sync in between would do the same beside it
+_END_LOST_AFTER = timedelta(minutes=5)
+
+
+def _mend_onboarding(db, user, now: datetime, res: dict) -> None:
+    """Somebody whose onboarding is not over (the final review's po-app-10).
+    Every module of it done, and that a while ago: its end was lost (a crash
+    between two commits) - it ends here, and _push_missing_floor writes the
+    floor by its own rules. None given (they signed up while no onboarding
+    module was active): the active ones are given now. None there is: they
+    wait, and the sync's answer says so - nobody is called trained who had no
+    training. An onboarding module counts whatever it was given for: the
+    page gives one by hand as "manual"."""
+    if user.onboarded_at or user.status not in (m.STATUS_ONBOARDING, m.STATUS_FLAGGED):
+        return
+    given = db.execute(select(m.Assignment.status, m.Assignment.completed_at)
+                       .join(m.Module, m.Module.id == m.Assignment.module_id)
+                       .where(m.Assignment.user_id == user.id,
+                              or_(m.Assignment.reason == m.REASON_ONBOARDING,
+                                  m.Module.kind == m.KIND_ONBOARDING))).all()
+    if not given:
+        modules = _onboarding_modules(db)
+        for mod in modules:
+            assign(db, user, mod, m.REASON_ONBOARDING)
+        res["actions"].append("onboarding_given" if modules else "no_onboarding_module")
+    elif all(status == "completed" and (at is None or at <= now - _END_LOST_AFTER) for status, at in given):
+        user.onboarded_at = now
+        user.status = _standing(db, user)
+        res["actions"].append("onboarding_ended")
+
+
 def _maybe_clear_remediation(db, user) -> None:
     if not _remediation_open(db, user) and user.status == m.STATUS_REMEDIATION:
         user.status = m.STATUS_ACTIVE
@@ -640,6 +672,7 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
             done = _deescalate_inperson(db, user)
             res["actions"].append("inperson_cleared" if done else "inperson_clear_pending")
 
+    _mend_onboarding(db, user, now, res)
     _push_missing_floor(db, user, sig, res)
     user.last_synced_at = now
     db.commit()
@@ -654,6 +687,7 @@ def _sync_unscored(db, user, sig: dict, now: datetime, res: dict) -> dict:
     snapshot, the weeks at High, the mark. Nothing is judged."""
     user.pa_employee_id = sig["employee_id"]
     _follow_roster(user, sig)
+    _mend_onboarding(db, user, now, res)
     _push_missing_floor(db, user, sig, res)
     user.last_synced_at = now
     db.commit()
@@ -721,7 +755,8 @@ def _return(db, user) -> None:
 
 
 # what a sync finds without changing anything
-_NO_CHANGE = {"pa_unreachable", "not_on_roster", "not_synced", "stays_closed", "address_changed"}
+_NO_CHANGE = {"pa_unreachable", "not_on_roster", "not_synced", "stays_closed", "address_changed",
+              "no_onboarding_module"}
 
 
 def sync_all(db, now: datetime | None = None) -> dict:
@@ -769,5 +804,9 @@ def _sync_all(db, now: datetime | None = None) -> dict:
     if out["not_closed"]:
         log.warning("sync: %d accounts on no roster record stay open: %s", out["not_closed"],
                     one_line(out["not_closed_why"], 300))
+    out["no_onboarding_module"] = sum(1 for r in results if "no_onboarding_module" in r["actions"])
+    if out["no_onboarding_module"]:
+        log.warning("sync: %d people wait for an onboarding that has no module - make one of the kind "
+                    "onboarding (Modules), and the next sync gives it to them", out["no_onboarding_module"])
     out["changed"] = sum(1 for r in results if set(r["actions"]) - _NO_CHANGE)
     return out

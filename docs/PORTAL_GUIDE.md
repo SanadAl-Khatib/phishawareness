@@ -185,7 +185,9 @@ A `PortalUser` moves through four states:
 ```
 
 * **ONBOARDING** - the account exists but access is provisional; the person must
-  finish the mandatory awareness module(s) first.
+  finish the mandatory awareness module(s) first. Somebody who signs up while no
+  onboarding module is active waits, and the first sync after you make one gives it
+  to them.
 * **ACTIVE** - onboarding done; a Moderate baseline floor is held in
   PhishAwareness until real behaviour supersedes it.
 * **REMEDIATION** - has outstanding remediation (from a failure or a new policy).
