@@ -219,6 +219,32 @@ const Adm = (() => {
     return [...new Set(whys)].map(w=>' '+w).join('');
   }
 
+  // What a sync did, in one line, and whether something is `left` to do (chat 75, N3835). First what it did to accounts:
+  // closed (marked as departed, or off the staff list), a new password due (someone is back, or the address is a new
+  // person's), linked to a new record. Then who needs somebody: not on the staff list, so "Synced 3" never hides a wrong
+  // organisation - and still open, with the server's own reason at the end -, with another address, no onboarding to
+  // give, PhishAwareness not to be asked, and last who the sync passed over, so that the why after it reads as its own
+  // (N1816, N1965). A count is a whole number above 0, else none: an answer the page cannot read says nothing.
+  function syncSaid(r){
+    const count=(v)=>Number.isInteger(v) && v>0 ? v : 0;
+    const say=(v, one, many=one)=>{ const n=count(v); return n ? n+' '+(n===1 ? one : many) : ''; };
+    const closed=Array.isArray(r.results) ? r.results.filter((x)=>x && Array.isArray(x.actions) && x.actions.includes('departed')).length
+      : r.closed;
+    const did=[say(closed, 'account closed', 'accounts closed'),
+      say(r.reset, 'account waits for a new password', 'accounts wait for a new password'),
+      say(r.record_changed, 'account linked to a new staff record', 'accounts linked to a new staff record')];
+    const left=[Number.isInteger(r.not_closed) ? say(r.not_closed, 'not on the staff list and still open')
+        : say(r.not_on_roster, 'not on the staff list'),
+      say(r.address_changed, 'with another address in PhishAwareness (see Activity)'),
+      say(r.no_onboarding_module, 'waiting for an onboarding module (make one under Modules)'),
+      count(r.unreachable) ? `PhishAwareness could not be asked about ${r.unreachable}` : '',
+      say(r.not_synced, 'could not be synced')].filter(Boolean);
+    const why=count(r.not_closed) && typeof r.not_closed_why==='string' && r.not_closed_why ? ' '+r.not_closed_why : '';
+    const told=[...did.filter(Boolean), ...left].join('; ');
+    return { left:left.length>0, words:`Synced ${r.synced} employees, ${r.changed} change(s)`+(told ? ` - ${told}.` : '.')
+      +(count(r.not_synced) ? whyNotSynced(r) : '')+why };
+  }
+
   // Busy while it runs by the click's own aria-disabled (start.js) - never `disabled`, which takes the focus from the
   // button pressed (RP3).
   async function sync(){
@@ -230,16 +256,7 @@ const Adm = (() => {
     // answered or refused, the "Syncing..." toast goes - no toast goes by a clock (N1512); what the sync did is said
     // below: a toast, the status line, or the lead of the overview's failure card
     finally{ App.untoast(syncing); }
-    // who could not be synced, so "Synced 3" never hides a wrong organisation - nor a person the sync passed over
-    // (N1816: a text for them it cannot store). That count is read as the house reads a count (a whole number, above
-    // 0 - else none: an older answer, or one the page cannot read) and said last, so the why after it reads as its own
-    // (N1965)
-    const notSynced=Number.isInteger(r.not_synced) && r.not_synced>0 ? r.not_synced : 0;
-    const also=[r.not_on_roster?`${r.not_on_roster} not on the staff list`:'',
-                r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'',
-                notSynced?`${notSynced} could not be synced`:'']
-      .filter(Boolean).join('; ');
-    const words=`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.')+(notSynced?whyNotSynced(r):'');
+    const {words, left}=syncSaid(r);
     // the overview again - where it was pressed only (FX132) - outside the sync's own try (L1): a failure of that
     // read leads with what the sync did (N1011); the focus on its h1, the button gone (RP3)
     const drawn=here() ? await overview(words) : null;
@@ -247,9 +264,9 @@ const Adm = (() => {
     // why in its own alert - what the sync did comes as a toast, which leaves it in place (C-3) and stays until it
     // is dismissed (N1512) - never under the next account (N1805)
     if(!still()){ App.toastLeft(words); return; }
-    // something left to do (who is not on the staff list, who PhishAwareness could not be asked about, who the sync
-    // passed over): it stays in the status line - it was an 8 s toast (RP4's rule, item 5); all done: a toast
-    if(drawn!==false || !here()){ if(also) App.say(words); else App.toast(words); }
+    // something left to do (syncSaid): it stays in the status line - it was an 8 s toast (RP4's rule, item 5); all
+    // done: a toast
+    if(drawn!==false || !here()){ if(left) App.say(words); else App.toast(words); }
     if(here() && App.focusLost()) App.regain();
   }
 

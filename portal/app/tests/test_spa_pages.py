@@ -365,14 +365,15 @@ def test_a_busy_button_refuses_more_clicks():
 
 
 def test_the_sync_toast_says_who_could_not_be_synced():
-    """RF9 (review SF-3): "Synced 3 employees" hid that none was on the roster."""
-    body = re.search(r"async function sync\(\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
-    assert "r.not_on_roster" in body and "r.unreachable" in body
-    assert "not on the staff list" in body and "could not be asked" in body
+    """RF9 (review SF-3): "Synced 3 employees" hid that none was on the roster
+    (each count: spa-tests/sync-says-who-left.test.js)."""
+    said = re.search(r"function syncSaid\(r\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
+    assert "r.not_on_roster" in said and "r.unreachable" in said
+    assert "not on the staff list" in said and "could not be asked" in said
     # since item 6 (L1) the result's words are made once, then said - by the toast, or as the lead of the
     # overview's failure card when the overview read after the sync fails (N1011)
-    words = body[body.index("const words=`Synced"):]
-    assert "${also}" in words[:words.index("\n")]                 # the words say them
+    body = re.search(r"async function sync\(\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
+    assert body.count("syncSaid(r)") == 1
     assert "App.toast(words" in body and "overview(words)" in body
 
 

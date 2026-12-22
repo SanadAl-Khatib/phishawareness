@@ -293,14 +293,18 @@ The engine (`portal/app/remediation.py`) can run again and again without doing
 anything twice. The automatic sync calls it, and so does **Run sync & escalation
 now** on the Overview page.
 
-After **Run sync & escalation now** the portal says what the sync did. When all
-was done, that is a note. When something is left to do, it is the line at the
-top of the page, which stays: how many are not on the staff list, how many
-PhishAwareness could not be asked about, and how many could not be synced. A
-person for whom a text holds a NUL character (0x00), which the portal cannot
-store, is passed over and everyone else is synced. The line then says why, in
-the server's own words ("A text for them holds a NUL character (0x00), which
-cannot be stored or used - the server log says where.").
+After **Run sync & escalation now** the portal says what the sync did: how many
+changes it made, how many accounts it closed, how many wait for a new password
+(section 3) and how many it linked to a new staff record. When all was done,
+that is a note. When something is left to do, it is the line at the top of the
+page, which stays. That line also counts the people who are not on the staff
+list and still open (and says why), who have another address in PhishAwareness,
+who wait for an onboarding module, whom PhishAwareness could not be asked about,
+and who could not be synced. A person for whom a text holds a NUL character
+(0x00), which the portal cannot store, is passed over and everyone else is
+synced. The line then says why, in the server's own words ("A text for them
+holds a NUL character (0x00), which cannot be stored or used - the server log
+says where.").
 
 | Trigger | Condition | What the portal does |
 |---|---|---|

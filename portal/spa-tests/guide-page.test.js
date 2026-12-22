@@ -66,7 +66,8 @@ test("its notes: a change's words, the end screen's note, a Dismiss by pointer, 
   const admin = read("js", "admin.js");
   const employee = read("js", "employee.js");
   // the words of a change, a note on its own page too (the code review's C56b-6)
-  holds(admin, /if\s*\(\s*drawn\s*!==\s*false\s*\|\|\s*!here\(\)\s*\)\s*App\.toast\(\s*words\s*\)/);
+  // (a change with something left to do is said in the status line: chat 75, secret-typed-again.test.js)
+  holds(admin, /if\s*\(\s*drawn\s*!==\s*false\s*\|\|\s*!here\(\)\s*\)\s*\{\s*if\s*\(\s*left\s*\)\s*App\.say\(\s*words\s*\);\s*else\s*App\.toast\(\s*words\s*\);\s*\}/);
   holds(admin, /\bdone\(\s*here\s*,\s*'Settings saved\.'/);
   holds(employee, /\bACKNOWLEDGED\s*=\s*'Policy acknowledged\.'/);
   // changed on purpose (DOC2's part A): it read `if(drawn || !here())` - D11's C56b-2 made it `drawn!==false`, and only
@@ -147,16 +148,19 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
   const core = read("js", "core.js");
   const admin = read("js", "admin.js");
   // Run sync: what is left to do stays in the status line - those not synced counted last, then the server's own why
-  holds(admin, /r\.not_on_roster\s*\?\s*`\$\{r\.not_on_roster\} not on the staff list`/);
-  holds(admin, /r\.unreachable\s*\?\s*`PhishAwareness could not be asked about \$\{r\.unreachable\}`/);
-  holds(admin, /notSynced\s*\?\s*`\$\{notSynced\} could not be synced`\s*:\s*''\s*\]/);
-  holds(admin, /\(\s*notSynced\s*\?\s*whyNotSynced\(\s*r\s*\)\s*:\s*''\s*\)/);
-  holds(admin, /if\s*\(\s*also\s*\)\s*App\.say\(\s*words\s*\);\s*else\s*App\.toast\(\s*words\s*\)/);
+  // (its words, count by count: sync-says-who-left.test.js, sync-not-synced.test.js)
+  for (const words of ["accounts closed", "accounts wait for a new password", "accounts linked to a new staff record",
+    "not on the staff list and still open", "with another address in PhishAwareness", "waiting for an onboarding module",
+    "PhishAwareness could not be asked about", "could not be synced"]) expect(admin, words).toContain(words);
+  holds(admin, /if\s*\(\s*left\s*\)\s*App\.say\(\s*words\s*\);\s*else\s*App\.toast\(\s*words\s*\)/);
   const rem = readFileSync(join(process.cwd(), "..", "portal", "app", "remediation.py"), "utf-8");
   holds(rem, /NOT_SYNCED\s*=\s*\(\s*"A text for them holds a NUL character \(0x00\), which cannot be stored or used - the server log "\s*"says where\."\s*\)/);
-  expect(guide).toContain("After **Run sync & escalation now** the portal says what the sync did. When all was done, "
-    + "that is a note. When something is left to do, it is the line at the top of the page, which stays: how many are "
-    + "not on the staff list, how many PhishAwareness could not be asked about, and how many could not be synced.");
+  expect(guide).toContain("After **Run sync & escalation now** the portal says what the sync did: how many changes it "
+    + "made, how many accounts it closed, how many wait for a new password (section 3) and how many it linked to a new "
+    + "staff record. When all was done, that is a note. When something is left to do, it is the line at the top of the "
+    + "page, which stays. That line also counts the people who are not on the staff list and still open (and says why), "
+    + "who have another address in PhishAwareness, who wait for an onboarding module, whom PhishAwareness could not be "
+    + "asked about, and who could not be synced.");
   expect(guide).toContain("The line then says why, in the server's own words (\"A text for them holds a NUL character "
     + "(0x00), which cannot be stored or used - the server log says where.\")");
   // F8's words go only with a note said where F8 can reach its Dismiss - not under a dialog or the phone's open menu
