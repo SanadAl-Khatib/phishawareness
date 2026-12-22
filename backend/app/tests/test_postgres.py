@@ -2125,3 +2125,37 @@ def test_a_campaigns_delete_and_another_write_of_it_at_once_on_postgres(client, 
     the run's, the targets', then the campaign's, which it never waits for while it holds another - so it
     never deadlocks with the run's send, halt or complete, and no event is stored between its statements."""
     case()
+
+
+# --- Phase 9c, F-a: the roster writers' lock, by the organisation's id alone (N3539) -----------------------
+from app.tests import roster_lock_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", roster_lock_cases.CASES, ids=lambda case: case.__name__)
+def test_a_roster_writer_waits_for_anothers_commit_on_postgres(case):
+    """On an organisation whose six secrets this server cannot read: a directory sync waits at the lock for a
+    manual add, or for another sync, and reads the roster after its commit - roster_lock_cases."""
+    case()
+
+
+def test_the_roster_lock_holds_the_row_and_lets_the_organisations_inserts_go_on_postgres():
+    """The lock is the organisation's row FOR NO KEY UPDATE (review DB2): another writer that asks for it is
+    kept out (NOWAIT: 55P03), an insert that checks a foreign key to the row - an audit row - goes in while it
+    is held, and it is let go with its transaction. Taken on an organisation whose secrets cannot be read."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from app.tenancy import lock_roster
+    tid = roster_lock_cases.an_organisation()
+    ask = text("SELECT id FROM tenants WHERE id = :id FOR NO KEY UPDATE NOWAIT")
+    with base.SessionLocal() as held, base.SessionLocal() as other:
+        lock_roster(held, tid)
+        with pytest.raises(OperationalError) as refused:
+            other.execute(ask, {"id": tid})
+        assert refused.value.orig.pgcode == "55P03"
+        other.rollback()
+        other.execute(text("SET LOCAL lock_timeout = '1000ms'"))
+        other.add(m.AuditLog(tenant_id=tid, actor="f-a", action="f-a_probe"))
+        other.commit()
+        held.commit()
+        assert other.execute(ask, {"id": tid}).scalar_one() == tid

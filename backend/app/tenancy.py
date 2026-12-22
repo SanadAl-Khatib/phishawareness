@@ -11,7 +11,7 @@ operator's password or key to wherever the tenant pointed its own URL.
 """
 from __future__ import annotations
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import object_session
 
 from app.config import settings
@@ -64,7 +64,7 @@ def own_or_server(tenant, fields, what: str) -> tuple[dict, str | None, str | No
     return server, "server", None
 
 
-def lock_roster(db, tenant_id: str):
+def lock_roster(db, tenant_id: str) -> None:
     """Take the tenant's lock before writing its roster and hold it until the
     transaction ends: every roster writer - manual add, rename or delete,
     CSV import, directory sync, GoPhish sync, the portal - takes it first,
@@ -73,9 +73,14 @@ def lock_roster(db, tenant_id: str):
     people (recompute locks the same row). Postgres: the tenant row FOR NO
     KEY UPDATE, which FK checks from child inserts don't wait for. SQLite
     has no row locks and a plain read takes none: a no-op write takes its
-    database write lock now, so the next writer waits here. Returns the
-    tenant, or None."""
+    database write lock now, so the next writer waits here.
+    By the tenant's id alone, never its row (Phase 9c, F-a, N3539; N2985's
+    and N3460's pattern): loading the row decrypts its six secret columns,
+    and one this server cannot read (another ENCRYPTION_KEY) failed every
+    writer - a person could not even be added by hand (500). No such
+    tenant: nothing is locked, no error."""
+    t = m.Tenant
     if db.get_bind().dialect.name == "sqlite":
-        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name))
-    return (db.query(m.Tenant).filter_by(id=tenant_id)
-            .with_for_update(key_share=True).one_or_none())
+        db.execute(update(t).where(t.id == tenant_id).values(name=t.name)
+                   .execution_options(synchronize_session=False))
+    db.execute(select(t.id).where(t.id == tenant_id).with_for_update(key_share=True))

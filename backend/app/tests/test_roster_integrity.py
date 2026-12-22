@@ -282,20 +282,24 @@ def _roster_trace(monkeypatch):
 
     from sqlalchemy import event
     from sqlalchemy.orm import Query
+    from sqlalchemy.sql.selectable import GenerativeSelect
     trace = []
-    real = Query.with_for_update
 
-    def spy(self, *a, **k):
-        if any(getattr(d.get("entity"), "__tablename__", None) == "tenants"
-               for d in self.column_descriptions):
-            try:
-                asyncio.get_running_loop()
-                on_loop = True
-            except RuntimeError:
-                on_loop = False
-            trace.append(("lock", k, on_loop))
-        return real(self, *a, **k)
-    monkeypatch.setattr(Query, "with_for_update", spy)
+    def watched(real):
+        def spy(self, *a, **k):
+            if any(getattr(d.get("entity"), "__tablename__", None) == "tenants"
+                   for d in self.column_descriptions):
+                try:
+                    asyncio.get_running_loop()
+                    on_loop = True
+                except RuntimeError:
+                    on_loop = False
+                trace.append(("lock", k, on_loop))
+            return real(self, *a, **k)
+        return spy
+    # either way of asking: the row's query, or a select of its id (the lock's own since F-a, N3539)
+    monkeypatch.setattr(Query, "with_for_update", watched(Query.with_for_update))
+    monkeypatch.setattr(GenerativeSelect, "with_for_update", watched(GenerativeSelect.with_for_update))
 
     def sql(_conn, _cur, statement, *_a, **_k):
         s = " ".join(statement.split()).upper()
