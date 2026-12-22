@@ -148,9 +148,14 @@ sync and this control surface.
 
 ### Scoring linkage
 A launched campaign is linked to a local campaign by GoPhish id (`external_ref`).
-As GoPhish records opens/clicks/submits, the existing **GoPhish sync** (or the
-webhook) pulls that event *metadata* in and the engine scores it - so a campaign
-you launched here shows up on the dashboards automatically.
+As GoPhish records sends/opens/clicks/submits, the existing **GoPhish sync** (or
+the webhook) pulls that event *metadata* in and the engine scores it - so a
+campaign you launched here shows up on the dashboards automatically.
+
+GoPhish starts sending as soon as it has the campaign, a moment before this
+platform has saved the link to it. What its webhook tells while the launch is
+still being saved finds no campaign here and is not stored ("unmapped" in the
+server log). **Sync now** brings them: press it once after a launch.
 
 A recipient or a campaign that GoPhish sends with a text holding a NUL
 character (0x00), which cannot be stored, is passed over and named in the

@@ -204,7 +204,7 @@ Two orthogonal outputs from the **same** event data: **HRS** (how dangerous a pe
 
 ### Layer 3 - decaying aggregate -> 0-100 -> band
 Campaign risk `r = CD x T` is **capped at 100** - it lands directly on the band scale (a full compromise is Critical on *any* tier; the coefficient accelerates mid-range failures toward the cap). Each campaign's decayed residual is `r x w`, `w = 0.5^(age_days / 180)` (180-day half-life; 90 days until Phase 9b tuned it on the team's study of the weights, which `docs/Evaluation.md` records). Recency-weighted so improvement lowers the score:
-`HRS_average = sum(r x w) / max(sumw, 1)` (the evidence floor makes a lone stale failure fade in absolute terms) and `HRS_peak = max(r x w)` (worst residual today). Default headline: `HRS = 0.5 x peak + 0.5 x average` (**blend**; `HRS_AGGREGATION` = `average` | `peak` | `blend`, `HRS_BLEND_ALPHA` tunable) - one credential submit neither hides behind ignored emails nor permanently defines a person.
+`HRS_average = sum(r x w) / max(sumw, 1)` (the evidence floor makes a lone stale failure fade in absolute terms) and `HRS_peak = max(r x w)` (worst residual today). Default headline: `HRS = 0.5 x peak + 0.5 x average` (**blend**; `HRS_AGGREGATION` = `average` | `peak` | `blend`, `HRS_BLEND_ALPHA` tunable) - one credential submit neither hides behind a person's other campaigns nor permanently defines the person. An email a person ignored is not part of the HRS.
 
 | Band | Range |
 |---|---|
@@ -218,7 +218,7 @@ Corrects cross-campaign fairness given variable vectors (a `link_only` campaign 
 `penetration = depth_reached / deepest_reachable_for_that_vector` - "how far did they go relative to how far they *could*."
 
 ### Secondary metric B - Susceptibility Index
-Answers "who is easiest to fool," which HRS does not. Computed over the same events with **inverted** tier weighting (falling for an *easy* lure counts *more*): suggested `T1 = 1.4`, `T2 = 1.2`, `T3 = 1.0`. A person fooled by a crude Tier-1 lure scores high here even if their HRS is low - they need basic training, whereas a high-HRS/low-susceptibility person needs advanced-threat training.
+Answers "who is easiest to fool," which HRS does not. Computed over the same events with **inverted** tier weighting (falling for an *easy* lure counts *more*): suggested `T1 = 1.4`, `T2 = 1.2`, `T3 = 1.0`. A person fooled by a crude Tier-1 lure scores high here even if their HRS is low - they need basic training, whereas a high-HRS/low-susceptibility person needs advanced-threat training. A campaign the person was sent and ignored (no open, no click, no report) counts as a zero here, once 7 days have passed since it was sent (Phase 9c).
 
 ### Dashboard overlay - Org Risk (kept separate from individual HRS)
 `Org Risk = HRS x role_sensitivity` - an exec/finance/IT-admin who fails is a bigger org problem than an intern who fails. This helps admins *prioritize* without punishing individuals for their job title (the individual HRS measures the person only).

@@ -63,8 +63,8 @@ person by **email**. So the same identifiers must exist on both sides.
    - **URL:** `https://<your-host>/api/v1/integrations/gophish/webhook?tenant_id=<tenant-uuid>`
    - **Secret:** the same string. GoPhish signs each POST; the platform verifies
      the `sha256=` signature and rejects mismatches.
-3. Enable the webhook. GoPhish will now POST `email_opened`, `clicked_link`,
-   `submitted_data`, `email_reported` as they happen.
+3. Enable the webhook. GoPhish will now POST each send, open, click, submitted
+   form and report as it happens.
 
 > The platform **drops any submitted form payload** GoPhish includes - only the
 > fact of submission is scored, never the credentials. In GoPhish, also turn
@@ -100,7 +100,7 @@ produces dwell / focus / typed-without-submit.
 | Symptom | Cause | Fix |
 |---|---|---|
 | Webhook returns 401 | secret mismatch | same `GOPHISH_WEBHOOK_SECRET` both sides |
-| Events `{"status":"unmapped"}` | campaign/email not linked | set `external_ref`; import the roster with matching emails |
+| Events `{"status":"unmapped"}` | campaign/email not linked | set `external_ref`; import the roster with matching emails; then **Sync now**, which brings what was missed |
 | Beacon 401 | token mismatch | align `BEACON_INGEST_TOKEN` and `PHISH_BEACON.token` |
 | Beacon 422 | payload carried a scalar/credential-shaped field | expected - the beacon only sends event type + dwell seconds |
 | Scores unchanged after a campaign | not recomputed yet - the nightly recompute runs once a night (02:00 by the server's local clock by default, `NIGHTLY_RECOMPUTE_AT` - in Docker the container's clock, UTC unless docker-compose.yml gives it a zone; off with `NIGHTLY_RECOMPUTE=0`) and cannot be run by hand | **↻ Recompute** - it folds the new events in at once |

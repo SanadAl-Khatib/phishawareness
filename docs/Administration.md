@@ -86,6 +86,10 @@ operator has the other four), **Integration** and **Settings**:
   campaigns. A campaign here is a metadata record; link it to a real
   GoPhish campaign by setting its GoPhish campaign id (see
   `GoPhish_Integration.md`), and inbound events are attributed to it.
+  **Sent** is how many people were sent the campaign, a figure apart from its
+  events; "-" means that no send was ever recorded for it (an imported or a
+  sample campaign, or a GoPhish campaign from before Phase 9c that no sync has
+  read since).
 - **Employees** - add employees individually or **import a CSV roster**;
   update and remove people. Sample: `backend/data/sample_roster.csv`.
 - **Users** (organisation administrators and the super administrator) -
@@ -925,3 +929,18 @@ Two changes fixed the "everything shows Low" problem:
    selectable. An **evidence floor** (sumw floored at 1) makes a lone,
    stale failure fade in absolute terms instead of scoring as if it
    happened yesterday.
+
+### Sent emails in the Susceptibility Index (Phase 9c)
+
+Since Phase 9c the platform records who was sent a campaign: from GoPhish's
+"Email Sent" and from a local run's own send. A campaign that a person was
+sent and did nothing with counts as a zero in their Susceptibility Index, from
+7 days after the send. The HRS, its band and its counts do not change by it.
+
+**At the upgrade the index moves once.** The first **Sync now** records the
+sends of every past campaign GoPhish still lists. At the next Recompute, or
+the nightly one, the index of everybody who ignored one of them goes down,
+with nothing new done by them. Say so to whoever reads the figures. An
+organisation that uses only the webhook sees no such move: its campaigns count
+from the first one sent after the upgrade (`docs/GoPhish_Integration.md`,
+section 5).

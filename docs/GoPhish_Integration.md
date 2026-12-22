@@ -1,16 +1,17 @@
 # GoPhish Integration Guide
 
-This platform is the **scoring and analytics** layer. The phishing
-simulation itself - sending mail, hosting landing pages, tracking clicks -
-is run by **GoPhish** (MIT-licensed, purpose-built for authorised
-simulations). This guide connects the two: GoPhish emits a webhook per
-recipient event, and the adapter here translates those events into the
-scoring pipeline.
+For a campaign to real mailboxes this platform is the **scoring and
+analytics** layer. The campaign itself - sending mail, hosting landing
+pages, tracking clicks - is run by **GoPhish** (MIT-licensed, purpose-built
+for authorised simulations). This guide connects the two: GoPhish emits a
+webhook per recipient event, and the adapter here translates those events
+into the scoring pipeline. (The platform's own local runs, Phase 9c, need no
+GoPhish and send no mail: `Administration.md`, "Simulations".)
 
 ```
    ┌────────────┐   webhook per event    ┌───────────────────────────┐
    │  GoPhish   │ ─────────────────────► │  /integrations/gophish/    │
-   │ (engine)   │  Opened/Clicked/       │  webhook  (this platform)  │
+   │ (engine)   │  Sent/Opened/Clicked/  │  webhook  (this platform)  │
    │            │  Submitted/Reported    │  -> scoring pipeline        │
    └────────────┘                        └───────────────────────────┘
 ```
@@ -83,25 +84,61 @@ curl -X POST https://<host>/api/v1/tenants/<TID>/campaigns/<LOCAL_CAMPAIGN_ID>/l
 
 Inbound events whose `campaign_id` has no linked local campaign are
 acknowledged but not stored (the response says so), so GoPhish won't
-retry-storm while you fix the link.
+retry-storm while you fix the link. Then press **Sync now** (Manage >
+Integration): it brings what was missed.
 
 ## 5. Event mapping
 
 | GoPhish event   | Stored event type | Notes |
 |-----------------|-------------------|-------|
+| `Email Sent`    | `sent`            | who was sent the campaign, and when; scores nothing by itself (below) |
 | `Email Opened`  | `opened`          | open-pixel; unreliable, low weight |
 | `Clicked Link`  | `clicked`         | |
 | `Submitted Data`| `submitted`       | **payload discarded**; only the fact is kept |
 | `Email Reported`| `reported`        | protective - lowers risk |
-| `Email Sent`    | *(ignored)*       | no scoring signal |
-| `Error Sending Email` | *(ignored)* | |
+| `Error Sending Email` | *(ignored)* | nobody was sent it |
 | `Proxied request` | *(ignored)*     | |
 
-Dwell time, field-focus, typed-no-submit, download, and chatbot events are
-richer signals than GoPhish emits natively. If you instrument your landing
-pages to send those, POST them to the standard ingestion endpoints
-(`/tenants/{tid}/events` or `/events/csv`) using the same event-type names;
-they'll score identically.
+**A send** says who was sent the campaign, and when. By itself it scores
+nothing. When a person's only events in a campaign are sends, the campaign
+is ignored: it is never part of the HRS, its band or its counts. In the
+Susceptibility Index it counts as a zero from 7 days after the last send, so
+a person who leaves simulated emails alone is shown as harder to fool. Until
+then they may still open it. An email GoPhish could not send ("Error Sending
+Email") is no send. Only the webhook, the sync and a local run's own send
+record one: the events endpoints do not take a `sent` event.
+
+**Manage > Campaigns** shows how many people were sent each campaign, in its
+**Sent** column, apart from its events.
+
+### Upgrading to Phase 9c: the sends of past campaigns
+
+Versions before Phase 9c dropped "Email Sent". The first **Sync now** after
+the upgrade records the sends of every campaign GoPhish still lists, each
+with its own time; a second sync stores nothing twice. At the next
+Recompute, or the nightly one, the Susceptibility Index of everybody who
+ignored a past campaign therefore moves once, down. That is a change in what
+is counted, not in the people. The HRS and the bands do not change, and the
+portal does not read the index, so nobody gets training because of it. An
+organisation that uses only the webhook gets no back-fill: there, campaigns
+count from the first one sent after the upgrade.
+
+### The landing-page beacon
+
+Dwell time, field-focus and typed-no-submit come from the beacon
+(`instrumentation/beacon.js`, set up in `instrumentation/README.md`), as
+`dwell`, `field_focus` and `typed_no_submit`. Phase 9c changed when it tells
+them. The stay is told once it passes 10 seconds and again each time the
+page is hidden or left, and only the time the page was shown is counted; the
+typing is told each time the page is hidden, until the form is sent. Before,
+both were told once, when the page was first hidden, so a visitor who looked
+at another tab early lost them. Your GoPhish landing pages load the file
+from where you host it: copy the new file there. An old copy goes on
+working, with the old rule.
+
+Download and chatbot events come from neither: POST them to the standard
+ingestion endpoints (`/tenants/{tid}/events` or `/events/csv`) under the
+same event-type names (section 6), and they score the same.
 
 ## 6. Extending beyond GoPhish: download & chatbot signals
 
@@ -185,5 +222,6 @@ schedule is only for fresher scores while a campaign runs.
 
 It does not send mail, render or clone pages, or store credentials. It is a
 one-way translator from GoPhish's event notifications into interaction
-metadata. The offensive/simulation surface stays entirely in GoPhish, which
-you operate under your own authorisation and rules of engagement.
+metadata. For these campaigns the simulation surface stays entirely in
+GoPhish, which you operate under your own authorisation and rules of
+engagement.
