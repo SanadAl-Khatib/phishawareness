@@ -123,7 +123,9 @@ def test_a_body_cut_short_keeps_it_too(client, cut):
     assert out == {"ok": True, "status_code": 200, "response": "created"}
 
 
-def test_a_large_answer_is_read_only_at_its_beginning(client):
+def test_a_large_answer_is_read_only_at_its_beginning(client, monkeypatch):
+    """By its size alone: with the short time of the other tests the clock could stop it first."""
+    monkeypatch.setattr(ticket, "CALL_S", 30.0)
     sent = []
 
     def serve(listener):
