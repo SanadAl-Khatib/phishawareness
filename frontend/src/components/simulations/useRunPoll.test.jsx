@@ -172,6 +172,7 @@ describe("a running run", () => {
 describe("a run that has ended", () => {
   test.each([["halted", HALTED], ["completed", COMPLETED]])("%s: read once", async (_, run) => {
     const { asked, now } = polled(run, { body: trace(run) });
+    expect(now().live).toBe(false);                                 // from the start, before its answer
     await wait(POLL_MS * 5);
     seenAs("hidden");
     seenAs("visible");

@@ -396,6 +396,15 @@ describe("the send", () => {
       expect(next.server.sent(act("send", "r3"))[0].json()).toEqual({ authorized: true, drafts: ["d-main"] });
     });
 
+  test("a draft nobody approved is never named, even where the server's answer gives it no preview", async () => {
+    const { server, user } = opened(run3(main3(APPROVAL), { ...second(), preview: null }),
+      { [act("send", "r3")]: refusal(409, "SENT_ALREADY") });
+    await user.click(tick());
+    await user.click(button("Send to 3 people"));
+    await waitFor(() => expect(server.sent(act("send", "r3"))).toHaveLength(1));
+    expect(server.sent(act("send", "r3"))[0].json()).toEqual({ authorized: true, drafts: ["d-main"] });
+  });
+
   test("an answer that cannot be read: said, read again", async () => {
     const { user } = opened(approved(), { [act("send")]: { body: null }, [RUN_READ()]: { body: SENT } });
     await user.click(tick());

@@ -41,7 +41,7 @@ export function useRunPoll({ tenantId, run, more = NO_MORE, onEnded }) {
       clearTimeout(timer);
       wanted = true;
       if (asking) again = true;
-      if (asking || !visible()) return;
+      if (asking || !visible()) return;                    // hidden: asked when it is shown again
       asking = true;
       again = false;
       const current = latest();
@@ -58,16 +58,11 @@ export function useRunPoll({ tenantId, run, more = NO_MORE, onEnded }) {
         .filter(([, r]) => r.status === status).map(([name, r]) => [name, r[key]]));
       setState((was) => ({ answers: { ...was.answers, ...of("fulfilled", "value") }, failed: of("rejected", "reason"),
                            stopped }));
-      if (wanted && visible()) {
-        timer = setTimeout(round, again ? 0 : Math.max(POLL_MS, (failure?.retryAfter || 0) * 1000));
-      }
+      if (wanted) timer = setTimeout(round, again ? 0 : Math.max(POLL_MS, (failure?.retryAfter || 0) * 1000));
       if (ended) given.current.onEnded();
     }
 
-    const onVisible = () => {
-      if (!visible()) clearTimeout(timer);
-      else if (wanted) round();
-    };
+    const onVisible = () => { if (visible() && wanted) round(); };
     start.current = round;
     document.addEventListener("visibilitychange", onVisible);
     round();
