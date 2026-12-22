@@ -283,11 +283,19 @@ def each_writers_stay_is_raised_on_its_own_side_of_ten_seconds() -> None:
     _put(cid, (8, _day(1)), metadata=script)
     _post(tid, rid, _day(2), _stay(9))
     _expect((_whole(cid), _audits(tid)), ([(9.0, T, OURS), (8.0, _day(1), script)], [1]))
+    tid, cid, rid = _person(local_run=False)                    # the beacon's own row is a click: no stay
+    _post(tid, rid, T, {"type": "clicked"})
+    _put(cid, (8, _day(1)), metadata=script)
+    _post(tid, rid, _day(2), _stay(9))
+    _expect((_whole(cid), _audits(tid)), ([(8.0, _day(1), script), (9.0, _day(2), OURS)], [1, 1]))
+    with base.SessionLocal() as s:
+        _expect([x.value for x in s.query(m.InteractionEvent).filter_by(
+            campaign_id=cid, event_type=m.EventType.clicked)], [None])
 
 
 def nobody_elses_stay_and_no_other_campaigns_is_touched() -> None:
     """A colleague's longer stay in the same campaign, and the person's own in another campaign, are neither
-    asked nor raised."""
+    asked nor raised - told by the beacon too, so that nothing but whose they are keeps them apart."""
     tid, cid, rid = _person(local_run=False)
     with base.SessionLocal() as s:
         ann = s.query(m.CampaignTarget).filter_by(campaign_id=cid).one().employee_id
@@ -299,7 +307,7 @@ def nobody_elses_stay_and_no_other_campaigns_is_touched() -> None:
         s.flush()
         for campaign, who, seconds in ((cid, bob.id, 500), (other.id, ann, 400)):
             s.add(m.InteractionEvent(tenant_id=tid, campaign_id=campaign, employee_id=who, value=seconds,
-                                     event_type=m.EventType.dwell, occurred_at=T))
+                                     event_type=m.EventType.dwell, occurred_at=T, event_metadata=OURS))
         s.commit()
         bob = bob.id
     for day, seconds in ((1, 20), (2, 30)):
