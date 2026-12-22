@@ -1066,19 +1066,20 @@ def a_new_provider_row_starts_with_sonnet_and_a_saved_one_keeps_its_model(eng):
     assert [r["model"] for r in stored()["ai_provider"]] == ["claude-opus-5-5"]
 
 
-# --- the final security review, critic-1: the first secret columns, there and back ---------------------------------
+# --- the final security review, critic-1: the first secret columns, there and back -------------------------
 def the_secrets_are_encrypted_at_the_upgrade_and_given_back_at_the_downgrade(eng):
     """The migration that encrypts the first secret columns, on a database of before them: each text is
-    encrypted - one that only begins like an encrypted value too -, and the downgrade gives each back. A secret
-    whose text is itself one of this server's encrypted values (someone saved the copy of another
+    encrypted - one that only begins like an encrypted value too -, and the downgrade gives each back. A
+    secret whose text is itself one of this server's encrypted values (someone saved the copy of another
     organisation's, N3770) stays encrypted through the downgrade: given back, the next upgrade would take it
     for one encrypted already, and the server would open the other organisation's secret for it."""
     from app import crypto
-    plain = {"webhook_secret": "hook-1", "ingest_token": "gAAAAAthis-is-not-a-token", "gophish_api_key": "key-1",
-             "entra_client_secret": "entra-1", "ldap_bind_password": "ldap-1"}
+    plain = {"webhook_secret": "hook-1", "ingest_token": "gAAAAAthis-is-not-a-token",
+             "gophish_api_key": "key-1", "entra_client_secret": "entra-1", "ldap_bind_password": "ldap-1"}
 
     def held(c):
-        return dict(c.execute(text(f"SELECT {', '.join(plain)} FROM tenants WHERE id = 't1'")).mappings().one())
+        return dict(c.execute(text(f"SELECT {', '.join(plain)} FROM tenants WHERE id = 't1'"))
+                    .mappings().one())
 
     def read(row):
         return {k: crypto.decrypt(v) for k, v in row.items()}

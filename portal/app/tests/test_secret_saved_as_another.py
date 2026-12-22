@@ -1,10 +1,10 @@
-"""A stored secret's own text, saved as another secret, stays a text (the final security review, critic-1; design
-call N3770) - the portal's side; the backend's: backend/app/tests/test_secret_saved_as_another.py. The model used
-to store a value that opened under this server's key as it was given, so an administrator who held a copy of
-portal.db could save the portal's service token, or an employee's two-step key, as the ticket webhook's header:
-the portal opened it and sent it, in clear, to the address the same administrator named. What the application
-saves is always encrypted now; only the step at the start, which reads the stored values themselves, asks
-whether one is encrypted already."""
+"""A stored secret's own text, saved as another secret, stays a text (the final security review, critic-1;
+design call N3770) - the portal's side; the backend's: backend/app/tests/test_secret_saved_as_another.py. The
+model used to store a value that opened under this server's key as it was given, so an administrator who held
+a copy of portal.db could save the portal's service token, or an employee's two-step key, as the ticket
+webhook's header: the portal opened it and sent it, in clear, to the address the same administrator named.
+What the application saves is always encrypted now; only the step at the start, which reads the stored values
+themselves, asks whether one is encrypted already."""
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import text
