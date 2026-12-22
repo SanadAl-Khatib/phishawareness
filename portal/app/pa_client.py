@@ -596,7 +596,7 @@ _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.
              httpx.WriteTimeout)
 
 
-def _sent(e: Exception) -> bool:
+def went_out(e: Exception) -> bool:
     """Had the request gone out whole when `e` stopped the call? An httpx
     failure after it was written - a read timed out, the connection was cut
     before the answer, the answer could not be read: yes. One before
@@ -625,7 +625,7 @@ def _req(conn: PAConn, method: str, path: str, **kw):
         for secret in {conn.token, conn.token.strip()} - {""}:
             text = text.replace(secret, "[service token]")
         raise PAError(f"{method} {path}: {text}", kind="network", detail=text,
-                      sent=_sent(e)) from None
+                      sent=went_out(e)) from None
     if r.status_code >= 400:
         try:
             body = r.json()

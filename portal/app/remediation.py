@@ -283,7 +283,7 @@ def _next_remediation_module(db, user):
 
 # --- in-person escalation ------------------------------------------------
 # An escalation is only recorded once PhishAwareness has the flag and the
-# ticket went out (or ticketing is off); otherwise nothing changes locally
+# ticket went out or may have (or ticketing is off); otherwise nothing changes locally
 # and the next sync tries again - it used to be recorded regardless, so a
 # failed flag or ticket was never retried (audit M2).
 def _escalate_inperson(db, user, days: int, pa_flagged: bool = False) -> bool:
@@ -298,9 +298,14 @@ def _escalate_inperson(db, user, days: int, pa_flagged: bool = False) -> bool:
                         "did not take the flag (%s)", mask(user.email), pa.describe(e))
             return False
     sent = ticket.raise_inperson_ticket(db, user, days, reason)
-    if not sent.get("ok") and not sent.get("disabled"):
-        log.warning("in-person escalation of %s postponed: the ticket failed (%s)",
-                    mask(user.email), one_line(sent.get("response") or sent.get("reason")))
+    if sent.get("maybe_sent"):
+        # done with: the same ticket every hour is what the ticketing system would get (the final review's
+        # critic-7). PhishAwareness has the mark; the ticket log says that this one is to be looked for
+        log.warning("in-person escalation of %s: the ticket %s", mask(user.email),
+                    one_line(sent.get("response"), 300))
+    elif not sent.get("ok") and not sent.get("disabled"):
+        log.warning("in-person escalation of %s postponed: the ticket failed (%s)", mask(user.email),
+                    one_line(sent.get("response") or sent.get("reason") or f"HTTP {sent.get('status_code')}"))
         return False
     user.inperson_escalated = True
     user.status = m.STATUS_FLAGGED

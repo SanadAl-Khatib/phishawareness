@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import socket
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -34,6 +35,10 @@ NOT_KEPT = "(not kept: it held a NUL character (0x00))"
 # never sent without its header: the ticketing system would refuse it, a person's data in it
 HEADER_UNREADABLE = ("not sent: the stored auth header cannot be read (PORTAL_ENCRYPTION_KEY may have "
                      "changed since it was saved) - type it again under Ticketing, or put the old key back")
+# the ticketing system may have made the ticket: nobody knows, and the next hour's try would make another (the
+# final review's critic-7). Its beginning is what the ticket log's list shows
+MAYBE_SENT = "may have arrived, so it is not sent again - look in the ticketing system ({why})"
+GATEWAY_TIMEOUT = 504        # a gateway in front of it gave up waiting: the system had the ticket
 
 
 def _kept(value):
@@ -70,11 +75,20 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _escalation_id(user) -> str:
+    """The same for every try of one escalation - this person, elevated since
+    then -, another the next time: a ticketing system that kept a ticket and
+    still said it failed can tell the repeat by it."""
+    since = user.elevated_since.isoformat() if user.elevated_since else "-"
+    return str(uuid.uuid5(uuid.NAMESPACE_OID, f"in-person escalation {user.id} {since}"))
+
+
 def build_inperson_payload(user, days: int, reason: str) -> dict:
     """A neutral, self-describing envelope. Maps cleanly onto a Jira issue
     (summary/description) or any other ticketing schema via field mapping."""
     return {
         "event": "inperson_awareness_required",
+        "escalation_id": _escalation_id(user),
         "source": "PhishAwareness Awareness & Remediation Portal",
         "generated_at": _now_iso(),
         "severity": "high",
@@ -174,9 +188,9 @@ class _Transport(httpx.HTTPTransport):
     the certificate checked as always - over connections with an end. Its
     constructor takes no network backend, so the pool is made here."""
 
-    def __init__(self, left: _Left):
-        self._pool = httpcore.ConnectionPool(ssl_context=httpx.create_ssl_context(trust_env=False),
-                                             network_backend=_Backend(left))
+    def __init__(self, seconds: float):
+        checked = httpx.create_ssl_context(trust_env=False)      # reads the CA list: before the time starts
+        self._pool = httpcore.ConnectionPool(ssl_context=checked, network_backend=_Backend(_Left(seconds)))
 
 
 @dataclass(frozen=True)
@@ -190,7 +204,7 @@ def _post(url: str, *, json: dict, headers: dict) -> Answer:
     Raises httpx's errors when no status came. No redirects, and no proxy from
     the environment: a proxy would resolve names check_webhook_url could not
     see."""
-    with httpx.Client(transport=_Transport(_Left(CALL_S)), timeout=READ_S, follow_redirects=False,
+    with httpx.Client(transport=_Transport(CALL_S), timeout=READ_S, follow_redirects=False,
                       trust_env=False) as client:
         with client.stream("POST", url, json=json,
                            headers={"Accept-Encoding": "identity", **headers}) as answer:
@@ -220,6 +234,11 @@ def _beginning(answer: httpx.Response) -> str:
 
 
 def _send(db, payload: dict, event: str, user=None) -> dict:
+    """Send one ticket and keep its row. {"ok", "status_code", "response"};
+    `disabled`: ticketing is off; `maybe_sent`: the request had gone out whole
+    when the call stopped - no answer in time, a cut or broken one, a gateway
+    that gave up waiting - so the ticket may be there: never "ok", never to be
+    sent again by itself."""
     cfg = _cfg(db)
     row = m.TicketLog(
         user_id=getattr(user, "id", None),
@@ -249,17 +268,24 @@ def _send(db, payload: dict, event: str, user=None) -> dict:
         row.response_snippet = HEADER_UNREADABLE
         _write(db, row, event)
         return {"ok": False, "reason": row.response_snippet}
+    maybe = False
     try:
         r = _post(cfg.webhook_url, json=payload, headers=headers)
         row.status_code = r.status_code
         row.ok = 200 <= r.status_code < 300
         row.response_snippet = (r.text or "")[:300]
+        maybe = r.status_code == GATEWAY_TIMEOUT
+        why = f"HTTP {r.status_code}"
     except Exception as e:
         row.ok = False
-        row.response_snippet = f"error: {pa.failure_text(e)}"[:300]     # never the header's value
+        why = pa.failure_text(e)                                  # never the header's value
+        row.response_snippet = f"error: {why}"[:300]
+        maybe = pa.went_out(e)
+    if maybe:
+        row.response_snippet = MAYBE_SENT.format(why=why)[:300]
     _write(db, row, event)
     return {"ok": row.ok, "status_code": row.status_code,
-            "response": row.response_snippet}
+            "response": row.response_snippet, **({"maybe_sent": True} if maybe else {})}
 
 
 def raise_inperson_ticket(db, user, days: int, reason: str) -> dict:

@@ -390,6 +390,7 @@ their own automation. Every attempt is logged (payload, status, response).
 ```json
 {
   "event": "inperson_awareness_required",
+  "escalation_id": "0b8f3c1e-...",
   "source": "PhishAwareness Awareness & Remediation Portal",
   "generated_at": "2026-08-23T21:12:04Z",
   "severity": "high",
@@ -406,6 +407,12 @@ Config supports an optional auth header (e.g. `Authorization: Bearer ...`) so it
 works with authenticated inbound webhooks. A **Send test ticket** button posts a
 sample payload so integrators can wire and verify the endpoint before any real
 escalation fires.
+
+A ticket that the system refused, or that never reached it, is tried again
+every hour. If the call was cut, or no answer came within 15 seconds, the ticket
+may have arrived, so the portal does not send it again. The ticket log says so,
+and somebody has to look in the ticketing system. Every try of one escalation
+carries the same `escalation_id`, so your automation can drop a repeat.
 
 ---
 
