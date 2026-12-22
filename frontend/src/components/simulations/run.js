@@ -1,0 +1,43 @@
+// A local run's words and where it stands (Phase 9c, R10-a - PLAN_PHASE9C_BUILD.md section 7) - no component, no
+// request: what the Simulations page's parts read from a run (simApi.js), in one place.
+// Whose draft a person gets is the send's own rule (sim_runs._kind; decision 4 (1), N3120): a Tier 3 run's person sent
+// Tier 2 - no manager on file - the Tier 2 draft; everyone else the run's own. A kind's newest draft is of its drafts
+// with content: an attempt Claude refused, or one that failed, is no draft of it (N3325).
+import { WRITTEN } from "../../simApi.js";
+
+export const PEOPLE_MAX = 10;                               // sim_runs.MAX_PEOPLE - pinned by the page's test
+export const EVENTS_MAX = 10;                               // prompt.EVENTS_MAX - pinned
+export const TIERS = { 1: "Tier 1 - generic", 2: "Tier 2 - role-based", 3: "Tier 3 - manager impersonation" };
+export const VECTORS = { credential_harvest: "Credential harvest - a landing page with a form",
+                         link_only: "Link only - the click alone" };       // sim_schemas.LOCAL_VECTORS - pinned
+// what is simulated, said on the list and on each run
+export const SIMULATED_RUN = "A run is a small phishing exercise on made-up people. Its emails go to the demo inbox on "
+  + "this PC - none is sent by email - and their link opens our own landing page on this PC.";
+
+export const names = (people) => people.map((p) => p.full_name).join(", ");
+export const vectorWords = (vector) => vector.replace(/_/g, " ");
+
+const MAIN = "main";
+export const TIER2 = "tier2_fallback";
+export const kindFor = (run, person) => (run.tier === 3 && person.effective_tier === 2 ? TIER2 : MAIN);
+
+// Where a run stands: its kinds of draft - those its people are sent, and any it has a draft of - each with its people,
+// its newest draft (`written`) and the attempt after it that came to none (`failed`); the step it waits for; and the
+// people whose kind has no draft yet. The step: "approve" - a draft someone is sent now waits; "draft" - none is
+// approved; "missing" - one is, and another kind has none; "send". Once it is no draft any more, its status.
+export function progress(run) {
+  const kinds = [MAIN, TIER2].map((kind) => {
+    const drafts = run.drafts.filter((d) => d.kind === kind);                       // the oldest first
+    const isWritten = (d) => WRITTEN.includes(d.status);
+    const last = drafts[drafts.length - 1] || null;
+    return { kind, people: run.people.filter((p) => kindFor(run, p) === kind),
+             written: drafts.filter(isWritten).pop() || null, failed: last && !isWritten(last) ? last : null };
+  }).filter((k) => k.people.length || k.written || k.failed);
+  const missing = kinds.filter((k) => !k.written).flatMap((k) => k.people);
+  // a ready draft with no preview is of a kind nobody is sent now (N3463): it holds nothing up
+  const waits = kinds.some((k) => k.written && k.written.status === "ready" && k.written.preview);
+  const approved = kinds.some((k) => k.written && k.written.status === "approved");
+  const step = run.status !== "draft" ? run.status : waits ? "approve" : !approved ? "draft"
+    : missing.length ? "missing" : "send";
+  return { kinds, missing, step };
+}

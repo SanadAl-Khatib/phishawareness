@@ -15,6 +15,7 @@ import * as api from "./api.js";
 import { fakeServer, sections, signIn } from "./test/server.js";
 import { MODEL, MODEL_READ } from "./test/explanation.js";
 import { GET as AI_STATUS_READ, STATUS as AI_STATUS } from "./test/aiProvider.js";
+import { CONTEXT, CONTEXT_READ, RUNS_READ } from "./test/simRuns.js";
 
 vi.mock("./components/EmployeeDrawer.jsx", async () => {
   const { createElement: h } = await import("react");
@@ -32,15 +33,14 @@ const ROW = { employee_id: "e1", full_name: "Ana Lima", department: "Finance", j
   seniority_level: "Junior", hrs: 62, hrs_band: "High", susceptibility_index: 30, org_risk: 20, campaigns_scored: 2 };
 const ORGS = [{ id: "t1", name: "Contoso", created_at: "2026-11-01T09:00:00Z", users: 3, invited: 0, employees: 1 }];
 const h1 = () => screen.getByRole("heading", { level: 1 });
-const STUB = "This page is still being built.";
 const tabs = () => within(sections()).getAllByRole("link");
 
 async function console_(profile, routes = {}) {
   window.history.replaceState(null, "", "/");
   signIn(profile);
-  // the calculation's page reads the scoring model (Phase 9c, C5)
+  // the calculation's page reads the scoring model (Phase 9c, C5); Simulations its context and its runs (R10)
   const server = fakeServer({ ...READS, [`GET ${D}/employees`]: { body: [ROW] }, [MODEL_READ("t1")]: { body: MODEL },
-    ...routes });
+    [CONTEXT_READ]: { body: CONTEXT }, [RUNS_READ]: { body: [] }, ...routes });
   render(<App />);
   await screen.findByRole("banner");
   return { server, user: userEvent.setup() };
@@ -57,12 +57,9 @@ describe("the three views (N3116)", () => {
       await user.click(link);
       await waitFor(() => expect(h1()).toHaveTextContent(name));
       expect(window.location.hash).toBe(hash);
-      // the calculation's page is built (C5); Simulations is still the shell's stub
-      if (hash === "#/calculation") {
-        expect(await screen.findByRole("heading", { level: 2, name: "The formula" })).toBeInTheDocument();
-      } else {
-        expect(screen.getByText(STUB)).toBeInTheDocument();
-      }
+      // both pages are built (C5, R10)
+      const first = hash === "#/calculation" ? "The formula" : "Runs";
+      expect(await screen.findByRole("heading", { level: 2, name: first })).toBeInTheDocument();
     }
   });
 

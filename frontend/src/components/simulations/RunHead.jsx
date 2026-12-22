@@ -1,0 +1,73 @@
+import React from "react";
+import { localDateTime } from "../../time.js";
+import { people } from "../shared.jsx";
+import { SIMULATED_RUN, TIERS, names, vectorWords } from "./run.js";
+import Said from "./Said.jsx";
+import Status from "./Status.jsx";
+
+// A run's head (Phase 9c, R10-a): its name and status, its five steps with those done filled, the one thing to do
+// next, and who did what and when.
+
+const NEXT = {
+  draft: "Next: draft its email.",
+  approve: "Next: read the draft below, then approve it.",
+  send: "Next: tick that the run is authorised, then send it.",
+  running: "It is running: each person's email is in the demo inbox, and what they do with its link is recorded.",
+  halted: "It was halted: its links record nothing any more, and it never runs again.",
+  completed: "It is completed: its links record nothing any more.",
+};
+
+function Steps({ run, step }) {
+  const sent = Boolean(run.sent_at);
+  const halted = run.status === "halted";
+  const steps = [["Drafted", sent || step === "approve" || step === "send"], ["Approved", sent || step === "send"],
+    ["Sent", sent], ["Running", sent], [halted ? "Halted" : "Completed", halted || run.status === "completed"]];
+  return (
+    <ol className="ladder" role="list" aria-label="The run's steps">
+      {steps.map(([name, done]) => (
+        <li key={name} className={`rung${done ? ` reached ${name === "Halted" ? "sev-hi" : "sev-low"}` : ""}`}
+            style={{ fontSize: 11.5 }}>
+          {name}<span className="sr-only">{done ? ", done" : ", not yet"}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const byOn = (what, who, when) => `${what}${who ? ` by ${who}` : ""}, ${localDateTime(when)}.`;
+
+export default function RunHead({ run, step, missing, heading, note, stale, onRead }) {
+  const next = step === "missing" ? `Next: draft the email still missing - for ${names(missing)}.` : NEXT[step];
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h2 ref={heading} tabIndex={-1}>{run.name}</h2>
+        <div className="section-actions">
+          <Status status={run.status} />
+        </div>
+      </div>
+      <div className="panel-body">
+        <Steps run={run} step={step} />
+        <p style={{ margin: "12px 0" }}><strong>{next}</strong></p>
+        <Said note={note} at="run" />
+        {stale && (
+          <p className="banner banner-error flush">
+            The run could not be read again: {stale}{" "}
+            <button type="button" className="btn btn-xs" onClick={onRead}>Try again</button>
+          </p>
+        )}
+        <div className="countries-facts" style={{ marginBottom: 0 }}>
+          <p>
+            {TIERS[run.tier] || `Tier ${run.tier}`}, {vectorWords(run.vector)}, for {people(run.people.length)}
+            {run.department ? ` of ${run.department}` : ", picked one by one"}.
+          </p>
+          <p>{byOn("Made", run.created_by, run.created_at)}</p>
+          {run.sent_at && <p>{byOn("Sent", run.sent_by, run.sent_at)}</p>}
+          {run.halted_at && <p>{byOn("Halted", run.halted_by, run.halted_at)}</p>}
+          {run.completed_at && <p>{byOn("Completed", run.completed_by, run.completed_at)}</p>}
+          <p className="faint">{SIMULATED_RUN}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
