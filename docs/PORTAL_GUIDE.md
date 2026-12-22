@@ -195,6 +195,17 @@ A `PortalUser` moves through four states:
   failure (section 4).
 * **FLAGGED** - has been elevated too long; in-person awareness is required and a
   ticket has been raised. Clears automatically if the person recovers below High.
+* **DEPARTED** - has left the organisation. The account is closed at the next sync:
+  every sign-in ends and none is possible, and the training history stays. It is
+  closed when PhishAwareness says the person is departed, and when they were removed
+  from the staff list there.
+
+A person whose address was changed in PhishAwareness is on the staff list under the
+new one and keeps the old account; the Activity page names the new address once.
+When more than half of the accounts are missing from the staff list, the sync closes
+none of them, because that is what the wrong tenant ID looks like. The same rule means
+that a portal with one account never closes it by itself. If those people did leave,
+add them to the staff list again and mark them as departed.
 
 
 ---
@@ -516,8 +527,9 @@ two-step sign-in**.
 **Activity.** Organisation administrators have an **Activity** page: the
 newest 200 things that happened to employees' accounts - two-step sign-in set
 up, changed or reset (and by whom), recovery codes used, sign-ins that ran out
-of tries, code checks paused. Changes of Ticketing and Settings are listed there
-too, with the administrator who made them; a secret is named and never shown.
+of tries, code checks paused, accounts the sync closed. Changes of Ticketing and
+Settings are listed there too, with the administrator who made them; a secret is
+named and never shown.
 
 **The upgrade.** The first start of a portal with this version signs every
 employee out once, so that everyone sets two-step sign-in up at their next

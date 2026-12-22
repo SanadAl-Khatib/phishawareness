@@ -157,7 +157,8 @@ class FakePA:
         return self._served(e)
 
     def list_signals(self, db):
-        return [self._served(e) for e in self.emps.values()]
+        """The roster's list: active people only (M6)."""
+        return [self._served(e) for e in self.emps.values() if e["active"]]
 
     def test_connection(self, db):
         return {"ok": True, "employees": len(self.emps)}

@@ -1329,6 +1329,10 @@ must send nothing a person typed, whatever the answer.
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
   organisation, and - for administrators - PhishAwareness ending its session).
+  The portal hears that somebody left at its next sync, whether they were marked
+  as departed or removed from the roster. It closes no removed account while more
+  than half of the accounts are missing from the roster (the sign of a wrong tenant
+  ID), so a portal with one account does not close it.
 
 ## 6. Production deployment checklist
 

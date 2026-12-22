@@ -605,7 +605,7 @@ def went_out(e: Exception) -> bool:
     return isinstance(e, httpx.HTTPError) and not isinstance(e, _NOT_SENT)
 
 
-def _req(conn: PAConn, method: str, path: str, **kw):
+def _req(conn: PAConn, method: str, path: str, *, timeout: float = 15.0, **kw):
     if conn.unreadable:
         raise PAError(f"PhishAwareness connection: {TOKEN_UNREADABLE}", kind="not_configured",
                       detail=TOKEN_UNREADABLE)
@@ -617,7 +617,7 @@ def _req(conn: PAConn, method: str, path: str, **kw):
     headers["X-Portal-Token"] = conn.token
     try:
         r = httpx.request(method, url, headers=headers,
-                          timeout=15.0, verify=conn.verify_tls, **kw)
+                          timeout=timeout, verify=conn.verify_tls, **kw)
     except Exception as e:
         # the service token never reaches a message, a log line or a chained
         # traceback (re-review RR2, failure_text) - nor one that a peer echoed
@@ -663,15 +663,40 @@ def _record(answer, what: str) -> dict:
 
 
 # --- typed helpers over the PhishAwareness /portal endpoints -------------
+LIST_TIMEOUT = 60.0          # the whole roster in one answer: about 8 s for 12,000 people
+
+
 def list_signals(db) -> list[dict]:
-    conn = resolve_conn(db)
-    return _req(conn, "GET", f"{conn.portal_base}/employees")
+    """Every ACTIVE person of the roster. Each names their record and their
+    address, or the answer is none (PAError): the sync closes the accounts of
+    people who are not in it."""
+    conn = _conn(db)
+    answer = _req(conn, "GET", f"{conn.portal_base}/employees", timeout=LIST_TIMEOUT)
+    if not (isinstance(answer, list) and all(
+            isinstance(one, dict) and _filled(one.get("employee_id")) and _filled(one.get("email"))
+            for one in answer)):
+        raise PAError("GET employees: PhishAwareness did not answer with the staff list", status=200,
+                      detail="employees: not the staff list", kind="answer")
+    return answer
+
+
+def same_address(a: str, b: str) -> bool:
+    """One address, as both apps keep them: without its case and the spaces around it."""
+    return a.strip().lower() == b.strip().lower()
 
 
 def get_by_email(db, email: str) -> dict:
+    """The record of `email`. An answer that names another address is none (a
+    proxy that handed out somebody else's): the sync closes an account, or
+    gives it to another person, by what this says."""
     conn = _conn(db)
-    return _record(_req(conn, "GET", f"{conn.portal_base}/employees/by-email",
-                        params={"email": email}), "by-email")
+    record = _record(_req(conn, "GET", f"{conn.portal_base}/employees/by-email",
+                          params={"email": email}), "by-email")
+    named = record.get("email")
+    if isinstance(named, str) and not same_address(named, email):
+        raise PAError("by-email: PhishAwareness answered about another address", status=200,
+                      detail="by-email: an answer about another address", kind="answer")
+    return record
 
 
 def set_risk_floor(db, pa_employee_id: str, value) -> dict:

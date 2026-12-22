@@ -19,11 +19,12 @@ import math
 import threading
 from datetime import datetime, timedelta, timezone
 
+from app import leavers, ticket
 from app import models as m
 from app import pa_client as pa
-from app import sessions, ticket
 from app.config import settings
 from app.db import NulInText
+from app.leavers import looks_misbound
 from app.logging_config import one_line
 from app.mail.mailer import mask
 
@@ -470,6 +471,9 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     except pa.PAError as e:
         # no last_synced_at: PhishAwareness did not answer for this account
         # (the admin overview's "last sync" said it had - review SF-3)
+        if pa.not_on_roster(e) and user.status == m.STATUS_DEPARTED:
+            res["actions"].append("stays_closed")            # closed here already: nothing to do, or to say
+            return res
         if pa.not_on_roster(e):          # audit M1: not an outage - tell the operator
             log.warning("sync: %s has a portal account but is on no roster record",
                         mask(user.email))
@@ -484,13 +488,8 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     # training, no escalation, no sign-in - until they come back.
     if sig.get("active") is False:
         if user.status != m.STATUS_DEPARTED:
-            user.status = m.STATUS_DEPARTED
-            user.elevated_since = None
-            user.escalation_attempted_at = None
+            leavers.close(db, user, now, "account_closed_inactive")
             res["actions"].append("departed")
-            # signed out wherever they are (audit N9), in the same transaction:
-            # a sign-in waiting for the lock then reads "departed" and is refused
-            sessions.revoke_all(db, sessions.EMPLOYEE, user.id, sessions.REMOVED, now=now)
         user.last_synced_at = now
         db.commit()
         res.update(status=user.status)
@@ -606,10 +605,8 @@ def _return(db, user) -> None:
         user.status = m.STATUS_REMEDIATION if open_rem else m.STATUS_ACTIVE
 
 
-def looks_misbound(out: dict) -> bool:
-    """More than half the accounts on no roster record: the portal is most
-    likely bound to the wrong PhishAwareness organisation (review SF-3)."""
-    return out["not_on_roster"] * 2 > out["synced"]
+# what a sync finds without changing anything
+_NO_CHANGE = {"pa_unreachable", "not_on_roster", "not_synced", "stays_closed", "address_changed"}
 
 
 def sync_all(db, now: datetime | None = None) -> dict:
@@ -624,9 +621,10 @@ def sync_all(db, now: datetime | None = None) -> dict:
 def _sync_all(db, now: datetime | None = None) -> dict:
     now = now or _now()
     users = db.query(m.PortalUser).all()
-    results = []
+    results, ids = [], []
     for user in users:
         email = user.email
+        ids.append(user.id)
         try:
             results.append(sync_user(db, user, now))
         except NulInText as refused:
@@ -641,9 +639,9 @@ def _sync_all(db, now: datetime | None = None) -> dict:
     if down:      # review SF-2: a manual sync used to say nothing at all
         log.warning("sync: PhishAwareness could not be asked about %d of %d accounts (%s)",
                     len(down), len(results), "; ".join(sorted({r["why"] for r in down})))
-    changed = [r for r in results if r.get("actions") and
-               r["actions"] not in (["pa_unreachable"], ["not_on_roster"], ["not_synced"])]
-    out = {"synced": len(results), "changed": len(changed),
+    # an account closed earlier and on no roster record any more is not counted: it is as it should be, and
+    # says nothing about the organisation the portal is bound to
+    out = {"synced": sum(1 for r in results if "stays_closed" not in r["actions"]), "changed": 0,
            "not_on_roster": sum(1 for r in results if "not_on_roster" in r["actions"]),
            "unreachable": len(down),
            "not_synced": sum(1 for r in results if "not_synced" in r["actions"]), "results": results}
@@ -651,4 +649,9 @@ def _sync_all(db, now: datetime | None = None) -> dict:
         log.warning("sync: %d of %d accounts are on no roster record - is the portal bound "
                     "to the right PhishAwareness organisation (its tenant id)?",
                     out["not_on_roster"], out["synced"])
+    leavers.close_removed(db, out, ids, now)
+    if out["not_closed"]:
+        log.warning("sync: %d accounts on no roster record stay open: %s", out["not_closed"],
+                    one_line(out["not_closed_why"], 300))
+    out["changed"] = sum(1 for r in results if set(r["actions"]) - _NO_CHANGE)
     return out
