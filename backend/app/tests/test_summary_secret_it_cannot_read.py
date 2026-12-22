@@ -2,9 +2,9 @@
 design call N520): an organisation with a secret this server cannot decrypt
 (saved under another ENCRYPTION_KEY) stops no other organisation's daily
 summary. Before, the summary took each organisation's lock with
-tenancy.lock_roster, which LOADS the tenant row - decrypting every secret
-column of it: one such organisation made the whole step fail, every day, for
-every organisation and 7a's entries too. Now the lock is taken by the
+tenancy.lock_roster, which LOADED the tenant row then (until N3539) -
+decrypting every secret column of it: one such organisation made the whole
+step fail, every day, for every organisation and 7a's entries too. Now the lock is taken by the
 organisation's id alone. Only the clock and the mail transport are replaced."""
 from __future__ import annotations
 

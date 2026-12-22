@@ -376,10 +376,11 @@ def _lock_organisation(db, tenant_id: str) -> None:
     UPDATE made them all wait); SQLite - a no-op UPDATE of `name` takes the
     write lock as the first write (never of the primary key: SQLite would
     run the foreign key scans of every table that references tenants).
-    lock_roster's two statements, but the row's id selected, never the row
-    (N2985, as FX60's upkeep._lock_organisation): loading the row decrypts
-    the organisation's secret columns, and one this server cannot read
-    (another ENCRYPTION_KEY) failed the portal's alert and summary (500)."""
+    lock_roster's two statements - as there (N3539), the row's id selected,
+    never the row (N2985, as FX60's upkeep._lock_organisation): loading the
+    row decrypts the organisation's secret columns, and one this server
+    cannot read (another ENCRYPTION_KEY) failed the portal's alert and
+    summary (500)."""
     if db.get_bind().dialect.name == "sqlite":
         db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name)
                    .execution_options(synchronize_session=False))

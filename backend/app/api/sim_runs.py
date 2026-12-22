@@ -107,6 +107,7 @@ from app.integrations.recipients import effective_tier, record_landing_events, r
 from app.logging_config import get_logger
 from app.scoring.engine import CampaignContext, Event, score_campaign
 from app.scoring.service import scored_as
+from app.tenancy import lock_roster
 
 log = get_logger(__name__)
 
@@ -385,18 +386,13 @@ def newest_profile(db: Session, tenant_id: str):
 
 
 def lock_people(db: Session, tenant_id: str) -> None:
-    """The organisation's lock - the one every roster writer takes before it writes (tenancy.lock_roster) -
-    taken by a run's create and send before they read its people (the sixth adversarial check's rf-1): a
-    roster delete then waits for the run's commit, or the run reads the roster after the delete's - never a
-    person deleted between the read and the write (a FOREIGN KEY failure, a 500). lock_roster's two
-    statements, the row's id selected, never the row (design call N3460; N2985's pattern, as
-    routes_portal._lock_organisation): loading it decrypts the organisation's six secret columns, and one
-    this server cannot read would fail every create and send (N2984). Postgres: the row FOR NO KEY UPDATE;
-    SQLite: a no-op UPDATE of its name - the database's write lock, taken as the request's first write."""
-    if db.get_bind().dialect.name == "sqlite":
-        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name)
-                   .execution_options(synchronize_session=False))
-    db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True))
+    """The organisation's lock - the one every roster writer takes before it writes, tenancy.lock_roster
+    itself - taken by a run's create and send before they read its people (the sixth adversarial check's
+    rf-1): a roster delete then waits for the run's commit, or the run reads the roster after the delete's -
+    never a person deleted between the read and the write (a FOREIGN KEY failure, a 500). By the row's id,
+    never the row (N3460, N3539): a secret of the organisation this server cannot read fails no create and
+    no send (N2984). On SQLite the database's write lock, taken as the request's first write."""
+    lock_roster(db, tenant_id)
 
 
 def find_run(db: Session, tenant_id: str, run_id: str) -> tuple[m.Campaign, m.SimRun]:

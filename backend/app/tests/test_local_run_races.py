@@ -10,9 +10,9 @@ rf-1. A roster delete that lands while a run's send - or its create - is between
       the run, waiting for the delete's, reads the roster after it. Here the delete is started, in a thread
       of its own, after the request has read its people: it reaches the lock and waits there until the
       request has answered, and the request answers its own answer, never a 500.
-      The lock is taken by the organisation's id alone, never its row (design call N3460, N2985's pattern):
-      lock_roster loads the row, which decrypts the organisation's six secret columns, so one this server
-      cannot read (saved under another ENCRYPTION_KEY) would have failed every create and send (N2984).
+      It is one lock, tenancy.lock_roster itself, by the organisation's id alone, never its row (design calls
+      N3460, N3539): loading the row decrypts the organisation's six secret columns, so one this server
+      cannot read (saved under another ENCRYPTION_KEY) would fail every create and send (N2984).
 rf-2. A run deleted in Manage while its send, its halt or its complete was in flight got a refusal naming a
       wrong cause - "not approved", "halted or completed before it was sent", "never sent" - for a run that
       was gone. Each write now asks, when it finds no row to write, whether the run is still there: gone, the

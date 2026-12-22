@@ -370,10 +370,10 @@ def _country_lines(db, now: datetime) -> dict[str, list[str]]:
 def _lock_organisation(db, tenant_id: str) -> None:
     """The organisation's lock, as tenancy.lock_roster takes it - Postgres:
     its row FOR NO KEY UPDATE (the inserts that check a foreign key to it go
-    on); SQLite: a no-op UPDATE of its name (the database's write lock) - but
-    without loading the row (FX60): its secret columns are not decrypted, so
-    one this server cannot read (another ENCRYPTION_KEY) stops no
-    organisation's summary."""
+    on); SQLite: a no-op UPDATE of its name (the database's write lock) - and,
+    as there since N3539, without loading the row (FX60): its secret columns
+    are not decrypted, so one this server cannot read (another
+    ENCRYPTION_KEY) stops no organisation's summary."""
     if db.get_bind().dialect.name == "sqlite":
         db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name)
                    .execution_options(synchronize_session=False))

@@ -8,7 +8,9 @@ SQLite cannot change a column's default in place: Alembic's batch rebuilds the t
 value copied as it is stored - the key's bytes too, never decrypted. No other table refers to it. Postgres: one
 ALTER COLUMN ... SET DEFAULT.
 
-downgrade(): the default is claude-opus-5-5 again; no row changes - the version before offers both models.
+downgrade(): the default is claude-opus-5-5 again; no row changes - the version before offers both models. A row
+saved with Claude Opus 5.6 or Sonnet 5.6 (offered since e1f862c) keeps that too: the version before offers neither, so
+another is to be chosen there before the next save.
 
 Revision ID: a2b3c4d5e6f7
 Revises: f0a1b2c3d4e5
