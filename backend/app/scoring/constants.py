@@ -86,7 +86,8 @@ DECAY_HALF_LIFE_DAYS = 180       # w = 0.5 ** (age_days / half_life)
 # theirs "sent" - is ignored. It is never part of the HRS or of its counts, and it counts as 0 in the
 # Susceptibility Index's own total, its weight added to the SI's denominator alone, once this many days
 # have passed since its last send, as of the moment scored: a campaign sent yesterday is not ignored yet
-# (in the team's study every event came within 4.35 days of its launch - GATE1_PHASE9B.md 4.4).
+# (in the team's study every event came within 4.35 days of its launch - GATE1_PHASE9B.md 4.4). A local run
+# that ended before these days had passed is not counted at all (engine.cut_short; N3691).
 IGNORED_AFTER_DAYS = 7
 
 # Normalisation: campaign risk r = CD * tier lands directly on the 0-100

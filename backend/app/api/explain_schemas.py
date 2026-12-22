@@ -86,9 +86,11 @@ class PersonExplanationOut(BaseModel):
     floor, the average, the peak and its campaign, the organisation's mode and alpha, the blend, the portal's
     baseline floor when it lifts the score, the HRS, its band and the band's bounds, the Susceptibility Index
     and the organisation risk - the figures a Recompute at `live_at` (`as_of_days` later) would store. The
-    index's side (N3562): the campaigns they were only sent (`ignored`, the latest sent first), the days
-    after its send from which one counts, and the index's own sum of weights (`sum_w_si`: `sum_w` and each
-    that counts) - the index is the sum of the campaigns' `rw_si` over it, the evidence floor at least."""
+    index's side (N3562): the campaigns they were only sent (`ignored`, the latest sent first - none that
+    ended before those days had passed: a local run halted or completed early counts at no later day, N3691),
+    the days after its send from which one counts, and the index's own sum of weights (`sum_w_si`: `sum_w`
+    and each that counts) - the index is the sum of the campaigns' `rw_si` over it, the evidence floor at
+    least."""
     employee_id: str
     live_at: dt.datetime
     as_of_days: int
