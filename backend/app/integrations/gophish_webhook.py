@@ -25,15 +25,17 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from datetime import datetime, timezone
+import threading
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.config import settings
+from app.crypto import CryptoError
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
@@ -63,6 +65,36 @@ EVENT_MAP = {
     "Error Sending Email": None,
     "Proxied request": None,
 }
+
+
+# the line of an organisation whose webhook secret this server cannot read: at once, then at most once
+# this often per organisation (beacon.note_unreadable's pattern; N3752)
+UNREADABLE_LOG_EVERY = timedelta(days=1)
+_unreadable_lock = threading.Lock()
+_unreadable: dict[str, list] = {}       # organisation id -> [when its line was last said, webhooks left out]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _note_unreadable(tenant_id: str, why: str) -> None:
+    """Say that this organisation's webhook secret cannot be read with this server's key - at once, then at
+    most once UNREADABLE_LOG_EVERY per organisation, with how many webhooks were left out since its last line.
+    Only an organisation on record is ever noted. Its id, the count and `why` - the CryptoError's own words,
+    which name a setting, never a value."""
+    now = _now()
+    with _unreadable_lock:
+        seen = _unreadable.get(tenant_id)
+        if seen is not None and now - seen[0] < UNREADABLE_LOG_EVERY:
+            seen[1] += 1
+            return
+        left_out = seen[1] if seen is not None else 0
+        _unreadable[tenant_id] = [now, 0]
+    more = f" - {left_out} more such webhooks since the last such line" if left_out else ""
+    log.warning("the webhook secret of organisation %s cannot be read (%s): its GoPhish webhooks are refused "
+                "as a wrong signature is - list the old key in ENCRYPTION_OLD_KEYS, or set a new webhook "
+                "secret (Manage -> Integration) and enter it in GoPhish%s", tenant_id, why, more)
 
 
 def verify_signature(secret: str, body: bytes, header: str | None) -> bool:
@@ -120,7 +152,14 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     #    neither is set, accept unsigned (development only).
     #    Every refusal gets the same answer, so the endpoint doesn't reveal
     #    which tenant ids exist (audit M14); the reason goes to the log.
-    tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
+    #    Its own secret unreadable: refused, never the server-wide secret nor
+    #    unsigned (N3752, as the beacon's token - SR-13).
+    try:
+        tenant = (db.query(m.Tenant).options(undefer(m.Tenant.webhook_secret))
+                  .filter_by(id=tenant_id).first())
+    except CryptoError as unreadable:
+        _note_unreadable(tenant_id, str(unreadable))
+        raise HTTPException(401, _BAD_SIGNATURE) from None
     if tenant is None:
         log.info("webhook refused: unknown tenant %s", one_line(tenant_id))   # the caller's text (N2108)
         raise HTTPException(401, _BAD_SIGNATURE)

@@ -6,12 +6,12 @@ from __future__ import annotations
 import secrets as _secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import String, and_, case, func, select, type_coerce, update
+from fastapi import APIRouter, Depends
+from sqlalchemy import case, func, update
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
-from app.api.manage.common import _ADMIN, _MANAGE, _audit, _require_tenant
+from app.api.manage.common import _ADMIN, _MANAGE, _audit, _require_tenant, _secrets_set
 from app.api.security import CurrentUser, enforce_tenant
 from app.api.sim_guards import not_a_local_run
 from app.config import settings
@@ -19,25 +19,6 @@ from app.db import models as m
 from app.db.base import get_db
 
 router = APIRouter()
-
-
-def _secrets_set(db, tenant_id: str, *columns) -> tuple[bool, ...]:
-    """Whether each of the organisation's secret `columns` holds a value -
-    404 when there is no such organisation. Read from what the columns
-    store, never decrypted (N3050, the second review's R1): loading the row
-    decrypts every secret of it, and one this server cannot read (another
-    ENCRYPTION_KEY) failed this screen - the very screen the portal's
-    warning of an unreadable token sends the operator to for a new one. A
-    secret not set is stored as NULL or "" (crypto.encrypt passes both
-    through, and never encrypts an empty value); a set one as its
-    ciphertext - one this server cannot read is a value set, which a rotate
-    replaces."""
-    flags = [and_(stored.is_not(None), stored != "")
-             for stored in (type_coerce(column, String()) for column in columns)]
-    row = db.execute(select(*flags).where(m.Tenant.id == tenant_id)).first()
-    if row is None:
-        raise HTTPException(404, "tenant not found")
-    return tuple(bool(flag) for flag in row)
 
 
 # --- Self-service integration config (Integration tab) -------------------

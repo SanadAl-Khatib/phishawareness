@@ -1177,8 +1177,7 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
     if user.role not in _GIVERS or (user.role == m.UserRole.org_admin.value
                                     and user.tenant_id != body.organisation):
         raise HTTPException(403, NOT_THIS_ORGANISATION)
-    # its id and name, never its row: loading it decrypts its six secrets, and one this server cannot read
-    # (another ENCRYPTION_KEY) failed every telling (F-a, N3540)
+    # its id and name alone (F-a, N3540)
     t = m.Tenant
     tenant = db.execute(select(t.id, t.name).where(t.id == body.organisation)).one_or_none()
     if tenant is None:

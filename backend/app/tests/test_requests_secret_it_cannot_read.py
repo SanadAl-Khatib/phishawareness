@@ -93,16 +93,18 @@ def portal_orgs(orgs, dev_mail):
 
 def _under_another_key(tid: str, columns) -> list[str]:
     """The organisation's `columns` hold values saved under ANOTHER key - written straight into the columns
-    with SQL, never through the model; what they hold now is returned. The premise, checked: loading the
-    organisation's whole row fails, as the four checks' loads did."""
+    with SQL, never through the model; what they hold now is returned. The premise, checked: each of them
+    fails when it is read (the row itself loads: N3750)."""
     other = Fernet(Fernet.generate_key())
     values = {c: other.encrypt(f"{c} under another key".encode()).decode() for c in columns}
     with base.SessionLocal() as s:
         s.execute(text(f"UPDATE tenants SET {', '.join(f'{c} = :{c}' for c in columns)} WHERE id = :id"),
                   {**values, "id": tid})
         s.commit()
-    with base.SessionLocal() as s, pytest.raises(CryptoError):
-        s.get(m.Tenant, tid)
+    with base.SessionLocal() as s:
+        for column in columns:
+            with pytest.raises(CryptoError):
+                getattr(s.get(m.Tenant, tid), column)
     return list(values.values())
 
 

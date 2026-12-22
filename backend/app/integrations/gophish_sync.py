@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import NamedTuple
 
 from app.config import settings
+from app.crypto import CryptoError
 from app.db import models as m
 from app.db.base import NUL, _holds_nul
 from app.db.maintenance import normalise_email
@@ -23,7 +24,7 @@ from app.integrations import outbound
 from app.integrations.recipients import record_recipients
 from app.logging_config import get_logger, one_line
 from app.mail.mailer import mask
-from app.tenancy import is_only_tenant, lock_roster
+from app.tenancy import is_only_tenant, lock_roster, unreadable_secret
 from app.timeutil import as_utc
 
 log = get_logger(__name__)      # the backend's log stream (review S56c-5) - not Python's last-resort handler
@@ -62,6 +63,7 @@ SHARED_REFUSED = ("This installation hosts more than one organisation, so the se
 URL_WITHOUT_KEY = ("Enter the API key for this GoPhish server: the server-wide key is only "
                    "ever sent to the server-wide GoPhish URL.")
 NO_KEY = "GoPhish API key not set"
+KEY_UNREADABLE = unreadable_secret("GoPhish API key")
 
 
 class GoPhishConn(NamedTuple):
@@ -70,6 +72,17 @@ class GoPhishConn(NamedTuple):
     verify_tls: bool
     source: str | None      # "tenant" (its own key), "server" (the env key), None (unusable)
     problem: str | None     # why there is no usable connection
+
+
+def _own_key(tenant) -> str:
+    """The tenant's own API key ("" for none) - loaded by this read, alone (the
+    column is deferred, N3750). One this server cannot read: GoPhishNotConfigured
+    with KEY_UNREADABLE, never "" - the server-wide key would be used in its
+    place."""
+    try:
+        return getattr(tenant, "gophish_api_key", None) or ""
+    except CryptoError:
+        raise GoPhishNotConfigured(KEY_UNREADABLE) from None
 
 
 def connection(tenant) -> GoPhishConn:
@@ -93,15 +106,19 @@ def connection(tenant) -> GoPhishConn:
     deployment to also skip verification. Over the operator's key a tenant
     may only make verification stricter."""
     own_url = (getattr(tenant, "gophish_base_url", None) or "").rstrip("/")
-    own_key = getattr(tenant, "gophish_api_key", None) or ""
     server_url = (settings.GOPHISH_API_URL or "").rstrip("/")
     tenant_verify = getattr(tenant, "gophish_verify_tls", None)
+    problem = None
+    try:
+        own_key = _own_key(tenant)
+    except GoPhishNotConfigured as unreadable:
+        own_key, problem = "", str(unreadable)
 
-    if own_key:
+    if own_key or problem:
         url = own_url or server_url
         verify = tenant_verify if tenant_verify is not None else outbound.verify_tls_default(url)
-        problem = None if url else "GoPhish base URL not configured"
-        if url:
+        problem = problem or (None if url else "GoPhish base URL not configured")
+        if url and problem is None:
             try:
                 outbound.check_url(url, tenant)   # saved before the allowlist existed (H8)
             except outbound.HostNotAllowed as e:
@@ -277,10 +294,13 @@ def sync_tenant(db, tenant_id):
         raise GoPhishError("tenant not found")
     # end the read transaction before calling GoPhish: on Postgres it would
     # sit "idle in transaction" (a connection and its snapshot) for as long as
-    # GoPhish takes to answer. Detached first - so its loaded columns survive
-    # the commit whatever the session's expire_on_commit - the tenant no
-    # longer leads connection() -> is_only_tenant() back into this session to
-    # reopen one: those reads use a short session of their own.
+    # GoPhish takes to answer. Its key is read first: the column is deferred,
+    # and a detached row could not load it (N3750). Detached then - so its
+    # loaded columns survive the commit whatever the session's
+    # expire_on_commit - the tenant no longer leads connection() ->
+    # is_only_tenant() back into this session to reopen one: those reads use a
+    # short session of their own.
+    _own_key(tenant)
     db.expunge(tenant)
     db.commit()
     campaigns = list_campaigns(tenant)

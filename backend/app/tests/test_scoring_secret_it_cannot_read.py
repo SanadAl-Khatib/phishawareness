@@ -85,16 +85,18 @@ def _organisation(name: str) -> str:
 
 def _saved_under_another_key(tid: str) -> None:
     """All six secret columns of the organisation hold values saved under ANOTHER key - written straight into
-    the columns, never through the model. The premise, checked: loading its row fails, as the recompute
-    path's loads did."""
+    the columns, never through the model. The premise, checked: each of them fails when it is read (the row
+    itself loads: N3750)."""
     other = Fernet(Fernet.generate_key())
     values = {column: other.encrypt(f"{column} under another key".encode()).decode() for column in SECRETS}
     with base.SessionLocal() as s:
         s.execute(text(f"UPDATE tenants SET {', '.join(f'{c} = :{c}' for c in SECRETS)} WHERE id = :id"),
                   {**values, "id": tid})
         s.commit()
-    with base.SessionLocal() as s, pytest.raises(CryptoError):
-        s.get(m.Tenant, tid)
+    with base.SessionLocal() as s:
+        for column in SECRETS:
+            with pytest.raises(CryptoError):
+                getattr(s.get(m.Tenant, tid), column)
 
 
 def _figures(employee_scores: dict) -> dict:

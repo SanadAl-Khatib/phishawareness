@@ -14,7 +14,7 @@ from typing import NamedTuple
 from app.config import settings
 from app.db import models as m
 from app.integrations import entra, outbound
-from app.integrations.directory_sync import upsert_roster_from_directory
+from app.integrations.directory_sync import no_longer_used, upsert_roster_from_directory
 from app.integrations.entra import _seniority  # shared title -> seniority rule
 from app.tenancy import own_or_server
 
@@ -46,18 +46,19 @@ class LdapConn(NamedTuple):
     user_filter: str
     source: str | None      # "tenant", "server" or None (no usable connection)
     problem: str | None
+    unreadable: bool = False        # its secret is set, and this server cannot read it (N3751)
 
 
 def connection(tenant) -> LdapConn:
     """The LDAP connection this tenant may use: its own settings, all of
     them, or - on a single-tenant install only - the server's (N3, see
     app.tenancy). Never raises."""
-    values, source, problem = own_or_server(tenant, _FIELDS, "LDAP")
+    c = own_or_server(tenant, _FIELDS, "LDAP")
     # A filter is not a secret: the tenant's own applies to either connection.
     flt = (getattr(tenant, "ldap_user_filter", None)
-           or (settings.LDAP_USER_FILTER if source == "server" else None)
+           or (settings.LDAP_USER_FILTER if c.source == "server" else None)
            or DEFAULT_USER_FILTER)
-    return LdapConn(**values, user_filter=flt, source=source, problem=problem)
+    return LdapConn(**c.values, user_filter=flt, source=c.source, problem=c.problem, unreadable=c.unreadable)
 
 
 def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
@@ -182,7 +183,6 @@ def sync_users(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise LdapError("tenant not found")
-    users = fetch_users(tenant)
+    takeover = no_longer_used(entra.connection(tenant))         # its secrets read before LDAP is asked
     return upsert_roster_from_directory(
-        db, tenant_id, users, _map, "ldap-sync", "sync_ldap", "ldap",
-        takeover=entra.connection(tenant).problem is not None)
+        db, tenant_id, fetch_users(tenant), _map, "ldap-sync", "sync_ldap", "ldap", takeover=takeover)

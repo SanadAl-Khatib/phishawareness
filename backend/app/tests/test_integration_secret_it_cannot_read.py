@@ -149,7 +149,7 @@ def test_the_integration_screen_answers_it_with_another_secret_unreadable(wired)
     """N3050: its webhook secret unreadable - and its GoPhish key and its two directory passwords - the
     Integration screen answers as for any organisation, each flag right, and the webhook secret and the
     beacon token can each be replaced from it: their way back too. Only what was rotated is written: the
-    organisation's other secrets stay as they were (its row still does not read whole), and its portal goes
+    organisation's other secrets stay as they were (each still fails when it is read), and its portal goes
     on with its token.
 
     By hand: SHOWN before; after the two rotates every flag set - the config's three, the health's two -,
@@ -175,8 +175,10 @@ def test_the_integration_screen_answers_it_with_another_secret_unreadable(wired)
         tenant = s.get(m.Tenant, readable)        # the ordinary organisation's row reads whole
         assert (tenant.ingest_token, tenant.webhook_secret) == (new[readable]["ingest_token"],
                                                                 new[readable]["webhook_secret"])
-    with base.SessionLocal() as s, pytest.raises(CryptoError):
-        s.get(m.Tenant, unreadable)              # its GoPhish key and directory passwords: as they were
+    with base.SessionLocal() as s:
+        for column in ("gophish_api_key", "entra_client_secret", "ldap_bind_password"):
+            with pytest.raises(CryptoError):
+                getattr(s.get(m.Tenant, unreadable), column)       # as they were
 
 
 def test_an_organisation_that_does_not_exist_is_still_refused(fresh_db):

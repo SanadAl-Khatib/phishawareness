@@ -297,9 +297,7 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
         known_event_kinds,
     )
 
-    # Its two scoring settings only (None: no such organisation), never the whole row: loading it decrypts
-    # its secret columns, and one this server cannot read (another ENCRYPTION_KEY) kept the organisation
-    # from being scored at all - by Recompute and by the nightly step (F1; FX60's rule for the summary).
+    # Its two scoring settings only (None: no such organisation; F1)
     settings_of = (session.query(Tenant.hrs_aggregation, Tenant.hrs_blend_alpha)
                    .filter(Tenant.id == tenant_id).first())
     agg, alpha = resolve_scoring_settings(settings_of)

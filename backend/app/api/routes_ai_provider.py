@@ -8,10 +8,9 @@ request is the console's: a session past its second step, a state change by cook
 value (security._authenticate).
 
 The status (GET) never decrypts the key: whether it is set is read from what its column stores
-(`type_coerce`, as Manage -> Integration's secrets - integration._secrets_set, N3050), every other field
+(`type_coerce`, as Manage -> Integration's secrets - common._secrets_set, N3050), every other field
 from the row's own columns - so the screen opens while the key cannot be read with this server's
-ENCRYPTION_KEY - and the organisations ticked by their id and name alone (loading a Tenant row decrypts its
-six secrets, N2984).
+ENCRYPTION_KEY - and the organisations ticked by their id and name alone (N2984).
 
 The save (PUT) is the whole form. The model and the caps need the two-step session alone; a new key or a
 change of the organisations allowed needs the saver's own authenticator code too (decision 45 (1), N3105 - a

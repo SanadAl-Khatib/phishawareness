@@ -239,8 +239,7 @@ def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.Inges
 def recompute(tenant_id: str, db: Session = Depends(get_db),
               user: CurrentUser = Depends(_RECOMPUTE)):
     enforce_tenant(user, tenant_id)
-    # by its id alone: loading the row decrypts its secret columns, and one this server cannot read
-    # (another ENCRYPTION_KEY) must not keep the organisation from being recomputed (F1)
+    # by its id alone (F1)
     if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
     read_at = m._now()      # just before the read: its stamp, and what newer scores are judged by (N3080)

@@ -11,10 +11,13 @@ operator's password or key to wherever the tenant pointed its own URL.
 """
 from __future__ import annotations
 
+from typing import NamedTuple
+
 from sqlalchemy import select, update
 from sqlalchemy.orm import object_session
 
 from app.config import settings
+from app.crypto import CryptoError
 from app.db import models as m
 
 
@@ -43,25 +46,47 @@ def shared_credential_allowed(tenant) -> bool:
     return not settings.is_production() or is_only_tenant(tenant)
 
 
-def own_or_server(tenant, fields, what: str) -> tuple[dict, str | None, str | None]:
-    """(values, source, problem) for a connection made of `fields` - one
-    (name, tenant attribute, settings attribute, label) per value. `source`
-    is "tenant", "server" or None when there is no usable connection."""
-    own = {n: getattr(tenant, attr, None) or "" for n, attr, _, _ in fields}
+def unreadable_secret(what: str) -> str:
+    """What a connection says whose saved secret (`what`) this server cannot
+    decrypt - an ENCRYPTION_KEY it no longer has -, as the AI provider's key
+    does (ai/errors.KEY_UNREADABLE): a sentence, never a CryptoError's 500
+    (N3751)."""
+    return f"The saved {what} cannot be read with this server's key - enter it again."
+
+
+class Connection(NamedTuple):
+    values: dict
+    source: str | None              # "tenant", "server" or None (no usable connection)
+    problem: str | None
+    unreadable: bool = False        # its own, with a secret this server cannot read: not "none set"
+
+
+def own_or_server(tenant, fields, what: str) -> Connection:
+    """The connection made of `fields` - one (name, tenant attribute, settings
+    attribute, label) per value. A secret of its own that this server cannot
+    read is one it has: the server's settings are never used in its place."""
+    own, unreadable = {}, None
+    for n, attr, _, label in fields:
+        try:
+            own[n] = getattr(tenant, attr, None) or ""
+        except CryptoError:
+            own[n], unreadable = "", unreadable_secret(f"{what} {label}")
+    if unreadable is not None:
+        return Connection(own, None, unreadable, unreadable=True)
     if any(own.values()):
         missing = [label for n, _, _, label in fields if not own[n]]
         if missing:
-            return own, None, f"{what} connection incomplete: set the {', '.join(missing)}"
-        return own, "tenant", None
+            return Connection(own, None, f"{what} connection incomplete: set the {', '.join(missing)}")
+        return Connection(own, "tenant", None)
     blank = {n: "" for n in own}
     # checked first, so a tenant of a shared install learns nothing about
     # what the operator configured
     if not is_only_tenant(tenant):
-        return blank, None, shared_refused(what)
+        return Connection(blank, None, shared_refused(what))
     server = {n: getattr(settings, env, "") or "" for n, _, env, _ in fields}
     if not all(server.values()):
-        return blank, None, f"{what} connection is not set"
-    return server, "server", None
+        return Connection(blank, None, f"{what} connection is not set")
+    return Connection(server, "server", None)
 
 
 def lock_roster(db, tenant_id: str) -> None:

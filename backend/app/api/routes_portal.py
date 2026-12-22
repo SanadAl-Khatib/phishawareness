@@ -48,12 +48,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm import Session, undefer
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.accounts import sessions, sign_in_watch, trusted_countries
 from app.countries import UNKNOWN, is_code
-from app.crypto import CryptoError, EncryptedSecret
+from app.crypto import CryptoError
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
@@ -73,10 +73,6 @@ _SERVICE_ACTOR = "portal-service"
 log = get_logger(__name__)
 
 
-# every secret column of the organisation but the portal's token - the token check decrypts none of them
-# (N2984); read from the model, so a secret column added later is left out too
-_NOT_THE_TOKEN = tuple(getattr(m.Tenant, column.name) for column in m.Tenant.__table__.columns
-                       if isinstance(column.type, EncryptedSecret) and column.name != "portal_service_token")
 _WRONG_TOKEN = "invalid or missing portal service token"
 UNREADABLE_TOKEN_LOG_EVERY = timedelta(hours=1)    # the warning of a token it cannot read, per organisation
 _unreadable_lock = threading.Lock()
@@ -126,10 +122,8 @@ def require_portal_token(
     a 401, never a 500.
 
     Of the organisation's secrets only the token is decrypted (N2984): the
-    other five are deferred - no handler here reads one, and one that did
-    would still get it as it is read - so one this server cannot read
-    (another ENCRYPTION_KEY) no longer fails every call of the portal. The
-    token itself unreadable: refused as a wrong token is, and logged - at
+    model defers all six, and the token's is asked for with the row (N3750).
+    The token itself unreadable: refused as a wrong token is, and logged - at
     most once an hour per organisation (_token_unreadable, N3040).
 
     They stay deferred only while the returned row is not expired: a
@@ -139,7 +133,7 @@ def require_portal_token(
     No handler reads it after a rollback (the throttled alert and summary
     answer at once) - keep it so."""
     try:
-        tenant = (db.query(m.Tenant).options(*(defer(column) for column in _NOT_THE_TOKEN))
+        tenant = (db.query(m.Tenant).options(undefer(m.Tenant.portal_service_token))
                   .filter_by(id=tenant_id).first())
     except CryptoError as unreadable:
         _token_unreadable(tenant_id, str(unreadable))

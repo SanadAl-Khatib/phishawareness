@@ -2305,3 +2305,14 @@ def test_a_delete_never_takes_another_organisations_row_on_postgres(client, case
     """A row of another organisation's that names the person or the campaign: the foreign key keeps what it
     refers to, and nothing goes."""
     case(table)
+
+
+# --- the final security review, batch A: an organisation whose six secrets are under a lost key (N3750) -----
+from app.tests import lost_key_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", lost_key_cases.CASES, ids=lambda case: case.__name__)
+def test_an_organisation_whose_secrets_are_under_a_lost_key_on_postgres(dev_mail, case):
+    """A load of its row names none of the six, a read of one loads that one alone; every route that needs
+    none answers as for a healthy organisation, and one that does says so (lost_key_cases)."""
+    case()

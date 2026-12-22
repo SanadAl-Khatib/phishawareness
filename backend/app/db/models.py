@@ -131,13 +131,21 @@ class Tenant(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    # The six EncryptedSecret columns are deferred: a load of the row names none
+    # of them, and a read of one loads - and decrypts - that one alone. Loading
+    # all six with the row, one value this server cannot read (saved under an
+    # ENCRYPTION_KEY it no longer has) stopped whatever only wanted the
+    # organisation's name. In the model, not in a query: a query's defer() is
+    # undone by a rollback (N3750). Read one while the row is a session's -
+    # never first on a detached one - and only where its value is wanted:
+    # whether it is set is asked of the column (manage/common._secrets_set).
     # Self-service integration credentials (managed from the Integration tab).
     # webhook_secret: per-tenant HMAC secret for the GoPhish webhook
     #                 (falls back to the env secret, then dev-accept, if unset).
     # ingest_token:   write-only token the landing-page beacon presents to
     #                 post interaction *metadata* (never credentials).
-    webhook_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
-    ingest_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    webhook_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
+    ingest_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     # Per-tenant scoring configuration, editable from the console (Manage ->
     # Settings). NULL means "use the server default" (env HRS_AGGREGATION /
     # HRS_BLEND_ALPHA). Keeping this on the tenant lets each org tune the
@@ -152,7 +160,7 @@ class Tenant(Base):
     # single-tenant install and only against the server URL (audit C4; see
     # gophish_sync.connection).
     gophish_base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    gophish_api_key: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    gophish_api_key: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     # NULL -> inherit the server-wide GOPHISH_VERIFY_TLS default; an explicit
     # true/false lets this tenant verify (or skip) TLS on its own GoPhish
     # server independently of every other tenant sharing this deployment.
@@ -162,7 +170,7 @@ class Tenant(Base):
     # to the /portal surface - scoped to exactly that surface, unlike the
     # full operator/admin JWT this replaced. Write-only, rotatable, encrypted
     # at rest like every other secret column here.
-    portal_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    portal_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     # Microsoft Entra ID (Azure AD) directory connection (Manage -> Integration
     # -> Directory). client_secret is write-only (status shown as a boolean).
     # All or nothing; all NULL -> the server ENTRA_* values, on a single-tenant
@@ -170,13 +178,13 @@ class Tenant(Base):
     # directory user metadata into the roster; no user credentials are stored.
     entra_tenant_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     entra_client_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    entra_client_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    entra_client_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     # On-prem Active Directory over LDAP (alternative directory source).
     # bind_password is write-only. All or nothing; all NULL -> the server LDAP_*
     # values, on a single-tenant install only (N3). Reads directory metadata only.
     ldap_uri: Mapped[str | None] = mapped_column(String(200), nullable=True)
     ldap_bind_dn: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    ldap_bind_password: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    ldap_bind_password: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     ldap_base_dn: Mapped[str | None] = mapped_column(String(300), nullable=True)
     ldap_user_filter: Mapped[str | None] = mapped_column(String(400), nullable=True)
 

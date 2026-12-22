@@ -34,7 +34,7 @@ from app.accounts import sessions
 from app.accounts import trusted_countries as tc
 from app.api import schemas as s
 from app.api import two_step
-from app.api.manage.common import _ADMIN, _audit
+from app.api.manage.common import _ADMIN, _audit, _secrets_set
 from app.api.security import CurrentUser, StepRefused, client_ip, enforce_tenant
 from app.countries import lookup, refresh, standing
 from app.db import models as m
@@ -111,6 +111,7 @@ def _out(db: Session, tenant: m.Tenant, setting: tc.Setting, network: str | None
     has_data, day, is_old = refresh.data_state(_now())      # one read of the table (FX62)
     state = lookup.state(now=_now(), db=db)
     service = state.provider is not None
+    [portal_token] = _secrets_set(db, tenant_id, m.Tenant.portal_service_token)     # never decrypted (N3752)
     return s.SignInCountriesOut(
         tenant_id=tenant_id, mode=setting.mode,
         countries=[s.CountryOut(code=c, name=countries.name_of(c)) for c in setting.countries],
@@ -125,7 +126,7 @@ def _out(db: Session, tenant: m.Tenant, setting: tc.Setting, network: str | None
         lookup=s.LookupStateOut(provider=lookup.NAME, credit=state.credit, credit_url=state.credit_url,
                                 service=service, last_answer=state.last_answer,
                                 not_asked_yesterday=state.not_asked_yesterday),
-        portal_token=bool(tenant.portal_service_token), portal_read_at=setting.portal_read_at)
+        portal_token=portal_token, portal_read_at=setting.portal_read_at)
 
 
 def _told(db: Session, tenant_id: str, saver_id: str) -> list[str]:

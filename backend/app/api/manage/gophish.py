@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
-from app.api.manage.common import _ADMIN, _MANAGE, _allowed_host, _audit
+from app.api.manage.common import _ADMIN, _MANAGE, _allowed_host, _audit, _secrets_set
 from app.api.security import CurrentUser, enforce_tenant
 from app.db import models as m
 from app.db.base import NulInText, get_db
@@ -56,9 +56,9 @@ def _gp_error(e: _gp.GoPhishError) -> HTTPException:
     return HTTPException(502, f"GoPhish: {e}")
 
 
-def _gophish_status(t) -> s.GoPhishStatusOut:
-    return s.GoPhishStatusOut(api_key_set=bool(t.gophish_api_key),
-                              verify_tls_override=t.gophish_verify_tls,
+def _gophish_status(db, t) -> s.GoPhishStatusOut:
+    [key_set] = _secrets_set(db, t.id, m.Tenant.gophish_api_key)
+    return s.GoPhishStatusOut(api_key_set=key_set, verify_tls_override=t.gophish_verify_tls,
                               **_gp.test_connection(t))
 
 
@@ -86,12 +86,13 @@ def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
     # sent" (set the override, `null` included) via model_fields_set.
     if "verify_tls" in body.model_fields_set:
         t.gophish_verify_tls = body.verify_tls
+    db.flush()          # written: whether a key is set is read from its column, never decrypted (N3752)
+    [key_set] = _secrets_set(db, tenant_id, m.Tenant.gophish_api_key)
     _audit(db, tenant_id, user.email, "set_gophish_config",
-           {"base_url": t.gophish_base_url, "api_key_set": bool(t.gophish_api_key),
-            "verify_tls": t.gophish_verify_tls})
+           {"base_url": t.gophish_base_url, "api_key_set": key_set, "verify_tls": t.gophish_verify_tls})
     db.commit()
     db.refresh(t)
-    return _gophish_status(t)
+    return _gophish_status(db, t)
 
 
 @router.get("/integration/gophish/status", response_model=s.GoPhishStatusOut)
@@ -102,7 +103,7 @@ def gophish_status(tenant_id: str, db: Session = Depends(get_db),
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
         raise HTTPException(404, "tenant not found")
-    return _gophish_status(t)
+    return _gophish_status(db, t)
 
 
 @router.get("/integration/gophish/campaigns", response_model=list[s.GoPhishCampaignView])

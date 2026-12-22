@@ -19,7 +19,7 @@ import urllib.request
 from typing import NamedTuple
 
 from app.db import models as m
-from app.integrations.directory_sync import upsert_roster_from_directory
+from app.integrations.directory_sync import no_longer_used, upsert_roster_from_directory
 from app.tenancy import own_or_server
 
 GRAPH = "https://graph.microsoft.com/v1.0"
@@ -56,14 +56,15 @@ class EntraConn(NamedTuple):
     client_secret: str
     source: str | None      # "tenant", "server" or None (no usable connection)
     problem: str | None
+    unreadable: bool = False        # its secret is set, and this server cannot read it (N3751)
 
 
 def connection(tenant) -> EntraConn:
     """The Entra app registration this tenant may use: its own, complete, or
     - on a single-tenant install only - the server's (N3, see app.tenancy).
     Never raises."""
-    values, source, problem = own_or_server(tenant, _FIELDS, "Entra")
-    return EntraConn(**values, source=source, problem=problem)
+    c = own_or_server(tenant, _FIELDS, "Entra")
+    return EntraConn(**c.values, source=c.source, problem=c.problem, unreadable=c.unreadable)
 
 
 def _http(req: urllib.request.Request, what: str):
@@ -179,8 +180,7 @@ def sync_users(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise EntraError("tenant not found")
-    users = fetch_users(tenant)
     from app.integrations import ldap_dir  # (ldap_dir imports this module)
+    takeover = no_longer_used(ldap_dir.connection(tenant))      # its secrets read before Entra is asked
     return upsert_roster_from_directory(
-        db, tenant_id, users, _map, "entra-sync", "sync_entra", "entra",
-        takeover=ldap_dir.connection(tenant).problem is not None)
+        db, tenant_id, fetch_users(tenant), _map, "entra-sync", "sync_entra", "entra", takeover=takeover)

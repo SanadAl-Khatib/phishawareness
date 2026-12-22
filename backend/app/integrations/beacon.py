@@ -35,10 +35,9 @@ by a plain `email` field and accept `submitted` - so anyone could put a
     capped per tenant - until the webhook, sync or launch records it.
 
 The organisation is found by its id, and its existence and its beacon token
-are read by their columns alone (beacon_token - N2984, SR-13, TR-05): loading
-its whole row decrypts all six secret columns, so one this server cannot read
-(the LDAP password, the GoPhish key) made every beacon post of that
-organisation a 500. The token itself unreadable: the post is refused as a
+are read by their columns alone (beacon_token - N2984, SR-13, TR-05): one other
+secret this server cannot read (the LDAP password, the GoPhish key) stops no
+beacon post. The token itself unreadable: the post is refused as a
 wrong token's is - never the server-wide token, never unsigned - and said in
 the log at once, then at most once a day per organisation (note_unreadable).
 """
@@ -53,7 +52,7 @@ from typing import NamedTuple
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
-from sqlalchemy.orm import Session, load_only
+from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import models as m
@@ -109,9 +108,8 @@ class Token(NamedTuple):
 def beacon_token(db: Session, tenant_id: str) -> Token:
     """The token the beacon checks for this organisation (SR-13, TR-05) - its own, or the server-wide
     BEACON_INGEST_TOKEN where tenancy.shared_credential_allowed holds (audit M14) - and whether it exists,
-    from ONE read of its id's row with the token's column alone (N2984): no other secret is decrypted. The
-    shared rule asks for the organisation by its id alone (load_only: nothing else of it is read). Also what
-    a local run's landing page embeds (R4), so the token embedded is the one accepted here."""
+    from ONE read of its id's row with the token's column alone (N2984): no other secret is decrypted. Also
+    what a local run's landing page embeds (R4), so the token embedded is the one accepted here."""
     from app.crypto import CryptoError
     try:
         row = db.execute(select(m.Tenant.ingest_token).where(m.Tenant.id == tenant_id)).first()
@@ -121,7 +119,7 @@ def beacon_token(db: Session, tenant_id: str) -> Token:
         return Token(known=False, value=None, unreadable=None)
     if row.ingest_token:
         return Token(known=True, value=row.ingest_token, unreadable=None)
-    organisation = db.query(m.Tenant).options(load_only(m.Tenant.id)).filter_by(id=tenant_id).first()
+    organisation = db.get(m.Tenant, tenant_id)          # none of its secrets with it (N3750)
     if organisation is None:            # gone between the two reads
         return Token(known=False, value=None, unreadable=None)
     shared = settings.BEACON_INGEST_TOKEN if shared_credential_allowed(organisation) else None

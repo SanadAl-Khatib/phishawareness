@@ -23,6 +23,14 @@ from app.tenancy import lock_roster
 log = get_logger(__name__)      # the backend's log stream (review S56c-5) - not Python's last-resort handler
 
 
+def no_longer_used(directory) -> bool:
+    """Has the organisation stopped using this directory (its `connection`), so
+    the other one may take its people over? No usable connection - but not one
+    whose secret this server cannot read: it is still set up, and its people
+    are its own when the secret is entered again (N3751)."""
+    return directory.problem is not None and not directory.unreadable
+
+
 def upsert_roster_from_directory(
     db, tenant_id: str, users: list[dict], map_fn: Callable[[dict], dict],
     actor: str, action: str, source: str, takeover: bool = False,

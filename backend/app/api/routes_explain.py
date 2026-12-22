@@ -18,8 +18,8 @@ An organisation's: `/api/v1/tenants/{tenant_id}/...`, each with enforce_tenant:
   alive (SR-02). The run found by its id and the organisation together (sim_runs.find_run): another
   organisation's run, or a campaign that is not a local run, 404 (SR-05).
 - `GET /scoring/model` - today's constants, read live from constants.py, each by its name there (N3350); the
-  organisation's mode and alpha, read by their two columns alone - never its row, whose load decrypts its six
-  secrets (SR-05); and Saad's learned values from the frozen scoring/learned.py (N3351). Any role of the
+  organisation's mode and alpha, read by their two columns alone (SR-05);
+  and Saad's learned values from the frozen scoring/learned.py (N3351). Any role of the
   organisation - wider than Settings' managers-only read of the mode and alpha (N3125).
 """
 from __future__ import annotations

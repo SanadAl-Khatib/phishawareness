@@ -284,7 +284,7 @@ def _add_token(db: Session) -> bool:
     """Its own beacon token, when it has none (SR-13) - secrets.token_urlsafe(32), as Manage ->
     Integration's rotation makes one, and written as it writes one: by the organisation's id, encrypted as
     it is bound, nothing of the row loaded. Whether one is set is read from what the column stores, never
-    decrypted - NULL or "" is none, as Integration judges it (integration._secrets_set) - so a token this
+    decrypted - NULL or "" is none, as Integration judges it (manage/common._secrets_set) - so a token this
     server cannot read is a token set, and kept. Never the server-wide BEACON_INGEST_TOKEN."""
     stored = type_coerce(m.Tenant.ingest_token, String())
     set_already = select(and_(stored.is_not(None), stored != "")).where(m.Tenant.id == DEMO_TENANT_ID)

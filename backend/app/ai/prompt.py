@@ -20,9 +20,9 @@
   one byte, so it bounds the prompt's tokens (K6's worst case, K-f).
 
 `context_for_run(db, tenant_id, campaign_id, kind=, event_ids=)`: a local run's Context, read by column
-alone (no Tenant row is loaded - it would decrypt the organisation's six secrets, N2984 - and the Claude key
-is never read). Refused (N3335): a campaign that is not a local run of this organisation (NotALocalRun), an
-organisation the super administrator has not ticked (NotTicked - decision 5) or with no company profile
+alone (no Tenant row is loaded, N2984, and the Claude key is never read). Refused (N3335): a campaign that is
+not a local run of this organisation (NotALocalRun), an organisation the super administrator has not ticked
+(NotTicked - decision 5) or with no company profile
 (NoProfile - decision 39 (1)), an event id that is not the organisation's own (EventsNotOurs - SR-05), more
 events chosen than a draft takes (TooManyEvents). The tier is the run's - a `tier2_fallback` draft of a Tier 3
 run is Tier 2 (decision 4 (1), N3120) -; the department a department run's, or the one its people share now,

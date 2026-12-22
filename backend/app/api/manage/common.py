@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from fastapi import HTTPException
+from sqlalchemy import String, and_, select, type_coerce
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.sql import Select
@@ -26,11 +27,27 @@ def _audit(db, tenant_id, actor, action, detail=None):
 
 def _require_tenant(db, tenant_id):
     """404 unless the organisation exists - checked by its id alone (N2984, as
-    Recompute's F1 check): loading its row decrypts its secret columns, and
-    one this server cannot read (another ENCRYPTION_KEY) failed every Manage
-    module for that organisation."""
+    Recompute's F1 check)."""
     if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
+
+
+def _secrets_set(db, tenant_id: str, *columns) -> tuple[bool, ...]:
+    """Whether each of the organisation's secret `columns` holds a value -
+    404 when there is no such organisation. Read from what the columns
+    store, never decrypted (N3050, the second review's R1): one this server
+    cannot read (another ENCRYPTION_KEY) fails no page that only says whether
+    it is set - the page its new value is entered on among them. A
+    secret not set is stored as NULL or "" (crypto.encrypt passes both
+    through, and never encrypts an empty value); a set one as its
+    ciphertext - one this server cannot read is a value set, which a new one
+    replaces."""
+    flags = [and_(stored.is_not(None), stored != "")
+             for stored in (type_coerce(column, String()) for column in columns)]
+    row = db.execute(select(*flags).where(m.Tenant.id == tenant_id)).first()
+    if row is None:
+        raise HTTPException(404, "tenant not found")
+    return tuple(bool(flag) for flag in row)
 
 
 HOLD_TRIES = 5      # a delete's tries for a row other requests hold; then 503 "busy"
