@@ -815,6 +815,20 @@ def test_a_run_deleted_while_its_draft_is_written_is_not_found(client, acme, ope
         "why": "deleted"})]
 
 
+def test_a_run_deleted_while_its_second_draft_is_written_is_not_found_and_nothing_more(client, acme, operator,
+                                                                                       claude):
+    """A Tier 3 run's own draft written, the run deleted during the call for its Tier 2 draft: its first
+    draft went with it, so the answer is the run's 404 alone - not "The run's draft was written; the Tier 2
+    draft ... was not" (Phase 9c, F-c item 8)."""
+    auth, _ = operator
+    run = _tier3(client, acme, auth, managers=(True, False))
+    delete = _deleted_meanwhile(run["id"])
+    claude.during = lambda: delete() if len(claude.requests) == 2 else None
+    r = post_draft(client, acme, run["id"], auth)
+    assert (r.status_code, r.json()) == (404, {"detail": sim_runs.RUN_NOT_FOUND})
+    assert len(claude.requests) == 2 and rows(run["id"]) == []
+
+
 REFUSED = message(stop="refusal", stop_details={"type": "refusal", "category": "cyber"})
 
 

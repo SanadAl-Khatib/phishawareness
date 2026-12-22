@@ -879,7 +879,8 @@ def _write_kinds(db: Session, campaign: m.Campaign, user: CurrentUser, kinds: li
     """The run's drafts of `kinds`, one after the other - the Tier 2 draft only after a ready draft of the
     run's own (design call N3464: the run's own not ready, the answer offers the simulated and kept drafts for
     both, and no second call is paid for). The second refused before anything was sent: its own status and
-    headers, its sentence saying the first was written."""
+    headers, its sentence saying the first was written - but the run's own 404 as it is: the run was deleted
+    meanwhile, its first draft with it."""
     written: list[drafting.Stored] = []
     for kind in kinds:
         if written and written[-1].outcome.status != drafting.READY:
@@ -887,7 +888,7 @@ def _write_kinds(db: Session, campaign: m.Campaign, user: CurrentUser, kinds: li
         try:
             written.append(_write(db, campaign, user, kind, body))
         except HTTPException as refused:
-            if not written:
+            if not written or refused.status_code == 404:
                 raise
             raise HTTPException(refused.status_code, SECOND_NOT_WRITTEN.format(why=refused.detail),
                                 headers=refused.headers) from None
