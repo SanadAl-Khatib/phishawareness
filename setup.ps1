@@ -24,6 +24,9 @@ function Update-Path {
     $env:Path = "$m;$u"
 }
 function Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
+# PowerShell goes on after a program that failed: its exit code is asked after each install.
+# Enter is waited for, because the window closes with this script.
+function Stop-Setup($msg) { Write-Host "[ERROR] $msg" -ForegroundColor Red; Read-Host "Press Enter to exit"; exit 1 }
 function Has-Py312 {
     try { & py -3.12 --version 1>$null 2>$null; return ($LASTEXITCODE -eq 0) } catch { return $false }
 }
@@ -110,10 +113,14 @@ if (Test-Path $vpy) {
 if (-not $Whole) {
     Write-Host "Creating virtual environment (.venv)..." -ForegroundColor Yellow
     & py -3.12 -m venv --clear .venv
+    if ($LASTEXITCODE -ne 0) { Stop-Setup "The virtual environment was not made - read the lines above, then run setup again." }
 }
 # hash-checked installs from the locks (audit M11); no unpinned pip upgrade
+$PipFailed = "The Python packages were not all installed - read the lines above, then run setup again."
 & $vpy -m pip install --require-hashes -r requirements-dev.txt
+if ($LASTEXITCODE -ne 0) { Stop-Setup $PipFailed }
 & $vpy -m pip install --require-hashes -r ..\portal\requirements.txt
+if ($LASTEXITCODE -ne 0) { Stop-Setup $PipFailed }
 Write-Host "Python dependencies installed." -ForegroundColor Green
 
 # ---------------------------------------------------------- This install's own keys
@@ -150,6 +157,7 @@ Step "Frontend dependencies (npm)"
 Set-Location (Join-Path $Root 'frontend')
 if (Test-Cmd npm) {
     npm ci
+    if ($LASTEXITCODE -ne 0) { Stop-Setup "The console's packages were not installed - read the lines above, then run setup again." }
     Write-Host "Frontend dependencies installed." -ForegroundColor Green
 } else {
     Write-Host "npm not on PATH in this window. Open a NEW terminal and run 'npm ci' inside frontend\ ." -ForegroundColor DarkYellow

@@ -14,6 +14,11 @@ if not exist "%PYEXE%" (
 REM ensure the portal's deps are in the shared venv (idempotent + quick)
 echo [i] Checking portal dependencies...
 "%PYEXE%" -m pip install --disable-pip-version-check -q --require-hashes -r requirements.txt
+if errorlevel 1 (
+  echo [ERROR] The portal's packages were not installed - read the lines above.
+  echo         The portal was not started. Run this file again once that is solved.
+  pause & exit /b 1
+)
 
 REM no setting is given here: one set in this window would win over portal\.env
 echo [i] Portal running on http://localhost:8100

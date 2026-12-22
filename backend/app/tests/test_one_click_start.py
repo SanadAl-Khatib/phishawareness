@@ -7,7 +7,8 @@ four .bat files it opens in windows of their own, what they run from backend/scr
 - Its windows start whatever the project's folder is called (scripts-9), and so does setup.bat.
 - What portal/.env says counts for the portal it opens (scripts-4), and FORWARDED_ALLOW_IPS in either app's
   .env counts for uvicorn (docs-2).
-- What was installed in part is installed again (scripts-5).
+- What was installed in part is installed again (scripts-5), and what failed to install is never called
+  installed (scripts-6).
 
 The launcher itself is never run here: it installs software and opens windows. Its text is read, as
 test_install_scripts.py reads it, and single lines of it are run in cmd in scratch folders, on stand-ins."""
@@ -512,3 +513,51 @@ def test_run_gophish_takes_the_folder_that_has_the_program(tmp_path):
     (tmp_path / "gophish-a" / "gophish.exe").write_bytes(b"")
     run = _run_bat(tmp_path / "project", "run_gophish.bat")
     assert f'started in "{tmp_path / "gophish-a"}"' in run.stdout.splitlines()
+
+
+# --- a program that fails while it installs -----------------------------------------------------------------
+@windows
+@pytest.mark.parametrize(("fails", "said", "never"), [
+    ("requirements-dev.txt", "Python packages", "asked for portal"),
+    ("portal", "Python packages", "Python dependencies installed."),
+    ("npm", "console's packages", "Frontend dependencies installed."),
+    ("venv", "virtual environment", "asked for requirements-dev.txt"),
+    ("nothing", "Frontend dependencies installed.", "[ERROR]")])
+def test_setup_stops_in_red_when_an_install_fails(tmp_path, fails, said, never):
+    """scripts-6: PowerShell does not stop at a program's exit code. pip refused a package whose hash was not
+    the lock's, and setup went on in green: "Python dependencies installed.", then "Setup complete." It waits
+    for Enter before it ends: the window it runs in closes with it."""
+    for folder in ("backend", "frontend"):
+        (tmp_path / folder).mkdir()
+    lines = ([line for line in _lines("setup.ps1") if line.startswith("function Stop-Setup")]
+             + _between("setup.ps1", 'Step "Backend + portal', "# ------")
+             + _between("setup.ps1", 'Step "Frontend dependencies', "Set-Location $Root"))
+    [vpy] = [i for i, line in enumerate(lines) if line.startswith("$vpy = ")]
+    lines[vpy] = "$vpy = 'Pip'"
+    stand_ins = ["function Test-Cmd($name) { $true }",
+                 "function Asked($what) { Write-Host \"asked for $what\"; "
+                 f"cmd /d /c \"exit $([int]($what -like '*{fails}*'))\" }}",
+                 "function py { Asked 'venv' }", "function npm { Asked 'npm' }",
+                 "function Pip { Asked ($args[-1] -replace '^.*portal.*$', 'portal') }",
+                 f"$Root = '{tmp_path}'"]
+    run = _run_ps1(tmp_path, [*stand_ins, *lines])
+    assert run.returncode == (0 if fails == "nothing" else 1) and run.stderr == "", run.stdout + run.stderr
+    assert said in run.stdout and never not in run.stdout
+    assert ("asked: Press Enter to exit" in run.stdout) == (fails != "nothing")
+
+
+@windows
+@pytest.mark.parametrize("refused", [0, 1])
+def test_the_portal_is_not_started_when_its_packages_were_refused(tmp_path, refused):
+    """run_portal.bat asked nothing after its pip: the portal started on what happened to be there."""
+    (tmp_path / "portal").mkdir()
+    lines = _lines("run_portal.bat")
+    [pip] = [i for i, line in enumerate(lines) if " -m pip install " in line]
+    [uvicorn] = [i for i, line in enumerate(lines) if " -m uvicorn " in line]
+    [python] = [i for i, line in enumerate(lines) if line.startswith('set "PYEXE=')]
+    lines[python] = f'set "PYEXE={sys.executable}"'
+    lines[pip], lines[uvicorn] = f"cmd /d /c exit {refused}", "echo the portal starts"
+    _bat(tmp_path / "run_portal.bat", lines[1:])
+    run = _run_bat(tmp_path, "run_portal.bat")
+    assert ("the portal starts" in run.stdout, "[ERROR]" in run.stdout) == (not refused, bool(refused))
+    assert not refused or run.returncode == 1
