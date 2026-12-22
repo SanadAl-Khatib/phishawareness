@@ -253,7 +253,8 @@ def ingest_beacon(
         raise HTTPException(401, _BAD_TOKEN)
     token = found.value
     if token:
-        if not hmac.compare_digest((batch.token or "").encode(), token.encode()):
+        # surrogatepass: JSON can write half a character, which nothing else encodes (critic-6)
+        if not hmac.compare_digest((batch.token or "").encode("utf-8", "surrogatepass"), token.encode()):
             raise HTTPException(401, _BAD_TOKEN)
     elif not settings.is_development():
         # Fail closed in production: never accept unsigned beacon posts there,

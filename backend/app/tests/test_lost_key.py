@@ -124,7 +124,8 @@ def test_a_new_secret_is_saved_over_one_it_cannot_read_and_the_connection_works(
 @pytest.mark.parametrize("service", SAVES)
 def test_a_save_that_brings_no_secret_keeps_the_one_it_cannot_read(lost, ask, service):
     """The connection's other settings saved: "set" is read from what the column holds, in the answer and on
-    record, and the value is kept. (A new address drops it: test_secret_dropped_with_its_address.py, N3782.)"""
+    record, and the value is kept. (A new address drops it: test_secret_dropped_with_its_address.py,
+    N3782.)"""
     path, _, _, flag, action, noted = SAVES[service]
     before = cases.stored(lost)
     other = {"gophish": {"verify_tls": True}, "entra": {"client_id": "app-2"},

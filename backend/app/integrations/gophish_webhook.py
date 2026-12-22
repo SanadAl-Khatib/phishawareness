@@ -107,7 +107,8 @@ def verify_signature(secret: str, body: bytes, header: str | None) -> bool:
     if prefix != "sha256" or not sig:
         return False
     expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, sig)
+    # bytes: of two texts compare_digest takes ASCII alone, and anyone may send another (be-data-6)
+    return hmac.compare_digest(expected.encode(), sig.encode("utf-8", "surrogateescape"))
 
 
 def _safe_rid(details_raw) -> str | None:
