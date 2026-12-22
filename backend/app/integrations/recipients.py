@@ -77,10 +77,10 @@ def linked_campaign(db, tenant_id: str, ref: str) -> m.Campaign | None:
     number (Phase 10 is to): then the one that has its recipients' rids, always the same one - an unordered
     first row changes on Postgres whenever one of the two is written, and the number's events would be stored
     once more, on the other (N3776)."""
-    c, t = m.Campaign, m.CampaignTarget
-    has_rids = select(t.id).where(t.campaign_id == c.id, t.gophish_rid.is_not(None)).exists()
-    return (db.query(c).filter_by(tenant_id=tenant_id, external_ref=ref)
-            .order_by(has_rids.desc(), c.id).first())
+    has_rids = select(m.CampaignTarget.id).where(m.CampaignTarget.campaign_id == m.Campaign.id,
+                                                 m.CampaignTarget.gophish_rid.is_not(None)).exists()
+    return (db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=ref)
+            .order_by(has_rids.desc(), m.Campaign.id).first())
 
 
 def _chunks(items: list, size: int = _CHUNK):

@@ -16,8 +16,6 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import NamedTuple
 
-from sqlalchemy import update
-
 from app.config import settings
 from app.crypto import CryptoError
 from app.db import models as m
@@ -259,13 +257,15 @@ def _first_event(gc: dict) -> datetime | None:
 def _date_by_launch(db, tenant_id: str, ext: str, launched: datetime | None) -> int:
     """Our campaigns linked to GoPhish campaign `ext` dated by its launch: how many had another date - one
     linked before this rule, or linked while nobody could ask GoPhish. The same launch again changes none.
-    Every campaign of the number (two may have it: Phase 10), in one statement."""
+    Every campaign of the number (two may have it: Phase 10)."""
     if launched is None:
         return 0
-    c = m.Campaign
-    others = update(c).where(c.tenant_id == tenant_id, c.external_ref == ext, c.created_at != launched)
-    return db.execute(others.values(created_at=launched)
-                      .execution_options(synchronize_session=False)).rowcount
+    linked = db.query(m.Campaign).populate_existing().filter_by(tenant_id=tenant_id, external_ref=ext)
+    others = [camp for camp in linked if camp.created_at != launched]
+    for camp in others:
+        camp.created_at = launched
+    db.flush()
+    return len(others)
 
 
 def _stats(gc):

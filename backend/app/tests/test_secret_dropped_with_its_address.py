@@ -76,6 +76,19 @@ def test_a_moved_address_drops_the_secret_and_nothing_is_sent(org, sent, which, 
     assert sent == []
 
 
+@pytest.mark.parametrize("which, before, after", [
+    (GP, "https://gp.corp.test:3333", "http://gp.corp.test:3333"),
+    (LDAP, "ldaps://dc.corp.test:636", "ldap://dc.corp.test:636")])
+def test_the_scheme_alone_moves_it_where_the_port_is_written_out(org, sent, which, before, after):
+    """GoPhish's own port is 3333 with either scheme: the key would go there in clear."""
+    column, field = ("gophish_base_url", "base_url") if which == GP else ("ldap_uri", "uri")
+    with base.SessionLocal() as s:
+        setattr(s.get(m.Tenant, org), column, before)
+        s.commit()
+    assert _save(org, which, {field: after})["error"] == SAID[which]
+    assert _held(org)[which == LDAP] is None and sent == []
+
+
 @pytest.mark.parametrize("which, body", [
     (GP, {"base_url": "https://new.corp.test", "api_key": "a-new-key"}),
     (LDAP, {"uri": "ldaps://new.corp.test", "bind_password": "a-new-password"})])

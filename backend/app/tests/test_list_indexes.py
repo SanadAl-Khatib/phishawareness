@@ -62,8 +62,9 @@ def test_the_alert_throttle_reads_only_the_organisations_alerts_by_its_index(ros
     with _statements("FROM audit_log", "audit_log.action") as seen:
         assert _alert(roster).status_code == 200
     [(statement, parameters)] = seen
-    assert "ix_audit_log_tenant_action_created (tenant_id=? AND action=? AND created_at>?)" in \
-        _plan(statement, parameters)
+    # from both ends since N3784: an alert of a clock that was ahead holds nothing back
+    assert "ix_audit_log_tenant_action_created (tenant_id=? AND action=? AND created_at>? AND created_at<?)" \
+        in _plan(statement, parameters)
 
 
 def test_the_alert_takes_the_organisations_lock_as_the_roster_writers_do(roster, clock, monkeypatch):  # noqa: F811

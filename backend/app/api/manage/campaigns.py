@@ -129,7 +129,7 @@ def create_campaign(tenant_id: str, body: s.CampaignCreate,
         attack_vector=m.AttackVector(body.attack_vector),
         status=m.CampaignStatus(body.status),
         scheduled_at=body.scheduled_at, external_ref=body.external_ref,
-        **({"created_at": launched} if launched else {}),       # its age counts from GoPhish's launch (N3774)
+        created_at=launched or m._now(),        # its age counts from GoPhish's launch (N3774)
     )
     db.add(c)
     _audit(db, tenant_id, user.email, "create_campaign", {"name": body.name})
