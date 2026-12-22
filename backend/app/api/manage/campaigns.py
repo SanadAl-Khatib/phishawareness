@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.api import schemas as s
-from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant, _vec
+from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant, _vec, hold_for_delete
 from app.api.manage.gophish import check_gophish_link
 from app.api.security import (
     CurrentUser,
@@ -19,7 +19,6 @@ from app.api.security import (
     visible_employee_ids,
 )
 from app.api.sim_guards import is_local_run, not_a_local_run, refuse_edit
-from app.api.two_step import BUSY
 from app.db import models as m
 from app.db.base import get_db
 from app.integrations.recipients import (
@@ -182,46 +181,16 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
     return out
 
 
-HOLD_TRIES = 5      # a delete's tries for a campaign other requests hold; then 503 "busy"
-
-
 def _hold_for_delete(db: Session, tenant_id: str, campaign_id: str) -> None:
     """Every row a delete of the campaign takes, held before its first DELETE (Phase 9c, D-b) - 404 when the
-    campaign is gone. Postgres: without it the delete deadlocked with a local run's send, halt or complete
-    (one of the two a 500), and an event stored between its statements failed the campaign's DELETE (a 500).
-
-    The order is the run's own writes' (N3527): the organisation's row, as every roster writer, the send, the
-    sync and the recompute take it first (tenancy.lock_roster - the id selected, never the row, N2984); the
-    run's row, as the send's claim and the halt take it before the campaign's; its targets', as a landing hit
-    (recipients.record_landing_events), a webhook and an edit of the link take theirs before the campaign's;
-    then the campaign's - from there on nothing new can refer to it. Then the targets once more: one recorded
-    after the first look at them was not held, and its person's next event could be holding it while it waits
-    for the campaign's row (N3605). Any not to be had at once: all is let go, as below.
-
-    But a draft's store or approval takes the campaign's row before the run's (sim_runs._hold_unsent, N3492),
-    so this never WAITS for that row while it holds another: held by another request, everything is let go,
-    the campaign's row waited for alone, and the whole asked again - HOLD_TRIES times, then 503 (N3528).
-    SQLite: the organisation's lock is the database's write lock, held from the first statement: the rest are
-    reads, and a second delete finds the campaign gone (N3606)."""
-    from app.api.sim_runs import lock_people  # here: sim_runs imports this package (N3421)
-
+    campaign is gone. The order is the run's own writes' (N3527; common.hold_for_delete says it whole): the
+    run's row comes after the organisation's and before the targets', as the send's claim and the halt take it
+    before the campaign's. Without it the delete deadlocked on Postgres with a local run's send, halt or
+    complete - one of the two a 500."""
     run, t = m.SimRun.campaign_id, m.CampaignTarget
-    campaign = select(m.Campaign.id).where(m.Campaign.id == campaign_id)
-    targets = select(t.id).where(t.campaign_id == campaign_id)
-    for _ in range(HOLD_TRIES):
-        lock_people(db, tenant_id)
-        db.execute(select(run).where(run == campaign_id).with_for_update()).all()
-        db.execute(targets.with_for_update()).all()
-        if db.execute(campaign.with_for_update(skip_locked=True)).first() is not None:
-            held = db.execute(targets.with_for_update(skip_locked=True)).all()
-            if len(held) == len(db.execute(targets).all()):
-                return
-        db.rollback()
-        there = db.execute(campaign.with_for_update()).first() is not None       # held by nothing of ours
-        db.rollback()
-        if not there:
-            raise HTTPException(404, "campaign not found")
-    raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
+    hold_for_delete(db, tenant_id, select(m.Campaign.id).where(m.Campaign.id == campaign_id),
+                    select(t.id).where(t.campaign_id == campaign_id), "campaign not found",
+                    first=[select(run).where(run == campaign_id)])
 
 
 @router.delete("/campaigns/{campaign_id}")

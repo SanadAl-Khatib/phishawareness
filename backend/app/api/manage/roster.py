@@ -10,11 +10,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
-from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant
+from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant, hold_for_delete
 from app.api.schemas import _FORBIDDEN_KEYS
 from app.api.security import CurrentUser, dept_filter_for, enforce_tenant
 from app.db import models as m
@@ -117,12 +118,15 @@ def update_employee(tenant_id: str, employee_id: str, body: s.EmployeeUpdate,
 def delete_employee(tenant_id: str, employee_id: str,
                     db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
     enforce_tenant(user, tenant_id)
-    # a sync adding this person's targets or scores meanwhile would fail on the
-    # foreign key - or deadlock with this delete
-    lock_roster(db, tenant_id)
-    e = db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).first()
-    if not e:
-        raise HTTPException(404, "employee not found")
+    # Every row it takes, held before its first DELETE (Phase 9c, F-d; common.hold_for_delete): the
+    # organisation's - a sync adding this person's targets or scores meanwhile would fail on the foreign key,
+    # or deadlock with this delete -, their targets, then theirs. No event of theirs is stored from there on.
+    t = m.CampaignTarget
+    person = select(m.Employee.id).where(m.Employee.tenant_id == tenant_id, m.Employee.id == employee_id)
+    hold_for_delete(db, tenant_id, person, select(t.id).where(t.tenant_id == tenant_id,
+                                                              t.employee_id == employee_id),
+                    "employee not found")
+    e = db.get(m.Employee, employee_id)
     db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
     # their local runs' messages go with their targets, by the database's cascade (Phase 9c, R7; decision 44)
     db.query(m.CampaignTarget).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()

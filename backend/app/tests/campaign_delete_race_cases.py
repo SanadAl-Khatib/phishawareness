@@ -26,7 +26,7 @@ from sqlalchemy import event, select
 
 import app.db.base as base
 from app.api import sim_runs
-from app.api.manage import campaigns as manage_campaigns
+from app.api.manage import common as manage_common
 from app.api.two_step import BUSY
 from app.db import models as m
 from app.integrations import gophish_admin
@@ -59,9 +59,9 @@ class Run:
     """A local run of two people with its draft approved - sent when `sent` - and an operator signed in."""
 
     def __init__(self, *, sent: bool):
-        self.tid, people = _organisation()
+        self.tid, self.people = _organisation()
         self.auth, _ = signed_in(self.tid, "operator")
-        self.id = _run(self.tid, people, self.auth)
+        self.id = _run(self.tid, self.people, self.auth)
         draft(self.id)
         if sent:
             assert self.ask("send") == (200, "running")
@@ -173,13 +173,14 @@ def a_delete_as_an_event_is_stored_takes_it_too():
 
 
 def _landing(run: Run) -> dict:
-    """What a sent run's person does on its landing page, by name: a request to be called, which answers its
-    status code - the link opened, the form sent, a flag of the page's beacon. Each stores its event through
-    recipients.record_landing_events, as the demo inbox's Open and Report do (_inbox)."""
+    """What a sent run's first person does on its landing page, by name: a request to be called, which
+    answers its status code - the link opened, the form sent, a flag of the page's beacon. Each stores its
+    event through recipients.record_landing_events, as the demo inbox's Open and Report do (_inbox)."""
     with base.SessionLocal() as s:
         s.get(m.Tenant, run.tid).ingest_token = TOKEN
         rid = s.scalars(select(m.CampaignTarget.gophish_rid)
-                        .where(m.CampaignTarget.campaign_id == run.id)).first()
+                        .where(m.CampaignTarget.campaign_id == run.id,
+                               m.CampaignTarget.employee_id == run.people[0])).one()
         s.commit()
     link = f"/sim/l?rid={rid}"
     flag = {"token": TOKEN, "rid": rid, "events": [{"type": "field_focus"}]}
@@ -209,10 +210,11 @@ INBOX = ("open", "report")          # the demo inbox's two (R8): each audited as
 
 
 def _inbox(run: Run, how: str) -> tuple:
-    """The demo inbox's Open or Report of the run's first message, by the operator: its answer, and the
-    message's id in it."""
+    """The demo inbox's Open or Report of the message of the run's first person, by the operator: its answer,
+    and the message's id in it."""
     with base.SessionLocal() as s:
-        message = s.scalars(select(m.SimMessage.id).where(m.SimMessage.campaign_id == run.id)).first()
+        message = s.scalars(select(m.SimMessage.id).where(m.SimMessage.campaign_id == run.id,
+                                                          m.SimMessage.employee_id == run.people[0])).one()
     return lambda: _said(_client().post(runs_path(run.tid, f"/{run.id}/messages/{message}/{how}"),
                                         headers=run.auth, json={}), "id"), message
 
@@ -496,7 +498,7 @@ def a_campaign_held_every_time_is_busy_and_nothing_is_deleted():
         r = _client().delete(f"/api/v1/tenants/{run.tid}/manage/campaigns/{run.id}", headers=run.auth)
         answers.append((*_said(r, "deleted"), r.headers.get("retry-after")))
     with pytest.MonkeyPatch.context() as mp, base.SessionLocal() as other:
-        mp.setattr(manage_campaigns, "HOLD_TRIES", 1)
+        mp.setattr(manage_common, "HOLD_TRIES", 1)
         other.execute(select(m.Campaign.id).where(m.Campaign.id == run.id)
                       .with_for_update(read=True, key_share=True)).one()
         deleting = threading.Thread(target=go)

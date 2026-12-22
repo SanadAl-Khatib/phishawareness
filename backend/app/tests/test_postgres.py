@@ -2233,3 +2233,16 @@ def test_a_run_is_a_departments_from_its_send_on_postgres(how):
 
 def test_a_run_never_sent_is_no_departments_on_postgres():
     local_run_department_cases.a_run_never_sent_is_no_departments_whatever_its_status_says(TestClient(app))
+
+
+# --- Phase 9c, F-d: the roster's delete of a person as something of theirs is written ---------------------
+from app.tests import person_delete_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", person_delete_race_cases.CASES + person_delete_race_cases.POSTGRES_CASES,
+                         ids=lambda case: case.__name__)
+def test_a_persons_delete_and_another_write_of_theirs_at_once_on_postgres(client, case):
+    """The delete holds every row it takes before its first DELETE - the organisation's, the person's
+    targets', then the person's, which it never waits for while it holds another: no event is stored between
+    its statements, and it deadlocks with none of its writers (person_delete_race_cases)."""
+    case()

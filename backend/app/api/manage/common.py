@@ -3,10 +3,16 @@ tenant checks used by every Manage module."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from fastapi import HTTPException
+from sqlalchemy.orm import Session
+from sqlalchemy.sql import Select
 
 from app.api.security import require_roles
+from app.api.two_step import BUSY
 from app.db import models as m
+from app.tenancy import lock_roster
 
 _MANAGE = require_roles("org_admin", "operator")
 _ADMIN = require_roles("org_admin")
@@ -24,6 +30,45 @@ def _require_tenant(db, tenant_id):
     module for that organisation."""
     if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
+
+
+HOLD_TRIES = 5      # a delete's tries for a row other requests hold; then 503 "busy"
+
+
+def hold_for_delete(db: Session, tenant_id: str, row: Select, targets: Select, gone: str,
+                    first: Sequence[Select] = ()) -> None:
+    """Every row a delete of a campaign, or of a person, takes, held before its first DELETE (Phase 9c, D-b;
+    F-d) - 404 `gone` when it is not there. `row`: the campaign's or the person's, by its id; `targets`: its
+    target rows, by their ids; `first`: rows taken before those. Postgres: without it an event stored between
+    the delete's statements failed the last one's foreign key (a 500).
+
+    The order: the organisation's row, as every roster writer, a run's create and send, the sync and the
+    recompute take it first (tenancy.lock_roster); `first`; the targets, as a landing hit, the inbox's Open
+    and Report (recipients.record_landing_events), a webhook and an edit of the link take theirs before the
+    campaign's and the person's rows, which their event refers to; then the row - from there on nothing new
+    can refer to it. Then the targets once more: one recorded after the first look at them was not held, and
+    its person's next event could be holding it while it waits for the row (N3605). Any not to be had at once:
+    all is let go, as below.
+
+    It never WAITS for the row while it holds another (N3528): who holds it may ask for one of those next - a
+    draft's store has the campaign's row before the run's (sim_runs._hold_unsent, N3492). Held by another
+    request, everything is let go, the row waited for alone, and the whole asked again - HOLD_TRIES times,
+    then 503. SQLite: the organisation's lock is the database's write lock, held from the first statement: the
+    rest are reads, and a second delete finds the row gone (N3606)."""
+    for _ in range(HOLD_TRIES):
+        lock_roster(db, tenant_id)
+        for rows in (*first, targets):
+            db.execute(rows.with_for_update()).all()
+        if db.execute(row.with_for_update(skip_locked=True)).first() is not None:
+            held = db.execute(targets.with_for_update(skip_locked=True)).all()
+            if len(held) == len(db.execute(targets).all()):
+                return
+        db.rollback()
+        there = db.execute(row.with_for_update()).first() is not None       # held by nothing of ours
+        db.rollback()
+        if not there:
+            raise HTTPException(404, gone)
+    raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
 
 
 def _vec(v):
