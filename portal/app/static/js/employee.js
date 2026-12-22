@@ -569,7 +569,7 @@ const Emp = (() => {
     // does not say the sign-in is over gives it up then (leftLate - item 7, N1607's rest)
     if(proof && !run.out){ leftProofs.add(proof); giveUp(proof); }
     else run.left=proof || run.asking || null;
-    run.link=true; drop();
+    run.link=true; drop(); forgetPages();
     App.linkTakesOver();
     App.state.mode='employee'; App.setChrome();
     App.say('Checking your link...');    // "Try again" too (re-review A5)
@@ -706,11 +706,17 @@ const Emp = (() => {
   // still on its way is not taken; nor a Security page action on its way
   // (FX13): End and Forget work at once after the next sign-in, and the old
   // answer does nothing to its page
-  function forget(){ prefill=''; linkToken=null; drop(); shown=null; ts=idleTs(); tsAsked+=1; sec=null; secAsked+=1;
-                     secBusy=false; secRun+=1; pageRun+=1; forgetFrom=null; }
+  function forget(){ prefill=''; linkToken=null; drop(); pageRun+=1; forgetPages(); }
+  // ... and what its pages were drawn from: the person's training, risk and
+  // policies (Emp.render('training') typed in the browser's developer tools
+  // drew them after a sign-out, the server not asked: the final security
+  // review, screens-4). A link's page forgets these too: it is not that
+  // person's, and its "Save my password" signs them out
+  function forgetPages(){ shown=null; ts=idleTs(); tsAsked+=1; sec=null; secAsked+=1; secBusy=false; secRun+=1;
+                          forgetFrom=null; cache=nobodys(); readUnder=null; lessonTitle=''; }
 
-
-  let cache={me:null,assignments:[],policies:[]};
+  const nobodys=()=>({me:null,assignments:[],policies:[]});
+  let cache=nobodys();
   // cacheOld(): a change answered once its page was left (a policy acknowledged, a lesson's answers - F1 point 2b)
   // made what the pages draw from out of date: the next page chosen reads the dashboard again before it is drawn.
   // Counted (R3-F1): a read that began before such an answer does not make the data current again.

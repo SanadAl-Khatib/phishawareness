@@ -634,9 +634,15 @@ const App = (() => {
   }
   // Modal dialogs other than "Still there?" (the reset of an employee's
   // two-step sign-in): closed when the screen behind them goes - a signed-
-  // out screen under a modal could not be reached. The cover is its own code's (G1 - uncover)
+  // out screen under a modal could not be reached. The cover is its own code's (G1 - uncover). Emptied too, open or
+  // not: a dialog closed kept its words in the page - an employee's address, a device and its network - for the next
+  // person at this computer (the final security review, screens-4). Whatever opens one writes it anew
   function closeDialogs(){
-    for(const d of document.querySelectorAll('dialog[open]')) if(d.id!=='still' && d.id!=='away') d.close();
+    for(const d of document.querySelectorAll('dialog')){
+      if(d.id==='still' || d.id==='away') continue;
+      if(d.open) d.close();
+      d.replaceChildren();
+    }
   }
 
   // The server refused what a field holds (Phase 6c: a code): said in the
