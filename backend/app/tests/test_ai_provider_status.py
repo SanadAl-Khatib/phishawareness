@@ -97,7 +97,7 @@ def test_with_no_row_yet_it_says_no_key_the_defaults_and_nobody(install):
     j = Console(install["root"]).get().json()
     assert set(j) == FIELDS
     assert j == {"provider": "anthropic", "key_set": False, "key_set_at": None, "key_set_by": None,
-                 "model": OPUS, "models": MODELS, **CAPS, "ticked": [], "last_test": None,
+                 "model": SONNET, "models": MODELS, **CAPS, "ticked": [], "last_test": None,
                  "today": {"day": "2026-12-19", "drafts": 0, "cost_micro_usd": 0, "reserved_micro_usd": 0},
                  "drafts_off": True, "breaker_open": False, "updated_at": None, "updated_by": None}
 

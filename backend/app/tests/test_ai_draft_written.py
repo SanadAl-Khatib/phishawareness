@@ -50,7 +50,7 @@ ANSWER = {
 }
 
 
-def message(*, stop="end_turn", answer=None, model=OPUS, usage=None, stop_details=None, text_=None) -> dict:
+def message(*, stop="end_turn", answer=None, model=SONNET, usage=None, stop_details=None, text_=None) -> dict:
     body = text_ if text_ is not None else json.dumps(ANSWER if answer is None else answer)
     return {"id": "msg_test", "type": "message", "role": "assistant", "model": model,
             "content": [{"type": "text", "text": body}], "stop_reason": stop, "stop_sequence": None,
@@ -261,17 +261,17 @@ def test_a_run_refused_before_anything_is_read(run):
 # --- what the call is sent ----------------------------------------------------------------------------------
 def test_the_request_is_the_prompt_as_built_with_the_saved_model(run):
     with base.SessionLocal() as s:
-        s.execute(text("UPDATE ai_provider SET model = :m"), {"m": SONNET})
+        s.execute(text("UPDATE ai_provider SET model = :m"), {"m": OPUS})
         s.commit()
     mock = Mock()
     write(run, mock)
     built, body = prompt.build(_context(run)), mock.body()
-    assert body["model"] == SONNET
+    assert body["model"] == OPUS
     assert body["system"] == built.system
     assert body["messages"] == [{"role": "user", "content": built.user}]
     assert body["output_config"]["format"]["schema"] == schema.SCHEMA
     assert mock.requests[0].headers["authorization"] == f"Bearer {run['key']}"
-    assert drafts()[0].model_asked == SONNET
+    assert drafts()[0].model_asked == OPUS
 
 
 # --- what is stored -----------------------------------------------------------------------------------------
@@ -285,10 +285,10 @@ def test_a_ready_draft_is_stored_gated(run):
     assert row.content == gate.check(dict(ANSWER))
     assert "evil.example" not in json.dumps(row.content) and row.content["red_flags"] == []
     assert (row.model_asked, row.model_served, row.stop_reason, row.refusal_category, row.error_kind) == (
-        OPUS, OPUS, "end_turn", None, None)
-    assert row.usage == [{"type": "message", "model": OPUS, "input_tokens": 1_000, "output_tokens": 500,
+        SONNET, SONNET, "end_turn", None, None)
+    assert row.usage == [{"type": "message", "model": SONNET, "input_tokens": 1_000, "output_tokens": 500,
                           "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}]
-    assert row.cost_micro_usd == 1_000 * 4 + 500 * 20
+    assert row.cost_micro_usd == 1_000 * 2 + 500 * 10          # Sonnet 5.5's $2 and $10
     assert isinstance(row.elapsed_ms, int) and row.elapsed_ms >= 0
     assert (row.events_used, row.created_by) == ([run["event"]], ACTOR)
     assert stored.outcome.status == "ready" and not stored.outcome.offers_simulated
@@ -335,7 +335,7 @@ def test_a_failed_call_is_stored_with_its_kind(run):
     stored = write(run, Mock(overloaded), spend=spend)
     (row,) = drafts()
     assert (row.status, row.content, row.error_kind, row.stop_reason, row.model_asked) == (
-        m.DraftStatus.failed, None, errors.OVERLOADED, None, OPUS)
+        m.DraftStatus.failed, None, errors.OVERLOADED, None, SONNET)
     assert stored.outcome.error.kind == errors.OVERLOADED and stored.outcome.error.keeps_reservation
     assert spend.settled is stored.outcome and stored.outcome.offers_simulated
     assert spend.done() == ["reserve", "settle", "ended"]

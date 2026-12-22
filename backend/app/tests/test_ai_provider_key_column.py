@@ -86,7 +86,7 @@ def test_a_new_row_starts_with_the_default_model_and_caps_and_no_key(eng):
         s.commit()
         row = s.get(m.AIProvider, "install")
         assert (row.provider, row.model, row.per_run_cap, row.daily_draft_cap, row.daily_cost_cap_cents) == (
-            m.AIProviderKind.anthropic, "claude-opus-5-5", 10, 50, 500)
+            m.AIProviderKind.anthropic, "claude-sonnet-5-5", 10, 50, 500)
         assert row.updated_at is not None and row.key_set_at is None
         assert (row.call_slot_a_at, row.call_slot_b_at, row.last_test_at) == (None, None, None)
         assert s.execute(select(type_coerce(m.AIProvider.api_key, String()).is_(None))).scalar() is True

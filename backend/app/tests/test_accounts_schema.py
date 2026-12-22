@@ -138,6 +138,10 @@ def test_the_local_runs_downgrade_forgets_their_rids_and_drops_only_its_tables(e
     cases.the_local_runs_downgrade_forgets_their_rids_and_drops_only_its_tables(eng)
 
 
+def test_a_new_provider_row_starts_with_sonnet_and_a_saved_one_keeps_its_model(eng):
+    cases.a_new_provider_row_starts_with_sonnet_and_a_saved_one_keeps_its_model(eng)
+
+
 def _built_and_migrated_alike(eng, tmp_path, tables):
     """A database built from the models (create_all - tests and tools) against a migrated one, for `tables`:
     each column with its type, its being optional and its server default, the keys with their ON DELETE rules
@@ -179,7 +183,7 @@ def test_the_models_and_the_migration_build_the_same_ai_provider_tables(eng, tmp
     shapes = _built_and_migrated_alike(eng, tmp_path, cases.AI_TABLES)
     columns = {name: (kind, empty, default) for name, kind, empty, default, _ in shapes["ai_provider"][0]}
     assert columns["api_key"] == ("TEXT", True, None)
-    assert columns["model"] == ("VARCHAR(64)", False, "'claude-opus-5-5'")
+    assert columns["model"] == ("VARCHAR(64)", False, "'claude-sonnet-5-5'")      # F-a, N3535
     assert [columns[cap][2] for cap in ("per_run_cap", "daily_draft_cap", "daily_cost_cap_cents")] == [
         "10", "50", "500"]
     assert all(columns[at][:2] == ("DATETIME", True) for at in (

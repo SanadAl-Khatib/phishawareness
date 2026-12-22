@@ -99,13 +99,13 @@ def _refused_with(r, status: int, detail: str) -> None:
 # --- who may save ------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("who", ["boss", "op", "viewer"])
 def test_every_role_but_the_super_administrator_is_refused(install, who):
-    r = Console(install[who]).put(model=SONNET)
+    r = Console(install[who]).put(model=OPUS)
     assert r.status_code == 403 and set(r.json()) == {"detail"}, r.text
     assert _form() is None and _saved() == []
 
 
 def test_a_request_with_no_session_is_refused_as_signed_out(install):
-    r = TestClient(app).put(URL, json={"model": SONNET, **CAPS, "tenant_ids": []})
+    r = TestClient(app).put(URL, json={"model": OPUS, **CAPS, "tenant_ids": []})
     assert (r.status_code, r.json()["code"]) == (401, "signed_out")
     assert _form() is None
 
@@ -113,23 +113,23 @@ def test_a_request_with_no_session_is_refused_as_signed_out(install):
 def test_by_cookie_a_save_needs_the_sessions_csrf_value(install):
     browser = TestClient(app)
     sign_in(browser, install["root"]["email"], install["root"]["password"])
-    body = {"model": SONNET, **CAPS, "tenant_ids": []}
+    body = {"model": OPUS, **CAPS, "tenant_ids": []}
     r = browser.put(URL, json=body)
     assert r.status_code == 403 and "csrf" in r.json()["detail"].lower()
     assert _form() is None
     r = browser.put(URL, json=body, headers={"X-CSRF-Token": browser.cookies["pa_csrf"]})
     assert r.status_code == 200, r.text
-    assert _form()[0] == SONNET
+    assert _form()[0] == OPUS
 
 
 # --- the model and the caps: the session alone, each change on the record ----------------------------------
 def test_the_model_alone_is_saved_without_a_code_and_recorded(install):
     root = Console(install["root"])
-    r = root.put(model=SONNET)
+    r = root.put(model=OPUS)
     assert r.status_code == 200, r.text
-    assert r.json()["model"] == SONNET and r.json()["updated_by"] == install["root"]["email"]
-    assert _form() == (SONNET, CAPS, install["root"]["email"])
-    assert _saved() == [(None, install["root"]["email"], "ai_model_changed", {"old": OPUS, "new": SONNET})]
+    assert r.json()["model"] == OPUS and r.json()["updated_by"] == install["root"]["email"]
+    assert _form() == (OPUS, CAPS, install["root"]["email"])
+    assert _saved() == [(None, install["root"]["email"], "ai_model_changed", {"old": SONNET, "new": OPUS})]
     assert misses(install["root"]) == 0
 
 
@@ -138,19 +138,19 @@ def test_the_caps_alone_are_saved_without_a_code_and_recorded(install):
     r = Console(install["root"]).put(**new)
     assert r.status_code == 200, r.text
     assert {k: r.json()[k] for k in CAPS} == new
-    assert _form() == (OPUS, new, install["root"]["email"])
+    assert _form() == (SONNET, new, install["root"]["email"])
     assert _saved() == [(None, install["root"]["email"], "ai_caps_changed", {"old": CAPS, "new": new})]
 
 
 def test_the_model_and_the_caps_together_are_two_records(install, clock):
-    saved_row(model=SONNET, per_run_cap=3, updated_by="earlier@install.test")
-    r = Console(install["root2"]).put(model=OPUS, per_run_cap=8)
+    saved_row(model=OPUS, per_run_cap=3, updated_by="earlier@install.test")
+    r = Console(install["root2"]).put(model=SONNET, per_run_cap=8)
     assert r.status_code == 200, r.text
     who = install["root2"]["email"]
     assert _saved() == [
         (None, who, "ai_caps_changed",
          {"old": {**CAPS, "per_run_cap": 3}, "new": {**CAPS, "per_run_cap": 8}}),
-        (None, who, "ai_model_changed", {"old": SONNET, "new": OPUS})]
+        (None, who, "ai_model_changed", {"old": OPUS, "new": SONNET})]
     j = r.json()
     from datetime import datetime
     assert (datetime.fromisoformat(j["updated_at"]), j["updated_by"]) == (NOW, who)
@@ -160,19 +160,19 @@ def test_a_save_that_changes_nothing_writes_nothing(install):
     root = Console(install["root"])
     assert root.put().status_code == 200                       # the defaults, as they stand: no row is made
     assert _form() is None
-    saved_row(model=SONNET, updated_by="earlier@install.test")
-    assert root.put(model=SONNET).status_code == 200
-    assert _form() == (SONNET, CAPS, "earlier@install.test") and _saved() == []
+    saved_row(model=OPUS, updated_by="earlier@install.test")
+    assert root.put(model=OPUS).status_code == 200
+    assert _form() == (OPUS, CAPS, "earlier@install.test") and _saved() == []
 
 
 @pytest.mark.parametrize("code", ["right", "wrong"])
 def test_a_code_sent_with_a_save_that_needs_none_is_not_used(install, code):
     root = Console(install["root"])
     typed = root.code() if code == "right" else "000000"
-    assert root.put(model=SONNET, code=typed).status_code == 200
+    assert root.put(model=OPUS, code=typed).status_code == 200
     assert misses(install["root"]) == 0 and audit("step_up_refused") == []
     if code == "right":                                         # still unused: it ticks an organisation now
-        assert root.put(model=SONNET, tenant_ids=[install["tid"]], code=typed).status_code == 200
+        assert root.put(model=OPUS, tenant_ids=[install["tid"]], code=typed).status_code == 200
 
 
 # --- the bounds (N3106; the dollar cap's floor $2.00 - K-f-2, N3371) ------------------------------------
@@ -196,13 +196,13 @@ def test_a_cap_out_of_its_bounds_or_not_a_whole_number_is_refused(install, cap, 
     assert _form() is None and _saved() == []
 
 
-@pytest.mark.parametrize("model", [OPUS, SONNET])
+@pytest.mark.parametrize("model", [SONNET, OPUS])
 def test_each_model_offered_is_saved(install, model):
-    saved_row(model=SONNET if model == OPUS else OPUS)
+    saved_row(model=OPUS if model == SONNET else SONNET)
     assert Console(install["root"]).put(model=model).json()["model"] == model
 
 
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-opus-4-8", "", "CLAUDE-OPUS-5-5"])
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-opus-4-8", "", "CLAUDE-SONNET-5-5"])
 def test_a_model_not_offered_is_refused(install, model):
     r = Console(install["root"]).put(model=model)
     assert r.status_code == 422 and [e["loc"][-1] for e in r.json()["detail"]] == ["model"], r.text
@@ -220,7 +220,7 @@ def test_ticking_an_organisation_needs_a_code_and_is_recorded(install):
     assert ticks() == sorted([(install["tid"], who), (install["other"], who)])
     assert _saved() == [(None, who, "ai_organisations_changed",
                          {"old": [], "new": sorted([install["tid"], install["other"]])})]
-    assert _form() == (OPUS, CAPS, who)                       # the form's row says who saved it
+    assert _form() == (SONNET, CAPS, who)                       # the form's row says who saved it
 
 
 def test_unticking_needs_a_code_too_and_keeps_the_others_ticks(install):
@@ -238,7 +238,7 @@ def test_unticking_needs_a_code_too_and_keeps_the_others_ticks(install):
 def test_the_same_ticks_again_need_no_code(install):
     root = Console(install["root"])
     assert root.put(tenant_ids=[install["tid"]], code=root.code()).status_code == 200
-    r = root.put(tenant_ids=[install["tid"]], model=SONNET)
+    r = root.put(tenant_ids=[install["tid"]], model=OPUS)
     assert r.status_code == 200, r.text
     assert len(audit("ai_organisations_changed")) == 1
 
@@ -250,7 +250,7 @@ def test_without_its_code_a_coded_save_is_refused_and_nothing_counted(install, c
     body = {"key": key} if change == "key" else {"tenant_ids": [install["tid"]]} if change == "ticks" else {
         "key": key, "tenant_ids": [install["tid"]]}
     for code in (None, ""):
-        r = root.put(model=SONNET, **body, **({} if code is None else {"code": code}))
+        r = root.put(model=OPUS, **body, **({} if code is None else {"code": code}))
         _refused_with(r, 422, CODE_NEEDED)
         assert holds_any(r.text, key) == []
     assert _form() is None and ticks() == [] and _saved() == []
@@ -263,7 +263,7 @@ def test_a_wrong_code_saves_nothing_and_counts_on_the_savers_account(install, ch
     key = made_up_key()
     body = {"key": key} if change == "key" else {"tenant_ids": [install["tid"]]} if change == "ticks" else {
         "key": key, "tenant_ids": [install["tid"]]}
-    r = root.put(model=SONNET, code="000000", **body)
+    r = root.put(model=OPUS, code="000000", **body)
     assert (r.status_code, r.json()) == (403, {"detail": WRONG_CODE, "code": "wrong_code"}), r.text
     assert holds_any(r.text, key) == []
     assert _form() is None and ticks() == [] and _saved() == []
@@ -344,7 +344,7 @@ def test_a_blank_key_keeps_the_key_there_is_and_needs_no_code(install, blank):
     root = Console(install["root"])
     key = made_up_key()
     assert root.put(key=key, code=root.code()).status_code == 200
-    r = root.put(key=blank, model=SONNET)
+    r = root.put(key=blank, model=OPUS)
     assert r.status_code == 200 and r.json()["key_set"] is True, r.text
     assert stored_key() == key and len(audit("ai_key_set")) == 1
 
@@ -493,7 +493,7 @@ def test_a_model_changed_closes_claudes_breaker(install):
     root = Console(install["root"])
     saved_row(api_key=made_up_key())
     _breaker_opened()
-    r = root.put(model=SONNET)
+    r = root.put(model=OPUS)
     assert r.status_code == 200 and r.json()["breaker_open"] is False, r.text
     assert breaker.is_open(NOW) is False
 
@@ -504,14 +504,14 @@ def test_a_save_without_a_new_key_or_model_leaves_the_breaker_as_it_is(install, 
     root = Console(install["root"])
     saved_row(api_key=made_up_key())
     _breaker_opened()
-    r = {"the same model": lambda: root.put(model=OPUS),
+    r = {"the same model": lambda: root.put(model=SONNET),
          "caps": lambda: root.put(daily_draft_cap=20),
          "ticks": lambda: root.put(tenant_ids=[install["tid"]], code=root.code()),
          "a blank key": lambda: root.put(key=""),
          "a wrong code": lambda: root.put(key=made_up_key(), code="000000"),
          "a malformed key": lambda: root.put(key="sk-ant-api03-short", code=root.code()),
          "the key removed": lambda: root.remove(code=root.code()),
-         "a model refused": lambda: root.put(model=SONNET, key=made_up_key(), code="000000")}[save]()
+         "a model refused": lambda: root.put(model=OPUS, key=made_up_key(), code="000000")}[save]()
     assert r.status_code == (200 if save in ("the same model", "caps", "ticks", "a blank key",
                                              "the key removed")
                              else 403 if save in ("a wrong code", "a model refused") else 422), r.text
@@ -531,7 +531,7 @@ def test_no_key_is_saved_while_the_encryption_key_is_a_published_one(install, ow
     assert holds_any(r.text, key) == [] and _form() is None and _saved() == []
     assert misses(install["root"]) == 0
     # the rest of the form saves as ever (no key in it)
-    assert root.put(model=SONNET, tenant_ids=[install["tid"]], code=code).status_code == 200
+    assert root.put(model=OPUS, tenant_ids=[install["tid"]], code=code).status_code == 200
 
 
 def test_a_published_old_key_does_not_stop_a_save(install, monkeypatch):
@@ -549,12 +549,12 @@ def test_with_a_key_it_cannot_read_the_form_saves_and_a_new_key_replaces_it(inst
     old = made_up_key()
     held = under_another_key(old)
     root = Console(install["root"])
-    r = root.put(model=SONNET, per_run_cap=2, tenant_ids=[install["tid"]], code=root.code())
+    r = root.put(model=OPUS, per_run_cap=2, tenant_ids=[install["tid"]], code=root.code())
     assert r.status_code == 200, r.text
-    assert (r.json()["key_set"], r.json()["model"], r.json()["per_run_cap"]) == (True, SONNET, 2)
+    assert (r.json()["key_set"], r.json()["model"], r.json()["per_run_cap"]) == (True, OPUS, 2)
     assert raw_key() == held                                    # left as it was: nothing read it
     new = made_up_key()
-    r = root.put(model=SONNET, per_run_cap=2, tenant_ids=[install["tid"]], key=new, code=root.code())
+    r = root.put(model=OPUS, per_run_cap=2, tenant_ids=[install["tid"]], key=new, code=root.code())
     assert r.status_code == 200, r.text
     assert stored_key() == new and holds_any(r.text, old) == [] and holds_any(r.text, new) == []
     assert audit("ai_key_set")[-1][3] == {"replaced": True}

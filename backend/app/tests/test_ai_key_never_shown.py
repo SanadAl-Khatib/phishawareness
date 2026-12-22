@@ -66,9 +66,9 @@ def test_the_key_is_never_in_an_answer_a_log_line_or_a_stored_value(install, own
 
     assert root.put(key=first, tenant_ids=[install["tid"]], code=root.code()).status_code == 200
     assert root.get().json()["key_set"] is True
-    assert root.put(key="", model="claude-sonnet-5-5",
+    assert root.put(key="", model="claude-opus-5-5",
                     tenant_ids=[install["tid"]]).status_code == 200                    # kept by a blank
-    assert root2.put(key=refused[0], model="claude-sonnet-5-5", code="000000").status_code == 403
+    assert root2.put(key=refused[0], model="claude-opus-5-5", code="000000").status_code == 403
     assert root2.put(key=refused[0].replace("-api03-", "-admin01-"), code=root2.code()).status_code == 422
     assert root2.put(key=refused[0] + "\n", code=root2.code()).status_code == 422
     assert root2.put(key=refused[1][:40] + " " + refused[1][40:], code=root2.code()).status_code == 422
@@ -78,7 +78,7 @@ def test_the_key_is_never_in_an_answer_a_log_line_or_a_stored_value(install, own
     assert root2.put(key=refused[1], code=root2.code()).status_code == 409             # a published key
     monkeypatch.setattr(settings, "ENCRYPTION_KEY", own_key)
     monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", "")
-    assert root2.put(key=second, model="claude-sonnet-5-5", tenant_ids=[install["tid"]],
+    assert root2.put(key=second, model="claude-opus-5-5", tenant_ids=[install["tid"]],
                      code=root2.code()).status_code == 200                              # replaced
     assert stored_key() == second
     assert root.remove(code="111111").status_code == 403

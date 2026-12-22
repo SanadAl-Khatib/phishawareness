@@ -30,7 +30,8 @@ TEST = f"{URL}/test"              # K7
 SAMPLE = f"{URL}/sample"
 NOW = datetime(2026, 12, 19, 9, 30, tzinfo=timezone.utc)
 OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-5"
-MODELS = [{"id": OPUS, "name": "Claude Opus 5.5"}, {"id": SONNET, "name": "Claude Sonnet 5.5"}]
+# as the screen offers them: the default - the user's choice of 20 Dec 2026 - first (F-a, N3535)
+MODELS = [{"id": SONNET, "name": "Claude Sonnet 5.5"}, {"id": OPUS, "name": "Claude Opus 5.5"}]
 CAPS = {"per_run_cap": 10, "daily_draft_cap": 50, "daily_cost_cap_cents": 500}      # a new row's
 
 
@@ -109,7 +110,7 @@ class Console:
         return self._kept(self.client.get(URL, headers=self.auth))
 
     def put(self, **body):
-        form = {"model": OPUS, **CAPS, "tenant_ids": [], **body}
+        form = {"model": SONNET, **CAPS, "tenant_ids": [], **body}
         return self._kept(self.client.put(URL, json=form, headers=self.auth))
 
     def remove(self, **body):

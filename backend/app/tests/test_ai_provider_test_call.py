@@ -65,12 +65,12 @@ claude, same_clock, stopwatch, keyed = (smoke_cases.claude, smoke_cases.same_clo
 ASKED = "Reply with the single word OK."
 
 
-def _request(model: str = OPUS) -> dict:
+def _request(model: str = SONNET) -> dict:
     """The Test call's request, by the rule: the model, 16 max_tokens, one user message - nothing else."""
     return {"model": model, "max_tokens": 16, "messages": [{"role": "user", "content": ASKED}]}
 
 
-def _worst(model: str = OPUS) -> int:
+def _worst(model: str = SONNET) -> int:
     size = len(json.dumps(_request(model), ensure_ascii=False).encode("utf-8"))
     return worst(size, max_tokens=16, fallback=False)
 
@@ -103,7 +103,7 @@ def test_by_cookie_a_test_needs_the_sessions_csrf_value(keyed, claude):
     assert r.status_code == 200 and r.json()["ok"] is True, r.text
 
 
-@pytest.mark.parametrize("body", [{"model": SONNET}, {"x": 1}, []],
+@pytest.mark.parametrize("body", [{"model": OPUS}, {"x": 1}, []],
                          ids=["a model", "another field", "a list"])
 def test_the_body_is_an_empty_object(keyed, claude, body):
     r = Console(keyed["root"]).key_test(body)
@@ -113,13 +113,13 @@ def test_the_body_is_an_empty_object(keyed, claude, body):
 
 # --- the call -----------------------------------------------------------------------------------------------
 def test_one_tiny_call_with_the_saved_model_and_its_answer(keyed, claude):
-    set_provider(model=SONNET)
-    claude.answers = [message(model=SONNET)]
+    set_provider(model=OPUS)
+    claude.answers = [message(model=OPUS)]
     r = Console(keyed["root"]).key_test()
     assert r.status_code == 200, r.text
-    assert r.json() == {"ok": True, "ms": MS, "model": SONNET, "status": "ok"}
+    assert r.json() == {"ok": True, "ms": MS, "model": OPUS, "status": "ok"}
     assert [type(r.json()[k]) for k in ("ok", "ms", "model", "status")] == [bool, int, str, str]
-    assert claude.bodies == [_request(SONNET)]                       # nothing else: no system, beta, fallback
+    assert claude.bodies == [_request(OPUS)]                       # nothing else: no system, beta, fallback
     sent = claude.requests[0]
     assert sent.url == "https://api.anthropic.com/v1/messages"
     assert (sent.headers["authorization"], "x-api-key" in sent.headers) == (f"Bearer {keyed['key']}", False)
@@ -133,7 +133,7 @@ def test_one_tiny_call_with_the_saved_model_and_its_answer(keyed, claude):
 def test_any_200_answer_passes(keyed, claude, answer):
     claude.answers = [answer]
     r = Console(keyed["root"]).key_test()
-    assert r.json() == {"ok": True, "ms": MS, "model": OPUS, "status": "ok"}
+    assert r.json() == {"ok": True, "ms": MS, "model": SONNET, "status": "ok"}
 
 
 def test_it_is_counted_in_the_caps_like_a_draft_at_its_own_worst_case(keyed, claude):
@@ -141,7 +141,7 @@ def test_it_is_counted_in_the_caps_like_a_draft_at_its_own_worst_case(keyed, cla
     claude.during = lambda: seen.append((day_row(), smoke_cases.call_slots()))
     assert Console(keyed["root"]).key_test().json()["ok"] is True
     assert seen == [((1, 0, _worst()), (NOW, None))]                  # reserved, an install slot held
-    assert day_row() == (1, MEASURED[OPUS], 0)                       # settled to its measured cost
+    assert day_row() == (1, MEASURED[SONNET], 0)                       # settled to its measured cost
     assert smoke_cases.call_slots() == (None, None)
 
 
@@ -162,10 +162,10 @@ def test_a_failed_call_says_its_kind_and_is_stored_and_recorded(keyed, claude):
     claude.answers = [failure(401, "authentication_error")]
     r = Console(keyed["root"]).key_test()
     assert r.status_code == 200, r.text
-    assert r.json() == {"ok": False, "ms": MS, "model": OPUS, "status": "authentication"}
-    assert last_test() == (NOW, False, MS, OPUS, "authentication")
+    assert r.json() == {"ok": False, "ms": MS, "model": SONNET, "status": "authentication"}
+    assert last_test() == (NOW, False, MS, SONNET, "authentication")
     assert _tested() == [(None, keyed["root"]["email"], "ai_key_tested",
-                          {"model": OPUS, "ok": False, "ms": MS, "status": "authentication"})]
+                          {"model": SONNET, "ok": False, "ms": MS, "status": "authentication"})]
     assert day_row() == (1, 0, 0)                                    # a refusal before any work keeps nothing
 
 
@@ -180,10 +180,10 @@ def test_the_last_test_is_stored_and_the_status_shows_it(keyed, claude, clock):
     clock[0] = NOW + timedelta(minutes=7)
     root = Console(keyed["root"])
     assert root.key_test().status_code == 200
-    assert last_test() == (NOW + timedelta(minutes=7), True, MS, OPUS, "ok")
+    assert last_test() == (NOW + timedelta(minutes=7), True, MS, SONNET, "ok")
     shown = root.get().json()["last_test"]
     assert {**shown, "at": smoke_cases.at(shown["at"])} == {
-        "at": NOW + timedelta(minutes=7), "ok": True, "ms": MS, "model": OPUS, "status": "ok"}
+        "at": NOW + timedelta(minutes=7), "ok": True, "ms": MS, "model": SONNET, "status": "ok"}
 
 
 def test_each_test_is_on_the_record_with_the_model_ok_ms_and_status_word(keyed, claude):
@@ -193,8 +193,8 @@ def test_each_test_is_on_the_record_with_the_model_ok_ms_and_status_word(keyed, 
     root.key_test()
     who = keyed["root"]["email"]
     assert _tested() == [
-        (None, who, "ai_key_tested", {"model": OPUS, "ok": True, "ms": MS, "status": "ok"}),
-        (None, who, "ai_key_tested", {"model": OPUS, "ok": False, "ms": MS, "status": "overloaded"})]
+        (None, who, "ai_key_tested", {"model": SONNET, "ok": True, "ms": MS, "status": "ok"}),
+        (None, who, "ai_key_tested", {"model": SONNET, "ok": False, "ms": MS, "status": "overloaded"})]
     assert drafts_stored() == 0
 
 
@@ -291,7 +291,7 @@ def test_the_corrected_keys_test_is_not_refused_by_the_wrong_keys_failures(keyed
     assert root.key_test().status_code == 503                        # the breaker: open
     assert root.put(key=made_up_key(), code=root.code()).status_code == 200
     claude.answers = [message()]
-    assert root.key_test().json() == {"ok": True, "ms": MS, "model": OPUS, "status": "ok"}
+    assert root.key_test().json() == {"ok": True, "ms": MS, "model": SONNET, "status": "ok"}
 
 
 def test_the_saved_models_test_is_not_refused_by_the_old_models_failures(keyed, claude):
@@ -302,9 +302,9 @@ def test_the_saved_models_test_is_not_refused_by_the_old_models_failures(keyed, 
     for _ in range(breaker.AFTER):
         assert root.key_test().json()["status"] == "not_found"
     assert root.key_test().status_code == 503                        # the breaker: open
-    assert root.put(model=SONNET).json()["breaker_open"] is False
-    claude.answers = [message(model=SONNET)]
-    assert root.key_test().json() == {"ok": True, "ms": MS, "model": SONNET, "status": "ok"}
+    assert root.put(model=OPUS).json()["breaker_open"] is False
+    claude.answers = [message(model=OPUS)]
+    assert root.key_test().json() == {"ok": True, "ms": MS, "model": OPUS, "status": "ok"}
 
 
 # --- the key in nothing it writes ---------------------------------------------------------------------------

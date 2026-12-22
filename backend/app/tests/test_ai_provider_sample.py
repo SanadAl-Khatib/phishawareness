@@ -143,10 +143,10 @@ def test_a_ready_draft_and_the_answers_fields(keyed, claude):
     assert r.status_code == 200, r.text
     j = r.json()
     assert set(j) == FIELDS and set(j["draft"]) == DRAFT
-    assert j == {"provider": "anthropic", "model_asked": OPUS, "model_served": OPUS,
+    assert j == {"provider": "anthropic", "model_asked": SONNET, "model_served": SONNET,
                  "draft": {**ANSWER, "red_flags": []},
-                 "usage": [{"type": "message", "model": OPUS, **USAGE}],
-                 "cost_micro_usd": MEASURED[OPUS], "ms": MS, "stop_reason": "end_turn",
+                 "usage": [{"type": "message", "model": SONNET, **USAGE}],
+                 "cost_micro_usd": MEASURED[SONNET], "ms": MS, "stop_reason": "end_turn",
                  "refusal_category": None, "error_kind": None, "label": None}
     assert [type(j[k]) for k in ("cost_micro_usd", "ms")] == [int, int]
 
@@ -155,7 +155,7 @@ def test_the_request_is_the_clients_own_draft_on_the_fixed_context(keyed, claude
     Console(keyed["root"]).sample()
     built = _built()
     assert claude.bodies == [{
-        "model": OPUS, "max_tokens": 8000, "system": prompt.system_prompt(2, "credential_harvest"),
+        "model": SONNET, "max_tokens": 8000, "system": prompt.system_prompt(2, "credential_harvest"),
         "messages": [{"role": "user", "content": prompt.data_block(smoke.SAMPLE)}],
         "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": schema.SCHEMA}},
         "fallbacks": "default"}]
@@ -166,8 +166,8 @@ def test_the_request_is_the_clients_own_draft_on_the_fixed_context(keyed, claude
     assert "Northwind" not in sent.content.decode() and "Southwind" not in sent.content.decode()
 
 
-@pytest.mark.parametrize(("saved", "named", "asked"), [(OPUS, None, OPUS), (SONNET, None, SONNET),
-                                                       (OPUS, SONNET, SONNET), (SONNET, OPUS, OPUS)])
+@pytest.mark.parametrize(("saved", "named", "asked"), [(SONNET, None, SONNET), (OPUS, None, OPUS),
+                                                       (SONNET, OPUS, OPUS), (OPUS, SONNET, SONNET)])
 def test_the_model_is_the_one_named_else_the_saved_one(keyed, claude, saved, named, asked):
     set_provider(model=saved)
     claude.answers = [message(model=asked)]
@@ -181,7 +181,7 @@ def test_it_is_counted_in_the_caps_like_a_draft(keyed, claude):
     claude.during = lambda: seen.append((day_row(), smoke_cases.call_slots()))
     Console(keyed["root"]).sample()
     assert seen == [((1, 0, _worst()), (NOW, None))]
-    assert day_row() == (1, MEASURED[OPUS], 0)
+    assert day_row() == (1, MEASURED[SONNET], 0)
     assert smoke_cases.call_slots() == (None, None)
 
 
@@ -202,7 +202,7 @@ def test_an_answer_that_is_no_draft_is_answered_with_its_reason(keyed, claude, a
     j = Console(keyed["root"]).sample().json()
     assert {k: j[k] for k in status_fields} == status_fields
     assert (j["draft"], j["provider"], j["label"], j["cost_micro_usd"]) == (None, "anthropic", None,
-                                                                            MEASURED[OPUS])
+                                                                            MEASURED[SONNET])
 
 
 def test_a_draft_the_output_gate_refuses_is_answered_with_the_rules_name(keyed, claude):
@@ -217,7 +217,7 @@ def test_a_draft_the_output_gate_refuses_is_answered_with_the_rules_name(keyed, 
 def test_a_failed_call_is_answered_with_its_kind_and_keeps_its_whole_reservation(keyed, claude):
     claude.answers = [failure(529, "overloaded_error")]
     j = Console(keyed["root"]).sample().json()
-    assert j == {"provider": "anthropic", "model_asked": OPUS, "model_served": None, "draft": None,
+    assert j == {"provider": "anthropic", "model_asked": SONNET, "model_served": None, "draft": None,
                  "usage": [], "cost_micro_usd": 0, "ms": MS, "stop_reason": None, "refusal_category": None,
                  "error_kind": "overloaded", "label": None}
     assert len(claude.requests) == 2 and day_row() == (1, _worst(), 0)
@@ -225,17 +225,17 @@ def test_a_failed_call_is_answered_with_its_kind_and_keeps_its_whole_reservation
 
 def test_a_rescued_draft_says_both_attempts_and_the_model_that_served(keyed, claude):
     usage = {**USAGE, "iterations": [
-        {"type": "message", "model": OPUS, "input_tokens": 1_000, "output_tokens": 50},
+        {"type": "message", "model": SONNET, "input_tokens": 1_000, "output_tokens": 50},
         {"type": "fallback_message", "model": "claude-opus-4-8", "input_tokens": 1_000,
          "output_tokens": 500}]}
     claude.answers = [message(model="claude-opus-4-8", usage=usage)]
     j = Console(keyed["root"]).sample().json()
     assert j["usage"] == [
-        {"type": "message", "model": OPUS, "input_tokens": 1_000, "output_tokens": 50},
+        {"type": "message", "model": SONNET, "input_tokens": 1_000, "output_tokens": 50},
         {"type": "fallback_message", "model": "claude-opus-4-8", "input_tokens": 1_000,
          "output_tokens": 500}]
     assert (j["model_served"], j["cost_micro_usd"]) == ("claude-opus-4-8",
-                                                        (1_000 * 4 + 50 * 20) + (1_000 * 5 + 500 * 25))
+                                                        (1_000 * 2 + 50 * 10) + (1_000 * 5 + 500 * 25))
 
 
 # --- the simulated provider, by name (decision 15, N3376) ---------------------------------------------------
@@ -244,7 +244,7 @@ def test_the_simulated_draft_is_labelled_and_sends_reserves_and_reads_nothing(ke
     set_provider(api_key=None)                                         # the simulated draft all the same
     for _ in range(breaker.AFTER):
         breaker.failed(NOW)
-    r = Console(keyed["root"]).sample(use="simulated", model=SONNET)
+    r = Console(keyed["root"]).sample(use="simulated", model=OPUS)
     assert r.status_code == 200, r.text
     # K-g-4 (N3376 amended): the simulated provider is asked no model - a model named is let be, none told
     assert r.json() == {"provider": "simulated", "model_asked": None, "model_served": None,
@@ -266,15 +266,15 @@ def test_it_stores_nothing_but_the_days_counts_and_its_record(keyed, claude):
     root = Console(keyed["root"])
     root.sample()
     claude.answers = [failure(529, "overloaded_error")]
-    root.sample(model=SONNET)
+    root.sample(model=OPUS)
     root.sample(use="simulated")
     who = keyed["root"]["email"]
     assert _sampled() == [
         (None, who, "ai_sample_drafted", {
-            "provider": "anthropic", "model_asked": OPUS, "model_served": OPUS, "status": "ready",
-            "cost_micro_usd": MEASURED[OPUS], "ms": MS, "error_kind": None, "refusal_category": None}),
+            "provider": "anthropic", "model_asked": SONNET, "model_served": SONNET, "status": "ready",
+            "cost_micro_usd": MEASURED[SONNET], "ms": MS, "error_kind": None, "refusal_category": None}),
         (None, who, "ai_sample_drafted", {
-            "provider": "anthropic", "model_asked": SONNET, "model_served": None, "status": "failed",
+            "provider": "anthropic", "model_asked": OPUS, "model_served": None, "status": "failed",
             "cost_micro_usd": 0, "ms": MS, "error_kind": "overloaded", "refusal_category": None}),
         (None, who, "ai_sample_drafted", {
             "provider": "simulated", "model_asked": None, "model_served": None, "status": "ready",

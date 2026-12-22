@@ -889,7 +889,9 @@ class AuditLog(Base):
 
 # --- the AI provider (Phase 9c, S1 - PLAN_PHASE9C_BUILD.md section 3; migration e9f0a1b2c3d4) ---------
 AI_PROVIDER_ROW = "install"                 # the one row's id, always (SR-12) - as SETUP_CODE_ROW
-AI_DEFAULT_MODEL = "claude-opus-5-5"        # the model a new row starts with (decision 13)
+# the model a new row starts with: the user's choice after the key sitting (20 Dec 2026; F-a, N3535) -
+# decision 13's was claude-opus-5-5; migration a2b3c4d5e6f7 changes the default, never a saved row
+AI_DEFAULT_MODEL = "claude-sonnet-5-5"
 
 
 # The key's one read (N3327, K-h3 - the eighth adversarial check's kh2-2; S1's column, its run-time

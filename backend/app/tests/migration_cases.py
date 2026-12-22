@@ -32,6 +32,7 @@ CAMPAIGN_ALERTS_SEEN = "c7d8e9f0a1b2"
 SCORES_ENGAGED = "d8e9f0a1b2c3"
 AI_PROVIDER = "e9f0a1b2c3d4"          # Phase 9c, S1: the AI provider's three tables
 LOCAL_RUNS = "f0a1b2c3d4e5"           # Phase 9c, S2: the local runs' three tables
+NEW_MODEL_DEFAULT = "a2b3c4d5e6f7"    # Phase 9c, F-a: a new AI provider row starts with Claude Sonnet 5.5
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -1005,3 +1006,59 @@ def the_local_runs_downgrade_forgets_their_rids_and_drops_only_its_tables(eng):
         assert _counts(c, *RUN_TABLES) == [0, 0, 0]
         for table, names in RUN_INDEXES.items():
             assert _index_names(c, table) == names, table
+
+
+# --- Phase 9c, F-a: a new install's draft model (the user's answer of 20 Dec 2026) -------------------
+def a_new_provider_row_starts_with_sonnet_and_a_saved_one_keeps_its_model(eng):
+    """Phase 9c, F-a (design call N3535): the user chose Claude Sonnet 5.5 as a new install's model. The
+    revision changes the column's default and no row: a provider saved before it keeps its model - the old
+    default too, which the super administrator may have left on purpose - and every other value as stored: the
+    key's bytes (under a key this server does not hold: never decrypted), the caps, who and when, the last
+    Test, a slot in use; the ticks and the day counts stay. A row made after it without a model starts with
+    claude-sonnet-5-5; the model stays required. downgrade(): the old default again, and again no row
+    changes - one made meanwhile keeps claude-sonnet-5-5, which the version before offers too."""
+    from datetime import date
+
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    new_row = {"id": "install", "updated_at": _NOW}
+    whole = {name: f"SELECT * FROM {name}" for name in AI_TABLES}
+
+    def stored():
+        with eng.connect() as c:
+            return {name: [dict(r) for r in c.execute(text(sql)).mappings()] for name, sql in whole.items()}
+
+    def started_with():
+        with eng.begin() as c:
+            c.execute(text("DELETE FROM ai_provider"))
+            _insert(c, "ai_provider", new_row)
+        [row] = stored()["ai_provider"]
+        return row["model"]
+    _upgrade(eng, LOCAL_RUNS)
+    key = _under_another_key("sk-ant-api03-" + "k" * 90)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _insert(c, "ai_provider", {
+            **new_row, "api_key": key, "key_set_at": _NOW, "key_set_by": "root@acme.test", "per_run_cap": 4,
+            "daily_draft_cap": 20, "daily_cost_cap_cents": 250, "updated_by": "root@acme.test",
+            "last_test_at": _NOW, "last_test_ok": True, "last_test_ms": 812,
+            "last_test_model": "claude-opus-5-5", "last_test_detail": "ok", "call_slot_b_at": _NOW})
+        _insert(c, "ai_provider_tenants", {"tenant_id": "t1", "ticked_at": _NOW,
+                                           "ticked_by": "root@acme.test"})
+        _insert(c, "ai_days", {"day": date(2026, 12, 20), "drafts": 3, "cost_micro_usd": 7_000})
+    before = stored()
+    [row] = before["ai_provider"]
+    assert (row["model"], row["api_key"]) == ("claude-opus-5-5", key)
+    _upgrade(eng, NEW_MODEL_DEFAULT)
+    assert stored() == before
+    with pytest.raises(IntegrityError), eng.begin() as c:              # one row still: the install's
+        _insert(c, "ai_provider", new_row)
+    assert started_with() == "claude-sonnet-5-5"
+    with pytest.raises(IntegrityError), eng.begin() as c:              # and a model still required
+        c.execute(text("UPDATE ai_provider SET model = NULL"))
+    kept = stored()
+    _downgrade(eng, LOCAL_RUNS)
+    assert stored() == kept
+    assert started_with() == "claude-opus-5-5"
+    _upgrade(eng, NEW_MODEL_DEFAULT)
+    assert [r["model"] for r in stored()["ai_provider"]] == ["claude-opus-5-5"]

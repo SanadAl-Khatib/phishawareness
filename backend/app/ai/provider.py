@@ -39,8 +39,8 @@ from app.logging_config import get_logger
 
 log = get_logger(__name__)
 
-MODELS = (("claude-opus-5-5", "Claude Opus 5.5"),          # the default (decision 13)
-          ("claude-sonnet-5-5", "Claude Sonnet 5.5"))
+MODELS = (("claude-sonnet-5-5", "Claude Sonnet 5.5"),      # the default (the user's choice; F-a, N3535)
+          ("claude-opus-5-5", "Claude Opus 5.5"))
 CAPS = ("per_run_cap", "daily_draft_cap", "daily_cost_cap_cents")
 PER_RUN_CEILING = 10                  # people a run reaches at most, whatever the cap says (decision 7)
 BOUNDS = {"per_run_cap": (1, PER_RUN_CEILING), "daily_draft_cap": (1, 200),

@@ -22,7 +22,7 @@ from app.ai import caps, client
 from app.api import routes_ai_provider as route
 from app.config import settings
 from app.db import models as m
-from app.tests.ai_provider_cases import NOW, OPUS, made_up_key, saved_row
+from app.tests.ai_provider_cases import NOW, SONNET, made_up_key, saved_row
 from eval import claude_guard
 
 DAY = date(2026, 12, 19)                        # NOW's UTC day
@@ -35,7 +35,7 @@ USAGE = {"input_tokens": 1_000, "output_tokens": 500}
 MEASURED = {"claude-opus-5-5": 1_000 * 4 + 500 * 20, "claude-sonnet-5-5": 1_000 * 2 + 500 * 10}
 
 
-def message(*, stop="end_turn", model=OPUS, usage=None, stop_details=None, content=None) -> dict:
+def message(*, stop="end_turn", model=SONNET, usage=None, stop_details=None, content=None) -> dict:
     """The API's answer as JSON: by default a draft of ANSWER, ended, at USAGE."""
     body = json.dumps(ANSWER if content is None else content)
     return {"id": "msg_test", "type": "message", "role": "assistant", "model": model,
@@ -109,7 +109,7 @@ def stopwatch(monkeypatch):
 
 @pytest.fixture
 def keyed(install, same_clock, stopwatch, claude):
-    """The install with a key saved (Claude Opus 5.5 the model, the caps at a new row's)."""
+    """The install with a key saved (Claude Sonnet 5.5 the model, the caps at a new row's)."""
     key = made_up_key()
     saved_row(api_key=key)
     return {**install, "key": key}
