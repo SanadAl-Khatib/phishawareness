@@ -7,9 +7,11 @@ test's own SQLite file (fresh_db); test_postgres.py runs the same cases on Postg
 And a recipient gone between the look-up and the hold - the campaign deleted in Manage meanwhile - stores
 nothing: the hold finds no row (design call N3521)."""
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 import app.db.base as base
 from app.db import models as m
+from app.integrations import gophish_webhook
 from app.tests import gophish_race_cases as cases
 
 
@@ -32,4 +34,17 @@ def test_a_campaign_deleted_between_the_look_up_and_the_hold_stores_nothing(fres
     with cases._before("UPDATE campaign_targets", deleted) as done:
         assert t.deliver() == (200, "ignored")
     assert done
+    assert t.stored() == ([], 0)
+
+
+def test_a_database_error_with_the_campaign_and_the_person_still_there_is_no_ignored(fresh_db, monkeypatch):
+    """Only a campaign or a person that is gone makes a refused write a plain 200: any other is the server's
+    fault, raised as before - never told to GoPhish as an event taken care of."""
+    t = cases.Told()
+
+    def refused(*_args):
+        raise IntegrityError("INSERT", {}, Exception("another rule"))
+    monkeypatch.setattr(gophish_webhook, "upsert_recipient", refused)
+    code, text = t.deliver()
+    assert (code, "ignored" in text) == (500, False)
     assert t.stored() == ([], 0)

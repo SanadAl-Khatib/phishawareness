@@ -29,7 +29,9 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.config import settings
 from app.db import models as m
@@ -209,6 +211,33 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     except (ValueError, AttributeError):
         occurred_at = datetime.now(timezone.utc)
 
+    # 5, 6) store it. The campaign or the person can be deleted from step 3 on:
+    #    whichever write meets that first - the recipient's insert or its rid's
+    #    update (a database error, N3604), or the hold, which finds no row -
+    #    there is nothing to store it for, and nothing GoPhish should send again:
+    #    a plain 200 (N3521). Any other database error is raised as before.
+    campaign_id, employee_id = campaign.id, employee.id
+    try:
+        answer = _store(db, campaign, employee, rid, event_type, message, occurred_at)
+    except (IntegrityError, StaleDataError):
+        db.rollback()
+        if (db.query(m.Campaign.id).filter_by(id=campaign_id).first()
+                and db.query(m.Employee.id).filter_by(id=employee_id).first()):
+            raise
+        answer = None
+    if answer is None:
+        db.rollback()
+        log.info("gophish webhook ignored: tenant=%s campaign_ref=%s: its campaign or recipient was "
+                 "deleted meanwhile", tenant_id, one_line(gp_campaign))
+        return {"status": "ignored", "reason": "its campaign or recipient was deleted meanwhile"}
+    return answer
+
+
+def _store(db: Session, campaign: m.Campaign, employee: m.Employee, rid: str | None, event_type: str,
+           message: str, occurred_at: datetime) -> dict | None:
+    """The recipient on record and the event stored once, committed: the webhook's answer - or None when the
+    recipient's row is gone at its hold (their campaign or they themselves deleted meanwhile)."""
+    tenant_id = campaign.tenant_id
     # 5) record the recipient - with the rid, the only key the public beacon
     #    may use - and apply any beacon events that were waiting for it (C2)
     target = upsert_recipient(db, campaign, employee, rid)
@@ -226,12 +255,7 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     duplicate = stored()
     if not duplicate:
         if not hold_target(db, target):
-            # the campaign or the person deleted since step 3: nothing to
-            # store it for, and nothing GoPhish should send again (N3521)
-            db.rollback()
-            log.info("gophish webhook ignored: tenant=%s campaign_ref=%s: its campaign or recipient was "
-                     "deleted meanwhile", tenant_id, one_line(gp_campaign))
-            return {"status": "ignored", "reason": "its campaign or recipient was deleted meanwhile"}
+            return None
         duplicate = stored()
     if duplicate:
         log.info("gophish webhook duplicate ignored: tenant=%s campaign=%s employee=%s "

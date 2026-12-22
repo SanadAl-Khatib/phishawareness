@@ -36,6 +36,7 @@ from app.tests.local_run_draft_race_cases import WAIT, _before, _organisation, _
 from app.tests.local_runs import draft, runs_path, signed_in
 
 DELETE_CAMPAIGN = "DELETE FROM campaigns"
+RECIPIENT = "INSERT INTO campaign_targets"
 GONE = (404, sim_runs.RUN_NOT_FOUND)
 
 
@@ -210,6 +211,59 @@ def an_event_told_as_its_campaign_is_deleted_is_not_stored():
            ((200, told.cid), (200, "ignored")), told.cid)
 
 
+IGNORED = (200, "ignored")
+
+
+def _person_deleted(told: Told, auth: dict) -> tuple:
+    """The roster's delete of the person: its answer, and the id it says it deleted."""
+    return _said(_client().delete(f"/api/v1/tenants/{told.tid}/manage/employees/{told.eid}", headers=auth),
+                 "deleted")
+
+
+def _nothing_of_the_person(told: Told) -> None:
+    assert told.signals() == (None, [], 0), told.signals()
+    assert told.stored() == ([], 0), told.stored()
+
+
+def a_first_event_told_as_its_campaign_or_person_is_deleted_is_ignored():
+    """A person with no target row yet - the first thing told of them, a send or a click: the delivery has
+    found both and is about to record the recipient when the campaign, or the person, is deleted."""
+    for message in ("Email Sent", "Clicked Link"):
+        told = Told(message, known=False)
+        auth, _ = signed_in(told.tid, "operator")
+        _holds(at_once(told.deliver, lambda told=told, auth=auth: deleted(told.tid, told.cid, auth),
+                       RECIPIENT), (IGNORED, (200, told.cid)), told.cid)
+        told = Told(message, known=False)
+        auth, _ = signed_in(told.tid, "operator")
+        answers = at_once(told.deliver, lambda told=told, auth=auth: _person_deleted(told, auth), RECIPIENT)
+        assert answers == (IGNORED, (200, told.eid)), answers
+        _nothing_of_the_person(told)
+
+
+def a_first_event_that_comes_as_its_campaign_is_deleted_is_ignored():
+    """The other way round: the delete under way, the recipient's insert waits for it and finds the campaign
+    gone."""
+    told = Told("Email Sent", known=False)
+    auth, _ = signed_in(told.tid, "operator")
+    _holds(at_once(lambda: deleted(told.tid, told.cid, auth), told.deliver, DELETE_CAMPAIGN),
+           ((200, told.cid), IGNORED), told.cid)
+
+
+def a_rid_bound_as_its_campaign_or_person_is_deleted_is_ignored():
+    """A recipient on record without their rid: the delivery is about to write it on their row."""
+    for whose in ("campaign", "person"):
+        told = Told()
+        with base.SessionLocal() as s:
+            s.query(m.CampaignTarget).filter_by(campaign_id=told.cid).update({"gophish_rid": None})
+            s.commit()
+        auth, _ = signed_in(told.tid, "operator")
+        delete = {"campaign": lambda told=told, auth=auth: deleted(told.tid, told.cid, auth),
+                  "person": lambda told=told, auth=auth: _person_deleted(told, auth)}[whose]
+        answers = at_once(told.deliver, delete, "UPDATE campaign_targets SET gophish_rid")
+        assert answers == (IGNORED, (200, told.cid if whose == "campaign" else told.eid)), answers
+        _nothing_of_the_person(told)
+
+
 def a_delete_as_the_events_api_stores_takes_it_too():
     """The events API holds no recipient: its INSERT - made, not committed yet - has the campaign's row alone
     (its foreign key's hold)."""
@@ -290,6 +344,9 @@ def a_delete_right_after_an_edit_leaves_the_edit_its_answer():
 CASES = [a_delete_as_the_run_is_sent_waits_for_the_send, a_send_as_the_run_is_deleted_finds_it_gone,
          a_delete_as_the_run_ends_waits_for_its_end, an_end_as_the_run_is_deleted_finds_it_gone,
          a_delete_as_an_event_is_stored_takes_it_too, an_event_told_as_its_campaign_is_deleted_is_not_stored,
+         a_first_event_told_as_its_campaign_or_person_is_deleted_is_ignored,
+         a_first_event_that_comes_as_its_campaign_is_deleted_is_ignored,
+         a_rid_bound_as_its_campaign_or_person_is_deleted_is_ignored,
          a_delete_as_a_landing_event_is_stored_takes_it_too,
          a_landing_event_as_its_run_is_deleted_is_not_stored,
          a_delete_as_the_events_api_stores_takes_it_too,
