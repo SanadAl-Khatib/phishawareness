@@ -1133,6 +1133,7 @@ const App = (() => {
   }
   // The account's toasts go with its pages (N1751) - what a change did, said once the screen is up (C-3), comes after
   function ended(kind, body){
+    const was=kind==='admin' ? state.admin : state.empUser;       // whom this tab showed (nobody: a page load)
     stopWatch(); endPause(); closeDialogs(); toastsGo();
     if(kind==='admin'){ state.admin=null; Adm.forget(); } else { state.empUser=null; Emp.forget(); }
     state.mode=kind; setChrome(); title('Signed out');
@@ -1154,9 +1155,10 @@ const App = (() => {
     // said: now this browser forgets that sign-in (its cookies) - or this
     // screen, with where the newer sign-in came from, returns at every visit
     // for hours (a shared computer). A newer sign-in made meanwhile in
-    // another tab is left alone (?ended=1; review CR-L5).
+    // another tab is left alone (?ended=1; review CR-L5). It names the account this tab showed: the cookies of
+    // another account's ended session are not its to remove (the final security review, po-auth-4)
     api(kind==='admin'?'/api/portal/admin/auth/logout?ended=1':'/api/portal/auth/logout?ended=1',
-        {method:'POST', quiet:true}).catch(()=>{});      // the tab shows no account any more
+        {method:'POST', quiet:true, as:was && was.id}).catch(()=>{});
   }
   // "Sign in" (the end screen, the card "Your sign-in could not be checked") is a choice too: a check still on its way
   // ("Try again" on that card) is not this screen's - its answer draws, says and takes nothing (C-2, 16 (b)'s rule).
@@ -1183,7 +1185,7 @@ const App = (() => {
       <div class="card auth-card">
         <h1>Signed in to another account</h1>
         <p>This browser is now signed in to another account - nothing was done here. You can continue as that account, and sign out from its screens.</p>
-        <button type="button" class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}", true]'>Continue as that account</button>
       </div>`;
     uncover(false);                   // a page covered (G1's R4): only now, its own screen in the page (change 10)
     focusHeading(); say('This browser is now signed in to another account.','alert');
@@ -1799,8 +1801,12 @@ const App = (() => {
   // page's other card is no busy button) while the first check is on its way - the first answer, coming last, drew
   // its card or its pages over the later choice. `entered` counts the choices; the start page and a link page move
   // it too (landing, linkTakesOver): an earlier choice's answer draws, says and takes nothing.
+  // `other`: "Continue as that account", pressed on a tab that showed somebody else. That account's sign-in may have
+  // ended meanwhile; why, when and from where it signed in again is for its own tab (the final security review,
+  // po-auth-4): the form, one sentence, and its cookies left for that tab to hear the rest
+  const ENDED_THERE="That account's sign-in in this browser has ended. Sign in to go on.";
   let entered=0;
-  async function enter(mode){
+  async function enter(mode, other=false){
     const n=++entered, latest=()=>n===entered;
     toastsGo();                            // the tab moves on: what was said once an account had left goes (N1805)
     // a sign-in this tab left whose sign-out did not work (N654): tried once more first - signed out (or not this
@@ -1810,7 +1816,7 @@ const App = (() => {
     if(leftIn[mode]) await signOutLeft(mode);
     if(!latest()) return;
     state.mode=mode; setChrome();
-    let s=null;
+    let s=null, over=false;
     try{
       s=await api(sessionPath(mode),{quiet:true});
       if(!sessionShaped(s)) throw new Error(UNREADABLE);      // not the server's own answer: none (G1's change 3)
@@ -1819,14 +1825,19 @@ const App = (() => {
       if(!latest()) return;
       if(e.handled) return;           // asked for the code, then signed out meanwhile: that screen is up
       // Block refuses this network (Phase 7b, N192): no end - it cannot be checked from here
-      if(e.status===401 && e.code===OUTSIDE_COUNTRY){ notChecked(mode, e); return; }
-      if(e.status===401 && e.code && e.code!=='signed_out'){
+      if(e.status===401 && e.code===OUTSIDE_COUNTRY){ notChecked(mode, e, other); return; }
+      over=e.status===401 && !!e.code && e.code!=='signed_out';
+      if(over && !other){
         leftOver(mode); ended(mode,{detail:e.message, code:e.code, where:e.where}); return;
       }
-      if(e.status!==401){ notChecked(mode, e); return; }
+      if(e.status!==401){ notChecked(mode, e, other); return; }
     }
     if(!latest()) return;
-    if(!s){ leftOver(mode); if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); } return; }
+    if(!s){
+      leftOver(mode); if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); }
+      if(over) say(ENDED_THERE);
+      return;
+    }
     bind(mode, s);                         // its pages: the record goes (bind)
     if(mode==='employee'){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); }
     // (false: the overview's card took the focus itself - or another page was chosen meanwhile, FX132)
@@ -1835,14 +1846,14 @@ const App = (() => {
 
   // No usable answer to "am I signed in?" (busy, no answer): neither the
   // sign-in form nor the dashboard - say so, with a way on (review C2).
-  function notChecked(mode, e){
+  function notChecked(mode, e, other){
     const text=e.status ? e.message : 'The portal did not answer.';
     title('Sign-in not checked');
     view().innerHTML = `
       <div class="card auth-card">
         <h1>Your sign-in could not be checked</h1>
         <p>${esc(text)}</p>
-        <button type="button" class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${mode}"]'>Try again</button>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${mode}", ${other}]'>Try again</button>
         <button type="button" class="ghost" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${mode}"]'>Sign in</button>
       </div>`;
     focusHeading(); say(text,'alert');
