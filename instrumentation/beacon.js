@@ -26,7 +26,9 @@
  * hidden, with "typed without submitting" when typing happened and the form
  * was not sent. So a visitor who switches tabs and comes back loses nothing,
  * a tab left open in the background adds nothing, and the platform keeps the
- * longest stay and each flag once.
+ * longest stay and each flag once. The time shown is read on the page's own
+ * steady clock (performance.now), so the computer's clock set forward or back
+ * meanwhile adds nothing to it and takes nothing away.
  *
  * If you ever find yourself tempted to send field contents "just for realism",
  * stop: that turns an awareness tool into a credential harvester, the backend
@@ -85,14 +87,24 @@
     return document.visibilityState === "hidden";
   }
 
+  // The clock the time shown is read on, in milliseconds: performance.now(),
+  // which only goes forward - not the computer's clock, which a time sync or a
+  // hand can set forward or back while the page is open. A browser without it
+  // counts by the computer's clock.
+  var steady = Boolean(window.performance &&
+                       typeof window.performance.now === "function");
+  function clock() {
+    return steady ? window.performance.now() : Date.now();
+  }
+
   // The time shown: the showings before this one, and this one while it lasts
   // (shownSince: when the page was last shown; null while it is hidden). A
-  // showing that the page's clock, set back, reads below zero counts as none -
-  // the time shown before it stays.
+  // showing that the computer's clock, where it is the one read, was set back
+  // below zero counts as none - the time shown before it stays.
   var shownBefore = 0;
-  var shownSince = isHidden() ? null : Date.now();
+  var shownSince = isHidden() ? null : clock();
   function shownMs() {
-    var current = shownSince === null ? 0 : Math.max(Date.now() - shownSince, 0);
+    var current = shownSince === null ? 0 : Math.max(clock() - shownSince, 0);
     return shownBefore + current;
   }
 
@@ -190,13 +202,18 @@
   // The stay as it first passes PASSES_SECONDS - when the whole seconds shown
   // first read one more - unless a hide has already reported a longer one: a
   // timer that runs only while the page is shown, armed at each show for the
-  // rest of the time and cleared at each hide. A timer can run late, never
-  // early by its own clock; if the page's clock was set back meanwhile, it
-  // waits until the stay itself has passed.
+  // rest of the time and cleared at each hide. A timer waits whole
+  // milliseconds, so the rest is rounded up. It can run late, never early by
+  // its own clock; if the clock the stay is read on says less - rounded by the
+  // browser, or the computer's clock set back - it waits until the stay itself
+  // has passed.
   var PASSES_MS = (PASSES_SECONDS + 0.5) * 1000;
   var passing = null;
+  function msToPass() {
+    return Math.ceil(PASSES_MS - shownMs());
+  }
   function stayPasses() {
-    var left = PASSES_MS - shownMs();
+    var left = msToPass();
     if (left > 0) {
       passing = setTimeout(stayPasses, left);
       return;
@@ -204,7 +221,7 @@
     reportStay(false);
   }
   function armPassing() {
-    if (!passed) passing = setTimeout(stayPasses, PASSES_MS - shownMs());
+    if (!passed) passing = setTimeout(stayPasses, msToPass());
   }
 
   // Each time the page is hidden - another tab, the window minimised, the page
@@ -225,7 +242,7 @@
   function shown() {
     if (shownSince !== null || isHidden()) return;
     away = false;
-    shownSince = Date.now();
+    shownSince = clock();
     armPassing();
   }
   document.addEventListener("visibilitychange", function () {

@@ -29,7 +29,7 @@ const ADDRESS = `http://127.0.0.1:8000/sim/l?rid=${RID}`;
 const ENDPOINT = "/api/v1/integrations/beacon/events";  // the route's: same-origin
 const SETTINGS = { endpoint: ENDPOINT, tenantId: TENANT, token: TOKEN };
 const AT = `http://127.0.0.1:8000${ENDPOINT}?tenant_id=${TENANT}`;
-const T0 = Date.UTC(2026, 11, 19, 20, 30);             // the page's clock when the beacon starts
+const OPENED = 812.25;                                 // the page's performance.now() when the beacon starts
 
 // The page as the route fills it: the nonce first, then the settings (json.dumps of these plain values is
 // JSON.stringify's text; the route's escapes of <, >, &, U+2028 and U+2029 are its pytest's).
@@ -68,8 +68,8 @@ async function open({ template = PAGE, settings = SETTINGS, address = ADDRESS, b
   const w = dom.window;
   page.window = w;
   pages.push(page);
-  let now = T0;
-  w.Date.now = () => now;
+  let now = OPENED;
+  Object.defineProperty(w.performance, "now", { configurable: true, value: () => now });
   let visibility = "visible";
   Object.defineProperty(w.document, "visibilityState", { configurable: true, get: () => visibility });
   Object.defineProperty(w.navigator, "sendBeacon", {

@@ -10,15 +10,19 @@
 // too); a page loaded hidden counts from its first show - and its 10 s report comes when the shown time first passes
 // 10 s, its timer armed at each show for the rest and cleared at each hide: a tab left open in the background adds
 // nothing (design calls N3441-N3445).
+// Chat 71 (R-g - the sixth adversarial check's rd2-1): the time shown is read on performance.now(), which only goes
+// forward, never on Date.now(): the computer's clock set forward or back while the page is open - a time sync, by hand -
+// adds nothing to the stay and takes nothing away. A browser without performance.now() keeps Date.now() and R-d2's rule
+// for a clock set back, whose pins now open such a page (clock: "wall") (design calls N3515, N3516).
 //
 // Each test opens a landing page of its own: a new jsdom window at the page's address, the beacon's settings in
 // window.PHISH_BEACON, then the file's text run in that window, as a browser runs a page's script - not in the console
 // test's own window, where the console's modules listen (api.js adds a visibilitychange listener at import, and
 // src/test/setup.js imports api.js) and the beacon's listeners and once-flags would outlive the test (design call
 // N3140). Only the page's outermost I/O is replaced: navigator.sendBeacon and fetch (jsdom has neither; on every page
-// both are the test's own, so nothing is ever sent), the page's clocks - its Date.now, and its timers' own clock with
-// setTimeout and clearTimeout, whose timers run only as the test lets time pass (N3397) - and its visibility (jsdom
-// keeps "prerender") (N3141). Every read of a field's value, and of the character a key or input event carries, made
+// both are the test's own, so nothing is ever sent), the page's clocks - its Date.now, its performance.now, and its
+// timers' own clock with setTimeout and clearTimeout, whose timers run only as the test lets time pass (N3397) - and its
+// visibility (jsdom keeps "prerender") (N3141). Every read of a field's value, and of the character a key or input event carries, made
 // by the script's own code is counted (jsdom's selector engine reads each key event's `key` itself): after each test
 // there must have been none, and nothing written to the page's console or thrown into it (N3143). Some pins go past
 // the brief's list (N3142).
@@ -40,7 +44,8 @@ const TOKEN = "made-up-beacon-token";
 const RID = "q7RzK2w";                                 // a rid as GoPhish makes them: seven random characters
 const SETTINGS = { endpoint: ENDPOINT, tenantId: TENANT, token: TOKEN };
 const AT = `${ENDPOINT}?tenant_id=${TENANT}`;          // where every request goes (this tenant id needs no escaping)
-const T0 = Date.UTC(2026, 11, 19, 8, 20);              // the page's clock when the script starts
+const T0 = Date.UTC(2026, 11, 19, 8, 20);              // the wall clock when the script starts
+const OPENED = 812.25;                                 // and performance.now() then: ms since the page began to open
 const FETCH = { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true, mode: "cors" };
 
 // The form of example_landing.html - the work email (filled as the user name) and the password, neither named - and,
@@ -95,10 +100,11 @@ afterEach(() => {
 // `settings`: window.PHISH_BEACON (null: the page sets none). `beacon`: what navigator.sendBeacon does - "queues"
 // (answers true), "full" (answers false: it could not queue the data), "throws", or "none" (the browser has none).
 // `fetchThrows`: fetch itself throws. `shown`: the page visible when the script runs (false: a tab opened in the
-// background - hidden until the test shows it).
+// background - hidden until the test shows it). `clock`: what the browser tells the time shown by - "steady" (it has
+// performance.now), "wall" (its performance has no now) or "bare" (it has no performance at all).
 async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "interactive", reading = 0,
-                         beacon = "queues", fetchThrows = false, body = PAGE, shown = true } = {}) {
-  const page = { reads: [], said: [], listens: [], requests: [], armed: [], shows: [], sentAtRun: null,
+                         beacon = "queues", fetchThrows = false, body = PAGE, shown = true, clock = "steady" } = {}) {
+  const page = { reads: [], said: [], listens: [], requests: [], armed: [], shows: [], wallReads: 0, sentAtRun: null,
                  sentBeforeContentLoaded: null };
   const out = Object.fromEntries(CONSOLE.map((name) => [name, (...args) => page.said.push([name, ...args.map(String)])]));
   const dom = new JSDOM(`<!DOCTYPE html><html lang="en"><head><title>Sign in</title></head><body>${body}</body></html>`,
@@ -109,13 +115,19 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
   pages.push(page);
   w.addEventListener("pageshow", (event) => page.shows.push(event.persisted));
 
-  // The page's two clocks (N3397): its Date.now - a wall clock, which can be set back or forward - and its timers'
-  // own, which only goes forward (ms since the page opened). A timer the script arms runs when the test lets its
-  // time pass (wait), at its own moment, both clocks then there; `late` moves both clocks and holds the timers
-  // back, as a hidden tab's throttled timers run late - they run at the next wait.
+  // The page's two clocks (N3397): its Date.now - a wall clock, which can be set back or forward - and the one that
+  // only goes forward, its performance.now's (OPENED when the script starts) and its timers'. A timer the script arms
+  // runs when the test lets its time pass (wait), at its own moment, both clocks then there; `late` moves both clocks
+  // and holds the timers back, as a hidden tab's throttled timers run late - they run at the next wait.
   let now = T0;
   let mono = 0;
-  w.Date.now = () => now;
+  w.Date.now = () => { page.wallReads += 1; return now; };
+  const steady = { now() {
+    if (this !== steady) throw new w.TypeError("Illegal invocation");       // as a browser's, called on its own
+    return OPENED + mono;
+  } };
+  Object.defineProperty(w, "performance",
+                        { configurable: true, value: { steady, wall: {}, bare: undefined }[clock] });
   const timers = [];
   let armed = 0;
   w.setTimeout = (fn, ms, ...args) => {
@@ -226,7 +238,7 @@ async function landing({ query = `?rid=${RID}`, settings = SETTINGS, at = "inter
     loaded: () => loaded,
     wait(ms) { runUntil(mono + ms); },
     late(ms) { pass(ms); },
-    setClock(ms) { now += ms; },          // the wall clock alone moves (set back: ms below 0)
+    setClock(ms) { now += ms; },          // the wall clock alone is set forward, or back (ms below 0)
     timersLeft: () => timers.length,
     focus(selector) {
       const field = find(selector);
@@ -550,8 +562,8 @@ describe("the stay: when it first passes 10 s, then at every hide (with the typi
     expect(await page.events()).toEqual([CLICKED, stay(10), stay(11)]);
   });
 
-  test("the page's clock set back: the timer waits until the stay as sent passes 10 s", async () => {
-    const page = await landing();
+  test("without performance.now, the clock set back: the timer waits until the stay as sent passes 10 s", async () => {
+    const page = await landing({ clock: "wall" });
     page.wait(2_000);
     page.setClock(-5_000);                      // the stay now reads -3 s
     page.wait(PASSES - 2_000);                  // the timer's own 10.5 s: the stay reads 5.5 s
@@ -668,9 +680,9 @@ describe("the stay: when it first passes 10 s, then at every hide (with the typi
     expect(await page.events()).toEqual([CLICKED, stay(11), stay(seconds, true)]);
   });
 
-  test("the page's clock set back before the hide: never below 0 - a stay below 0 is refused with its batch",
+  test("without performance.now, the clock set back before the hide: never below 0 - a stay below 0 is refused with its batch",
        async () => {
-    const page = await landing();
+    const page = await landing({ clock: "wall" });
     page.type("#q", "z");
     page.wait(1_000);
     page.setClock(-60_000);
@@ -826,8 +838,8 @@ describe("the stay is the time the page is shown: paused at each hide, resumed a
     expect(await page.events()).toEqual([CLICKED, stay(11), stay(12)]);
   });
 
-  test("the page's clock set back during a later showing takes away none of the time shown before it", async () => {
-    const page = await landing();
+  test("without performance.now, the clock set back during a later showing takes away none of the time shown before it", async () => {
+    const page = await landing({ clock: "wall" });
     page.wait(5_000);
     page.hide();
     page.show();
@@ -840,8 +852,8 @@ describe("the stay is the time the page is shown: paused at each hide, resumed a
     expect(await page.events()).toEqual([CLICKED, stay(5), stay(5), stay(8)]);
   });
 
-  test("the page's clock set back: the timer, armed again for the rest, is cleared at a hide too", async () => {
-    const page = await landing();
+  test("without performance.now, the clock set back: the timer, armed again for the rest, is cleared at a hide too", async () => {
+    const page = await landing({ clock: "wall" });
     page.wait(2_000);
     page.setClock(-5_000);
     page.wait(PASSES - 2_000);                      // the timer's own 10.5 s: 5.5 s shown - armed again for 5 s
@@ -852,8 +864,8 @@ describe("the stay is the time the page is shown: paused at each hide, resumed a
     expect(await page.events()).toEqual([CLICKED, stay(6)]);
   });
 
-  test("the page's clock set back while hidden changes nothing: hidden time is never read", async () => {
-    const page = await landing();
+  test("without performance.now, the clock set back while hidden changes nothing: hidden time is never read", async () => {
+    const page = await landing({ clock: "wall" });
     page.wait(5_000);
     page.hide();
     page.setClock(-60_000);
@@ -862,6 +874,83 @@ describe("the stay is the time the page is shown: paused at each hide, resumed a
     page.wait(3_000);
     page.hide();
     expect(await page.events()).toEqual([CLICKED, stay(5), stay(8)]);
+  });
+});
+
+describe("the time shown is performance.now()'s: the computer's clock set forward or back changes nothing (R-g - the "
+         + "sixth adversarial check's rd2-1)", () => {
+  test.each([
+    ["set forward an hour", 3_600_000], ["set forward 20 s", 20_000], ["set back a minute", -60_000],
+  ])("looked at for 3 s, the clock %s meanwhile: a stay of 3", async (_, step) => {
+    const page = await landing();
+    page.wait(2_000);
+    page.setClock(step);
+    page.wait(1_000);
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(3)]);
+  });
+
+  test.each([["forward an hour", 3_600_000], ["back a minute", -60_000]])(
+    "the 10 s report at 10.5 s shown all the same, the clock set %s before it; then the whole stay", async (_, step) => {
+    const page = await landing();
+    page.wait(5_000);
+    page.setClock(step);
+    page.wait(PASSES - 5_000 - 1);
+    expect(await page.events()).toEqual([CLICKED]);
+    page.wait(1);
+    expect(await page.events()).toEqual([CLICKED, stay(11)]);
+    expect(page.armed).toEqual([PASSES]);                    // no second wait
+    page.wait(35_000 - PASSES);
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(11), stay(35)]);
+  });
+
+  test("set forward and back in the background and in a later showing: the time shown alone", async () => {
+    const page = await landing();
+    page.wait(4_000);
+    page.hide();
+    page.setClock(3_600_000);
+    page.wait(30_000);
+    page.show();
+    expect(page.armed).toEqual([PASSES, PASSES - 4_000]);
+    page.wait(1_000);
+    page.setClock(-7_200_000);
+    page.wait(2_000);
+    page.hide();
+    expect(await page.events()).toEqual([CLICKED, stay(4), stay(7)]);
+  });
+
+  test("the computer's clock is never read", async () => {
+    const page = await landing();
+    visit(page);
+    expect(await page.events()).toEqual([CLICKED, FOCUS, stay(11), stay(30)]);
+    expect(page.wallReads).toBe(0);
+  });
+
+  test("performance.now() counts parts of a millisecond, a timer whole ones: armed for the rest rounded up, never "
+       + "early", async () => {
+    const page = await landing();
+    page.wait(3_000.25);
+    page.hide();
+    page.show();
+    expect(page.armed).toEqual([PASSES, 7_500]);             // 7,499.75 ms left
+    page.wait(7_500);
+    expect(await page.events()).toEqual([CLICKED, stay(3), stay(11)]);
+    expect(page.armed).toEqual([PASSES, 7_500]);
+  });
+
+  test.each(["wall", "bare"])("a browser without performance.now (%s) counts by Date.now(): the stay, paused while "
+                              + "hidden, and the 10 s report", async (clock) => {
+    const page = await landing({ clock });
+    page.wait(4_000);
+    page.hide();
+    page.wait(60_000);
+    page.show();
+    page.wait(PASSES - 4_000);
+    page.wait(1_500);
+    page.leave();
+    expect(await page.events()).toEqual([CLICKED, stay(4), stay(11), stay(12)]);
+    expect(page.wallReads).toBeGreaterThan(0);
   });
 });
 
