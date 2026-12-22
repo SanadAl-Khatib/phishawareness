@@ -19,11 +19,11 @@ and adds what is missing:
   campaigns and events, every Staff member with a manager on file (so Tier 3 is real) and departments
   of at most 10 active people for a department run - and its scores, computed and stored as Recompute
   does;
-- that history's sends (L3; decision 32 (2)): a "sent" event for each of its targets with no event at all,
-  at the campaign's own date - so that (d), an ignored campaign lowering the Susceptibility Index 7 days
-  after its send, shows on the day. A demo database seeded before this part gets them at its next start,
-  and its scores are worked out again, as Recompute does. A send changes no HRS. Never a send for a
-  local run, or for a campaign made since;
+- that history's sends (L3; decision 32 (2)): a "sent" event for each of its targets, at the campaign's
+  own date, as a real campaign's send records - so that (d), a campaign its person did nothing with
+  lowering the Susceptibility Index 7 days after its send, shows on the day. A demo database seeded
+  before this part gets them at its next start, and its scores are worked out again, as Recompute does.
+  A send changes no HRS. Never a send for a local run, or for a campaign made since;
 - its profile (decision 39 (1): industry, language "en", a sending domain on a reserved domain), its own
   beacon token (SR-13: so that its landing page never embeds the server-wide BEACON_INGEST_TOKEN) and its
   events - made up, with no personal names: the context Claude is given for a draft - each added when the
@@ -226,26 +226,29 @@ def _add_organisation(db: Session, now: datetime) -> dict:
 
 
 def _add_sends(db: Session) -> int:
-    """A "sent" event for each target of the organisation's backdated history with no event at all - the
-    person did nothing with the campaign, so it is ignored (scoring.engine.ignored_campaign; (d), decision
-    32 (2)) -, at the campaign's own date; how many were added. Shaped as the history's other events: no
-    source. A target with any event gets none, a kind this version does not know included, so a later start
-    adds nothing twice (N3530).
+    """A "sent" event for each target of the organisation's backdated history that has none, as a real
+    campaign's and a local run's send record one a person (the manager's N3330); how many were added. Beside
+    anything the person did it scores nothing; a campaign they did nothing with is ignored by it
+    (scoring.engine.ignored_campaign; (d), decision 32 (2)). At the campaign's own date - never after the
+    person's first event of it (N3534) -, shaped as the history's other events: no source.
 
     The history is the campaigns dated before the organisation itself was made (the generator's are 15 to
     149 days older): one made since, in Manage or as a local run, is never given a send here - a local run
-    not even when its date says otherwise (a clock moved back): its events come from the run alone (N3124)."""
+    not even when its date says otherwise (a clock moved back): its events come from the run alone (N3124,
+    N3530)."""
     c, t, e, run = m.Campaign, m.CampaignTarget, m.InteractionEvent, m.SimRun
     made = select(m.Tenant.created_at).where(m.Tenant.id == DEMO_TENANT_ID).scalar_subquery()
-    ignored = db.execute(
-        select(t.campaign_id, t.employee_id, c.created_at).join(c, c.id == t.campaign_id)
+    theirs = and_(e.campaign_id == t.campaign_id, e.employee_id == t.employee_id)
+    first = select(func.min(e.occurred_at)).where(theirs).scalar_subquery()
+    unsent = db.execute(
+        select(t.campaign_id, t.employee_id, c.created_at, first).join(c, c.id == t.campaign_id)
         .where(c.tenant_id == DEMO_TENANT_ID, c.created_at < made,
                ~exists().where(run.campaign_id == c.id),
-               ~exists().where(e.campaign_id == t.campaign_id, e.employee_id == t.employee_id))).all()
+               ~exists().where(theirs, e.event_type == m.EventType.sent))).all()
     db.add_all(e(tenant_id=DEMO_TENANT_ID, campaign_id=campaign_id, employee_id=employee_id,
-                 event_type=m.EventType.sent, occurred_at=dated)
-               for campaign_id, employee_id, dated in ignored)
-    return len(ignored)
+                 event_type=m.EventType.sent, occurred_at=min(dated, acted or dated))
+               for campaign_id, employee_id, dated, acted in unsent)
+    return len(unsent)
 
 
 def _add_profile(db: Session) -> bool:
@@ -364,8 +367,8 @@ def _say(path: Path, done: Seeded) -> None:
               f"{done.campaigns} campaigns, {done.interaction_events} interaction events and their scores")
     if done.sends:
         again = "" if "organisation" in done.added else ", and worked its scores out again"
-        print(f"demo seed: added {done.sends} sends to its past campaigns - for the people who did nothing "
-              f"with one, which lowers their Susceptibility Index{again}")
+        print(f"demo seed: added {done.sends} sends to its past campaigns, one for each person of each - who "
+              f"did nothing with one has a lower Susceptibility Index for it{again}")
     its = [said for part, said in (("profile", "its profile"), ("beacon token", "its own beacon token"),
                                    ("company events", "its events - the context Claude may be given"))
            if part in done.added]

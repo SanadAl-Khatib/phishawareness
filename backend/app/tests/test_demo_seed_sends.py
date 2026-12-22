@@ -1,9 +1,10 @@
 """The demo seed's sends (Phase 9c, L3 - PLAN_PHASE9C_BUILD.md section 6; decision 32 (2); CP-03; design
-calls N3530-N3533): backend/scripts/demo_seed.py records a "sent" event for each person of the demo's made-up
-history who did nothing with a campaign they were a target of, so that (d) - an ignored campaign counts as 0
-in the Susceptibility Index's own total, 7 days after its send (D1) - shows on the day. The demo database was
-first seeded on 20 December 2026, before this part: a later start adds the missing sends, works the scores
-out again, and changes nothing else; the start after it adds nothing.
+calls N3530-N3534; the manager's N3330): backend/scripts/demo_seed.py records a "sent" event for every target
+of the demo's made-up history, as a real campaign's and a local run's send do. Beside anything the person did
+it scores nothing; for the people who did nothing it is what makes (d) show on the day - an ignored campaign
+counts as 0 in the Susceptibility Index's own total, 7 days after its send (D1). The demo database was first
+seeded on 20 December 2026, before this part: a later start adds the missing sends, works the scores out
+again, and changes nothing else; the start after it adds nothing.
 
 The history is the generator's, with the fixed seed 9302. As its own output gives it (never read from the
 seed): eight campaigns, 15 to 149 days before the first seed; 348 (campaign, person) targets, 62 of them -
@@ -36,12 +37,13 @@ from sqlalchemy.orm import sessionmaker
 from app.db import models as m
 from app.db.base import Base
 from app.scoring.constants import IGNORED_AFTER_DAYS
-from app.scoring.service import score_tenant_from_db
+from app.scoring.service import load_tenant_inputs, score_tenant_from_db
 from app.synthetic import generate_dataset
 
 BACKEND = Path(__file__).resolve().parents[2]
 ZAID = "zaid.salti.19@northwind.example"
-SILENT, PEOPLE = 62, 39            # the generator's targets with no event, counted from its output
+TARGETS = 348                      # the generator's (campaign, person) targets, counted from its output;
+SILENT, PEOPLE = 62, 39            # those with no event, and how many people they are
 LATER = [12, 45]                   # the judges' day; some weeks after
 
 
@@ -82,6 +84,23 @@ def _sends(db, tid=TID):
     return db.query(e).filter(e.tenant_id == tid, e.event_type == m.EventType.sent).all()
 
 
+def _acted(db):
+    """The (campaign, person) pairs with an event other than a send."""
+    e = m.InteractionEvent
+    return {tuple(r) for r in db.execute(select(e.campaign_id, e.employee_id)
+                                         .where(e.tenant_id == TID, e.event_type != m.EventType.sent))}
+
+
+def _only_the_ignored_keep_their_send(db):
+    """The sends of the people who did something, taken away: what (d) needs, and no more."""
+    acted = _acted(db)
+    for send in _sends(db):
+        if (send.campaign_id, send.employee_id) in acted:
+            db.delete(send)
+    db.commit()
+    assert len(_sends(db)) == SILENT
+
+
 def _raw(db):
     """Every table's rows as they are stored."""
     return {t.name: Counter(tuple(r) for r in db.execute(text(f'SELECT * FROM "{t.name}"')))
@@ -95,28 +114,35 @@ def _stored(db, email=ZAID):
 
 
 # --- which sends -----------------------------------------------------------------------------------------
-def test_the_first_seed_records_a_send_for_each_target_who_did_nothing(scratch):
-    """Exactly the generator's targets with no event, once each, at the campaign's own moment - 15 days old at
-    least, so each counts from the first day (IGNORED_AFTER_DAYS is 7); shaped as the history's other events
-    (no source: Integration's "other"). Nobody with an event in a campaign has a send of it."""
+def test_the_first_seed_records_a_send_for_every_target_of_the_history(scratch):
+    """Exactly the generator's targets, once each, at the campaign's own moment - never after the person's
+    first event of it, and 15 days old at least, so each ignored one counts from the first day
+    (IGNORED_AFTER_DAYS is 7); shaped as the history's other events (no source: Integration's "other")."""
     now = datetime.now(timezone.utc)
     done = ds.seed(scratch, now=now)
     made = generate_dataset(n_employees=60, n_campaigns=8, seed=9302, now=now)
     dated = {c.campaign_id: c.campaign_date for c in made.campaigns}
     address = {e.employee_id: e.email for e in made.employees}
-    acted = {(ev.campaign_id, ev.employee_id) for ev in made.events}
-    silent = {(dated[cid], address[eid]) for cid, eid in made.assigned if (cid, eid) not in acted}
-    assert (len(made.assigned), len(silent), len(set(dated.values()))) == (348, SILENT, 8)
+    targets = {(dated[cid], address[eid]) for cid, eid in made.assigned}
+    silent = set(made.assigned) - {(ev.campaign_id, ev.employee_id) for ev in made.events}
+    assert (len(targets), len(silent), len(set(dated.values()))) == (TARGETS, SILENT, 8)
 
     c, e = m.Campaign, m.InteractionEvent
     rows = scratch.execute(select(e, c.created_at, m.Employee.email).join(c, c.id == e.campaign_id)
                            .join(m.Employee, m.Employee.id == e.employee_id)
                            .where(e.tenant_id == TID, e.event_type == m.EventType.sent)).all()
-    assert len(rows) == SILENT and {(at, email) for _, at, email in rows} == silent
+    assert len(rows) == TARGETS == scratch.query(m.CampaignTarget).filter_by(tenant_id=TID).count()
+    assert {(at, email) for _, at, email in rows} == targets
+    first = {}
+    for ev in scratch.query(e).filter(e.tenant_id == TID, e.event_type != m.EventType.sent):
+        key = ev.campaign_id, ev.employee_id
+        first[key] = min(first.get(key, ev.occurred_at), ev.occurred_at)
+    assert len(first) == TARGETS - SILENT
     for sent, at, _ in rows:
         assert sent.occurred_at == at <= now - timedelta(days=15) < now - timedelta(days=IGNORED_AFTER_DAYS)
+        assert sent.occurred_at <= first.get((sent.campaign_id, sent.employee_id), at)
         assert (sent.value, sent.breached, sent.event_metadata) == (None, None, None)
-    assert "sends" in done.added and done.sends == SILENT
+    assert "sends" in done.added and done.sends == TARGETS
     assert done.interaction_events == len(made.events)      # what people did: no send among them
 
 
@@ -153,15 +179,16 @@ def test_no_hrs_and_no_count_changes_only_the_susceptibility_of_who_ignored_one(
     before, rows_before = score_tenant_from_db(scratch, TID, as_of=at)
     ds.seed(scratch)
     after, rows_after = score_tenant_from_db(scratch, TID, as_of=at)
-    assert rows_after == rows_before and len(rows_before) == 348 - SILENT
+    assert rows_after == rows_before and len(rows_before) == TARGETS - SILENT
 
     dates = dict(scratch.execute(select(m.Campaign.id, m.Campaign.created_at)).all())
 
     def w(campaign_id):
         return 0.5 ** ((at - dates[campaign_id]).total_seconds() / 86400 / 180)
-    ignored = Counter()
+    acted, ignored = _acted(scratch), Counter()
     for send in _sends(scratch):
-        ignored[send.employee_id] += w(send.campaign_id)
+        if (send.campaign_id, send.employee_id) not in acted:
+            ignored[send.employee_id] += w(send.campaign_id)
     lowered = 0
     for eid, was in before.items():
         now = after[eid]
@@ -177,6 +204,44 @@ def test_no_hrs_and_no_count_changes_only_the_susceptibility_of_who_ignored_one(
     assert len(ignored) == lowered == PEOPLE
 
 
+def test_a_send_beside_what_a_person_did_changes_no_score_and_no_line_of_the_explanation(scratch):
+    """Every score with a send for everyone equals the score with sends for the ignored alone (the manager's
+    N3330) - and so does the explanation the drawer draws, as a live run's will: a campaign with a send and an
+    open, a click or a report has the same steps, points and words, no step for the send, and is not among the
+    ignored ones."""
+    ds.seed(scratch)
+    assert len(_sends(scratch)) == TARGETS
+    at = datetime.now(timezone.utc)
+
+    def read():
+        inputs = load_tenant_inputs(scratch, TID)
+        scores, rows = inputs.score(at)
+        return (scores, {(eid, cs.campaign_id): cs for eid, cs in rows},
+                {eid: inputs.explain(eid, as_of=at) for eid in scores})
+    scores, rows, explained = read()
+    acted = _acted(scratch)
+    _only_the_ignored_keep_their_send(scratch)
+    alone, rows_alone, explained_alone = read()
+    assert len(scores) == 60 and set(rows) == {(eid, cid) for cid, eid in acted} and rows == rows_alone
+    for eid, one in scores.items():
+        other = alone[eid]
+        assert (one.hrs, one.hrs_band, one.susceptibility_index, one.org_risk, one.campaigns_scored,
+                one.campaigns_engaged, one.campaigns_ignored, one.summary) \
+            == (other.hrs, other.hrs_band, other.susceptibility_index, other.org_risk, other.campaigns_scored,
+                other.campaigns_engaged, other.campaigns_ignored, other.summary)
+        x, y = explained[eid], explained_alone[eid]
+        assert (x.hrs, x.si, x.average, x.peak, x.peak_campaign_id) == (y.hrs, y.si, y.average, y.peak,
+                                                                        y.peak_campaign_id)
+        steps, steps_alone = ({c.campaign_id: (c.steps, c.caps, c.report_rule, c.cd, c.r, c.rw)
+                               for c in one_of.campaigns} for one_of in (x, y))
+        assert steps == steps_alone
+        assert all(step.stage != "sent" and "sent" not in step.words.split()
+                   for c in x.campaigns for step in c.steps)
+        silent = {i.campaign_id for i in x.ignored}
+        assert silent == {i.campaign_id for i in y.ignored} and not silent & set(steps)
+    assert sum(len(x.ignored) for x in explained.values()) == SILENT
+
+
 # --- a later start on the demo database made before this part (decision 8 (1); CP-03) --------------------
 @pytest.mark.parametrize("days", LATER)
 def test_a_later_start_adds_the_missing_sends_and_the_one_after_it_nothing(scratch, monkeypatch, days):
@@ -189,10 +254,10 @@ def test_a_later_start_adds_the_missing_sends_and_the_one_after_it_nothing(scrat
     assert _stored(scratch).susceptibility_index == 25.0
 
     done = ds.seed(scratch)
-    assert done.added == ["sends"] and done.sends == SILENT == len(_sends(scratch))
+    assert done.added == ["sends"] and done.sends == TARGETS == len(_sends(scratch))
     after = _raw(scratch)
     assert {name: sum(rows.values()) for name, rows in after.items()} \
-        == {**counts, "interaction_events": counts["interaction_events"] + SILENT,
+        == {**counts, "interaction_events": counts["interaction_events"] + TARGETS,
             "audit_log": counts["audit_log"] + 1}
     assert {name for name in before if after[name] != before[name]} \
         == {"interaction_events", "audit_log", "employee_scores", "campaign_scores"}
@@ -202,35 +267,50 @@ def test_a_later_start_adds_the_missing_sends_and_the_one_after_it_nothing(scrat
     assert stored.hrs == pytest.approx(hrs, abs=0.051)                         # the seconds between the two
     row = scratch.query(m.AuditLog).order_by(m.AuditLog.created_at.desc()).first()
     assert (row.actor, row.action, row.detail) == ("demo-seed", "demo_seed",
-                                                   {"added": ["sends"], "sends": SILENT})
+                                                   {"added": ["sends"], "sends": TARGETS})
 
     third = ds.seed(scratch)
     assert third.added == [] and third.sends == 0 and _raw(scratch) == after
 
 
+def test_a_later_start_adds_only_the_sends_that_are_missing(scratch):
+    """Some there already: each of the others once, those there as they are."""
+    ds.seed(scratch)
+    _only_the_ignored_keep_their_send(scratch)
+    before = _raw(scratch)["interaction_events"]
+    done = ds.seed(scratch)
+    assert done.added == ["sends"] and done.sends == TARGETS - SILENT
+    pairs = [(e.campaign_id, e.employee_id) for e in _sends(scratch)]
+    assert len(pairs) == len(set(pairs)) == TARGETS
+    assert not before - _raw(scratch)["interaction_events"]
+
+
 def test_a_later_start_leaves_what_the_user_changed(scratch, monkeypatch):
     """What was changed by hand since the first seed stays: a campaign renamed and one deleted, a person
-    retitled and one who left (their history gets its send all the same); an event recorded since - of any
-    kind, one this version does not know too - is an event: no send. A local run's people, a campaign made in
-    Manage and another organisation's history get none."""
+    retitled and one who left (their history gets its sends all the same); an event recorded since stays too -
+    a kind this version does not know included - and the send is never dated after it, even where it was dated
+    before its campaign (N3534). A local run's people, a campaign made in Manage and another organisation's
+    history get none."""
     _first_part(scratch, monkeypatch, 12)
     c, t = m.Campaign, m.CampaignTarget
     oldest, second, *_, newest = scratch.query(c).filter_by(tenant_id=TID).order_by(c.created_at).all()
-    acted = {(e.campaign_id, e.employee_id) for e in scratch.query(m.InteractionEvent)}
-    silent = {(x.campaign_id, x.employee_id) for x in scratch.query(t)} - acted
+    targets = {(x.campaign_id, x.employee_id) for x in scratch.query(t)}
+    silent = targets - _acted(scratch)
     newest.name = "Renamed by hand"
     deleted = second.id
     for model in (m.CampaignScoreRow, m.InteractionEvent, m.CampaignTarget):
         scratch.query(model).filter_by(campaign_id=deleted).delete()
     scratch.delete(second)
-    people = {eid: scratch.get(m.Employee, eid) for _, eid in silent}
     left_id, retitled_id, answered_id, unknown_id = sorted(e for cid, e in silent if cid == oldest.id)[:4]
-    people[left_id].active = False
-    people[retitled_id].job_title = "Chief of Something Else"
+    scratch.get(m.Employee, left_id).active = False
+    scratch.get(m.Employee, retitled_id).job_title = "Chief of Something Else"
+    early = oldest.created_at - timedelta(hours=2)
     scratch.add(m.InteractionEvent(tenant_id=TID, campaign_id=oldest.id, employee_id=answered_id,
-                                   event_type=m.EventType.opened, occurred_at=oldest.created_at))
+                                   event_type=m.EventType.opened, occurred_at=early))
+    scratch.add(m.InteractionEvent(tenant_id=TID, campaign_id=oldest.id, employee_id=answered_id,
+                                   event_type=m.EventType.clicked, occurred_at=_ago(1)))
     unknown = m.InteractionEvent(tenant_id=TID, campaign_id=oldest.id, employee_id=unknown_id,
-                                 event_type=m.EventType.opened, occurred_at=oldest.created_at)
+                                 event_type=m.EventType.opened, occurred_at=_ago(1))
     scratch.add(unknown)
     scratch.flush()
     scratch.execute(text("UPDATE interaction_events SET event_type = 'bounced' WHERE id = :i"),
@@ -262,11 +342,12 @@ def test_a_later_start_leaves_what_the_user_changed(scratch, monkeypatch):
     before = _raw(scratch)
 
     assert ds.seed(scratch).added == ["sends"]
-    expected = {(cid, eid) for cid, eid in silent if cid != deleted} \
-        - {(oldest.id, answered_id), (oldest.id, unknown_id)}
-    assert (oldest.id, left_id) in expected and len(expected) == SILENT - 2 - sum(
-        cid == deleted for cid, _ in silent)
-    assert sorted((e.campaign_id, e.employee_id) for e in _sends(scratch)) == sorted(expected)
+    dates = dict(scratch.execute(select(c.id, c.created_at)).all())
+    expected = {(cid, eid): dates[cid] for cid, eid in targets if cid != deleted}
+    assert (oldest.id, left_id) in expected and (oldest.id, unknown_id) in expected
+    expected[oldest.id, answered_id] = early
+    sends = [((e.campaign_id, e.employee_id), e.occurred_at) for e in _sends(scratch)]
+    assert len(sends) == len(expected) and dict(sends) == expected
     assert not _sends(scratch, other.id)
     after = _raw(scratch)
     assert {name for name in before if after[name] != before[name]} \
@@ -337,13 +418,13 @@ def test_the_start_says_the_sends_it_added(scratch, monkeypatch, capsys):
     ds._say(path, ds.seed(scratch))
     first = capsys.readouterr().out
     n = scratch.execute(select(func.count()).select_from(m.InteractionEvent)).scalar()
-    assert f"{n - SILENT} interaction events and their scores" in first
-    assert f"added {SILENT} sends" in first and "again" not in first
+    assert f"{n - TARGETS} interaction events and their scores" in first
+    assert f"added {TARGETS} sends" in first and "again" not in first
     scratch.query(m.InteractionEvent).filter_by(event_type=m.EventType.sent).delete()
     scratch.commit()
     ds._say(path, ds.seed(scratch))
     later = capsys.readouterr().out
-    assert f"added {SILENT} sends" in later and "worked its scores out again" in later
+    assert f"added {TARGETS} sends" in later and "worked its scores out again" in later
     assert "added the demo organisation" not in later and "nothing was missing" not in later
     ds._say(path, ds.seed(scratch))
     assert "nothing was missing" in capsys.readouterr().out

@@ -456,7 +456,7 @@ def test_the_seed_says_what_it_added_in_the_audit_log(scratch):
     assert (row.actor, row.action) == ("demo-seed", "demo_seed")
     assert row.detail == {"added": ["organisation", "sends", "profile", "beacon token", "company events"],
                           "people": 60, "campaigns": 8, "interaction_events": done.interaction_events,
-                          "sends": 62, "company_events": 4}
+                          "sends": 348, "company_events": 4}
     assert done.added == row.detail["added"]
     ds.seed(scratch)
     assert scratch.query(m.AuditLog).filter_by(tenant_id=ds.DEMO_TENANT_ID).count() == 1
