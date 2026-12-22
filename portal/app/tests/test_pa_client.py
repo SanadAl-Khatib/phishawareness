@@ -264,7 +264,8 @@ def test_a_network_error_never_carries_the_service_token(monkeypatch):
     for text in (str(exc), str(exc.detail), pa.describe(exc)):
         assert "secret-tok" not in text, text
     assert exc.__cause__ is None and exc.__suppress_context__        # no chained original
-    assert "[service token]" in pa.describe(exc)
+    # its name alone (the final review's po-app-4): the text names the value escaped - no search finds that
+    assert "LocalProtocolError" in pa.describe(exc) and "Illegal" not in pa.describe(exc)
 
 
 def test_the_connection_settings_are_stripped(client, monkeypatch):

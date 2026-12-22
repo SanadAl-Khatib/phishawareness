@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app import models as m
+from app import pa_client as pa
 from app.crypto import CryptoError
 from app.db import _holds_nul
 from app.logging_config import one_line
@@ -130,7 +131,7 @@ def _send(db, payload: dict, event: str, user=None) -> dict:
         row.response_snippet = (r.text or "")[:300]
     except Exception as e:
         row.ok = False
-        row.response_snippet = f"error: {e}"[:300]
+        row.response_snippet = f"error: {pa.failure_text(e)}"[:300]     # never the header's value
     _write(db, row, event)
     return {"ok": row.ok, "status_code": row.status_code,
             "response": row.response_snippet}

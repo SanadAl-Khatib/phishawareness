@@ -354,6 +354,14 @@ def _patch_schema() -> None:
         if ecols and "summary_run" not in ecols:
             conn.exec_driver_sql("ALTER TABLE portal_sign_in_events ADD COLUMN summary_run VARCHAR(36)")
 
+        # the final review's po-app-4: a ticket's row kept the HTTP library's refusal of the
+        # auth header, which names its whole value - and operators read the ticket log.
+        # Such rows keep what happened, without the value (nothing writes one any more)
+        if {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(ticket_log)")}:
+            conn.exec_driver_sql(
+                "UPDATE ticket_log SET response_snippet = 'error: the auth header holds a character "
+                "that cannot be sent' WHERE response_snippet LIKE 'error: Illegal header %'")
+
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN pa_service_token TEXT")

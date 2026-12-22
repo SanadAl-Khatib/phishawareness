@@ -67,6 +67,20 @@ def describe(exc: PAError) -> str:
     return one_line(text)
 
 
+def failure_text(exc: Exception) -> str:
+    """What stopped a call before its answer, for a message, a log line or
+    the ticket log: its name and - for a failure of the network or of the
+    answer only - its text. A request that could not be built is named by
+    its kind alone: h11's refusal names the whole header value - the service
+    token, the ticketing header - with the character it refuses written as an
+    escape, so no search for the secret finds it there (the final review's
+    po-app-4); an address or a body may hold one too."""
+    kind = type(exc).__name__
+    if isinstance(exc, (httpx.LocalProtocolError, UnicodeError)):
+        return f"{kind}: a header's name or value holds a character that cannot be sent - type it again"
+    return f"{kind}: {exc}" if isinstance(exc, httpx.HTTPError) else kind
+
+
 def not_on_roster(exc: PAError) -> bool:
     """PhishAwareness answered that the address is on no roster record - not
     a missing tenant or token (also 404s), not an outage."""
@@ -258,8 +272,9 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
                        headers=forwarded_client(service, client_ip, user_agent, device),
                        timeout=10.0, verify=verify_tls)
     except (httpx.HTTPError, httpx.InvalidURL) as e:
-        log.warning("admin login: PhishAwareness unreachable at %s: %s", url, e)
-        raise PAUnavailable("PhishAwareness is unavailable") from e
+        # its headers carry the service token: its name only when it could not be built (failure_text)
+        log.warning("admin login: PhishAwareness unreachable at %s: %s", url, failure_text(e))
+        raise PAUnavailable("PhishAwareness is unavailable") from None
     if r.status_code == 403 and _says(r, "set_up_first"):
         raise PASetUpFirst("two-step sign-in is not set up")
     if r.status_code == 403 and _says(r, "not_for_the_portal") \
@@ -605,8 +620,8 @@ def _req(conn: PAConn, method: str, path: str, **kw):
                           timeout=15.0, verify=conn.verify_tls, **kw)
     except Exception as e:
         # the service token never reaches a message, a log line or a chained
-        # traceback: h11 names an invalid header value (re-review RR2)
-        text = f"{type(e).__name__}: {e}"
+        # traceback (re-review RR2, failure_text) - nor one that a peer echoed
+        text = failure_text(e)
         for secret in {conn.token, conn.token.strip()} - {""}:
             text = text.replace(secret, "[service token]")
         raise PAError(f"{method} {path}: {text}", kind="network", detail=text,

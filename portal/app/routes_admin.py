@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal, NoReturn
@@ -1125,6 +1126,18 @@ def deactivate_module(module_id: str, admin=Depends(current_org_admin),
 
 
 # --- ticketing integration ---------------------------------------------
+# what a header can carry: its name's own characters (RFC 9110), its value in printable ASCII. Anything
+# else would be refused only when it is sent, with an error that names the whole value (po-app-4)
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,120}")
+_HEADER_VALUE = re.compile(r"[ -~]*")
+HEADER_NAME_REFUSED = ("The auth header's name can hold letters, digits and hyphens - no space, no colon "
+                       "(for example Authorization or X-Api-Key). Nothing was saved.")
+HEADER_VALUE_REFUSED = ("The auth header's value holds a character a header cannot carry - a line break, a "
+                        "tab or a letter outside plain ASCII. Copy it again. Nothing was saved.")
+TOKEN_REFUSED = ("The service token holds a character it cannot have - a line break, a tab or a letter "
+                 "outside plain ASCII. Copy it again from PhishAwareness. Nothing was saved.")
+
+
 class TicketConfigIn(BaseModel):
     enabled: bool = False
     webhook_url: str | None = None
@@ -1157,6 +1170,11 @@ def set_ticket_config(body: TicketConfigIn, admin=Depends(current_org_admin),
     url = (body.webhook_url or "").strip()
     if url and not url.lower().startswith(("http://", "https://")):
         raise HTTPException(400, "webhook_url must be an http(s) URL")
+    name, value = (body.auth_header_name or "").strip(), (body.auth_header_value or "").strip()
+    if name and not _HEADER_NAME.fullmatch(name):
+        raise HTTPException(422, HEADER_NAME_REFUSED)
+    if not _HEADER_VALUE.fullmatch(value):
+        raise HTTPException(422, HEADER_VALUE_REFUSED)
     c.enabled = body.enabled
     if url:
         try:
@@ -1164,9 +1182,9 @@ def set_ticket_config(body: TicketConfigIn, admin=Depends(current_org_admin),
         except HostNotAllowed as e:
             raise HTTPException(400, str(e)) from e
     c.webhook_url = url or None
-    c.auth_header_name = (body.auth_header_name or "").strip() or None
+    c.auth_header_name = name or None
     if body.auth_header_value is not None:
-        c.auth_header_value = body.auth_header_value.strip() or None
+        c.auth_header_value = value or None
     c.system_label = body.system_label or "Jira"
     c.updated_at = datetime.now(timezone.utc)
     db.add(c)
@@ -1221,6 +1239,8 @@ def _connection_after(s, body: SettingsIn) -> tuple[dict, pa.PAConn]:
         out["pa_tenant_id"] = body.pa_tenant_id.strip() or None
     if body.pa_service_token is not None:
         out["pa_service_token"] = body.pa_service_token.strip() or None
+        if not _HEADER_VALUE.fullmatch(out["pa_service_token"] or ""):
+            raise HTTPException(422, TOKEN_REFUSED)
     return out, pa.connection(out["pa_base_url"], out["pa_tenant_id"], out["pa_service_token"],
                               unreadable=unreadable)
 
