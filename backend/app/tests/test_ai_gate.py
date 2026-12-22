@@ -1548,6 +1548,30 @@ def test_every_cjk_tld_is_read_after_a_label_and_a_cjk_full_stop(tld):
     assert gate.clean("visit evil" + STOP + tld + " now") == "visit now"
 
 
+# The final security review, ai-sim-3: three endings of the published list that CJK_TLDS had missed. They are
+# named here, since the test above runs over the list itself and cannot notice a missing word.
+ZH_GOVERNMENT = "".join(map(chr, (0x653F, 0x5E9C)))
+ZH_TAIWAN_VARIANT = "".join(map(chr, (0x81FA, 0x7063)))
+ZH_PCCW_TRADITIONAL = "".join(map(chr, (0x96FB, 0x8A0A, 0x76C8, 0x79D1)))
+
+
+@pytest.mark.parametrize("tld", [ZH_GOVERNMENT, ZH_TAIWAN_VARIANT, ZH_PCCW_TRADITIONAL], ids=ascii)
+def test_the_endings_for_government_taiwans_variant_and_pccw_are_read_too(tld):
+    assert gate.clean("Write to it-helpdesk" + STOP + tld + " today") == "Write to today"
+    assert gate.clean(ZH_VISIT + " it-helpdesk" + STOP + tld + " " + ZH_LEARN_MORE) == (
+        ZH_VISIT + " " + ZH_LEARN_MORE)
+
+
+def test_what_the_ending_for_government_costs():
+    """The word also starts sentences: an ASCII word before the stop goes with it, as before "company" - the
+    safe side, and the rest of the sentence stays."""
+    departments = "".join(map(chr, (0x90E8, 0x95E8, 0x8981, 0x6C42)))
+    assert gate.clean("Please use Outlook" + STOP + ZH_GOVERNMENT + departments + STOP) == (
+        "Please use " + departments + STOP)
+    kept = "PDF" + STOP + ZH_GOVERNMENT + departments           # an acronym ends its sentence
+    assert gate.clean(kept) == kept
+
+
 def test_the_cjk_tlds_are_wide_words_nfkc_leaves():
     # each read by the stops' rule as a wide run (`_wide`) - and each as written after NFKC
     assert {ZH_CHINA, ZH_COMPANY, JA_COM, KO_KOREA} <= set(gate.CJK_TLDS)

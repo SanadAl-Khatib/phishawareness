@@ -325,19 +325,22 @@ def _stop_kind(ch: str) -> str:
 
 
 _STOP_KINDS = _Table(_stop_kind)
-# The CJK and Hangul TLDs a browser reads after a label and a CJK full stop (N3431, gate-5): the delegated
-# ones of the root zone as I know them - cited from memory, not fetched (no request leaves this PC) - the
-# country codes (China in both scripts, Hong Kong, Macao in both, Taiwan in both, Singapore, Korea) and the
+# The CJK and Hangul TLDs a browser reads after a label and a CJK full stop (N3431, gate-5): first written
+# from memory, then compared with the public suffix list in the console's packages (tldts 7.4.16; the final
+# security review, ai-sim-3, which added "government", Taiwan's variant and PCCW's traditional name) - the
+# country codes (China in both scripts, Hong Kong, Macao in both, Taiwan in three, Singapore, Korea) and the
 # generic ones (company, network in both scripts, online, Chinese website, mall, shop, trademark, group, "I
 # love you", mobile twice, games, enterprise, entertainment, fashion, weibo, gossip, public interest,
-# health, information, Guangdong, Foshan, government affairs, shopping, web shop, website, web address,
-# charity, organisation twice, world, books in both scripts, Catholic, the brands' - ICBC, CITIC, Kerry
-# twice, Volkswagen, Unicom, PCCW, Nokia, Philips, Google, Amazon, Temasek, Shangri-La -, news, "dot look",
-# recruiting, restaurant, food, jewellery, home electronics, mail order, expert; in kana: com, "everyone",
-# cloud, store, sale, fashion, point, Google, Amazon; in Hangul: Korea, Samsung, dot com, dot net). A wide
-# word that STARTS with one of them - the longest that fits (N3503) - after a stop that follows a label that
-# is not wide and is no acronym, is read as a TLD, the run cut after it (N3326) - the safe side: the list
-# may miss one, never makes a sentence of an address it holds.
+# health, information, Guangdong, Foshan, government, government affairs, shopping, web shop, website, web
+# address, charity, organisation twice, world, books in both scripts, Catholic, the brands' - ICBC, CITIC,
+# Kerry twice, Volkswagen, Unicom, PCCW in both scripts, Nokia, Philips, Google, Amazon, Temasek, Shangri-La
+# -, news, "dot look", recruiting, restaurant, food, jewellery, home electronics, mail order, expert; in kana:
+# com, "everyone", cloud, store, sale, fashion, point, Google, Amazon; in Hangul: Korea, Samsung, dot com, dot
+# net). A wide word that STARTS with one of them - the longest that fits (N3503) - after a stop that follows a
+# label that is not wide and is no acronym, is read as a TLD, the run cut after it (N3326) - the safe side:
+# the list may miss one, never makes a sentence of an address it holds. The cost: some of them also start
+# sentences, "company" and "government" often, so a sentence that ends in an ASCII word before one loses both
+# words.
 CJK_TLDS = tuple("".join(map(chr, word)) for word in (
     (0x4E2D, 0x56FD), (0x4E2D, 0x570B), (0x9999, 0x6E2F), (0x6FB3, 0x9580), (0x6FB3, 0x95E8),
     (0x53F0, 0x6E7E), (0x53F0, 0x7063), (0x65B0, 0x52A0, 0x5761), (0x516C, 0x53F8), (0x7F51, 0x7EDC),
@@ -356,7 +359,8 @@ CJK_TLDS = tuple("".join(map(chr, word)) for word in (
     (0x30AF, 0x30E9, 0x30A6, 0x30C9), (0x30B9, 0x30C8, 0x30A2), (0x30BB, 0x30FC, 0x30EB),
     (0x30D5, 0x30A1, 0x30C3, 0x30B7, 0x30E7, 0x30F3), (0x30DD, 0x30A4, 0x30F3, 0x30C8),
     (0x30B0, 0x30FC, 0x30B0, 0x30EB), (0x30A2, 0x30DE, 0x30BE, 0x30F3), (0x66F8, 0x7C4D), (0xD55C, 0xAD6D),
-    (0xC0BC, 0xC131), (0xB2F7, 0xCEF4), (0xB2F7, 0xB137)))
+    (0xC0BC, 0xC131), (0xB2F7, 0xCEF4), (0xB2F7, 0xB137),
+    (0x653F, 0x5E9C), (0x81FA, 0x7063), (0x96FB, 0x8A0A, 0x76C8, 0x79D1)))      # ai-sim-3
 # the CJK_TLDS word a wide run starts with, the longest first ("Kerry Hotel" before "Kerry" - N3503)
 _CJK_TLD = re.compile("|".join(sorted(CJK_TLDS, key=len, reverse=True)))
 # an acronym that ends a sentence: the label whole, two to five ASCII capitals - "PDF", "HR", "VPN" (N3326)
