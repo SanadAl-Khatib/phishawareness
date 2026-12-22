@@ -7,8 +7,9 @@ core, how to manage the database schema, and how to tune the headline score.
 
 - **The side menu.** A rail at the left holds the console's mark and name,
   **Collapse sidebar**, the pages this account may open - **Overview**,
-  **People**, **Trends** and, but for a department viewer, **Manage** (these
-  four with an organisation open), **Organisations** (the super
+  **People**, **Trends**, **How this score is calculated** and, but for a
+  department viewer, **Simulations** and **Manage** (these six with an
+  organisation open), **Organisations** and **AI provider** (the super
   administrator) and **To review** (organisation administrators and the super
   administrator) - and at its foot "Your account": the address and the role (a
   department viewer's department too), **Account** (your two-step sign-in and
@@ -123,6 +124,8 @@ CSV UTF-8.
 | Recompute / ingest | Yes | Yes | Yes | - |
 | Manage campaigns & roster | Yes | Yes | Yes | - |
 | Manage users | Yes | Yes | - | - |
+| Local runs (Simulations), in an organisation the super administrator allowed | Yes | Yes | Yes | - |
+| AI provider (the Claude key, the model, the caps) | Yes | - | - | - |
 | Export CSV | Yes | Yes | Yes | Yes (own dept) |
 
 A department viewer's dashboards are their department's: its people, their scores, and only the campaigns that
@@ -550,6 +553,147 @@ organisation may tick "Also check with IPinfo Lite".
   too: a portal cannot read while PhishAwareness is down, so the first summary
   after a start (a minute after it) never says it.
 
+## AI provider: Claude for the local runs (Phase 9c)
+
+Claude, Anthropic's model, can draft the emails of the local runs (next
+section). The super administrator sets it up on the **AI provider** page.
+Nothing is sent to Anthropic until a key is saved there and somebody presses
+Test, Sample draft or, in a run, Draft.
+
+**Before you save a key,** read `SECURITY.md`, section 5 ("Claude and the
+local runs"): it says what Anthropic receives and how long it keeps it. Check
+your own data-protection duties and read Anthropic's usage policy
+(`https://www.anthropic.com/legal/aup`).
+
+**Setting it up.**
+
+1. In the Claude Console, create an API key. Setting a monthly spend limit
+   there as well is a good idea.
+2. Paste it into **Claude API key**. It starts with `sk-ant-api` and two
+   digits, or with `sk-ant-usr-`; any other kind of key is refused. If the
+   browser offers to save the Claude key, decline: the page asks it not to
+   offer, but cannot be sure that it will not.
+3. Tick the organisations that may use Claude. None is ticked at first.
+4. Type the code your authenticator app shows and press **Save**. A new key
+   and a change of the ticked organisations need that code; the model and the
+   caps do not.
+5. Press **Test**. It sends one tiny request with the saved key and model, and
+   says how long the answer took or why it failed. **Sample draft** writes one
+   email for a made-up organisation, as a run's draft is written, and shows
+   its cost.
+
+**The key** is stored encrypted and is never shown again: the page says only
+that it is set, when and by whom. To replace it, paste a new one and save.
+**Remove the key** asks for your code and for a confirmation. There is one key
+for the whole install; a key for each organisation is future work. Every copy
+of the database holds the Claude key as it was when the copy was made,
+encrypted with this install's `ENCRYPTION_KEY`: a backup, the copy a migration
+keeps, the demo's kept copy. Keep them as safe as `backend/.env`. Removing the
+key does not reach those copies. To make it useless, revoke it in the Claude
+Console.
+
+**The model.** Claude Sonnet 5.5 on a new install, or Claude Opus 5.5. When
+the chosen model declines a draft, Anthropic may have another Claude model
+write it; the draft says which one did.
+
+**The caps** bound the use and the spend. Each Test and each sample draft
+counts as a draft. The day is the UTC day: the counts start again at midnight
+UTC.
+
+| Cap | You may set |
+|---|---|
+| **People in a run** | 1 to 10 (10 on a new install); never more than 10 |
+| **Drafts a day** | 1 to 200 (50) |
+| **Dollars a day** | $2.00 to $20.00 ($5.00) |
+
+The dollars are an estimate made from the answer's token counts; the Claude
+Console shows what is really billed. Before each call the server sets aside
+the most it could cost (up to about $1.10 for a draft), so a draft can be
+refused while the day's spend is still below the cap.
+
+**What stops the calls.** Three failures in a row stop every call for five
+minutes. `AI_DRAFTS=off` (or `0`, `false`, `no`) in `backend/.env`, with a
+restart, stops every call until it is taken out; any other value is taken as
+off too, unless it is `on`, `1`, `true` or `yes`. The page says when either is
+so. The Docker setup does not pass this setting on: the root `.env.example`
+says how to add it. While Claude is stopped, declines or fails, a run can use
+the simulated draft (next section).
+
+## Simulations: local runs (Phase 9c)
+
+A local run is a small phishing exercise played on one computer: an email for
+a few made-up people, a demo inbox, one landing page, and the signals that
+come back. It sends no email and needs no GoPhish. Campaigns to real mailboxes
+stay with GoPhish (`docs/INTEGRATIONS_GUIDE.md`).
+
+**What it needs.** The super administrator has ticked the organisation on the
+AI provider page, and the organisation has a company profile. Today only the
+demo's seed writes a profile and the company's events; no page edits them.
+
+**The steps,** on the **Simulations** page:
+
+1. **Make the run:** a name, a tier (1 to 3), an attack vector, and either a
+   whole department or people you pick. **Credential harvest** opens a page
+   with a sign-in form; **Link only** shows the "This was a phishing
+   simulation" page at once. A run takes at most 10 people, or fewer if the
+   super administrator saved a lower number. Each must be active and have an
+   address on a reserved domain: `.example`, `.test`, `.invalid` or
+   `.localhost`.
+2. **Draft the email:** choose the company's events it may use, at most ten,
+   and press Draft. Claude can take up to about two minutes. In a Tier 3 run
+   each email comes from the person's own manager; people with no manager on
+   file get a second, Tier 2 draft. When Claude's draft is not ready, the page
+   says why and offers the simulated draft, or one approved for an earlier
+   run. The simulated draft is a fixed text, labelled "Simulated - not written
+   by Claude" wherever it is shown, and is never used unless you choose it.
+3. **Approve it:** the page shows the draft as one of the run's people will
+   receive it. Read all of it. A draft written again needs an approval of its
+   own.
+4. **Send it:** tick that the run is authorised, and send. Each person's email
+   goes to the demo inbox. A run is sent once.
+5. **Play it:** open a person's email in the demo inbox and press its button;
+   the landing page opens in a new tab. Open and Report phishing in the inbox
+   stand in for the person, and the audit log names you. The live trace shows
+   each person's signals as they come.
+6. **Bring the scores along:** press **Recompute** in the top bar, and People
+   and the Overview count the run.
+7. **End it:** Complete when it is done, Halt to stop it at once. Either way
+   its links record nothing from then on, and the run never starts again.
+
+**What is recorded:** that the email was sent, opened and reported, that the
+link was clicked, how long the page was shown (a stay scores above 10
+seconds), that a credential field was given the focus, that something was
+typed but not sent, and that the form was sent. What was typed is never read
+or sent. A credential field is not only a password field: it is also any field
+whose name, id or autocomplete holds one of these words (pass, pwd, otp,
+secret, user, email, login or account). Both fields of the landing page count.
+
+**Where it works.** Only on the computer that runs the backend, with the
+console opened on `http://localhost:5173`, never on `http://127.0.0.1:5173`: a
+browser would then send the console's cookies to the landing page, which
+answers with the "This was a phishing simulation" page and records nothing. A
+run cannot be followed anywhere else, so not in the Docker setup and not
+behind a reverse proxy: there the landing page answers 404. If the backend
+does not use port 8000, set `SIM_LANDING_BASE` in `backend/.env` to
+`http://127.0.0.1:<port>`.
+
+**In the rest of the console** a run is a campaign: it counts in the scores,
+the Overview, the trends and Campaign alerts, and a department viewer sees it
+there when it reached their department, but never its drafts or its inbox.
+**Manage > Campaigns** lists it as a local run. Its status, tier, attack
+vector and GoPhish link cannot be changed there. Deleting it there deletes its
+drafts, its emails and its events. Removing a person from the roster removes
+their emails.
+
+**The demo.** `Start-Demo.bat` starts the backend and the console on a
+database of their own, `demo/phishawareness-demo.db`, with a made-up
+organisation, its profile, its events and a history; the install's own
+database is not touched. It refuses to start while something else uses port
+8000 or 5173. `Keep-Demo.bat` keeps a copy of that database, and
+`Reset-Demo.bat` puts it back. The `demo` folder holds what was set up in it,
+the password hash, the two-step secret and the Claude key among them: never
+share it.
+
 ## CSV export
 
 The **Export** button in the top bar (and `GET /api/v1/tenants/{tid}/manage/export/employees.csv`)
@@ -573,6 +717,11 @@ The headline HRS can combine a person's campaigns three ways, set via env
 The susceptibility index always uses the weighted mean. Change the mode in
 `.env` (or the environment) and run **Recompute**. Nothing else hard-codes
 the choice - all point values remain in `app/scoring/constants.py`.
+
+**A change of the model moves people's bands** with nothing new done by them,
+and the portal can answer a higher band with remedial training. The same holds
+for an organisation's own choice in **Manage > Settings**. Do not change it
+before or during a demonstration.
 
 Events of a kind this version does not know - a newer version's, read
 after going back to this one - are left out of every score, count and
@@ -677,6 +826,54 @@ app stopped - the steps are there); the `-wal` while a database viewer holds an 
 snapshot or the upkeep job is off; what was deleted before this version;
 copies of the files. Keep copies of the database files as safe as the
 database itself.
+
+### Going back to an earlier version
+
+An earlier version does not start on a database that a newer one has migrated:
+it stops with "Can't locate revision identified by ...". To go back from Phase
+9c to the version before it:
+
+1. Stop the app: every window of it, on every computer that uses the database.
+2. Copy the database. On SQLite, copy `phishawareness.db` together with
+   `phishawareness.db-wal` and `phishawareness.db-shm` if they are there: the
+   newest changes can still be in them. On Postgres, make a dump.
+3. With the newer version's code still in place, undo its migrations from
+   `backend/`:
+
+   ```bash
+   export USE_ALEMBIC=1                 # Windows cmd: set USE_ALEMBIC=1
+   python -m alembic downgrade d8e9f0a1b2c3
+   ```
+
+   Use the backend's own Python (`backend/.venv`) and its own `DATABASE_URL`.
+   While `USE_ALEMBIC=1` is set, a start of the newer version by mistake does
+   not migrate the database again.
+4. Put the earlier version's code in place, unset `USE_ALEMBIC`, and start it.
+
+**What is lost:** the Claude key, the AI provider's settings and day counts,
+the organisations ticked, every draft and every email of the demo inbox.
+**What stays:** the people, the campaigns and all their events, the local
+runs' among them. The earlier version leaves out the "sent" events it does not
+know. The links of the local runs record nothing any more, also after a later
+upgrade.
+
+**The other way,** on SQLite, is the copy the upgrade made:
+`phishawareness.db.pre-<revision>-<time>.bak`. Stop the app, delete the `-wal`
+and `-shm` files, and put the copy in the database's place. Everything done
+since the upgrade is lost.
+
+**Three cautions.** If the earlier version was started on the newer database
+before step 3, it changed nothing but left a copy named
+`phishawareness.db.pre-d8e9f0a1b2c3.bak`. That is a copy of the newer
+database: delete it, or a later start of the earlier version may take it for
+its own. Do not run an earlier version's key rotation on a newer database: it
+does not know the Claude key and leaves it under the old `ENCRYPTION_KEY`. And
+every copy of the database made while Phase 9c ran holds the Claude key, so
+keep it as safe as `backend/.env`, or revoke the key in the Claude Console.
+
+The packages Phase 9c added do no harm to the earlier version. To have exactly
+its own, run `python -m pip install --require-hashes -r requirements-dev.txt`
+in its `backend/`.
 
 ## Continuous integration
 

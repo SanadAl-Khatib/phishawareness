@@ -8,9 +8,9 @@ what make the compromise-depth ladder meaningful:
 | Signal | Emitted when | Depth points | Source |
 |---|---|---|---|
 | `clicked` | landing page loads (the click-through) | 15 | beacon or GoPhish (stored once) |
-| `dwell` (seconds) | page unload / tab hidden | +5 if > 10s | beacon |
+| `dwell` (seconds) | the page has been shown for more than 10 s, and again each time it is hidden or left; the platform keeps the longest | +5 if > 10s | beacon |
 | `field_focus` | a credential-type field is focused | +5 | beacon |
-| `typed_no_submit` | typing occurred but no submit | +10 | beacon |
+| `typed_no_submit` | the page is hidden or left after typing, with the form not sent | +10 | beacon |
 | `submitted` | the form is posted to GoPhish | +30 | **GoPhish webhook only** |
 
 ## Files
@@ -18,6 +18,12 @@ what make the compromise-depth ladder meaningful:
 - **`beacon.js`** - the client beacon. Drop it on the simulation landing page.
 - **`example_landing.html`** - a ready sign-in page wired to the beacon. Its
   inputs have no `name` attribute, so its form posts an *empty* body.
+
+A local run (Phase 9c) needs none of the steps below: the backend serves its
+own landing page with its own copy of the beacon, `backend/app/static/beacon.js`,
+kept byte for byte the same as this one. There the platform makes each person's
+`rid` itself, records a sent form on the server, and takes events only while the
+run is running (`docs/Administration.md`, "Simulations").
 
 ## Who the events belong to
 
@@ -44,7 +50,8 @@ not merely *disallowed* but *impossible by construction*:
 
 - `beacon.js` never reads any input's `.value`, and never inspects keystroke
   characters. "Typing happened" is a boolean; the content is never touched.
-- The only number transmitted is elapsed seconds on the page.
+- The only number transmitted is the seconds the page was shown. Time in the
+  background (another tab, a minimised window) is not counted.
 - The server endpoint (`/api/v1/integrations/beacon/events`) accepts **only**
   `clicked`, `dwell`, `field_focus` and `typed_no_submit`, rejects any event
   carrying a scalar other than `dwell` seconds, and rejects the whole batch if a
