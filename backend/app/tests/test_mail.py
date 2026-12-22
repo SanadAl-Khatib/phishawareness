@@ -639,16 +639,23 @@ def test_outbox_viewer_answers_local_host_names(mail_env, host):
     assert _local().get(f"/dev/outbox/{mid}", headers={"Host": host}).status_code == 200
 
 
-@pytest.mark.parametrize("header", [("Via", "1.1 proxy"), ("X-Forwarded-For", "127.0.0.1"),
-                                    ("Forwarded", "for=127.0.0.1"),
-                                    ("X-Real-IP", "127.0.0.1"),
-                                    ("X-Forwarded-Host", "localhost")])
+# every header that a proxy, a load balancer or a CDN is known to add, one of them alone (the final security
+# review, po-auth-7; N3769): the list of the landing page's tests (the backend's test_local_run_landing.py)
+FORWARDED = ("Forwarded", "Via", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP",
+             "X-Forwarded-Port", "X-Forwarded-Server", "X-Forwarded-Prefix", "X-Forwarded-Anything",
+             "X-Original-Forwarded-For", "X-Original-Host", "X-Client-IP", "X-Cluster-Client-IP",
+             "X-ARR-ClientIP", "True-Client-IP", "CF-Connecting-IP", "CF-Connecting-IPv6", "CF-Ray",
+             "CDN-Loop", "Fastly-Client-IP", "Fly-Client-IP", "X-Azure-ClientIP",
+             "X-Envoy-External-Address", "X-Amzn-Trace-Id")
+
+
+@pytest.mark.parametrize("header", FORWARDED)
 def test_outbox_viewer_refuses_forwarded_requests(mail_env, header):
     """A proxy on this machine (or a trusted X-Forwarded-For) must not make
     a remote visitor look local."""
     mid = send(_invite())
     for path in _viewer_paths(mid):
-        assert _local().get(path, headers=dict([header])).status_code == 404, (header, path)
+        assert _local().get(path, headers={header: "127.0.0.1"}).status_code == 404, (header, path)
 
 
 @pytest.mark.parametrize("site,code", [("cross-site", 404), ("same-site", 404),

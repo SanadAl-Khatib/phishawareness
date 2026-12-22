@@ -9,10 +9,11 @@ answers 404, exactly like an unknown URL, unless ALL of these hold:
     environment (allow-list);
   * the connection comes from loopback and the Host header is a loopback
     name - a DNS-rebinding page connects from loopback but sends its own Host;
-  * no proxy is involved: no X-Forwarded-*/Forwarded/X-Real-IP/Via header
-    (a trusted X-Forwarded-For could make a remote visitor look local). A
-    forwarder on this machine that adds none of them and rewrites Host (a
-    bare nginx proxy_pass, an ssh -R tunnel) cannot be told apart - so the
+  * no proxy is involved: no X-Forwarded-* header and none of the others that
+    proxies, load balancers and CDNs add (_PROXY_HEADERS - N3769; a trusted
+    X-Forwarded-For could make a remote visitor look local). A forwarder on
+    this machine that adds no header at all and rewrites Host (a bare nginx
+    proxy_pass, an ssh -R tunnel) cannot be told apart - so the
     viewer stays off unless PORTAL_DEV_OUTBOX_VIEWER=1;
   * a browser request is not from another site (Sec-Fetch-Site).
 The routes live outside /api. Not part of the API schema. The pages hold
@@ -36,8 +37,12 @@ from app.mail import outbox
 from app.mail.mailer import is_loopback_host
 
 _LOCAL_NAMES = {"localhost", "127.0.0.1", "[::1]"}
-_PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded",
-                  "x-real-ip", "via")
+# what a proxy, a load balancer or a CDN names the client, the first host or its own pass by, beside every
+# X-Forwarded-* (_through_a_proxy) - lower case, as the headers are read
+_PROXY_HEADERS = ("forwarded", "x-real-ip", "via", "x-original-forwarded-for", "x-original-host",
+                  "x-client-ip", "x-cluster-client-ip", "x-arr-clientip", "true-client-ip",
+                  "cf-connecting-ip", "cf-connecting-ipv6", "cf-ray", "cdn-loop", "fastly-client-ip",
+                  "fly-client-ip", "x-azure-clientip", "x-envoy-external-address", "x-amzn-trace-id")
 
 
 def _host_name(host: str) -> str:
@@ -48,12 +53,17 @@ def _host_name(host: str) -> str:
     return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
 
 
+def _through_a_proxy(headers) -> bool:
+    """Whether a proxy says it passed the request on (N3544) - one that says nothing cannot be told apart."""
+    return any(name in _PROXY_HEADERS or name.startswith("x-forwarded") for name in headers.keys())
+
+
 def _local_development_only(request: Request) -> None:
     h = request.headers
     allowed = (settings.is_development() and settings.DEV_OUTBOX_VIEWER
                and request.client is not None and is_loopback_host(request.client.host)
                and _host_name(h.get("host", "")) in _LOCAL_NAMES
-               and not any(name in h for name in _PROXY_HEADERS)
+               and not _through_a_proxy(h)
                and h.get("sec-fetch-site", "none") in ("none", "same-origin"))
     if not allowed:
         raise HTTPException(404, "Not Found")

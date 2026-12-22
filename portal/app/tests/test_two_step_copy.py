@@ -97,6 +97,18 @@ def test_the_recovery_code_alphabet_is_the_backends():
         assert line in setup
 
 
+def test_the_mail_viewers_know_the_same_proxies():
+    """What tells that a request came through a proxy: the backend's viewer, its landing page and the
+    portal's viewer keep one rule (the final security review, po-auth-7; N3769)."""
+    def rule(path):
+        tree = ast.parse(path.read_bytes().decode("utf-8"))
+        return [ast.unparse(node) for node in tree.body
+                if (isinstance(node, ast.Assign) and node.targets[0].id == "_PROXY_HEADERS")
+                or (isinstance(node, ast.FunctionDef) and node.name == "_through_a_proxy")]
+    ours, theirs = rule(PORTAL / "app/routes_dev.py"), rule(BACKEND / "app/api/routes_dev.py")
+    assert len(theirs) == 2 and ours == theirs
+
+
 def test_the_limits_are_the_backends():
     """The numbers a person meets (C10): 5 tries per sign-in and per waiting
     key, 10 wrong codes in 15 minutes or 30 in a day lock checking, the

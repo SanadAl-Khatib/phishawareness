@@ -8,10 +8,10 @@ the JSON API.
 On this PC only, checked in code (decision 19 (1), SR-06): every request is 404 - exactly as an unknown
 address - unless its client is a loopback address, its Host header names exactly the landing base's own host
 (sim_runs.landing_base(): 127.0.0.1 or [::1]) with any port, and it carries no header a proxy adds:
-routes_dev's (Via included; imported, not copied - TR-14), any X-Forwarded one, the other well-known ones
-(FORWARDING - N3544). Asked as the router looks for a route (OnThisPC, N3543): for any other request these
-are not there, so another method, a trailing slash and the rate limit answer as at an unknown address too -
-never 405, a redirect or 429. So the page never loads on `localhost`, the host whose
+any X-Forwarded one and the other well-known ones (N3544) - the mail viewer's rule, imported, not copied
+(routes_dev._through_a_proxy - TR-14, N3769). Asked as the router looks for a route (OnThisPC, N3543): for
+any other request these are not there, so another method, a trailing slash and the rate limit answer as at an
+unknown address too - never 405, a redirect or 429. So the page never loads on `localhost`, the host whose
 cookies hold the console's session (cookies are host-only and not split by port; decision 18 (1)), nor on a
 DNS-rebinding page's own name. Not routes_dev's development clause - this is the demo's - nor its
 Sec-Fetch-Site rule: the link is opened from the demo inbox, on the console's site.
@@ -71,7 +71,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 from starlette.routing import Match
 
-from app.api.routes_dev import _PROXY_HEADERS
+from app.api.routes_dev import _through_a_proxy
 from app.api.security import CSRF_COOKIE, LEGACY_COOKIES, PENDING_COOKIE, PENDING_CSRF_COOKIE, SESSION_COOKIE
 from app.api.sim_runs import landing_base
 from app.db import models as m
@@ -117,12 +117,6 @@ SESSION_COOKIES = tuple(f"{prefix}{name}" for name in (SESSION_COOKIE, CSRF_COOK
 # older JavaScript took for a line break - each written as its \uXXXX escape
 _ESCAPES = (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"), (chr(0x2028), "\\u2028"),
             (chr(0x2029), "\\u2029"))
-# what else a proxy, a load balancer or a CDN names the client, the first host or its own pass by, beside
-# routes_dev's and every X-Forwarded one (R-c-3, N3544) - lower case, as the headers are read
-FORWARDING = ("x-original-forwarded-for", "x-original-host", "x-client-ip", "x-cluster-client-ip",
-              "x-arr-clientip", "true-client-ip", "cf-connecting-ip", "cf-connecting-ipv6", "cf-ray",
-              "cdn-loop", "fastly-client-ip", "fly-client-ip", "x-azure-clientip",
-              "x-envoy-external-address", "x-amzn-trace-id")
 ACTOR = "landing-route"             # the audit rows' actor: the route, not a person (as the beacon's)
 
 
@@ -134,12 +128,6 @@ def landing_host() -> str:
     """The one host the route answers: the landing base's own, as a Host header names it - "127.0.0.1" or
     "[::1]" (landing_base() is always one of the two, with a port)."""
     return urlsplit(landing_base()).netloc.rsplit(":", 1)[0]
-
-
-def _through_a_proxy(headers) -> bool:
-    """Whether a proxy says it passed the request on (N3544) - one that says nothing cannot be told apart."""
-    return any(name in _PROXY_HEADERS or name in FORWARDING or name.startswith("x-forwarded")
-               for name in headers.keys())
 
 
 def on_this_pc(request: Request) -> bool:

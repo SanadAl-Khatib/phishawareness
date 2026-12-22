@@ -266,10 +266,10 @@ def test_a_loopback_client_of_either_family_is_answered(running):
         assert pc(client=ip).get(f"/sim/l?rid={rid}").status_code == 200, ip
 
 
-def test_the_proxy_headers_are_routes_devs_own_via_included():
+def test_the_proxy_rule_is_routes_devs_own_via_included():
     """Imported, not copied (TR-14)."""
-    assert sim_landing._PROXY_HEADERS is routes_dev._PROXY_HEADERS
-    assert "via" in sim_landing._PROXY_HEADERS
+    assert sim_landing._through_a_proxy is routes_dev._through_a_proxy
+    assert "via" in routes_dev._PROXY_HEADERS
 
 
 # R-c-3 (N3544): the headers proxies, load balancers and CDNs name the client, the first host or their own
