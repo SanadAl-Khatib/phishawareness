@@ -404,9 +404,11 @@ their own automation. Every attempt is logged (payload, status, response).
 ```
 
 Config supports an optional auth header (e.g. `Authorization: Bearer ...`) so it
-works with authenticated inbound webhooks. A **Send test ticket** button posts a
-sample payload so integrators can wire and verify the endpoint before any real
-escalation fires.
+works with authenticated inbound webhooks. The stored value goes to the server it
+was saved for and no other: when you change the address to another host, port or
+scheme, type the value again, or it is deleted. A **Send test ticket** button
+posts a sample payload so integrators can wire and verify the endpoint before any
+real escalation fires.
 
 A ticket that the system refused, or that never reached it, is tried again
 every hour. If the call was cut, or no answer came within 15 seconds, the ticket
@@ -514,7 +516,8 @@ two-step sign-in**.
 **Activity.** Organisation administrators have an **Activity** page: the
 newest 200 things that happened to employees' accounts - two-step sign-in set
 up, changed or reset (and by whom), recovery codes used, sign-ins that ran out
-of tries, code checks paused.
+of tries, code checks paused. Changes of Ticketing and Settings are listed there
+too, with the administrator who made them; a secret is named and never shown.
 
 **The upgrade.** The first start of a portal with this version signs every
 employee out once, so that everyone sets two-step sign-in up at their next
@@ -786,7 +789,7 @@ other failure does.
 | `portal_sessions` | Server-side sign-ins (employee or admin): keyed hash of the token, idle / absolute times, where from, why ended; an admin's PhishAwareness session token (encrypted) and which PhishAwareness it is at (`pa_base_url` - the token goes nowhere else); an employee's unfinished sign-in (its stage and wrong-code count) |
 | `portal_user_totp` | An employee's authenticator key (encrypted), the last code step used, a key waiting to replace it, wrong-code counts and pauses |
 | `portal_recovery_codes` | An employee's recovery codes - SHA-256 hashes only, each used once |
-| `portal_audit_log` | What happened to employees' accounts (two-step sign-in set up, changed, reset; recovery codes used; guessing traces) - no foreign keys, so it outlives the account; the Activity page |
+| `portal_audit_log` | What happened to employees' accounts (two-step sign-in set up, changed, reset; recovery codes used; guessing traces) and each change of Ticketing and Settings - no foreign keys, so it outlives the account; the Activity page |
 | `portal_sign_in_allowances` | "Allow until" on the Activity page (Phase 7b): whose, from which countries (none: all), until when, given and removed by whom, on which entry - deleted 90 days after it ended |
 | `portal_network_countries` | The lookup service's answers (Phase 7b): a network (a /24 or /48) and the country it gave - used for a day, deleted after 7 days |
 | `portal_country_lookup_days` | The lookup service's questions per UTC day (Phase 7b): how many were asked and how many could not be - deleted after 90 days |

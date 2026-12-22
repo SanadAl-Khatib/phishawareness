@@ -67,6 +67,23 @@ def _write(db, row, event: str) -> None:
     db.commit()
 
 
+def origin(url: str | None) -> str | None:
+    """The server an address names, as httpx will reach it: scheme, host and
+    port ("https://tickets.example:8443", the scheme's own port left out) -
+    the stored auth header is that server's (the final review's po-app-5).
+    None for no address; one httpx cannot read is only itself."""
+    if not url:
+        return None
+    try:
+        parsed = httpx.URL(url.strip())
+        host = parsed.raw_host.decode("ascii").lower()
+    except (httpx.InvalidURL, UnicodeError, ValueError):
+        return url
+    host = f"[{host}]" if ":" in host else host
+    own = parsed.port in (None, {"http": 80, "https": 443}.get(parsed.scheme))
+    return f"{parsed.scheme}://{host}" + ("" if own else f":{parsed.port}")
+
+
 def _cfg(db):
     return db.query(m.TicketConfig).filter_by(id="singleton").first()
 

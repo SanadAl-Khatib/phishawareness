@@ -870,7 +870,9 @@ must send nothing a person typed, whatever the answer.
 - Operator-configured outbound URLs are **scheme-validated**: the portal ticket
   webhook and PA connection must be `http(s)`, the GoPhish base URL `http(s)`,
   and the LDAP URI `ldap(s)`. These endpoints remain admin/operator-gated and
-  audit-logged (see §5).
+  audit-logged (see §5). The ticket webhook's stored auth header belongs to the
+  server it was saved for: a new scheme, host or port without a new header value
+  deletes it.
 
 **Fail-closed in production**
 - The GoPhish webhook and the landing beacon **reject unsigned/untokened

@@ -1138,6 +1138,15 @@ TOKEN_REFUSED = ("The service token holds a character it cannot have - a line br
                  "outside plain ASCII. Copy it again from PhishAwareness. Nothing was saved.")
 
 
+def _on_record(db: Session, request: Request, admin: dict, action: str, changed: list[str], **detail) -> None:
+    """A change of the portal's own settings on its record (portal_audit_log,
+    the Activity list), in the caller's transaction: who, from where, which
+    fields - a secret by its field's name alone. Nothing changed: no row."""
+    if changed:
+        db.add(m.PortalAuditLog(action=action, actor_id=admin.get("id"), actor_email=admin.get("email"),
+                                ip=client_ip(request), detail={"changed": changed, **detail}))
+
+
 class TicketConfigIn(BaseModel):
     enabled: bool = False
     webhook_url: str | None = None
@@ -1163,9 +1172,23 @@ def get_ticket_config(admin=Depends(current_org_admin), db: Session = Depends(ge
             "system_label": c.system_label}
 
 
+def _header_kept(c: m.TicketConfig, value: str | None) -> bool:
+    """Is `value` the stored auth header as it is? One this server cannot read is no value's twin."""
+    try:
+        return (c.auth_header_value or None) == value
+    except CryptoError:
+        return False
+
+
 @router.put("/ticket-config")
-def set_ticket_config(body: TicketConfigIn, admin=Depends(current_org_admin),
+def set_ticket_config(body: TicketConfigIn, request: Request, admin=Depends(current_org_admin),
                       db: Session = Depends(get_db)):
+    """The ticketing webhook. The stored auth header is the server's it was
+    saved for: when the address names another one (scheme, host or port - an
+    emptied address too) and no value comes with it, the header is dropped,
+    and the answer says so (`auth_header_dropped`). No screen shows it, so a
+    changed address must not be the way to read it (the final review's
+    po-app-5). What changed is on the portal's record."""
     c = db.query(m.TicketConfig).filter_by(id="singleton").first() or m.TicketConfig(id="singleton")
     url = (body.webhook_url or "").strip()
     if url and not url.lower().startswith(("http://", "https://")):
@@ -1175,21 +1198,34 @@ def set_ticket_config(body: TicketConfigIn, admin=Depends(current_org_admin),
         raise HTTPException(422, HEADER_NAME_REFUSED)
     if not _HEADER_VALUE.fullmatch(value):
         raise HTTPException(422, HEADER_VALUE_REFUSED)
-    c.enabled = body.enabled
     if url:
         try:
             check_webhook_url(url)          # not into the portal's own network (H8)
         except HostNotAllowed as e:
             raise HTTPException(400, str(e)) from e
-    c.webhook_url = url or None
-    c.auth_header_name = name or None
+    new = {"enabled": body.enabled, "webhook_url": url or None, "auth_header_name": name or None,
+           "system_label": body.system_label or "Jira"}
+    changed = [field for field, now in new.items() if (getattr(c, field) or None) != (now or None)]
+    before, after = ticket.origin(c.webhook_url), ticket.origin(url)
+    detail, dropped = {}, False
+    if before != after:
+        detail = {"address": after, "address_before": before}       # never the path: some hold a secret
     if body.auth_header_value is not None:
-        c.auth_header_value = value or None
-    c.system_label = body.system_label or "Jira"
+        if not _header_kept(c, value or None):
+            c.auth_header_value = value or None
+            detail["auth_header"] = "set" if value else "removed"
+    elif before != after and not _header_kept(c, None):
+        c.auth_header_value, dropped = None, True
+        detail["auth_header"] = "dropped"
+    if "auth_header" in detail:
+        changed.append("auth_header")
+    for field, now in new.items():
+        setattr(c, field, now)
     c.updated_at = datetime.now(timezone.utc)
     db.add(c)
+    _on_record(db, request, admin, "ticketing_changed", changed, **detail)
     db.commit()
-    return get_ticket_config(admin, db)
+    return {**get_ticket_config(admin, db), "auth_header_dropped": dropped}
 
 
 @router.post("/ticket-config/test")
@@ -1250,6 +1286,15 @@ def _same_connection(a: pa.PAConn, b: pa.PAConn) -> bool:
             == (b.base_url, b.tenant_id, b.token, b.unreadable))
 
 
+def _in_use(db: Session) -> dict:
+    """The settings as the portal goes by them now (the stored ones over the
+    boot values) - what a change is judged by for the record."""
+    conn = pa.resolve_conn(db)
+    return {"pa_base_url": conn.base_url, "pa_tenant_id": conn.tenant_id,
+            "pa_service_token": (conn.token, conn.unreadable),
+            "onboarding_floor": rem.onboarding_floor(db), "inperson_after_days": rem.inperson_days(db)}
+
+
 @router.get("/settings")
 def get_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     rem.ensure_setting(db)
@@ -1287,6 +1332,7 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
             raise StepRefused(403, CONNECTION_CODE, "code_needed")
         _own_code(db, row, code, at="connection", employee=None, unavailable=CONNECTION_UNAVAILABLE)
         s = rem.ensure_setting(db)                      # read again: the answer took a while
+    before = _in_use(db)
     for field, value in new.items():
         if getattr(body, field) is not None:
             setattr(s, field, value)
@@ -1295,6 +1341,11 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
     if body.inperson_after_days is not None:
         s.inperson_after_days = body.inperson_after_days
     s.updated_at = datetime.now(timezone.utc)
+    now = _in_use(db)
+    changed = [field for field in now if now[field] != before[field]]
+    shown = {name: value for field in changed if field != "pa_service_token"
+             for name, value in ((field, now[field]), (f"{field}_before", before[field]))}
+    _on_record(db, request, admin, "settings_changed", changed, **shown)
     db.commit()
     return get_settings(admin, db)
 
