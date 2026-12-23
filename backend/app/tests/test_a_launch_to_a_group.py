@@ -19,6 +19,6 @@ def test_a_launch_to_a_group(fresh_db, case):
 def test_the_guide_says_who_and_what_to_do():
     guide = " ".join((Path(__file__).resolve().parents[3] / "docs" / "INTEGRATIONS_GUIDE.md").read_text(
         encoding="utf-8").split())
-    assert ("A group that still holds somebody who has left is refused (HTTP 409). Push it again first. So is "
-            "one with an address that was removed from the staff list: take the address out of the group in "
-            "GoPhish, or add it to the staff list again.") in guide
+    assert ("A group that still holds somebody who has left is refused (HTTP 409). Push it again first. "
+            "So is one with an address that was removed from the staff list: take the address out of the "
+            "group in GoPhish, or add it to the staff list again.") in guide

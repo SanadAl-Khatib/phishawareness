@@ -19,8 +19,8 @@ LAUNCH = {"name": "Spring", "template": "T", "page": "P", "smtp": "S", "group": 
 ANN, BO = "ann@acme.test", "ben@acme.test"
 SAID = ("{n} people in GoPhish group 'Old list' have left the organisation. "
         "Update the group with 'Push group from roster' first.")
-# not the same way out (N3984): the push would never bring this address, and with no department chosen it puts the
-# whole staff into the group - a group of test mailboxes, of which one was taken off the staff list
+# not the same way out (N3984): the push would never bring this address, and with no department chosen it puts
+# the whole staff into the group - a group of test mailboxes, of which one was taken off the staff list
 REMOVED = ("{n} address(es) in GoPhish group 'Old list' were removed from the staff list. "
            "Take them out of the group in GoPhish, or add them to the staff list again.")
 
