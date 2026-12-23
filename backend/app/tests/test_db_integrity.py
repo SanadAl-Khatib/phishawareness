@@ -216,7 +216,10 @@ def test_postgres_engines_get_pool_and_statement_limits(monkeypatch):
     monkeypatch.setattr(settings, "DB_STATEMENT_TIMEOUT_MS", 15000)
     kw = base.engine_options("postgresql+psycopg2://u:p@db/x")
     assert kw["pool_size"] == 7 and kw["max_overflow"] == 3
-    assert kw["connect_args"] == {"options": "-c statement_timeout=15000"}
+    assert kw["connect_args"] == {"options": "-c timezone=GMT -c statement_timeout=15000"}
+    monkeypatch.setattr(settings, "DB_STATEMENT_TIMEOUT_MS", 0)         # no limit; the zone all the same
+    assert base.engine_options("postgresql+psycopg2://u:p@db/x")["connect_args"] == {
+        "options": "-c timezone=GMT"}
     assert base.engine_options("sqlite:///x.db")["connect_args"] == {"check_same_thread": False,
                                                                "timeout": 30}
 

@@ -142,8 +142,14 @@ def engine_options(url: str) -> dict:
         return {"connect_args": {"check_same_thread": False, "timeout": 30},
                 "pool_pre_ping": True, "future": True, "hide_parameters": hide}
     connect_args = {}
-    if settings.DB_STATEMENT_TIMEOUT_MS > 0 and url.startswith("postgresql"):
-        connect_args["options"] = f"-c statement_timeout={settings.DB_STATEMENT_TIMEOUT_MS}"
+    if url.startswith("postgresql"):
+        # A time comes back in the connection's zone, by default the server's, and the driver cannot read the
+        # last hours of year 9999, or the first of year 1, in every zone: one such event stopped its
+        # organisation's scores (N3864). GMT by that name, which is built in: "UTC" needs the server to have
+        # its zone files
+        connect_args["options"] = "-c timezone=GMT"
+        if settings.DB_STATEMENT_TIMEOUT_MS > 0:
+            connect_args["options"] += f" -c statement_timeout={settings.DB_STATEMENT_TIMEOUT_MS}"
     return {"connect_args": connect_args, "pool_size": settings.DB_POOL_SIZE,
             "max_overflow": settings.DB_MAX_OVERFLOW, "pool_pre_ping": True, "future": True,
             "hide_parameters": hide}

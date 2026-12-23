@@ -67,6 +67,44 @@ def test_the_database_is_postgres():
     assert base.engine.dialect.name == "postgresql"
 
 
+@pytest.mark.parametrize("zone", ["<+03>-3", "<-05>5"], ids=["UTC+3", "UTC-5"])
+@pytest.mark.parametrize("when", ["9999-12-31T23:59:59Z", "0001-01-01T00:00:00Z"],
+                         ids=["the last", "the first"])
+def test_an_event_at_the_edge_of_time_stops_nothing_whatever_the_databases_zone(zone, when):
+    """out-2 of the check of the fixes (N3864): stored, and then not readable on a server east (or west) of
+    UTC, whose zone a connection has by default: the scores, the trend and the campaign's edit were a 500."""
+    from sqlalchemy import text
+
+    def set_zone(words):
+        with create_engine(PG, isolation_level="AUTOCOMMIT").connect() as c:
+            c.execute(text(f'ALTER DATABASE "{make_url(PG).database}" {words}'))
+    set_zone(f"SET timezone TO '{zone}'")
+    bind = base.engine
+    try:
+        base.engine = create_engine(PG, **base.engine_options(PG))
+        base.SessionLocal.configure(bind=base.engine)
+        client = TestClient(app, raise_server_exceptions=False)
+        tid, auth = _org(client, n_employees=3, n_campaigns=1)
+        with base.SessionLocal() as s:
+            cid = s.query(m.Campaign.id).filter_by(tenant_id=tid).first()[0]
+            eid = s.query(m.Employee.id).filter_by(tenant_id=tid).first()[0]
+        api = f"/api/v1/tenants/{tid}"
+        one = {"campaign_id": cid, "employee_id": eid, "event_type": "clicked", "occurred_at": when}
+        assert client.post(f"{api}/events", headers=auth, json={"events": [one]}).status_code == 200
+        assert [r.status_code for r in (
+            client.post(f"{api}/recompute", headers=auth), client.get(f"{api}/dashboard/trend", headers=auth),
+            client.patch(f"{api}/manage/campaigns/{cid}", headers=auth, json={"scheduled_at": when}),
+            client.get(f"{api}/manage/campaigns", headers=auth))] == [200] * 4
+        with base.SessionLocal() as s:
+            assert s.query(m.InteractionEvent).filter_by(
+                tenant_id=tid, occurred_at=datetime.fromisoformat(when)).count() == 1
+    finally:
+        base.engine.dispose()
+        base.engine = bind
+        base.SessionLocal.configure(bind=bind)
+        set_zone("RESET timezone")
+
+
 def test_timestamps_round_trip_as_the_same_instant_in_utc():
     """M8 on timestamptz: an offset time comes back as the same instant, UTC."""
     with base.SessionLocal() as s:
