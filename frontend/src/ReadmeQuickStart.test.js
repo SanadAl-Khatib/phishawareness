@@ -3,8 +3,11 @@
 // person who followed the README stopped at the second step. Its quick start is held here to what is there now - the
 // API window's one-time setup code, the console's setup screen, "Load sample data" on the Organisations page, and the
 // demo's own launcher - all read as files.
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
 import { expect, test } from "vitest";
-import { flat, isThere, part, read } from "./test/documents.js";
+import { flat, isThere, one, part, read } from "./test/documents.js";
 
 const README = "README.md";
 const UI = "frontend/src/components";
@@ -78,4 +81,29 @@ test("the demo of a local run: its launcher, and where its steps are", () => {
   expect(launcher).toContain("%DEMO_DIR:\\=/%/phishawareness-demo.db");
   expect([...launcher.matchAll(/^start "([^"]+)"/gm)].map(([, title]) => title)).toEqual(["PhishAwareness demo - API",
     "PhishAwareness demo - console"]);
+});
+
+// The final security review's docs-12 and scripts-7, chat 75: both lists named files that were not there, and the start
+// page left guides out
+test("the two lists of the documents: every file they lead to is there, and no guide of docs/ is missing", () => {
+  const start = read("docs/00_START_HERE.html");
+  const page = [...start.matchAll(/href="([^"]+)"/g)].map((found) => found[1]);
+  const list = [...part(README, "## Documentation").matchAll(/\]\(([^)]+)\)/g)].map((found) => found[1]);
+  expect(page).toHaveLength(16);
+  for (const file of page) expect(isThere(file.startsWith("../") ? file.slice(3) : `docs/${file}`), file).toBe(true);
+  for (const file of list) expect(isThere(file), file).toBe(true);
+  // the presenter's own page is in neither: make-submission.ps1 has its name, and no other file may
+  const leftOut = one("make-submission.ps1", /\r\n\$LeftOut = @\(\r\n([\s\S]*?)\r\n\)\r\n/);
+  const guides = readdirSync(join(process.cwd(), "..", "docs")).filter((name) => /\.(?:md|pdf|pptx)$/.test(name)
+    && !leftOut.includes(`docs/${name}`));
+  expect(guides.length).toBeGreaterThan(10);
+  for (const name of guides) {
+    expect(page, name).toContain(name);
+    expect(list, name).toContain(`docs/${name}`);
+  }
+  // what the September files say of the platform is that day's: both lists say so
+  for (const text of [part(README, "## Documentation"), flat(start)]) {
+    expect(text).toMatch(/15 September 2026 and describe the platform of that day, before two-step sign-in and the local runs/);
+  }
+  for (const text of [flat(read(README)), flat(start)]) expect(text).not.toMatch(/\b119\b|\bpinned-alg|double-submit/);
 });
