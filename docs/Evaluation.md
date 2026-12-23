@@ -379,7 +379,7 @@ prove it.
 
 ## 5. Software correctness (supporting)
 
-The last full run of all tests was on 23 December 2026, at commit `7e2aa573`, and
+The last full run of all tests was on 23 December 2026, at commit `fa7e85b0`, and
 no test failed:
 
 | Suite | Passed | Command | Folder |

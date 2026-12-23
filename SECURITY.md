@@ -1657,7 +1657,7 @@ Every package is pinned with its hash, and the installs refuse one that does not
 match. The continuous integration asks for known weaknesses each time:
 `pip-audit` for the packages of both apps, on Linux and on Windows, and
 `npm audit` for the console's, which fails from the level "high" on. The last
-recorded run of these audits, on 23 December 2026 at commit `7e2aa573`, found
+recorded run of these audits, on 23 December 2026 at commit `fa7e85b0`, found
 nothing.
 
 ## 8. Reporting a weakness
