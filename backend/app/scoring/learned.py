@@ -27,7 +27,7 @@ from types import MappingProxyType
 
 SOURCE = ("The team's study of the weights by Saad Thibian - his report and result files of 28 November "
           "2026: his logistic regression's learned weights (results_extra.json) and his searched formula "
-          "(searched_weights.json); his scripts re-run in Phase 9b, which matched them (15 December 2026). "
+          "(searched_weights.json). We ran his scripts again on 15 December 2026 and got the same numbers. "
           "docs/Evaluation.md records the study and what was kept.")
 DATE = date(2026, 11, 28)
 UNITS = ("Points of a campaign's depth, as today's CD_POINTS. The two learned columns - engages (did the "
@@ -49,8 +49,8 @@ CAVEATS = (
     "His searched formula was chosen on validation (the campaigns of January to April 2026) and counts a "
     "campaign the person ignored as zero risk; equally good weight sets put 0.1 % to 4.4 % of the test rows "
     "in High or Critical - a choice about the bands, not about accuracy.",
-    "Not adopted as they are: at Phase 9b's Gate 1 (15 December 2026) the half-life moved from 90 to 180 "
-    "days, the blend and the -10 credit for a report were kept, and every other weight stayed as it was.",
+    "Not adopted as they are: on 15 December 2026 the half-life moved from 90 to 180 days, the blend and the "
+    "-10 credit for a report were kept, and every other weight stayed as it was.",
 )
 
 
