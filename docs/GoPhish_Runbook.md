@@ -92,8 +92,9 @@ last part of the address of the campaign's page (`/campaigns/<number>`). Make
 the campaign here before the first sync: **Manage > Campaigns**, **+ New
 campaign**, with its tier, its vector and the number under **GoPhish campaign id
 (optional)**. Without that, **Sync now** adds it as Tier 2 and
-`credential_harvest`, and only the API can change those two
-(`docs/lure_tier_definitions.md`, section 5).
+`credential_harvest`, and you cannot correct those two afterwards, neither in
+the console nor with a service token (`docs/lure_tier_definitions.md`,
+section 5).
 
 ## 5. Run it, then score
 
@@ -116,7 +117,10 @@ campaign**, with its tier, its vector and the number under **GoPhish campaign id
 before that what keeps its signals away: on a new install the platform takes
 none from a GoPhish page, and a tracker blocker can stop the script
 (`docs/GoPhish_Integration.md`, section 5). The console's panel **Landing-page
-beacon** has the address, the token and the snippet ready to paste.
+beacon** has the address and the snippet, and shows the token once, when you
+press **Generate**. Before you paste the snippet, replace `beacon.js` in its
+last line with the full address where you host the file. With the name alone, a
+GoPhish page does not load the script, and nothing says so.
 
 ## If something does not work
 
@@ -124,8 +128,8 @@ beacon** has the address, the token and the snippet ready to paste.
 |---|---|---|
 | **Save & connect** is refused, with `INTEGRATION_HOST_ALLOWLIST` in the message | GoPhish is on another computer that the installation does not allow | name it there (`docs/INTEGRATIONS_GUIDE.md`, section 1) |
 | **Ping** fails with a 401 | the secret in GoPhish is not the one here | **Rotate** the secret in the console and enter the new one in GoPhish. With several organisations each needs its own: outside development `GOPHISH_WEBHOOK_SECRET` in `backend/.env` is then not used |
-| the webhook's answer is `{"status":"unmapped"}` | the campaign has no link (its `external_ref` is empty or another number), or the person is not on the staff list | link the campaign or add the person; then **Sync now**, which brings what was missed |
+| the API window shows a line "gophish webhook unmapped", with the reason at its end | the campaign has no link (its `external_ref` is empty or another number), or the person is not on the staff list | link the campaign or add the person; then **Sync now**, which brings what was missed |
 | the stay, the focus and the typing are missing | the page's address is not in `CORS_ORIGINS`, or the browser stopped the script | `docs/GoPhish_Integration.md`, section 5; nothing says so on the screen |
-| the script's post gets a 401 | `token` in the page is not the one here | **Rotate** "Beacon ingest token" and put the new value into `window.PHISH_BEACON`, or make `BEACON_INGEST_TOKEN` in `backend/.env` the same |
+| the script's post gets a 401 | `token` in the page is not the one here | **Rotate** "Beacon ingest token" and put the new value into `window.PHISH_BEACON`. `BEACON_INGEST_TOKEN` in `backend/.env` counts only while no token was made in the console |
 | the script's post gets a 422 | it holds a field the platform does not take | right as it is: the script sends the kind of a signal and the seconds of a stay, and nothing else is taken |
 | the scores did not change after a campaign | nobody has recomputed; the nightly recompute runs once a night (02:00 by the server's local clock by default, `NIGHTLY_RECOMPUTE_AT`; in Docker the container's clock, UTC unless docker-compose.yml gives it a zone; off with `NIGHTLY_RECOMPUTE=0`) and cannot be run by hand | **Recompute**, which counts the new events at once |
