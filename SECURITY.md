@@ -21,10 +21,11 @@ It was done in passes. An audit on 25 September 2026 listed 46 findings, and all
 of them are closed. Every later phase of the work ended with reviews of its own.
 On 22 December the whole product was read again at commit `4551a37`, by nine
 reviewers and a second one for each finding who tried to disprove it. Nothing
-critical or high was reported. 19 findings of medium and 49 of low weight were
-confirmed, some of them the same defect found twice, and a last reader added ten
-more, three of them medium. What needed a change of the code was changed on 22
-and 23 December. What was accepted or left for later is in section 5.
+critical or high was reported. 19 findings of medium weight, 49 of low weight and
+9 smaller ones were confirmed, some of them the same defect found twice, and a
+last reader added ten more, three of them medium. What needed a change of the
+code was changed on 22 and 23 December. What was accepted or left for later is in
+section 5.
 
 The reviewers were AI agents (Claude), directed by the project's author. No
 outside company has tested the product, and it has not yet run on a public
