@@ -27,9 +27,12 @@ last reader added ten more, three of them medium. What needed a change of the
 code was changed on 22 and 23 December. Those changes were then reviewed in the
 same way, which found 27 more points: two medium ones, none above. What was
 changed for these, and what was added on 23 December, was reviewed again in
-several smaller rounds. They found 51 points, some of them twice: nine medium
-ones, none above, most of them about the GoPhish sync. All of this was settled on
-23 December. What was accepted or left for later is in section 5.
+several smaller rounds. They found 59 points, some of them twice: fourteen medium
+ones, none above, most of them about the GoPhish sync. The last round followed a
+fault that the tests on GitHub found on 23 December: when two administrators saved
+two addresses of GoPhish at the same moment, the key of the new address could go to
+the old one. An address and its secret are read together now, in both apps. All of
+this was settled on 23 December. What was accepted or left for later is in section 5.
 
 The reviewers were AI agents (Claude), directed by the project's author. No
 outside company has tested the product, and it has not yet run on a public
@@ -1654,7 +1657,7 @@ Every package is pinned with its hash, and the installs refuse one that does not
 match. The continuous integration asks for known weaknesses each time:
 `pip-audit` for the packages of both apps, on Linux and on Windows, and
 `npm audit` for the console's, which fails from the level "high" on. The last
-recorded run of these audits, on 23 December 2026 at commit `9ec1b08c`, found
+recorded run of these audits, on 23 December 2026 at commit `7e2aa573`, found
 nothing.
 
 ## 8. Reporting a weakness

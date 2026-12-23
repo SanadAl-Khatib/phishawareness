@@ -379,27 +379,29 @@ prove it.
 
 ## 5. Software correctness (supporting)
 
-The last full run of all tests was on 23 December 2026, at commit `9ec1b08c`, and
+The last full run of all tests was on 23 December 2026, at commit `7e2aa573`, and
 no test failed:
 
 | Suite | Passed | Command | Folder |
 |---|---|---|---|
-| Backend | 8,786 | `python -m pytest app/tests -q` | `backend` |
-| Backend on PostgreSQL 16 | 364 | `python -m pytest app/tests/test_postgres.py -q` | `backend` |
-| Portal | 3,089 | `python -m pytest app/tests -q` | `portal` |
+| Backend | 8,792 | `python -m pytest app/tests -q` | `backend` |
+| Backend on PostgreSQL 16 | 370 | `python -m pytest app/tests/test_postgres.py -q` | `backend` |
+| Portal | 3,101 | `python -m pytest app/tests -q` | `portal` |
 | Portal on PostgreSQL 16 | 14 | `python -m pytest app/tests/test_nul_refused_on_postgres.py -q` | `portal` |
-| Console | 4,152 | `npm test` | `frontend` |
+| Console | 4,154 | `npm test` | `frontend` |
 | Portal's page | 1,972 | `npm run test:portal` | `frontend` |
 
-That is 18,377 tests. A test that runs with five inputs counts as five. The
+That is 18,403 tests. A test that runs with five inputs counts as five. The
 backend skipped 5 more and the portal 2: they need file permissions that Windows
 does not have, or an account that may create symbolic links, or they are the
 PostgreSQL files, which run by themselves with `TEST_POSTGRES_URL` set. The numbers
 grow with the code; each command prints today's.
 
 On the same day the tests of the backend, the portal, the console and the portal's
-page ran once more in a fresh copy of the repository, without any local file and in
-UTC, as on GitHub. The numbers were the same.
+page also ran in a fresh copy of the repository, without any local file and in UTC,
+as on GitHub, and none failed. GitHub's own run then found one fault that had never
+shown here, in the tests on PostgreSQL: a key that could go to an address saved a
+moment before. It was corrected, and the full run above is the one after that.
 
 Where to look in `backend/app/tests`:
 
