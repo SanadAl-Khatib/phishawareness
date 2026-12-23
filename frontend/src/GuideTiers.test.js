@@ -23,6 +23,14 @@ test("Manage chooses the tier and the vector for a new campaign, and only shows 
     /\n@router\.patch\("\/campaigns\/\{campaign_id\}"[^\n]*\)\n([\s\S]*?)\n\n\n/);
   expect(patch).toContain("c.tier = body.tier");
   expect(patch).toContain("c.attack_vector = m.AttackVector(body.attack_vector)");
+  // ... for a person signed in alone: no service token opens it (chat 76, G75)
+  expect(text).toContain("A service token cannot change them either");
+  expect(text).toContain("refuses every service token.");
+  expect(patch).toContain("Depends(_MANAGE)");
+  expect(read("backend/app/api/manage/common.py")).toContain('_MANAGE = require_roles("org_admin", "operator")');
+  const security = read("backend/app/api/security.py");
+  expect(security).toMatch(/\ndef require_roles\([\s\S]{0,260}?def _dep\(user: CurrentUser = Depends\(get_current_user\)\)/);
+  expect(security).toMatch(/if not by_cookie and service_tokens\.looks_like\(token\):\n\s+raise HTTPException\(status\.HTTP_403_FORBIDDEN, SERVICE_TOKEN_REFUSED\)/);
   // a local run's never change
   expect(patch).toContain("refuse_edit(db, c, status=body.status, tier=body.tier, vector=body.attack_vector,");
   expect(text).toContain("For a local run, choose both when you make it on the **Simulations** page. They never change");
@@ -31,7 +39,11 @@ test("Manage chooses the tier and the vector for a new campaign, and only shows 
 test("a campaign that a sync brings in: the tier and the vector it starts with", () => {
   const [, tier, vector] = read("backend/app/integrations/gophish_sync.py")
     .match(/ camp = m\.Campaign\([\s\S]{0,300}?\btier=(\d),\s*attack_vector=m\.AttackVector\.(\w+),/);
-  expect(setting()).toContain(`comes in with **Sync now** gets Tier ${tier} and \`${vector}\`.`);
+  expect(setting()).toContain(`comes in with **Sync now** gets Tier ${tier} and \`${vector}\`, and you cannot correct that afterwards.`);
+  // one made here first, with its GoPhish number, is found and keeps its own (chat 76, G75)
+  expect(setting()).toContain("**Sync now** then finds it and keeps them.");
+  expect(read("backend/app/integrations/gophish_sync.py"))
+    .toMatch(/ camp = linked_campaign\(db, tenant_id, ext\)\n[\s\S]{0,400}? if camp is None:\n[\s\S]{0,300}? camp = m\.Campaign\(/);
 });
 
 test("a mixed campaign: only the sample's people have a vector of their own; a real one is scored as one vector", () => {
