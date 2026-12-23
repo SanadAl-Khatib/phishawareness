@@ -80,10 +80,12 @@ In **Manage > Integration**, on the panel **Directory sync**, choose **Azure AD
    **Client secret**, and press **Save & test**. All three are needed.
    "connected - directory reachable" means that Microsoft Graph answered. The
    directory ID has the form `00000000-0000-0000-0000-000000000000`; one of the
-   directory's domain names, such as `contoso.com`, does as well, and anything
-   else is refused. The secret is not shown again.
-2. **Preview** shows the first 15 people as the staff list would have them.
-   Check departments and job titles.
+   directory's domain names, such as `contoso.com`, does as well. A text with
+   other characters than letters, digits, dots and hyphens is refused at once.
+   The secret is not shown again.
+2. **Preview** shows the first 15 people with the values the staff list would
+   get. People whose account is disabled are shown too, but the import does not
+   add them. Check departments and job titles.
 3. **Import users** writes the directory into the staff list and says how many
    people were new, updated and skipped (a record with no address, or a new one
    whose account is disabled), of how many. A record with a text that holds a
@@ -105,14 +107,18 @@ the organisation risk uses that. Without a department a person gets
 A person already on the list is found by the directory's own id, and after that
 by address. So somebody whose address changed stays the same person, with their
 history. Every import writes the directory's values again, over anything changed
-by hand in the staff list, the seniority included.
+by hand in the staff list, the seniority included. Somebody you marked as
+departed is active again after it if their directory account is still enabled,
+so disable the account first.
 
 Somebody whom the directory listed before and lists no longer, or whose account
 is disabled, is marked as inactive, and as active again when they come back.
-People added by CSV, by hand or from GoPhish are never marked. If the directory
-answers with nobody at all, nobody is marked either, because that is more likely
-a wrong filter than an empty company. While both directories are connected, each
-marks only the people it brought.
+People added by CSV, by hand or from GoPhish are left alone as long as the
+directory has never listed their address. Once an import has found them there,
+they are marked like everybody else. If the directory answers with nobody at
+all, nobody is marked, because that is more likely a wrong filter than an empty
+company. While both directories are connected, each marks only the people it
+brought or was the first to find.
 
 A name, department, job title or office that is longer than the staff list holds
 (200, 120, 160 and 160 characters) is cut to that length. An address above 200
@@ -199,8 +205,8 @@ On the panel **GoPhish campaign control**:
    sending profiles and groups of your GoPhish.
 2. Build the target group: a **Group name**, and a **Department**, spelled as in
    the staff list, or nothing for everyone. **Push group** sends the active
-   people of the staff list to GoPhish. Pushing the same name again brings the
-   group up to date.
+   people of the staff list to GoPhish. Pushing the same name again replaces
+   everybody in that group, also in a group you made in GoPhish by hand.
 3. Fill in the campaign's name, **Email template**, **Landing page**, **Sending
    profile**, **Target group** and **Phishing URL**, the address where people
    reach GoPhish's landing page. **Difficulty tier (scoring)** and **Vector**
@@ -239,9 +245,10 @@ nightly one.
 
 A campaign that was started in GoPhish comes in with **Sync now** too, as Tier 2
 and `credential_harvest`. Recipients who are not on the staff list are added to
-it, with the department "Imported". If the tier or the vector is wrong, correct
-it through the API (`docs/lure_tier_definitions.md`, section 5): the console
-shows both but cannot change them.
+it, with the department "Imported". You cannot correct the tier or the vector
+afterwards, neither in the console nor with a service token. So make the campaign
+first, in **Manage > Campaigns**, with its GoPhish number, tier and vector:
+**Sync now** then keeps them (`docs/lure_tier_definitions.md`, section 5).
 
 If the connection breaks after GoPhish has the launch, the console says that the
 campaign may have gone out. Do not launch it again: press **Sync now** first. A
