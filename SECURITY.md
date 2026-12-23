@@ -36,7 +36,7 @@ server with real users.
 |---|---|---|
 | Console user (organisation administrator, operator, department viewer) | The password, then a code from an authenticator app or a recovery code. That starts a session on the server; the browser holds its token in an httpOnly cookie | Their own organisation. A department viewer: their department |
 | Super administrator (one for each install) | The same | Every organisation. The first request of a sign-in for an organisation's data is written to that organisation's audit log; when it cannot be written, the request is refused |
-| Portal employee | An account of the portal's own: the password, then a code; a session as above | Their own training, the policies and the record of their own sign-ins |
+| Portal employee | An account of the portal's own: the password, then a code; a session as above | Their own training, their own risk score and band, the policies and the record of their own sign-ins |
 | Portal administrator | A console account that is an administrator or an operator. The portal has the backend check the password and the code, and keeps the token of the session this starts, encrypted, on its own server | The one organisation the portal serves |
 | An organisation's script | A service token (`Authorization: Bearer pa_svc_...`) with named scopes and an end date | Only the endpoints of its scopes, for its own organisation |
 | GoPhish | A webhook signed with HMAC-SHA256 | Adds events, as metadata, to one organisation |
@@ -159,8 +159,8 @@ A sign-in, a sign-out and a change of two-step sign-in wait at most 5 seconds
 for a busy database. After that the answer is a 503 with `Retry-After` and
 nothing is written: a sign-out refused in this way leaves the session running,
 and the page says so. The time of the last request is written once a minute at
-most and is skipped when the database is busy, so a session can end up to a
-minute early, never late.
+most, so a session can end up to a minute early, never late. While the database
+is busy that write is skipped, and the session can then end earlier still.
 
 ### Requests from another site or another tab
 
@@ -177,12 +177,13 @@ out, and the tab does not hear when or where the other account signed in. A
 request without the header is not refused, and an unfinished sign-in is not
 compared.
 
-The first step of a sign-in is refused (403, no password looked at) when the
-browser marks the request as another site's (`Sec-Fetch-Site`), unless, for the
-console, it comes from an origin in `CORS_ORIGINS`. An answer removes the
-cookies of an unfinished sign-in or of the console's session only for a request
-that brought them, so another site's link or form can neither end a sign-in nor
-sign anybody out.
+The first step of a console user's or an employee's sign-in is refused (403, no
+password looked at) when the browser marks the request as another site's
+(`Sec-Fetch-Site`), unless, for the console, it comes from an origin in
+`CORS_ORIGINS`. The portal's administrator sign-in does not make this check. An
+answer removes the cookies of an unfinished sign-in or of the console's session
+only for a request that brought them, so another site's link or form can neither
+end a sign-in nor sign anybody out.
 
 Both pages cover themselves when they are left. A page that the browser gives
 back from its back-forward cache (Back or Forward) is covered before it can show
@@ -335,8 +336,9 @@ user management:
 - `GET /sign-in-countries` reads the organisation's trusted countries;
 - `POST /security-alerts` and `POST /review-summary` have the backend email the
   organisation's administrators, in the backend's own words. There is at most
-  one alert an hour for an employee and kind, 50 a day for the organisation (and
-  100 of the two country kinds), and one summary a day.
+  one alert an hour for an employee and kind (for the two country kinds, for
+  each country as well), 50 a day for the organisation (and 100 of the two
+  country kinds), and one summary a day.
 
 The same token proves the address that the portal forwards with an
 administrator's sign-in. So whoever steals it can read the staff list with its
@@ -398,14 +400,15 @@ with a line in the log; the entry stays on the portal's Activity page.
 
 A sign-in that stopped after the right password is emailed to the owner 15
 minutes after its time ran out (at the portal's administrator pages 15 minutes
-after the try), unless a completed sign-in followed. The same goes for a session
-paused on a new network that nobody confirmed, 15 minutes after the pause. There
-is at most one such email an hour, and it lists up to 10 of them. Wrong
-passwords for an existing account are counted in memory by the minute, so the
-refusal takes no longer for it, and written by the upkeep job. They stand on the
-owner's Security page and are never emailed; 20 within an hour put one entry a
-day on the "To review" list. A wrong password for an unknown address leaves
-nothing.
+after the try), unless a completed sign-in followed. The same goes for a console
+or an employee's session paused on a new network that nobody confirmed, 15
+minutes after the pause. A session in the portal's administrator pages is paused
+too, but nobody is emailed about the pause (section 5). There is at most one
+such email an hour, and it lists up to 10 of them. Wrong passwords for an
+existing account are counted in memory by the minute, so the refusal takes no
+longer for it, and written by the upkeep job. They stand on the owner's Security
+page and are never emailed; 20 within an hour put one entry a day on the "To
+review" list. A wrong password for an unknown address leaves nothing.
 
 "To review" is a list for administrators: the console's page of that name, and
 the portal's Activity page for employees. It holds the high-risk events, the
@@ -507,13 +510,13 @@ organisation ticks. Only a network's first address goes to
 The token travels in a header, no redirect is followed, and a question ends
 after 5 seconds. A network is asked about when the file calls it inside; under
 Block also when it does not, so that the time a code takes says nothing about
-the list. An answer is kept for 24 hours. The service can add a stop and never
-remove one: outside is what either source calls outside. At a sign-in Block
-waits 2 seconds at most, and a later answer counts from the session's next
-request. Three failures in a row stop the questions for 5 minutes, and at most
-10,000 go out a day (`COUNTRY_LOOKUP_DAILY_MAX`), 50 for one account in each
-process. Without an answer the file decides alone, and the daily summary says
-how often that was.
+the list. An answer is used for 24 hours and deleted after 7 days. The service
+can add a stop and never remove one: outside is what either source calls
+outside. At a sign-in Block waits 2 seconds at most, and a later answer counts
+from the session's next request. Three failures in a row stop the questions for
+5 minutes, and at most 10,000 go out a day (`COUNTRY_LOOKUP_DAILY_MAX`), 50 for
+one account in each process. Without an answer the file decides alone, and the
+daily summary says how often that was.
 
 The lookup's data is under CC BY-SA 4.0. Its credit line, "IP address data is
 powered by IPinfo", linked to `https://ipinfo.io`, stands wherever one of its
@@ -557,7 +560,7 @@ Each route either serves an account its own affairs or names the roles it takes
 Organisations and the AI provider page belong to the super administrator alone.
 An organisation administrator invites, changes and removes operators and
 department viewers; organisation administrators are the super administrator's.
-An operator can delete any campaign of the platform with all its events and
+An operator can delete any campaign of their organisation with its events and
 scores, and any person with theirs. That cannot be undone, and the audit log
 keeps the deleted one's id, not its name.
 
@@ -587,7 +590,9 @@ does not tell which organisations exist.
 
 An install with one organisation may use a server-wide secret and token
 (`GOPHISH_WEBHOOK_SECRET`, `BEACON_INGEST_TOKEN`). With several, each needs its
-own, or its events are refused.
+own: outside a development environment its events are refused without one. In a
+development environment, which is the default, the server-wide ones serve every
+organisation, and while none is set, unsigned events are taken.
 
 The webhook answers an event it cannot place with a reason code alone
 (`campaign_not_linked`, `employee_not_found`): the address, sent back, would let
@@ -646,8 +651,8 @@ portal's start blanks both columns.
 
 ### Connections to outside services
 
-An administrator types some of the addresses the server then calls, so each is
-checked before it is saved and again before a call.
+An administrator types some of the addresses the server then calls. These are
+checked before they are saved and again before a call:
 
 - GoPhish and LDAP: `http(s)` or `ldap(s)`, and a host that the server's
   operator allows. These are the server's own `GOPHISH_API_URL` and `LDAP_URI`,
@@ -662,6 +667,10 @@ checked before it is saved and again before a call.
 - Entra: Microsoft's two hosts, `login.microsoftonline.com` and
   `graph.microsoft.com`, and no other. The directory id an administrator types
   can only be an id or a domain name.
+
+The portal's own connection to PhishAwareness is checked against no list of
+hosts. Its address must begin with `http://` or `https://`, and changing it
+needs the administrator's own code (section 5).
 
 None of these calls follows a redirect, and LDAP referrals are not followed. An
 answer has an end: 60 seconds and 50 MB for GoPhish, Entra and LDAP, 15 seconds
@@ -722,14 +731,14 @@ side for a switch that spends money and sends data out.
 A local run is a small phishing exercise whose emails go to a demo inbox in the
 console; no email leaves the server. The organisation's administrators, its
 operators and the super administrator make, approve, send and end one. A
-department viewer is refused (403) on every endpoint of a run, and another
-organisation's run is answered as not found. The super administrator must have
-allowed the organisation first. A run takes at most 10 active people of that
-organisation, each with an address on a reserved domain (`.example`, `.test`,
-`.invalid`, `.localhost`), which no real mailbox has; this is checked when the
-run is made and again when it is sent. Nothing is sent before a person has
-approved the draft each recipient gets and has ticked that the run is
-authorised. Each recipient's link carries an id of 128 random bits.
+department viewer is refused (403) on every endpoint of a run, and a request for
+another organisation's run is refused or answered as not found. The super
+administrator must have allowed the organisation first. A run takes at most 10
+active people of that organisation, each with an address on a reserved domain
+(`.example`, `.test`, `.invalid`, `.localhost`), which no real mailbox has; this
+is checked when the run is made and again when it is sent. Nothing is sent
+before a person has approved the draft each recipient gets and has ticked that
+the run is authorised. Each recipient's link carries an id of 128 random bits.
 
 The landing page (`/sim/l`) answers 404, as an unknown address does, unless the
 request comes from the computer the backend runs on, names that computer's own
@@ -808,9 +817,10 @@ own, 256 KB.
 The cap for a CSV file is `MAX_UPLOAD_MB`, 10 MB by default; a policy document
 in the portal may have 15 MB. The two CSV imports read a file a row at a time,
 each row only as wide as it is, so a small file of thousands of columns cannot
-fill the memory (`backend/app/api/uploads.py`). The events import keeps no row.
-The staff import keeps the people it will write, from a file of at most 50,000
-rows, and checks every row before it takes the organisation's lock.
+fill the memory (`backend/app/api/uploads.py`). The events import keeps no row
+of the file, only the events it will store, until all are written at once. The
+staff import keeps the people it will write, from a file of at most 50,000 rows,
+and checks every row before it takes the organisation's lock.
 
 A policy document must have one of nine endings (`.pdf`, `.docx`, `.html` and
 the like), and its name on the server is made anew from safe characters, so it
@@ -883,13 +893,14 @@ cookies from a staging server on plain http.
 
 ### Logs and the audit log
 
-Both apps log to the standard output of their process and keep no file of it;
-keeping and rotating it is the host's work. Text from outside is cut to one line
-of printable characters where it is logged, so it cannot forge the next line,
-and most lines about email show an address masked. No password, authenticator
-code, token or key is written to the log. The one-time code for the first set-up
-is printed on the same output while there is no super administrator, so whoever
-can read that output can make the account.
+Both apps log to the standard output of their process, and uvicorn writes its
+start lines and a crash's traceback to the standard error. Neither app keeps a
+file: keeping and rotating both outputs is the host's work. Text from outside is
+cut to one line of printable characters where it is logged, so it cannot forge
+the next line, and most lines about email show an address masked. No password,
+authenticator code, token or key is written to the log. The one-time code for
+the first set-up is printed on the standard output while there is no super
+administrator, so whoever can read that output can make the account.
 
 The backend's audit log (`audit_log`) and the portal's (`portal_audit_log`) say
 who did what and when. A row written by a person's request in the console also
@@ -989,6 +1000,12 @@ is only waiting, the text says so.
   is made. A name server under an attacker's control can give two different
   answers (DNS rebinding). An egress allowlist in front of both apps is the
   cure, and the checklist asks for it.
+- The address of the portal's own connection to PhishAwareness is checked for
+  `http://` or `https://` only, because the backend is often on this same
+  computer. An organisation administrator can enter an internal or link-local
+  address there, a cloud's metadata service included. The portal's server then
+  calls it and sends the portal's service token with the call. The change needs
+  that administrator's own code and is on the portal's record.
 - The ticketing webhook may go to any public host. Each ticket holds the
   person's name, address, department, job title, score and band.
 - An `ldap://` address sends the service account's password over the network in
@@ -1008,12 +1025,15 @@ is only waiting, the text says so.
   GoPhish tells them itself, so a compromise depth measured there is a lower
   bound.
 - The platform takes the script's signals only from the web addresses in
-  `CORS_ORIGINS`. A page on any other address cannot report them yet, in any
-  browser. Do not add such a page to `CORS_ORIGINS`: its scripts could then call
-  the API with the cookies of somebody who is signed in to the console, whenever
-  the page and the console are on the same site.
-- GoPhish itself keeps what people type when a landing page has "Capture
-  Submitted Data" and "Capture Passwords" on, and it sends the form with its
+  `CORS_ORIGINS`. A page on any other address cannot report them, in any
+  browser. Add a landing page's address only when the page is on another domain
+  than the console, and then start the backend again
+  (`docs/GoPhish_Integration.md`, section 5). Never add one on the console's own
+  host or domain, another port included: its scripts could then call the API
+  with the cookies of somebody who is signed in to the console.
+- With "Capture Submitted Data" on, GoPhish itself keeps what people type into a
+  landing page's named fields, except passwords. With "Capture Passwords" on as
+  well it keeps the passwords too, in clear text. It sends the form with its
   webhook. The platform drops it, but by then it has crossed the network and
   stands in GoPhish's own database. A launch from the console warns when
   "Capture Passwords" is on and does not stop.
@@ -1084,6 +1104,10 @@ is only waiting, the text says so.
   that moment, or when the portal has no readable token for that session. The
   session ends all the same, and the portal's log says that nobody was told, and
   why.
+- A pause of a session in the portal's administrator pages is emailed to nobody
+  and stands on no page. So a copied cookie that is tried there from another
+  network, with the same kind of browser, is stopped, but the owner and the
+  other administrators hear of it only when five wrong codes end the session.
 - An employee's alert beyond the organisation's budget of the day reaches no
   administrator by email. The entry stands on the Activity page.
 - The portal's daily summary goes through PhishAwareness. While that cannot be
@@ -1162,14 +1186,16 @@ is only waiting, the text says so.
    `https://ipinfo.io/data-processing-agreement`, and its privacy policy at
    `https://ipinfo.io/privacy-policy`. The operator checks their own
    data-protection duties before setting it up. Unticking stops it, for the
-   portal within 5 minutes, and so does unsetting `COUNTRY_LOOKUP` or its key
-   (the portal has its own). The file alone is a complete check.
+   portal within 5 minutes. Unsetting `COUNTRY_LOOKUP` or its key stops it from
+   the backend's next start; the portal has its own two, which count from the
+   portal's next start. The file alone is a complete check.
 10. A wrong or compromised provider can only add stops: false alerts and blocks
     until an administrator allows the person or unticks it. If it calls everyone
     outside under Block, the super administrator unticks it, or the operator
     unsets the key or sets `SIGN_IN_COUNTRIES=off` (at the portal
-    `PORTAL_SIGN_IN_COUNTRIES=off`). A provider that is down or over its limit
-    leaves the file to decide alone, and so does whoever uses up the daily cap.
+    `PORTAL_SIGN_IN_COUNTRIES=off`) and starts that app again. A provider that
+    is down or over its limit leaves the file to decide alone, and so does
+    whoever uses up the daily cap.
     A question that was sent and failed is not asked again for the sign-ins and
     sessions that asked it. One that was refused before it was sent is asked
     again after 5 minutes, or the next UTC day when a daily cap refused it. A
@@ -1386,25 +1412,34 @@ their space is used again.
 
 ## 6. Production deployment checklist
 
-The order is the order of the work on a new server. Settings go into
-`backend/.env` and `portal/.env` (copy the `.env.example` beside each) or into
-the environment, which wins over the file. `docker-compose.yml` starts Postgres
-and the backend alone and takes its settings from a `.env` beside it; the portal
-and the console are set up by hand in every case.
+The order is the order of the work on a new server. Install the packages first,
+as the `README.md` shows under "Setup without the scripts"; on Windows
+`setup.bat` does it. `python` in the commands of this document is the one in
+`backend/.venv`, which the portal uses too.
+
+Settings go into `backend/.env` and `portal/.env` or into the environment, which
+wins over the file. The script in the second box makes both files: add your
+lines to them. The `.env.example` beside each shows what can be set. Never copy
+it over a `.env` that is there, because that file holds the app's only
+encryption key. `docker-compose.yml` starts Postgres and the backend alone and
+takes its settings from a `.env` beside it; the portal and the console are set
+up by hand in every case.
 
 ### Before the first start
 
 - [ ] `ENV=production` for the backend and `PORTAL_ENV=production` for the
   portal, spelled exactly so. Both apps then refuse to start on a published,
-  short or malformed key. No other word turns every safeguard on (section 4,
-  "Outside a development environment").
+  short or malformed key. Only `production` (or `prod`) turns every safeguard on
+  (section 4, "Outside a development environment").
 - [ ] Keys of this install's own: `SECRET_KEY`, `ENCRYPTION_KEY`,
   `PORTAL_SECRET_KEY` and `PORTAL_ENCRYPTION_KEY`.
   `backend/scripts/make_local_secrets.py`, run with the backend's Python, makes
-  all four and writes them into the two `.env` files. Keep a copy of both files,
-  and keep it apart from the backups of the databases. Without the encryption
-  key no authenticator code can be checked and every stored secret has to be
-  entered again.
+  all four and writes them into `backend/.env` and `portal/.env`. With Docker
+  the backend takes `SECRET_KEY` and `ENCRYPTION_KEY` from the `.env` beside
+  `docker-compose.yml` and never reads `backend/.env`: put them there. Keep a
+  copy of every `.env` in use, apart from the backups of the databases. Without
+  the encryption key no authenticator code can be checked and every stored
+  secret has to be entered again.
 - [ ] The addresses people type, both `https`: `CONSOLE_URL` for the console and
   `PORTAL_URL` for the portal. Every emailed link points there. With an address
   that is not `https`, or with the default, no link can be sent: the first
@@ -1422,8 +1457,10 @@ and the console are set up by hand in every case.
   `portal/data/policies`. The portal is not made for Postgres: its packages hold
   no driver, and it does not upgrade its tables there. Its file holds every
   employee's account and authenticator key.
-- [ ] `CORS_ORIGINS`: the console's `https` address and nothing else, in
-  particular no landing page's (section 5). `PORTAL_CORS_ORIGINS` stays empty.
+- [ ] `CORS_ORIGINS`: the console's `https` address, and a GoPhish landing
+  page's only when that page is on another domain than the console. Never one on
+  the console's own host or domain (section 5). `PORTAL_CORS_ORIGINS` stays
+  empty.
 - [ ] Hosts that administrators may enter: `INTEGRATION_HOST_ALLOWLIST` names
   the GoPhish and LDAP servers, or saving their addresses is refused.
   `PORTAL_TICKET_HOST_ALLOWLIST` names a ticketing system on an internal
@@ -1436,9 +1473,11 @@ and the console are set up by hand in every case.
 - [ ] Keep the upkeep jobs on (`UPKEEP`, `PORTAL_UPKEEP`: on unless 0 / false /
   no / off; off only in the tests). Without them no delayed email and no daily
   summary goes out, no portal alert reaches the administrators, no wrong
-  password is written down, nothing older than 90 days is deleted, no
-  organisation's scores are recomputed at night and the backend's `-wal` is not
-  emptied, so a deleted row's bytes can stand in it.
+  password is written down, nothing older than 90 days is deleted and no
+  organisation's scores are recomputed at night. The country file is not fetched
+  either, so on a new server the trusted countries check nobody until one is
+  imported. The backend's `-wal` is not emptied, so a deleted row's bytes can
+  stand in it.
 - [ ] Leave the portal's automatic sync on (`PORTAL_AUTO_SYNC_SECONDS`, 300 by
   default). At 0 it runs only when an administrator presses Sync, and people who
   left the organisation keep their portal account until then. A `portal/.env`
@@ -1470,6 +1509,7 @@ and the console are set up by hand in every case.
 
 | Host | Which app | What for |
 |---|---|---|
+| your Postgres server | backend | its database |
 | your mail server | both | every email |
 | `api.pwnedpasswords.com` | both | the check of new passwords, unless `PASSWORD_BREACH_CHECK` and `PORTAL_PASSWORD_BREACH_CHECK` are `local` |
 | `ftp.ripe.net` | both | the daily country file, unless `COUNTRY_DOWNLOAD` and `PORTAL_COUNTRY_DOWNLOAD` are 0 |
@@ -1520,10 +1560,14 @@ and the console are set up by hand in every case.
 ### From then on
 
 - [ ] Back up both databases and test that a copy opens with the keys you kept.
-  Keep the audit logs with them, and keep and rotate what the apps print, which
-  is their log.
-- [ ] After an upgrade read the first lines each app prints: a mail setting that
-  cannot work or a switch it does not know is named there.
+  Keep the audit logs with them, and keep and rotate what the apps print on the
+  standard output and the standard error, which is their log.
+- [ ] After an upgrade read the first lines each app prints. A mail setting that
+  cannot work is named there, and so is a word that `UPKEEP`,
+  `NIGHTLY_RECOMPUTE`, `SIGN_IN_COUNTRIES` or `PORTAL_SIGN_IN_COUNTRIES` does
+  not know. A mistyped `AI_DRAFTS` is named only when it is first read. A
+  mistyped `PORTAL_UPKEEP`, `COUNTRY_DOWNLOAD` or `PORTAL_COUNTRY_DOWNLOAD` is
+  never named and counts as on.
 
 ## 7. Testing and dependency audit
 
@@ -1535,8 +1579,9 @@ suites with the numbers of the last full run and its date; the commands there
 print today's numbers.
 
 A few places to look, in `backend/app/tests` and `portal/app/tests`:
-`test_security.py` in each (headers, old tokens, formula injection, the HTML
-cleaner, events of another organisation), `test_mfa.py`, `test_outbound.py`,
+`test_security.py` in each (headers; in the backend old tokens and formula
+injection, in the portal the HTML cleaner), `test_local_run_events_rejected.py`
+(events of another organisation), `test_mfa.py`, `test_outbound.py`,
 `test_secret_dropped_with_its_address.py`,
 `test_an_env_that_is_not_development.py` and `test_kept_nul_queries.py`. The
 sentences of this document that name a limit, a setting or an address are held

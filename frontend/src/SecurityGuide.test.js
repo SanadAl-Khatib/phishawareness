@@ -47,11 +47,15 @@ test("who may delete: an operator the platform's campaigns and people, an admini
     new RegExp(`\\n@router\\.delete\\("${route}"[\\s\\S]*?user: CurrentUser = Depends\\((\\w+)\\)`));
   expect([gate("campaigns", "/campaigns/{campaign_id}"), gate("roster", "/employees/{employee_id}")]).toEqual(["_MANAGE", "_MANAGE"]);
   expect([gate("gophish", "/integration/gophish/campaigns/{gophish_id}"), gate("users", "/users/{user_id}")]).toEqual(["_ADMIN", "_ADMIN"]);
+  // ... of their own organisation alone (chat 76, G9): refused under another's address, and looked up within their own
+  for (const [file, name] of [["campaigns", "delete_campaign"], ["roster", "delete_employee"]]) {
+    expect(body(`${PA}/api/manage/${file}.py`, name), name).toMatch(/\n {4}enforce_tenant\(user, tenant_id\)\n[\s\S]*?tenant_id=tenant_id, id=/);
+  }
   expect(read(`${PA}/api/manage/common.py`)).toMatch(/\n_MANAGE = require_roles\("org_admin", "operator"\)\n_ADMIN = require_roles\("org_admin"\)\n/);
   const text = section("### Who may do what");
   expect(text).toContain("| Delete a campaign in GoPhish itself | yes | no | no |");
   expect(text).toMatch(/\| Make, change and delete campaigns and people;[^|]*\| yes \| yes \| no \|/);
-  expect(text).toContain("An operator can delete any campaign of the platform with all its events and scores, and any person with theirs.");
+  expect(text).toContain("An operator can delete any campaign of their organisation with its events and scores, and any person with theirs.");
   for (const [file, action] of [["campaigns", "delete_campaign"], ["roster", "delete_employee"]]) {
     expect(read(`${PA}/api/manage/${file}.py`)).toMatch(new RegExp(`"${action}", \\{"id": \\w+\\}\\)`));       // the id alone
   }
@@ -146,6 +150,30 @@ test("connections to outside: the lists of hosts, the certificates, the ends of 
     expect(text).toContain(`\`${host}\``);
   }
   expect(read(DOC)).not.toMatch(/do\s+not\s+\(and\s+cannot\)\s+block/);
+  // chat 76, G11: one address is held to no list, the portal's own connection; it is said here and among the limits
+  expect(body(`${PORTAL}/routes_admin.py`, "_connection_after")).toContain('if u and not u.lower().startswith(("http://", "https://")):');
+  expect(body(`${PORTAL}/routes_admin.py`, "_connection_after")).not.toMatch(/check_webhook_url|outbound/);
+  expect(body(`${PORTAL}/routes_admin.py`, "update_settings")).toContain('_own_code(db, row, code, at="connection"');
+  expect(text).toContain("The portal's own connection to PhishAwareness is checked against no list of hosts.");
+  expect(section("### Outside connections")).toContain("The address of the portal's own connection to PhishAwareness is checked for "
+    + "`http://` or `https://` only");
+});
+
+test("a paused session: an employee's is on record for the email, one in the portal's administrator pages is not (chat 76, G7)", () => {
+  expect(body(`${PORTAL}/accounts/networks.py`, "note_pause"))
+    .toMatch(/\n {8}if session\.kind == sessions\.EMPLOYEE:\n {12}conn\.execute\(insert\(m\.PortalSignInEvent\)/);
+  expect(one(`${PORTAL}/accounts/networks.py`, /\nTRIES = (\d+)/)).toBe("5");
+  expect(section("### New devices, networks and browsers")).toContain("A session in the portal's administrator pages is paused too, "
+    + "but nobody is emailed about the pause (section 5).");
+  expect(section("### New devices, \"This wasn't me\" and the emails")).toContain("hear of it only when five wrong codes end the session.");
+});
+
+test("a landing page's address in CORS_ORIGINS: on another domain than the console alone, as the GoPhish guide has it (chat 76, G14)", () => {
+  const rule = section("### GoPhish landing pages");
+  expect(rule).toContain("Add a landing page's address only when the page is on another domain than the console");
+  expect(rule).toContain("Never add one on the console's own host or domain, another port included");
+  expect(section("## 6. Production deployment checklist")).toContain("Never one on the console's own host or domain (section 5).");
+  expect(flat(read("docs/GoPhish_Integration.md"))).toContain("Never add an address on the console's own host or domain, another port included");
 });
 
 test("the egress list of the checklist names every fixed outside host of the code", () => {
