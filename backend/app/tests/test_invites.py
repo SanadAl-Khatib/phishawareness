@@ -160,7 +160,7 @@ def test_an_org_admin_cannot_promote_change_or_remove_an_org_admin(client, org):
     assert _user("a2@northwind.test").role == m.UserRole.org_admin
     # the super administrator may do all three
     assert client.patch(f"{org.url}/{ann}", headers=org.root,
-                        json={"role": "org_admin"}).status_code == 200
+                        json={"role": "org_admin", "code": own_code(org.root)}).status_code == 200
     assert client.patch(f"{org.url}/{other_admin}", headers=org.root,
                         json={"role": "operator"}).status_code == 200
     assert client.delete(f"{org.url}/{other_admin}", headers=org.root).status_code == 200

@@ -62,7 +62,7 @@ def own_code(headers: dict) -> str:
     """The next code of the authenticator of whoever `headers` (Authorization,
     as login() and headers_for() give them) are signed in as: for a request
     that asks for one - an invitation, a new organisation, a service token,
-    a new secret."""
+    a new secret, a higher role."""
     return code_for(_secret_by(headers))
 
 

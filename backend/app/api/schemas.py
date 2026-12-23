@@ -185,7 +185,8 @@ VALID_TIERS = {1, 2, 3}
 VALID_VECTORS = {"link_only", "credential_harvest", "attachment_download", "chatbot", "mixed"}
 VALID_SENIORITY = {"Staff", "Manager", "Director", "Exec"}
 VALID_STATUS = {"draft", "scheduled", "running", "completed", "halted"}
-VALID_ROLES = {"super_admin", "org_admin", "operator", "dept_viewer"}
+ROLES_BY_RANK = ("dept_viewer", "operator", "org_admin", "super_admin")      # the lowest first
+VALID_ROLES = set(ROLES_BY_RANK)
 
 
 # ---- campaigns ----
@@ -403,8 +404,12 @@ class UserInvite(CodeIn):
 
 
 class UserUpdate(BaseModel):
+    """A new role, a new department, or both. `code`: the one YOUR authenticator
+    shows now, for a role that ranks above the account's present one; for
+    anything else it is not looked at."""
     role: Optional[str] = None
     department_scope: Optional[str] = Field(default=None, max_length=120)
+    code: Optional[str] = Field(default=None, min_length=1, max_length=64)
 
     @field_validator("role")
     @classmethod

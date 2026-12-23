@@ -2452,6 +2452,16 @@ def test_a_delete_never_takes_another_organisations_row_on_postgres(client, case
     case(table)
 
 
+# --- a higher role needs the administrator's own code, judged on the role under the account's row (N4000) ---
+from app.tests import raise_role_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", raise_role_cases.CASES, ids=lambda case: case.__name__)
+def test_two_administrators_change_one_role_at_the_same_moment_on_postgres(dev_mail, case):
+    """The second waits for the account's row, then reads the role the first one left (raise_role_cases)."""
+    case()
+
+
 # --- the final security review, batch A: an organisation whose six secrets are under a lost key (N3750) -----
 from app.tests import lost_key_cases  # noqa: E402
 

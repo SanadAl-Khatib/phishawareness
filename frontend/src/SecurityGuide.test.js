@@ -67,14 +67,16 @@ test("which changes ask for a code, and which do not", () => {
   const asks = section("### Two-step sign-in");
   // the user's word at the gate, 23 December 2026: what outlives a stolen session asks for one
   expect(asks).toContain("- the invitation of a new account, and a new organisation, which invites its administrator;");
+  expect(asks).toContain("- a higher role for an account (department viewer, operator, organisation administrator, the lowest first);");
   expect(asks).toContain("- a service token for scripts, and a new webhook secret, beacon token or portal service token;");
-  for (const [file, name] of [["manage/users", "invite_user"], ["manage/service_tokens", "make_service_token"],
+  for (const [file, name] of [["manage/users", "invite_user"], ["manage/users", "update_user"], ["manage/service_tokens", "make_service_token"],
     ["manage/integration", "rotate_integration_secret"], ["routes_organisations", "create_organisation"]]) {
     expect(body(`${PA}/api/${file}.py`, name), name).toMatch(/two_step\.own_code\([\s\S]*\n +ask\(body\.code, /);
   }
-  expect(asks).toContain("Sending an invitation again and a password reset ask for none, because both go to the address the account already has. Changing a role asks for none either (section 5).");
-  expect(section("### Administrators and their sessions")).toContain("- Changing a role asks for no code.");
-  for (const name of ["resend_invite", "reset_password", "update_user"]) {
+  expect(asks).toContain("Sending an invitation again and a password reset ask for none, because both go to the address the account already has. A lower role and another department ask for none either (section 5).");
+  expect(read(`${PA}/api/schemas.py`)).toContain('ROLES_BY_RANK = ("dept_viewer", "operator", "org_admin", "super_admin")');
+  expect(section("### Administrators and their sessions")).toContain("- Lowering a role, changing a department and removing an account ask for no code.");
+  for (const name of ["resend_invite", "delete_user", "reset_password"]) {
     expect(body(`${PA}/api/manage/users.py`, name), name).not.toMatch(/step_up|own_code/);
   }
   for (const [file, name] of [["manage/users", "reset_two_step"], ["manage/sign_in_countries", "set_sign_in_countries"],

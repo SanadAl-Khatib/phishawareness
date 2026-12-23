@@ -247,6 +247,8 @@ so that a session left open or stolen cannot make them:
 - the reset of somebody's two-step sign-in;
 - the invitation of a new account, and a new organisation, which invites its
   administrator;
+- a higher role for an account (department viewer, operator, organisation
+  administrator, the lowest first);
 - a service token for scripts, and a new webhook secret, beacon token or portal
   service token;
 - the trusted countries, and an "Allow until" for all countries;
@@ -255,12 +257,14 @@ so that a session left open or stolen cannot make them:
 
 A wrong code there is a 403 that counts on the account and never ends the
 session. A recovery code counts only for changing the app of a lost phone. For
-an invitation, an organisation, a token and a secret the code is looked at last,
-so a request refused for something else leaves it unused. The one exception is a
-mail server that does not take the invitation: by then the code is used. Sending
-an invitation again and a password reset ask for none, because both go to the
-address the account already has. Changing a role asks for none either
-(section 5).
+an invitation, a higher role, an organisation, a token and a secret the code is
+looked at last, so a request refused for something else leaves it unused. The
+one exception is a mail server that does not take the invitation: by then the
+code is used. Whether a role is higher is judged on the role the account has at
+that moment, with its row locked, so a change by another administrator in
+between counts. Sending an invitation again and a password reset ask for none,
+because both go to the address the account already has. A lower role and another
+department ask for none either (section 5).
 
 An organisation administrator resets the two-step sign-in of operators,
 department viewers and, in the portal, employees; the super administrator resets
@@ -973,11 +977,12 @@ is only waiting, the text says so.
 
 ### Administrators and their sessions
 
-- Changing a role asks for no code. Somebody who holds an administrator's open
-  session, and has an account of a lower role in that organisation, can raise
-  its role, and the account keeps it when the session is over. An invitation, a
-  service token or a new secret takes a code of the administrator's own app
-  (section 3), which the session alone does not give.
+- Lowering a role, changing a department and removing an account ask for no
+  code. Somebody who holds an administrator's open session can do all three:
+  take access away, or move a department viewer to another department, whose
+  people and scores that account then reads. A new account or a higher role
+  takes a code of the administrator's own app (section 3), which the session
+  alone does not give. The audit log keeps every such change.
 - "This wasn't me" takes back nothing that the account made. Its emails list what
   the account's sign-ins of the last 7 days made, ten entries at most and then
   how many more; the administrators have to remove what the owner did not make.

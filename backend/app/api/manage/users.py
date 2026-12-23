@@ -11,8 +11,10 @@ Every invitation is saved first and emailed after (no transaction while the
 mail server is talked to); if it cannot be sent, it is taken back
 (app/api/mail_errors.py send_or_undo). A new one needs a code of the
 administrator's own authenticator, as a reset of two-step sign-in does: a
-stolen session must not make itself an account. One sent AGAIN does not, nor
-does a password reset: both go to an address the account already has.
+stolen session must not make itself an account, nor raise one it has - a
+higher role needs the code too (N4000), a lower one or a department does not.
+An invitation sent AGAIN needs none, nor does a password reset: both go to an
+address the account already has.
 """
 
 from __future__ import annotations
@@ -36,6 +38,8 @@ router = APIRouter()
 
 _ORG_ADMINS_ARE_THE_SUPER_ADMINS = (
     "Only the super administrator can invite, change or remove organisation administrators.")
+_RAISE_NEEDS_A_CODE = ("A higher role needs the code your own authenticator app shows now. "
+                       "Nothing was changed.")
 
 
 # ============================================================
@@ -72,6 +76,13 @@ def _target(db: Session, tenant_id: str, user_id: str) -> m.User:
     if not u:
         raise HTTPException(404, "user not found")
     return u
+
+
+def _lock_both(db: Session, actor: CurrentUser, target: m.User) -> None:
+    """The rows of who changes an account and of the account, always in this
+    order: two administrators changing each other cannot deadlock."""
+    for person in sorted({actor.id, target.id}):
+        sessions.lock_person(db, person)
 
 
 def _link_taker(link_id: str, tenant_id: str, actor: str, action: str, email: str):
@@ -177,37 +188,50 @@ def resend_invite(tenant_id: str, user_id: str,
 
 
 @router.patch("/users/{user_id}", response_model=s.UserOut,
-              responses=s.refusals(401, 403, 404))
+              responses=s.own_code_refusals(404))
 def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
                 db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
+    """Change an account's role or its department. `code`: the code YOUR
+    authenticator shows now, for a role that ranks above the account's present
+    one (a wrong one counts on your account). For a lower or the same role, or
+    a department alone, none is needed and none is looked at."""
     enforce_tenant(user, tenant_id)
     u = _target(db, tenant_id, user_id)
-    _may_manage(user, u)
-    # the RESULT decides (review CR-M2): a viewer never ends up without a department
-    role = body.role if body.role is not None else u.role.value
-    scope = (_department(body.department_scope) if body.department_scope is not None
-             else u.department_scope)
-    if role != u.role.value:
-        _may_grant(user, role)
-    if role == "dept_viewer" and not _department(scope):
-        raise HTTPException(422, "dept_viewer requires a department_scope")
-    detail = {"id": user_id, "email": u.email}       # who, and what changed from -> to
-    if role != u.role.value:
-        detail["role"] = [u.role.value, role]
-        # signed out everywhere: the next sign-in carries the new role (decision
-        # "Sessions"); a new department applies at once without it
-        sessions.revoke_all(db, u.id, sessions.ACCESS_CHANGED)
-    if scope != u.department_scope:
-        detail["department_scope"] = [u.department_scope, scope]
-    if served_department(role, scope) != served_department(u.role.value, u.department_scope):
-        # Campaign alerts' "seen" was of figures it is no longer served (N1504): its next look counts all as
-        # new. The person's row first - a mark of theirs running now is stored before, or sees the change
-        sessions.lock_person(db, u.id)
-        db.query(m.CampaignAlertsSeen).filter_by(user_id=u.id).delete(synchronize_session=False)
-    u.role, u.department_scope = m.UserRole(role), scope
-    _audit(db, tenant_id, user.email, "update_user", detail)
-    db.commit()
-    db.refresh(u)
+    with two_step.short_wait(db):
+        _lock_both(db, user, u)
+    with two_step.own_code(db, user) as ask:
+        db.expire(u)                         # read again under its row: another administrator may just
+        u = _target(db, tenant_id, user_id)  # have changed it, and what counts is the role it has now
+        _may_manage(user, u)
+        # the RESULT decides (review CR-M2): a viewer never ends up without a department
+        role = body.role if body.role is not None else u.role.value
+        scope = (_department(body.department_scope) if body.department_scope is not None
+                 else u.department_scope)
+        if role != u.role.value:
+            _may_grant(user, role)
+        if role == "dept_viewer" and not _department(scope):
+            raise HTTPException(422, "dept_viewer requires a department_scope")
+        detail = {"id": user_id, "email": u.email}       # who, and what changed from -> to
+        if role != u.role.value:
+            detail["role"] = [u.role.value, role]
+            if s.ROLES_BY_RANK.index(role) > s.ROLES_BY_RANK.index(u.role.value):
+                if body.code is None:
+                    raise HTTPException(422, _RAISE_NEEDS_A_CODE)
+                ask(body.code, "raise_role", organisation=tenant_id, **detail)
+            # signed out everywhere: the next sign-in carries the new role (decision
+            # "Sessions"); a new department applies at once without it
+            sessions.revoke_all(db, u.id, sessions.ACCESS_CHANGED)
+        if scope != u.department_scope:
+            detail["department_scope"] = [u.department_scope, scope]
+        if served_department(role, scope) != served_department(u.role.value, u.department_scope):
+            # Campaign alerts' "seen" was of figures it is no longer served (N1504): its next look counts
+            # all as new. The person's row first - a mark of theirs running now is stored before, or sees
+            # the change
+            sessions.lock_person(db, u.id)
+            db.query(m.CampaignAlertsSeen).filter_by(user_id=u.id).delete(synchronize_session=False)
+        u.role, u.department_scope = m.UserRole(role), scope
+        _audit(db, tenant_id, user.email, "update_user", detail)
+    db.refresh(u)                            # committed (own_code)
     return _user_out(u, mfa.is_set_up(db, u.id))
 
 
@@ -286,8 +310,7 @@ def reset_two_step(tenant_id: str, user_id: str, body: s.CodeIn,
     _may_manage(user, u)
     notice = None
     with two_step.short_wait(db):                # a busy database: 503, nothing done (review P2)
-        for person in sorted({user.id, u.id}):   # both, always in this order: two administrators
-            sessions.lock_person(db, person)     # resetting each other cannot deadlock
+        _lock_both(db, user, u)
         if not mfa.is_set_up(db, u.id):
             raise HTTPException(409, NOTHING_TO_RESET)
         refusal, _ = two_step.step_up(db, user, body.code, "reset_two_step", id=u.id, email=u.email)

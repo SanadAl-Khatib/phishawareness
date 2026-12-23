@@ -8,7 +8,8 @@ step-up that a reset of two-step sign-in (Phase 6b) and the Claude key (Phase 9c
 everything else that can refuse the request, so that such a refusal leaves the code good.
 
 Not behind a code, on purpose: an invitation sent again (to an address that a code has confirmed), a password
-reset (it goes to the account's own address), a token revoked, the first set-up.
+reset (it goes to the account's own address), a token revoked, the first set-up. A higher role needs one too,
+since the same day: test_own_code_for_a_higher_role.py.
 """
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -406,17 +407,19 @@ ASK_FOR_A_CODE = {
     # what a stolen session must not do
     f"POST {MANAGE}/users", "POST /api/v1/organisations", f"POST {MANAGE}/service-tokens",
     f"POST {MANAGE}/integration/rotate", f"POST {MANAGE}/users/{{user_id}}/reset-two-step",
+    f"PATCH {MANAGE}/users/{{user_id}}",
     f"PUT {MANAGE}/sign-in-countries", "POST /api/v1/review/{entry_id}/allow",
     "PUT /api/v1/ai-provider", "POST /api/v1/ai-provider/key/remove",
 }
 NOT_ALWAYS = {                              # asked for in some cases alone: the route's own text says which
-    "POST /api/v1/auth/verify", "POST /api/v1/review/{entry_id}/allow", "PUT /api/v1/ai-provider"}
+    "POST /api/v1/auth/verify", "POST /api/v1/review/{entry_id}/allow", "PUT /api/v1/ai-provider",
+    f"PATCH {MANAGE}/users/{{user_id}}"}
 
 
 def test_exactly_these_routes_take_a_code():
     """Every route the app describes, by its body: a new one that takes a code - or one of these that stops
-    asking for it - is a decision, written here. An invitation sent again, a password reset, a token revoked
-    and a role changed take none."""
+    asking for it - is a decision, written here. An invitation sent again, a password reset and a token
+    revoked take none."""
     spec = app.openapi()
     takes, always = set(), set()
     for path, methods in spec["paths"].items():
@@ -430,7 +433,7 @@ def test_exactly_these_routes_take_a_code():
                     if "code" in fields.get("required", []):
                         always.add(f"{method.upper()} {path}")
     assert takes == ASK_FOR_A_CODE and always == ASK_FOR_A_CODE - NOT_ALWAYS
-    for without in (f"POST {MANAGE}/users/{{user_id}}/resend-invite", f"PATCH {MANAGE}/users/{{user_id}}",
+    for without in (f"POST {MANAGE}/users/{{user_id}}/resend-invite",
                     f"POST {MANAGE}/users/{{user_id}}/reset-password",
                     f"DELETE {MANAGE}/service-tokens/{{token_id}}"):
         method, path = without.split(" ")
@@ -468,7 +471,7 @@ FIELD = "**Code from your own authenticator app**"        # as the console's for
     ("docs/PORTAL_GUIDE.md", "Either asks for the code the administrator's own authenticator app shows."),
     ("docs/PORTAL_GUIDE.md", "(Manage, Integration), types the code their authenticator app shows, pastes"),
     ("docs/PORTAL_GUIDE.md", '"Portal service token" and type the code your authenticator app shows. Paste'),
-    ("README.md", "Four more requests take that code, in the field `code`,"),
+    ("README.md", "Five more requests take that code, in the field `code`,"),
 ])
 def test_a_guide_says_that_the_code_is_typed_where_a_reader_makes_one(guide, said):
     text = (Path(__file__).resolve().parents[3] / guide).read_text(encoding="utf-8")

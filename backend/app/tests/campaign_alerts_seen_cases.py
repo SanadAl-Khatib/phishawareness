@@ -34,7 +34,7 @@ from sqlalchemy import event, inspect, text
 import app.db.base as base
 from app.db import models as m
 from app.main import app
-from app.tests.accounts import login, make_user
+from app.tests.accounts import login, make_user, own_code
 from app.tests.allow_until_cleanup_cases import _waits
 from app.tests.allow_until_deletion_cases import _a_write_not_from, _answer, _said, _status
 from app.tests.test_department_viewer_campaigns import _campaign, _event, _person, _tenant
@@ -251,13 +251,13 @@ def the_deletion_first_then_the_mark() -> None:
 def _moved(tid: str):
     """A Finance viewer (client, headers, account) and the change that moves them to Sales, by an
     administrator of the organisation on a client of their own (not a super administrator: their visit
-    note would write meanwhile)."""
+    note would write meanwhile), who types a code of their own: another role is a higher one."""
     client, auth, viewer = signed_in(tid, "dept_viewer", department_scope="Finance")
     admin, admin_auth, _ = signed_in(tid)
 
     def move(to: str = "Sales", **change):
         return admin.patch(f"/api/v1/tenants/{tid}/manage/users/{viewer['id']}", headers=admin_auth,
-                           json=change or {"department_scope": to})
+                           json={**(change or {"department_scope": to}), "code": own_code(admin_auth)})
     return client, auth, viewer, move
 
 

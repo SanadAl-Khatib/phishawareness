@@ -61,6 +61,13 @@ def _new(browser, url, person, now, **body):
     return _post(browser, url, json={**body, "code": _code(person["totp_secret"], now)})
 
 
+def _role(stolen, whom, now, **change):
+    """A change of `whom`'s account, with a code: a higher role needs one too."""
+    people, browser, of = stolen
+    return browser.patch(f"{of}/users/{whom['id']}", headers={"X-CSRF-Token": browser.cookies["pa_csrf"]},
+                         json={**change, "code": _code(people["admin"]["totp_secret"], now)})
+
+
 def _make(stolen, now):
     """An operator, a token for scripts and the portal's token - one after the other."""
     people, browser, of = stolen
@@ -79,8 +86,7 @@ def test_both_emails_name_what_the_sign_in_made(stolen, tid, now):
     people, browser, of = stolen
     viewer = make_user(tid, "dept_viewer")
     _make(stolen, now)
-    r = browser.patch(f"{of}/users/{viewer['id']}", json={"role": "operator"},
-                      headers={"X-CSRF-Token": browser.cookies["pa_csrf"]})
+    r = _role(stolen, viewer, now, role="operator")
     assert r.status_code == 200, r.text
     _report(browser)
     owner = _said(people["admin"], NOTICE + sign_in_watch.WASNT_ME)
@@ -125,26 +131,24 @@ def test_what_it_made_cannot_be_buried_under_other_work(stolen, tid, now, how):
         assert "And: " not in body
 
 
-def test_an_account_whose_role_was_changed_twice_is_named_once(stolen, tid):
-    people, browser, of = stolen
+def test_an_account_whose_role_was_changed_twice_is_named_once(stolen, tid, now):
+    people, browser, _ = stolen
     viewer = make_user(tid, "dept_viewer")
-    csrf = {"X-CSRF-Token": browser.cookies["pa_csrf"]}
     for change in ({"role": "operator"}, {"role": "dept_viewer", "department_scope": "Sales"},
                    {"role": "operator"}):
-        assert browser.patch(f"{of}/users/{viewer['id']}", json=change, headers=csrf).status_code == 200
+        assert _role(stolen, viewer, now, **change).status_code == 200
     _report(browser)
     body = _alert(people["admin2"])
     assert body.count(viewer["email"]) == 1 and "another role, operator" in body
 
 
-def test_a_role_is_still_named_after_another_edit_of_the_same_account(stolen, tid):
+def test_a_role_is_still_named_after_another_edit_of_the_same_account(stolen, tid, now):
     """The last row of an account is of the edits that changed a role alone: a change of the department that
     follows does not take its place."""
-    people, browser, of = stolen
+    people, browser, _ = stolen
     viewer = make_user(tid, "dept_viewer")
-    csrf = {"X-CSRF-Token": browser.cookies["pa_csrf"]}
     for change in ({"role": "operator"}, {"department_scope": "Sales"}, {}):
-        assert browser.patch(f"{of}/users/{viewer['id']}", json=change, headers=csrf).status_code == 200
+        assert _role(stolen, viewer, now, **change).status_code == 200
     _report(browser)
     assert f"another role, operator: {viewer['email']}" in _alert(people["admin2"])
 

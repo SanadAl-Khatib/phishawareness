@@ -274,7 +274,7 @@ Organisation administrators are the super administrator's to manage.
 |---|---|
 | Give somebody an account | **+ Invite user**, then the address, the role and, for a department viewer, the department; the code your app shows under **Code from your own authenticator app**; **Send invitation** |
 | Send the invitation again | **Resend invitation** |
-| Change a role or a department | **Edit**. A new role ends the person's sign-ins |
+| Change a role or a department | **Edit**. A higher role needs the code your app shows under **Code from your own authenticator app**; a lower one or a department needs none. A new role ends the person's sign-ins |
 | Help with a forgotten password | **Send reset link** |
 | Help with a lost phone | **Reset two-step sign-in** ([below](#somebody-lost-the-phone-and-the-recovery-codes)) |
 | Take the account away | **Remove** |
@@ -285,9 +285,11 @@ works for 72 hours and a reset link for 1 hour. Until the reset link is used,
 the current password keeps working (an account set aside by "This wasn't me" has
 none).
 
-A new invitation asks for your own code, so that nobody can give themselves an
-account from a console you left open. A wrong code counts on your account, and
-nothing is sent. Sending an invitation again and sending a reset link ask for no
+A new invitation and a higher role ask for your own code, so that nobody can
+give themselves an account, or raise one they have, from a console you left
+open. From the lowest up, the roles are department viewer, operator and
+organisation administrator. A wrong code counts on your account, and nothing is
+sent or changed. Sending an invitation again and sending a reset link ask for no
 code: both go to the address the account already has.
 
 A new password has 12 to 128 characters. It is refused when it holds the

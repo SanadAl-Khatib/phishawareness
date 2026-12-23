@@ -341,14 +341,17 @@ administrator resets a lost one with
 of the acting person's own authenticator. Whoever lost the phone can change to a
 new app with one of their recovery codes instead (`docs/Administration.md`).
 
-Four more requests take that code, in the field `code`, because what they make
+Five more requests take that code, in the field `code`, because what they make
 outlives the session: `POST /tenants/{t}/manage/users` (an invitation),
-`POST /organisations`, `POST /tenants/{t}/manage/service-tokens` and
-`POST /tenants/{t}/manage/integration/rotate` (a new webhook secret, beacon token
-or portal service token). A wrong code is a 403 with `wrong_code`, and nothing is
-made. It is looked at last, so a request refused for another reason leaves the
-code good. The one exception is a mail server that does not take the invitation:
-by then the code is used.
+`POST /organisations`, `POST /tenants/{t}/manage/service-tokens`,
+`POST /tenants/{t}/manage/integration/rotate` (a new webhook secret, beacon
+token or portal service token) and `PATCH /tenants/{t}/manage/users/{id}`, the
+last one only when it gives an account a higher role. From the lowest up, the
+roles are `dept_viewer`, `operator` and `org_admin`. A higher role without a code
+is a 422; a lower one or a new department needs none. A wrong code is a 403 with
+`wrong_code`, and nothing is made. It is looked at last, so a request refused
+for another reason leaves the code good. The one exception is a mail server that
+does not take the invitation: by then the code is used.
 
 ## The scoring model
 
