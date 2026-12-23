@@ -435,11 +435,12 @@ def test_two_runs_at_once_never_leave_the_secrets_under_a_key_that_is_in_no_file
     place. The second run waits for the first one's end, says so, and finds the keys there."""
     eng = _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")))
     peng = _portal_db(_under(PORTAL_DEV, "svc"))
-    with _another_run(install, "_write") as first, _another_run(install) as second:
+    with _another_run(install, "_write") as first:
         assert "held" in _until(first, "held")              # it has found no key, and has written none yet
-        said = _until(second, "waiting")
-        first.communicate("\n" * 8, timeout=300)
-        said += second.communicate(timeout=300)[0]
+        with _another_run(install) as second:               # begun only now: on a busy PC it could come first
+            said = _until(second, "waiting")
+            first.communicate("\n" * 8, timeout=300)
+            said += second.communicate(timeout=300)[0]
     b, p = _env(install.backend.env_file), _env(install.portal.env_file)
     assert _opens(b["ENCRYPTION_KEY"], _one(eng, "SELECT gophish_api_key FROM tenants")) == "gp"
     assert _opens(p["PORTAL_ENCRYPTION_KEY"], _one(peng, "SELECT pa_service_token FROM settings")) == "svc"
