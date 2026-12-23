@@ -17,7 +17,7 @@ from app.accounts import service_tokens
 from app.api.manage import directory, gophish
 from app.config import Settings, settings
 from app.db import models as m
-from app.integrations import beacon, entra, gophish_sync, ldap_dir, outbound, recipients
+from app.integrations import beacon, entra, gophish_sync, gophish_webhook, ldap_dir, outbound, recipients
 from app.main import app
 from app.scoring import constants as C
 
@@ -163,6 +163,21 @@ def test_from_which_size_on_gophish_itself_is_slow_and_what_helps():
         exec(command, {})
     [(_, _, _, plan)] = db.execute("EXPLAIN QUERY PLAN SELECT count(*) FROM results WHERE campaign_id = 1")
     assert "results_by_campaign" in plan
+
+
+def test_when_a_sync_takes_a_number_off_and_when_it_cannot():
+    """Held to the rule by test_gophish_set_up_anew.py."""
+    part = GOPHISH.partition("### When GoPhish was set up anew")[2].partition("## 5.")[0]
+    assert gophish_sync._CLOCKS_APART == timedelta(days=1)
+    assert ("results from more than a day before the new launch, and recipients whose ids GoPhish does not "
+            "list") in part
+    assert "keeps its results, its people, its date and its tier" in part
+    assert "`unlink_gophish`" in part and "set up anew within a day of the old campaign" in part
+    assert "section 4" in gophish_sync.DATE_KEPT and "Take the number off" not in gophish_sync.DATE_KEPT
+    source = inspect.getsource(gophish_webhook)
+    assert 'reasons.append("another_rid")' in source
+    for text in (GOPHISH, RUNBOOK):
+        assert "`another_rid`" in text
 
 
 # --- the GoPhish guide --------------------------------------------------------------------------------------

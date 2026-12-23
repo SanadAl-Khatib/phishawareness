@@ -2219,6 +2219,15 @@ def test_a_sync_dates_campaigns_by_their_launch_on_postgres(case):
     case()
 
 
+from app.tests import gophish_set_up_anew_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", gophish_set_up_anew_cases.CASES, ids=lambda case: case.__name__)
+def test_a_gophish_set_up_anew_on_postgres(case):
+    """The check of batch K, people-1 and people-2 (N3960) - test_gophish_set_up_anew.py on SQLite."""
+    case()
+
+
 from app.tests import directory_order_cases  # noqa: E402
 
 

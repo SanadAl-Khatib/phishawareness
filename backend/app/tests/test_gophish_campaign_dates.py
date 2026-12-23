@@ -88,7 +88,9 @@ def test_an_old_failure_stays_old_whatever_its_number_names_now(by):
             org.ask("POST", f"/campaigns/{cid}/link", {"external_ref": "2"})
         else:
             org.ask("PATCH", f"/manage/campaigns/{cid}", {"external_ref": "2"})
-    assert list(org.dates().values()) == [as_kept(OLD)]
+    # by a sync or a launch, the number goes to a campaign of its own (N3960)
+    assert org.dates() == ({None: as_kept(OLD), "1": as_kept(NOW)} if by in ("the sync", "a launch")
+                           else {"2": as_kept(OLD)})
     scores = _scores(org)
     assert (15.0, "Low") in scores and {band for _, band in scores} == {"Low"}
 
@@ -225,16 +227,20 @@ def test_the_launch_says_the_time_in_utc():
 
 
 def test_the_guides_way_out_of_a_number_that_names_another_campaign_now():
-    """docs/GoPhish_Integration.md, "The date of a linked campaign": the call that links, with an empty number and
-    a service token (it named a PATCH that no service token may send). GoPhish's campaign gets one of its own."""
+    """docs/GoPhish_Integration.md, "When GoPhish was set up anew", for a campaign whose recipients have no
+    ids: the call that links, with an empty number and a service token (it named a PATCH that no service token
+    may send). GoPhish's campaign gets one of its own."""
     text = " ".join((Path(__file__).resolve().parents[3] / "docs/GoPhish_Integration.md")
                     .read_text(encoding="utf-8").split())
     assert ("take the number off it: send the call that links (above) for the old campaign with "
-            "`{\"external_ref\": \"\"}`. Then press **Sync now**: GoPhish's campaign gets one of its own.") in text
+            "`{\"external_ref\": \"\"}`. Then press **Sync now**: GoPhish's campaign gets one of its own. "
+            "What earlier syncs stored on the old campaign stays there and counts in both") in text
     org = Org(listed(1, events=FAILED))
     org.sync()
     with base.SessionLocal() as s:
         [ours] = s.query(m.Campaign.id).filter_by(tenant_id=org.tid).one()
+        s.query(m.CampaignTarget).filter_by(campaign_id=ours).update({"gophish_rid": None})
+        s.commit()
     recent = NOW - timedelta(hours=2)
     org.campaigns = [listed(1, recent, recent, [("Clicked Link", recent)], rid="new")]
     assert org.sync()["campaigns_date_kept"] == 1
@@ -248,3 +254,7 @@ def test_the_guides_way_out_of_a_number_that_names_another_campaign_now():
     out = org.sync()
     assert (out["campaigns_date_kept"], out["events_ingested"]) == (0, 1)
     assert org.dates() == {"": as_kept(OLD), "1": as_kept(recent)}
+    with base.SessionLocal() as s:              # Ann's new click counts in both
+        clicks = s.query(m.InteractionEvent.campaign_id).filter(
+            m.InteractionEvent.tenant_id == org.tid, m.InteractionEvent.occurred_at > OLD + timedelta(days=1))
+        assert len(set(clicks)) == 2

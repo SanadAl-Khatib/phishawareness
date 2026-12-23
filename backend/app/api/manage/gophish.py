@@ -21,7 +21,7 @@ from app.db.maintenance import normalise_email
 from app.integrations import gophish_admin as _gpa
 from app.integrations import gophish_sync as _gp
 from app.integrations import outbound, removed
-from app.integrations.recipients import MIXED_GOPHISH_ERROR, is_mixed, record_recipients
+from app.integrations.recipients import MIXED_GOPHISH_ERROR, is_mixed, linked_campaign, record_recipients
 from app.logging_config import one_line
 from app.tenancy import lock_roster
 
@@ -306,6 +306,12 @@ RECORDED_OTHERWISE = ("This campaign was on record here already, as Tier {as_tie
                       + _CHANGE + ".")
 
 
+# GoPhish was set up anew and counts from 1 again (N3960)
+NUMBER_WAS_ANOTHERS = ("GoPhish gave this campaign the number {id}, which an older campaign here had: "
+                       "{names}. The older one keeps its results and its date, and has no GoPhish number "
+                       "now.")
+
+
 def _unless_as_launched(words: str, recorded: tuple, launched: tuple) -> str | None:
     """`words`, with the tier and the vector on record and those launched - None when they are the same."""
     if recorded == launched:
@@ -341,24 +347,33 @@ def _not_confirmed(db: Session, tenant_id: str, actor: CurrentUser, detail: dict
 
 
 def _record_launch(db: Session, tenant_id: str, gid: str, new: m.Campaign, actor: str,
-                   detail: dict, launched: datetime | None) -> tuple[str, tuple]:
-    """The campaign GoPhish has just launched on record - the one linked to it already (a sync was the
-    quicker), or `new` - with the launch's audit row, committed before anything that depends on its people:
-    its id, and the tier and the vector it is on record with. Dated by its launch, as a sync dates it: the day
-    it goes out, for one planned for later (N3774). Under the lock the sync takes for each campaign
-    (tenancy.lock_roster), so the two never make two."""
+                   detail: dict, launch: dict) -> tuple[str, tuple, str | None]:
+    """The campaign GoPhish has just launched - `launch` is its answer - on record: the one linked to it
+    already (a sync was the quicker), or `new`, with the launch's audit row, committed before anything that
+    depends on its people: its id, the tier and the vector it is on record with, and what to say of its
+    number. Dated by its launch, as a sync dates it: the day it goes out, for one planned for later (N3774).
+    Under the lock the sync takes for each campaign (tenancy.lock_roster), so the two never make two.
+
+    An older campaign with this number is never the one launched now: GoPhish was set up anew. The number is
+    taken off it, as a sync does (N3960)."""
+    launched, rids = _gp.launched_at(launch), _gp.rids_of(launch)
+    since = launched or m._now()
     lock_roster(db, tenant_id)
-    local = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=gid).first()
+    others = _gp.take_number_off(db, tenant_id, gid, since, rids, just_launched=True)
+    local = linked_campaign(db, tenant_id, gid)
     if local is None:
         local = new
         db.add(local)
         db.flush()
-    if launched is not None and not _gp.predates(db, local, launched):
+    for other in others:
+        _gp.hand_over(db, other, local, rids, since, actor)
+    if launched is not None:
         local.created_at = launched
     local_id, recorded = local.id, (local.tier, local.attack_vector)
+    said = NUMBER_WAS_ANOTHERS.format(id=gid, names=", ".join(c.name for c in others)) if others else None
     _audit(db, tenant_id, actor, "gophish_launch_campaign", detail)
     db.commit()
-    return local_id, recorded
+    return local_id, recorded, said
 
 
 def _record_launched_to(db: Session, tenant_id: str, campaign_id: str, results: list) -> None:
@@ -461,7 +476,7 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
     new = m.Campaign(tenant_id=tenant_id, name=body.name, tier=body.tier, attack_vector=vec,
                      status=m.CampaignStatus.running, external_ref=gid)
     try:
-        local_id, recorded = _record_launch(db, tenant_id, gid, new, user.email, detail, _gp.launched_at(res))
+        local_id, recorded, number = _record_launch(db, tenant_id, gid, new, user.email, detail, res)
     except (SQLAlchemyError, NulInText) as e:
         db.rollback()
         # no audit row was written: who launched it, and as what, is in this line alone
@@ -472,7 +487,7 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
             LAUNCHED_NOT_RECORDED.format(id=gid, tier=body.tier, vector=vec.value),
             _unless_as_launched(SYNCED_OTHERWISE, SYNCED_AS, launched)]))) from e
     warning = " ".join(filter(None, [
-        warning, _unless_as_launched(RECORDED_OTHERWISE, recorded, launched)])) or None
+        warning, number, _unless_as_launched(RECORDED_OTHERWISE, recorded, launched)])) or None
     try:
         _record_launched_to(db, tenant_id, local_id, res.get("results") or [])
     except (SQLAlchemyError, NulInText) as e:

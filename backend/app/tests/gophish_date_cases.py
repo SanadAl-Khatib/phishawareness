@@ -187,16 +187,21 @@ RECENT = NOW - timedelta(hours=2)
 AGAIN = (("Email Sent", RECENT), ("Clicked Link", RECENT))
 
 
-def a_number_that_names_another_campaign_now_dates_nothing():
-    """GoPhish was set up anew and counts from 1 again (fable-1 of the check of the fixes; N3862): dated by
-    the new number 1, ours of a year ago, with everybody who failed it, would count as today's."""
+def a_campaign_older_than_its_numbers_launch_keeps_its_date():
+    """Known from before the rids were kept, so nothing says whether GoPhish was set up anew (then its rids
+    do: gophish_set_up_anew_cases.py). Dated by the number's new launch, ours of a year ago, with everybody
+    who failed it, would count as today's (fable-1 of the check of the fixes; N3862)."""
     org = Org(listed(1, events=FAILED))
     org.sync()
+    with base.SessionLocal() as s:
+        s.query(m.CampaignTarget).filter_by(tenant_id=org.tid).update({"gophish_rid": None})
+        s.commit()
     org.campaigns = [listed(1, RECENT, RECENT, AGAIN, rid="new", email="bob@acme.test")]
     for _ in range(2):                          # the nightly sync's next question finds the same
         out = org.sync()
-        assert (out["campaigns_redated"], out["campaigns_date_kept"]) == (0, 1)
-        assert ["external_ref" in d.get("date_kept", "") for d in out["details"]] == [True]
+        assert (out["campaigns_redated"], out["campaigns_date_kept"], out["campaigns_unlinked"]) == (0, 1, 0)
+        [said] = [d["date_kept"] for d in out["details"]]
+        assert "right if it was linked to another number before" in said and "Take the number off" not in said
     assert org.dates() == {"1": as_kept(OLD)}
 
 
@@ -217,5 +222,5 @@ def events_of_the_first_hours_by_another_clock_do_not_keep_a_wrong_date():
 
 CASES = [a_second_sync_changes_nothing,
          two_campaigns_of_one_number_are_both_dated_and_the_events_stay_with_one,
-         a_number_that_names_another_campaign_now_dates_nothing,
+         a_campaign_older_than_its_numbers_launch_keeps_its_date,
          events_of_the_first_hours_by_another_clock_do_not_keep_a_wrong_date]

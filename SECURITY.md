@@ -616,11 +616,11 @@ development environment, which is the default, the server-wide ones serve every
 organisation, and while none is set, unsigned events are taken.
 
 The webhook answers an event it cannot place with a reason code alone
-(`campaign_not_linked`, `employee_not_found`): the address, sent back, would let
-whoever holds the secret try out the staff list. An administrator still has to
-find out who was meant. So the server log names the address, and so does a row
-in the organisation's audit log, which is safe there because the request was
-signed. The beacon answers every post it takes with the same words, whether or
+(`campaign_not_linked`, `employee_not_found`, `another_rid`): the address, sent
+back, would let whoever holds the secret try out the staff list. An
+administrator still has to find out who was meant. So the server log names the
+address, and so does a row in the organisation's audit log, which is safe there
+because the request was signed. The beacon answers every post it takes with the same words, whether or
 not it knows the recipient's id, and says nothing about an unknown one in the
 log either. The events of an id it does not know wait for GoPhish to name it,
 for a day at most and for 5,000 ids of an organisation. The beacon path

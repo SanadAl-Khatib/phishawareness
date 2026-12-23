@@ -206,6 +206,7 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     # in the directory (M6); the email is the fallback for a first event.
     rid = _safe_rid(evt.get("details"))
     employee = None
+    another_rid = False
     if campaign is not None and rid:
         target = db.query(m.CampaignTarget).filter_by(
             campaign_id=campaign.id, gophish_rid=rid).first()
@@ -214,8 +215,16 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     if employee is None:
         employee = db.query(m.Employee).filter_by(
             tenant_id=tenant_id, email=email).first()
+        # GoPhish gives a person one rid a campaign. One of this campaign's recipients who comes with another
+        # comes from another campaign: a GoPhish set up anew counts from 1 again, and nothing has taken the
+        # number off ours yet. The next sync does, and brings the event (gophish_sync.take_number_off; N3962)
+        another_rid = bool(campaign is not None and employee is not None and rid
+                           and db.query(m.CampaignTarget.id).filter(
+                               m.CampaignTarget.campaign_id == campaign.id,
+                               m.CampaignTarget.employee_id == employee.id,
+                               m.CampaignTarget.gophish_rid.is_not(None)).first())
 
-    if campaign is None or employee is None:
+    if campaign is None or employee is None or another_rid:
         # Accept (200/202-style) so GoPhish doesn't retry-storm, but keep the
         # PUBLIC response generic: this endpoint is reachable by anyone holding
         # (or having leaked) the tenant's webhook secret, and repeating "no
@@ -231,6 +240,8 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
             reasons.append("campaign_not_linked")
         if employee is None:
             reasons.append("employee_not_found")
+        if another_rid:
+            reasons.append("another_rid")
         # GoPhish's texts on one line - a line break in them cannot forge the
         # next (N2108); the audit row keeps them as they came
         log.warning(

@@ -752,9 +752,12 @@ class GoPhishSyncResult(BaseModel):
     campaigns_not_synced: int = 0
     # campaigns whose date was corrected to GoPhish's launch: their people's scores move (N3774)
     campaigns_redated: int = 0
-    # campaigns that kept their date: they have events from before GoPhish launched its campaign of their
-    # number, which is another one now (N3862); the details name them
+    # campaigns that kept their date: they have events from before GoPhish launched the campaign of their
+    # number (N3862); the details name them
     campaigns_date_kept: int = 0
+    # campaigns that have lost their GoPhish number: in GoPhish, set up anew, it is another campaign's now,
+    # which has one of its own here (N3960); the details name them
+    campaigns_unlinked: int = 0
     # people GoPhish lists who were removed from the roster: not made again, nothing of theirs counted (N3860)
     recipients_removed: int = 0
 
