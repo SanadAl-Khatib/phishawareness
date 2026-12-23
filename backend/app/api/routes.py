@@ -24,7 +24,7 @@ from app.api import schemas as s
 from app.api.schemas import _FORBIDDEN_KEYS, EVENT_TYPES
 from app.api.security import CurrentUser, enforce_tenant, require_roles, require_roles_or_scope
 from app.api.sim_guards import not_a_local_run, refuse_link
-from app.api.uploads import csv_lines, csv_rows
+from app.api.uploads import column_names, csv_rows
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
@@ -192,7 +192,7 @@ async def ingest_events_csv(tenant_id: str, file: UploadFile = File(...),
 def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.IngestResult:
     if not db.query(m.Tenant.id).filter_by(id=tenant_id).first():     # by its id alone (N2984)
         raise HTTPException(404, "tenant not found")
-    header_lower = {h.strip().lower() for h in next(csv_lines(raw), [])}
+    header_lower = set(column_names(raw))
     bad = header_lower & _FORBIDDEN_KEYS
     if bad:
         raise HTTPException(400, f"credential-like columns not accepted: {sorted(bad)}")

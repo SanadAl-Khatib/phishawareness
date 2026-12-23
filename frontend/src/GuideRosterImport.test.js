@@ -42,10 +42,11 @@ test("the guides' limits of a roster file are the import's", () => {
   const [rows, refused, named] = ["MAX_ROWS", "MAX_REFUSED", "ERRORS_SAID"]
     .map((name) => Number(code.match(new RegExp(`\\n${name} = ([\\d_]+)\\n`))[1].replaceAll("_", "")).toLocaleString("en-US"));
   const guide = read("docs", "Administration.md").replace(/\s+/g, " ");
-  expect(guide).toContain(`hold at most ${rows} rows. Rows that cannot be imported are left out: the page names the first three, `
-    + `the API's answer the first ${named}. When there are more than ${refused} of them, the whole file is refused.`);
-  // the page shows three of the answer's (the guide said that it named all of them)
-  expect(read("frontend", "src", "components", "ManageRoster.jsx")).toContain("res.errors.slice(0, 3)");
+  expect(guide).toContain(`hold at most ${rows} rows. Rows that cannot be imported are left out: the message names the first three `
+    + `and how many more there are, and the line under it opens to the first ${named}. When there are more than ${refused} of `
+    + "them, the whole file is refused.");
+  // the message has three of the answer's; the list under it all of them (ManageRosterImport.test.jsx)
+  expect(read("frontend", "src", "components", "ManageRoster.jsx")).toContain("const SAID_AT_ONCE = 3;");
   expect(read("SECURITY.md").replace(/\s+/g, " ")).toContain(`from a file of at most ${rows} rows, and checks every row before it `
     + "takes the organisation's lock.");
 });

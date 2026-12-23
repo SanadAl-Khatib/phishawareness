@@ -5,8 +5,9 @@ csv.DictReader fills every column a short row lacks, so a file cost its columns 
 column names over 6,000 one-character rows made 18 million cells, and the events import kept them all at once
 (595 MB). Both read through uploads.csv_lines and csv_rows now: a row is as wide as it is, only the columns
 the import knows are taken from it, and no row is kept (N3735). Here csv.DictReader is the reference: whatever
-it read of those columns is read the same, row for row, however odd the file. The cost is asked of what is
-built, never of a clock.
+it read of those columns is read the same, row for row, however odd the file - but for a column's name, which
+is read without its capitals and the spaces round it (chat 75, H-4). The cost is asked of what is built, never
+of a clock.
 
 What the csv module cannot read was an error page (500): it is refused with a sentence, nothing stored."""
 import csv
@@ -51,10 +52,10 @@ def _until_refused(rows) -> tuple[list, str | None]:
 
 def _as_dictreader(raw: str, columns) -> tuple:
     """The reference: the column names and, of each row, the columns the import knows - as both imports read
-    them until I-d."""
+    them until I-d; the names in small letters, without spaces round them."""
     reader = csv.DictReader(io.StringIO(raw))
     try:
-        header = reader.fieldnames or []
+        header = reader.fieldnames = [name.strip().lower() for name in reader.fieldnames or []]
     except csv.Error:
         return None, [], "Error"
     return (header, *_until_refused({k: v for k, v in row.items() if k in columns} for row in reader))
@@ -62,7 +63,7 @@ def _as_dictreader(raw: str, columns) -> tuple:
 
 def _as_the_imports(raw: str, columns) -> tuple:
     try:
-        header = next(uploads.csv_lines(raw), [])
+        header = uploads.column_names(raw)
     except HTTPException:
         return None, [], "Error"
     rows, refused = _until_refused(uploads.csv_rows(raw, columns))
@@ -232,6 +233,22 @@ def test_every_column_an_import_knows_is_read(org):
             org.cid, org.eid, "dwell", 12.5, True, datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc))
         assert (bo.full_name, bo.department, bo.job_title, bo.manager_email, bo.seniority_level.value) == (
             "Bo Ray", "Finance", "Clerk", "ann@corp.example", "Director")
+
+
+@pytest.mark.parametrize("write", [str.upper, str.title, lambda name: f"  {name} "],
+                         ids=["CAMPAIGN_ID", "Campaign_Id", "spaces"])
+def test_a_column_is_known_by_its_name_whatever_its_capitals_and_spaces(org, write):
+    """Chat 75, H-4 (N3843): the check of the columns took "Full_Name", and then every row was refused - each
+    of them lacked a name."""
+    head = [",".join(map(write, names)) for names in (EVENTS, ROSTER)]
+    r = org.send("events", f"{head[0]}\n{org.cid},{org.eid},dwell,12.5,yes,2026-12-01T09:30:00+00:00\n")
+    assert r.json() == {"ingested": 1, "rejected": 0, "tenant_id": org.tid}
+    r = org.send("roster", f"{head[1]}\nBo Ray,bo@corp.example,Finance,Clerk,ann@corp.example,Director\n")
+    assert r.json() == {"created": 1, "updated": 0, "skipped": 0, "errors": []}
+    with base.SessionLocal() as s:
+        bo = s.query(m.Employee).filter_by(email="bo@corp.example").one()
+        assert (bo.full_name, bo.manager_email, bo.seniority_level.value) == (
+            "Bo Ray", "ann@corp.example", "Director")
 
 
 # --- what the csv module cannot read ------------------------------------------------------------------------

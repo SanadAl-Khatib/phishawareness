@@ -40,12 +40,22 @@ def csv_lines(raw: str) -> Iterator[list[str]]:
         raise HTTPException(400, UNREADABLE.format(row=number)) from None
 
 
+def _named(header: list[str]) -> list[str]:
+    return [name.strip().lower() for name in header]
+
+
+def column_names(raw: str) -> list[str]:
+    """The file's column names as an import knows them: "Full_Name " is full_name (N3843)."""
+    return _named(next(csv_lines(raw), []))
+
+
 def csv_rows(raw: str, columns: Collection[str]) -> Iterator[dict[str, str | None]]:
-    """The rows under the column names, one at a time, as csv.DictReader reads them - a column named twice:
-    the last one; a cell the row does not have: None - but with those of `columns` alone that the file has.
-    DictReader fills every column a row lacks, so a small file of many names over short rows cost its columns
-    times its rows (Phase 9c, I-d - the last check's last-sec-1; N3735)."""
+    """The rows under the column names (as column_names has them), one at a time, as csv.DictReader reads
+    them - a column named twice: the last one; a cell the row does not have: None - but with those of
+    `columns` alone that the file has. DictReader fills every column a row lacks, so a small file of many
+    names over short rows cost its columns times its rows (Phase 9c, I-d - the last check's last-sec-1;
+    N3735)."""
     lines = csv_lines(raw)
-    at = {name: n for n, name in enumerate(next(lines, [])) if name in columns}
+    at = {name: n for n, name in enumerate(_named(next(lines, []))) if name in columns}
     for line in lines:
         yield {name: line[n] if n < len(line) else None for name, n in at.items()}

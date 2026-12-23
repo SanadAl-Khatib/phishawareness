@@ -25,7 +25,7 @@ from app.api.manage.common import (
 )
 from app.api.schemas import _FORBIDDEN_KEYS
 from app.api.security import CurrentUser, dept_filter_for, enforce_tenant
-from app.api.uploads import csv_lines, csv_rows
+from app.api.uploads import column_names, csv_lines, csv_rows
 from app.db import models as m
 from app.db.base import _holds_nul, get_db
 from app.db.narrowed import of_tenant
@@ -203,7 +203,7 @@ def _import_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.ImportRes
     row = _first_nul(raw)
     if row is not None:
         raise HTTPException(422, NUL_IN_HEADER if row == 1 else NUL_IN_ROW.format(row=row))
-    headers = {h.strip().lower() for h in next(csv_lines(raw), [])}
+    headers = set(column_names(raw))
     bad = headers & _FORBIDDEN_KEYS
     if bad:
         raise HTTPException(400, f"credential-like columns not accepted: {sorted(bad)}")

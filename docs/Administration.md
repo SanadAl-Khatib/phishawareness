@@ -216,8 +216,7 @@ keeps their history.
 
 ### The roster file
 
-The file is a CSV. Its first row holds the column names, written exactly as
-here, in small letters:
+The file is a CSV. Its first row holds the column names:
 
 | Column | Needed | What it holds |
 |---|---|---|
@@ -238,9 +237,9 @@ credential refuses the whole file: `password`, `passwd`, `pwd`, `pass`, `pin`,
 `cvv`. `user_password` is not such a name: it is only left out.
 
 A file may be 10 MB (`MAX_UPLOAD_MB`) and hold at most 50,000 rows. Rows that
-cannot be imported are left out: the page names the first three, the API's
-answer the first 50. When there are more than 1,000 of them, the whole file is
-refused.
+cannot be imported are left out: the message names the first three and how many
+more there are, and the line under it opens to the first 50. When there are more
+than 1,000 of them, the whole file is refused.
 
 Two more things refuse the whole file, and the refusal names the row:
 

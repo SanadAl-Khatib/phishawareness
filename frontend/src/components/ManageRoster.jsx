@@ -5,13 +5,15 @@ import { ended } from "../sentence.js";
 import ScrollBox from "./ScrollBox.jsx";
 
 const SENIORITY = ["", "Staff", "Manager", "Director", "Exec"];
+const SAID_AT_ONCE = 3;        // skipped rows of an import named in its message; the rest open under it
 const blank = { full_name: "", email: "", department: "", job_title: "", manager_email: "", seniority_level: "" };
 
 export default function ManageRoster({ tenantId }) {
   const ids = useId();            // each label tied to its field (FR1, RA4)
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
-  const [ok, setOk] = useState("");
+  const [ok, setOkText] = useState("");
+  const [skipped, setSkipped] = useState(null);   // of the import that `ok` tells of: {all, said} - how many, and what the server names
   const [showForm, setShowForm] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [form, setForm] = useState(blank);
@@ -32,6 +34,8 @@ export default function ManageRoster({ tenantId }) {
       .catch((e) => current() && setErr(e.message));
   }, [tenantId, latest]);
   useEffect(() => { load(); }, [load]);
+
+  const setOk = (text, rows = null) => { setOkText(text); setSkipped(rows); };   // the list goes with its message
 
   // Busy controls are aria-disabled, never disabled - a disabled control drops the keyboard focus to the page body
   // (RA15, FX9's rule): each handler refuses while its work is on the way.
@@ -58,8 +62,11 @@ export default function ManageRoster({ tenantId }) {
     setBusy(true); setErr(""); setOk("");
     try {
       const res = await importRoster(tenantId, file);
+      const said = res.errors || [];
+      const more = res.skipped - SAID_AT_ONCE;
       setOk(`Imported: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped.`
-        + (res.errors?.length ? ` First issues: ${res.errors.slice(0, 3).join("; ")}` : ""));
+        + (said.length ? ` First issues: ${said.slice(0, SAID_AT_ONCE).join("; ")}` : "")
+        + (more > 0 ? `; and ${more} more.` : ""), more > 0 ? { all: res.skipped, said } : null);
       setShowImport(false);
       if (focusIsStill(from)) importToggle.current?.focus();
       load();
@@ -152,6 +159,14 @@ export default function ManageRoster({ tenantId }) {
       {/* live regions present from the start: what appears in them is said (RA15) */}
       <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
       <div role="status" ref={message} tabIndex={-1} className={ok ? "banner banner-ok" : undefined}>{ok}</div>
+      {skipped && (
+        <details className="skipped-rows">
+          <summary>
+            {skipped.all > skipped.said.length ? `The first ${skipped.said.length} of ${skipped.all}` : `All ${skipped.all}`} skipped rows
+          </summary>
+          <ul>{skipped.said.map((row) => <li key={row}>{row}</li>)}</ul>
+        </details>
+      )}
 
       {/* the table scrolls in a named box the keyboard reaches (T1) */}
       <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={`${ids}-head`}>
