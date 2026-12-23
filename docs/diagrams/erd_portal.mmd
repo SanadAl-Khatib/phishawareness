@@ -1,0 +1,125 @@
+---
+title: "The portal's database, 1 of 2: employees, training, policies and tickets"
+---
+%% One of the five pictures of the two databases; erd_portal.png is this one drawn. A line "table: ..." says what the table is for.
+%% Not every column stands here. The portal's app/tests/test_data_model_pictures.py holds all that does to its app/models.py.
+%% A link is named by the column that holds it. A box without columns is a table of another picture.
+%% The dotted link leads into the backend's database: no foreign key can do that.
+erDiagram
+    %% modules: a lesson with its exam
+    modules {
+      uuid id PK
+      string key
+      string title
+      string kind
+      int level
+      text lesson_html
+      int min_seconds "on the lesson"
+      float pass_threshold
+      bool active
+    }
+    %% questions: a question of the exam
+    questions {
+      uuid id PK
+      uuid module_id FK
+      int order
+      text text
+      json choices
+      int correct_index
+    }
+    %% settings: the connection to the backend and the limits
+    settings {
+      string id PK "always one row"
+      string pa_base_url
+      string pa_tenant_id
+      string pa_service_token "encrypted"
+      float onboarding_floor
+      int inperson_after_days
+      json sign_in_countries
+    }
+    %% ticket_config: where the tickets go
+    ticket_config {
+      string id PK "always one row"
+      bool enabled
+      string webhook_url
+      string auth_header_name
+      string auth_header_value "encrypted"
+      string system_label
+    }
+    %% portal_users: an employee's account in the portal
+    portal_users {
+      uuid id PK
+      string pa_employee_id
+      string email
+      string full_name
+      string department
+      string password_hash
+      string status
+      float last_hrs
+      string last_band
+      int last_campaigns_engaged
+      datetime elevated_since
+      bool inperson_escalated
+      datetime last_synced_at
+    }
+    %% assignments: a module given to an employee
+    assignments {
+      uuid id PK
+      uuid user_id FK
+      uuid module_id FK
+      string reason
+      string status
+      int watched_seconds
+      int attempts
+      float best_score
+      datetime completed_at
+    }
+    %% exam_attempts: an exam taken
+    exam_attempts {
+      uuid id PK
+      uuid assignment_id FK
+      uuid user_id FK
+      uuid module_id FK
+      float score
+      bool passed
+      datetime attempted_at
+    }
+    %% policies: a policy of the organisation
+    policies {
+      uuid id PK
+      string title
+      string version
+      text body_html
+      bool requires_ack
+      bool triggers_remediation
+      string remediation_module_key "the key of a module"
+      datetime created_at
+    }
+    %% policy_acks: a policy read and accepted
+    policy_acks {
+      uuid id PK
+      uuid policy_id FK
+      uuid user_id FK
+      datetime acknowledged_at
+    }
+    %% ticket_log: each ticket sent, and the answer
+    ticket_log {
+      uuid id PK
+      string user_id "no foreign key"
+      string user_email
+      string event
+      int status_code
+      bool ok
+      datetime created_at
+    }
+    employees["employees (in erd)"]
+
+    employees |o..o{ portal_users : "pa_employee_id"
+    modules ||--o{ questions : "module_id"
+    modules ||--o{ assignments : "module_id"
+    modules ||--o{ exam_attempts : "module_id"
+    portal_users ||--o{ assignments : "user_id"
+    portal_users ||--o{ exam_attempts : "user_id"
+    portal_users ||--o{ policy_acks : "user_id"
+    assignments ||--o{ exam_attempts : "assignment_id"
+    policies ||--o{ policy_acks : "policy_id"

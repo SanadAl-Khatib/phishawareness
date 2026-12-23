@@ -1,0 +1,120 @@
+---
+title: "The portal's database, 2 of 2: sign-in and the activity log"
+---
+%% One of the five pictures of the two databases; erd_portal_accounts.png is this one drawn. A line "table: ..." says what the table is for.
+%% Not every column stands here. The portal's app/tests/test_data_model_pictures.py holds all that does to its app/models.py.
+%% A link is named by the column that holds it. A box without columns is a table of another picture.
+erDiagram
+    %% portal_sessions: a sign-in of an employee or an administrator
+    portal_sessions {
+      uuid id PK
+      string kind "employee or admin"
+      string subject "whose it is"
+      string stage
+      string token_hash
+      datetime last_seen_at
+      datetime expires_at
+      datetime revoked_at
+      string backend_token "encrypted"
+      datetime backend_checked_at
+    }
+    %% portal_session_networks: a new network of a running session
+    portal_session_networks {
+      uuid id PK
+      uuid session_id FK
+      string ip_prefix
+      datetime confirmed_at
+      int misses "wrong codes"
+    }
+    %% portal_audit_log: what was done to an account, and by whom
+    portal_audit_log {
+      uuid id PK
+      datetime at
+      string action
+      string actor_email
+      string subject_id "no foreign key"
+      string subject_email
+      json detail
+      string session_id "no foreign key"
+    }
+    %% portal_account_links: a link sent by email, good once
+    portal_account_links {
+      uuid id PK
+      uuid user_id FK "empty: signing up"
+      string purpose
+      string email
+      string token_hash
+      datetime expires_at
+      datetime used_at
+    }
+    %% portal_devices: a browser an employee signed in with
+    portal_devices {
+      uuid id PK
+      uuid user_id FK
+      string cookie_hash
+      string ua_family "the browser"
+      datetime last_seen_at
+      datetime trusted_until
+    }
+    %% portal_network_countries: what IPinfo Lite said of a network, used for a day
+    portal_network_countries {
+      string network PK
+      string country
+      datetime answered_at
+    }
+    %% portal_country_lookup_days: questions to IPinfo Lite in a day
+    portal_country_lookup_days {
+      date day PK
+      int asked
+      int not_asked
+    }
+    %% portal_user_totp: an employee's authenticator app
+    portal_user_totp {
+      uuid id PK
+      uuid user_id FK
+      string secret "encrypted"
+      string pending_secret "encrypted"
+      datetime confirmed_at
+      bigint last_used_step
+      int failed_count
+      datetime locked_until
+    }
+    %% portal_recovery_codes: one of ten codes, good once
+    portal_recovery_codes {
+      uuid id PK
+      uuid user_id FK
+      string code_hash
+      datetime used_at
+    }
+    %% portal_sign_in_events: something to tell about a sign-in
+    portal_sign_in_events {
+      uuid id PK
+      uuid user_id FK
+      string kind
+      string session_id "no foreign key"
+      string ip_prefix
+      datetime notified_at
+      datetime listed_at
+      datetime reviewed_at
+      datetime admins_told_at
+    }
+    %% portal_sign_in_allowances: "Allow until": sign-in from outside the trusted countries
+    portal_sign_in_allowances {
+      uuid id PK
+      uuid user_id FK
+      uuid event_id FK "may be empty"
+      string scope
+      json countries
+      datetime until
+      string granted_by
+    }
+    portal_users["portal_users (in erd_portal)"]
+
+    portal_sessions ||--o{ portal_session_networks : "session_id"
+    portal_users |o--o{ portal_account_links : "user_id"
+    portal_users ||--o{ portal_devices : "user_id"
+    portal_users ||--o| portal_user_totp : "user_id"
+    portal_users ||--o{ portal_recovery_codes : "user_id"
+    portal_users ||--o{ portal_sign_in_events : "user_id"
+    portal_users ||--o{ portal_sign_in_allowances : "user_id"
+    portal_sign_in_events |o--o{ portal_sign_in_allowances : "event_id"

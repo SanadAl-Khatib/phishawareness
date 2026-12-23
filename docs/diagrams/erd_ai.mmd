@@ -1,0 +1,93 @@
+---
+title: "The backend's database, 3 of 3: Claude and the local runs"
+---
+%% One of the five pictures of the two databases; erd_ai.png is this one drawn. A line "table: ..." says what the table is for.
+%% Not every column stands here. app/tests/test_data_model_pictures.py holds all that does to app/db/models.py.
+%% A link is named by the column that holds it. A box without columns is a table of another picture.
+erDiagram
+    %% ai_provider: the key for Claude, the model and the limits
+    ai_provider {
+      string id PK "always one row"
+      enum provider
+      string model
+      string api_key "encrypted"
+      string key_set_by
+      int per_run_cap "people in a run"
+      int daily_draft_cap
+      int daily_cost_cap_cents
+      bool last_test_ok
+      datetime last_test_at
+    }
+    %% ai_provider_tenants: an organisation that may use Claude
+    ai_provider_tenants {
+      uuid tenant_id PK, FK
+      datetime ticked_at
+      string ticked_by
+    }
+    %% ai_days: the drafts and the cost of one day
+    ai_days {
+      date day PK
+      int drafts
+      bigint cost_micro_usd
+      bigint reserved_micro_usd
+    }
+    %% sim_runs: what makes a campaign a local run
+    sim_runs {
+      uuid campaign_id PK, FK
+      uuid tenant_id FK
+      string department
+      string created_by
+      datetime sent_at
+      string sent_by
+      datetime halted_at
+      datetime completed_at
+      datetime drafting_since
+    }
+    %% ai_drafts: a draft of the email, by Claude or simulated
+    ai_drafts {
+      uuid id PK
+      uuid tenant_id FK
+      uuid campaign_id FK
+      enum kind
+      int tier
+      enum vector
+      enum provider
+      enum status "ready, refused, failed, approved"
+      string model_served
+      bigint cost_micro_usd
+      json content "the checked text"
+      json events_used
+      uuid kept_from_id FK "may be empty"
+      datetime approved_at
+      string approved_by
+    }
+    %% sim_messages: a person's email in the demo inbox
+    sim_messages {
+      uuid id PK
+      uuid tenant_id FK
+      uuid campaign_id FK
+      uuid target_id FK
+      uuid employee_id FK
+      uuid draft_id FK "may be empty"
+      string sender_name
+      string sender_address
+      string subject
+      json body
+      datetime sent_at
+    }
+    tenants["tenants (in erd)"]
+    campaigns["campaigns (in erd)"]
+    campaign_targets["campaign_targets (in erd)"]
+    employees["employees (in erd)"]
+
+    tenants ||--o| ai_provider_tenants : "tenant_id"
+    tenants ||--o{ sim_runs : "tenant_id"
+    tenants ||--o{ ai_drafts : "tenant_id"
+    tenants ||--o{ sim_messages : "tenant_id"
+    campaigns ||--o| sim_runs : "campaign_id"
+    campaigns ||--o{ ai_drafts : "campaign_id"
+    campaigns ||--o{ sim_messages : "campaign_id"
+    campaign_targets ||--o{ sim_messages : "target_id"
+    employees ||--o{ sim_messages : "employee_id"
+    ai_drafts |o--o{ sim_messages : "draft_id"
+    ai_drafts |o--o{ ai_drafts : "kept_from_id"
