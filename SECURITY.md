@@ -27,7 +27,7 @@ last reader added ten more, three of them medium. What needed a change of the
 code was changed on 22 and 23 December. Those changes were then reviewed in the
 same way, which found 27 more points: two medium ones, none above. What was
 changed for these, and what was added on 23 December, was reviewed again in
-several smaller rounds. They found 46 points, some of them twice: nine medium
+several smaller rounds. They found 51 points, some of them twice: nine medium
 ones, none above, most of them about the GoPhish sync. All of this was settled on
 23 December. What was accepted or left for later is in section 5.
 

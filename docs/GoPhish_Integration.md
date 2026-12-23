@@ -183,15 +183,23 @@ unless the sync broke off. The audit log always has it: an entry
 its answer names the old campaign.
 
 The old GoPhish may go on running, with its webhook on. An open, a click, a form
-or a report names the recipient's id, so it is stored on the old campaign, which
-needs no number for that. The platform must know the ids: press **Sync now** once
-more before you connect the new GoPhish.
+and a report by the email's own link name the recipient's id, so they are stored
+on the old campaign, which needs no number for that. A send names no id, and
+neither does a report that GoPhish reads from a mailbox: these are stored on the
+new campaign of that number. So switch the webhook of the old GoPhish off while it
+still sends, or when it reads a report mailbox.
+
+The platform must know the ids of the old campaign's recipients. Press **Sync
+now** once more before you connect the new GoPhish. While the old one still tells
+of a campaign, do not delete that campaign here or take its number off by the call
+below.
 
 If you connect the old GoPhish again, its campaigns get their numbers back at the
 next **Sync now**, as long as a sync or a launch took them off. A number that you
 took off by the call below does not come back by itself. Connect the old GoPhish
 and send the call twice: for the newer campaign with `{"external_ref": ""}`, then
-for the old one with its old number. After that press **Sync now**.
+for the old one with its old number. After that press **Sync now**. To go back to
+the new GoPhish, send the two calls the other way round.
 
 In two cases the ids do not tell whether an old campaign here is another one. It
 then keeps its number and its date, the line after **Sync now** counts it among

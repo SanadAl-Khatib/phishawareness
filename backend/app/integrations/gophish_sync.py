@@ -395,11 +395,12 @@ def take_number_off(db, tenant_id: str, ext: str, launched: datetime | None, rid
 def hand_over(db, old: m.Campaign, camp: m.Campaign, rids: set[str], launched: datetime, actor: str,
               events: set[tuple] | None = None) -> None:
     """What was told of GoPhish's campaign while `old` still had its number, moved to `camp`, its own (N3961):
-    by a webhook - which names the recipient's rid, or none for a send -, by the landing page's script, and by
-    the syncs of before this rule; these two are the person's whose row here has one of its rids. What names
-    no rid is GoPhish's from its launch on, as long as `old` is the older of the two. Where `old` is the newer
-    one, that time says nothing - all of its own came after it -, and GoPhish's own list of the campaign's
-    events does: `events`, the kind and the time of each, None at a launch (N4022).
+    by a webhook - which names the recipient's rid, or none for a send and for a report GoPhish read from a
+    mailbox -, by the landing page's script, and by the syncs of before this rule; these two are the person's
+    whose row here has one of its rids. What names no rid is GoPhish's from its launch on, as long as `old` is
+    the older of the two. Where `old` is the newer one, that time says nothing - all of its own came after
+    it -, and GoPhish's own list of the campaign's events does: `events`, the kind and the time of each, None
+    at a launch (N4022).
 
     The rids go too, each with the person it is bound to: their address may have changed since (N4023). And
     the number's way from one to the other, in the audit log and the server's."""
