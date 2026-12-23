@@ -41,7 +41,8 @@ def org(fresh_db, monkeypatch):
 def sent(monkeypatch):
     """Where each secret went: [(address, secret)]."""
     seen = []
-    monkeypatch.setattr(gophish_sync, "_get", lambda url, key, path, verify: seen.append((url, key)) or [])
+    monkeypatch.setattr(gophish_sync, "_get", lambda url, key, path, verify: (
+        seen.append((url, key)) or {"total": 0, "campaigns": []}))
     monkeypatch.setattr(ldap_dir, "_entries",
                         lambda uri, dn, pw, *a, **kw: seen.append((uri, pw)) or [])
     return seen

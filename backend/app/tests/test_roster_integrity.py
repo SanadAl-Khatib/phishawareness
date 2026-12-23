@@ -496,7 +496,7 @@ def test_gophish_sync_holds_no_transaction_during_the_gophish_call(client, monke
         s.query(m.Tenant).filter_by(id=tid).one()           # as the request's session has
         monkeypatch.setattr(gophish_sync, "_get",
                             lambda url, key, path, verify: seen.append(
-                                (url, s.in_transaction())) or [])
+                                (url, s.in_transaction())) or {"total": 0, "campaigns": []})
         gophish_sync.sync_tenant(s, tid)
     assert seen == [("https://gp.example", False)]
 
@@ -513,6 +513,6 @@ def test_gophish_sync_works_with_a_session_that_expires_on_commit(client, monkey
         t.gophish_base_url, t.gophish_api_key = "https://gp.example", "tenant-key"
         s.commit()
     monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "gp.example")
-    monkeypatch.setattr(gophish_sync, "_get", lambda url, key, path, verify: [])
+    monkeypatch.setattr(gophish_sync, "_get", lambda url, key, path, verify: {"total": 0, "campaigns": []})
     with Session(base.engine) as s:                       # expire_on_commit=True
         assert gophish_sync.sync_tenant(s, tid)["campaigns_synced"] == 0

@@ -193,9 +193,11 @@ In **Manage > Integration**, on the panel **GoPhish sync**:
 
 The same connection serves the sync and the campaign control. An installation
 with a single organisation can have it in `backend/.env` instead, as
-`GOPHISH_API_URL` and `GOPHISH_API_KEY`. GoPhish's whole answer has to arrive
-within 60 seconds and be no larger than 50 MB; its list of campaigns reaches
-that at about 70,000 recipients over all its campaigns.
+`GOPHISH_API_URL` and `GOPHISH_API_KEY`. Each answer of GoPhish has to arrive
+within 60 seconds and be no larger than 50 MB. The sync asks for one campaign
+after the other, so only a single campaign of about 70,000 recipients would
+reach that. If GoPhish fails in the middle of a sync, the campaigns before it
+are synced and the page says how many; press **Sync now** again for the rest.
 
 ### Launch a campaign
 

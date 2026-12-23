@@ -31,6 +31,7 @@ from app.tests import lost_key_cases as cases  # noqa: E402
 from app.tests.accounts import headers_for  # noqa: E402
 
 GP, DIRECTORY = "/integration/gophish", "/integration/{}"
+NO_CAMPAIGN = {"total": 0, "campaigns": []}          # the short list of a GoPhish that has none
 UNDER_ANOTHER_KEY = "failed to decrypt a stored secret - ENCRYPTION_KEY may have changed since it was saved"
 
 
@@ -96,7 +97,7 @@ SAVES = {
 def services(monkeypatch):
     """The three services answer whoever comes with the new secret: what each was given."""
     given = []
-    monkeypatch.setattr(gophish_sync, "_get", lambda url, key, path, verify: given.append(key) or [])
+    monkeypatch.setattr(gophish_sync, "_get", lambda url, key, path, verify: given.append(key) or NO_CAMPAIGN)
     monkeypatch.setattr(entra, "_token", lambda tid, cid, secret: given.append(secret) or "token")
     monkeypatch.setattr(entra, "_http", lambda request, what: {"value": []})
     monkeypatch.setattr(ldap_dir, "_entries",
@@ -201,7 +202,7 @@ def test_the_gophish_sync_reads_its_key_before_it_lets_the_database_go(lost, ask
     with base.SessionLocal() as s:
         open_during = []
         monkeypatch.setattr(gophish_sync, "_get", lambda url, key, path, verify: (
-            services.append(key), open_during.append(s.in_transaction())) and [])
+            services.append(key), open_during.append(s.in_transaction())) and NO_CAMPAIGN)
         assert gophish_sync.sync_tenant(s, lost)["campaigns_synced"] == 0
     assert (services, open_during) == (["a new one"], [False])
 

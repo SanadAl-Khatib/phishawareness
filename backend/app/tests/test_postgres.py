@@ -2130,7 +2130,7 @@ from app.tests import removed_person_cases  # noqa: E402
 
 @pytest.mark.parametrize("case", removed_person_cases.CASES, ids=lambda case: case.__name__)
 def test_a_removed_person_and_the_sync_on_postgres(case):
-    """The check of the review's fixes, people-1 (N3860); on SQLite: test_a_removed_person_stays_removed.py."""
+    """The check of the review's fixes, people-1 (N3860); SQLite: test_a_removed_person_stays_removed.py."""
     case()
 
 

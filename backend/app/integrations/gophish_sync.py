@@ -13,6 +13,7 @@ import http.client
 import json
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import NamedTuple
 
@@ -209,9 +210,39 @@ def _get(base, key, path, verify):
     return read_json(ask(req, 20, verify))
 
 
-def list_campaigns(tenant):
+def _short(base, key, verify) -> list[dict]:
+    """GoPhish's short list of its campaigns: each with its number, name, status and times, and how many
+    people came how far - nobody by name, no event."""
+    answer = _get(base, key, "/api/campaigns/summary", verify)
+    if not isinstance(answer, dict) or "campaigns" not in answer:
+        raise GoPhishError(UNREADABLE)
+    campaigns = answer["campaigns"] or []
+    if not (isinstance(campaigns, list)
+            and all(isinstance(c, dict) and isinstance(c.get("id"), int) for c in campaigns)):
+        raise GoPhishError(UNREADABLE)
+    return campaigns
+
+
+def short_list(tenant) -> list[dict]:
+    return _short(*resolve_conn(tenant))
+
+
+def list_campaigns(tenant) -> Iterator[dict]:
+    """GoPhish's campaigns, each with its people and events, and asked for only when its turn comes (N3861):
+    in one answer they are about 700 bytes a person and campaign, more than an answer may hold
+    (outbound.ANSWER_BYTES) from 36 campaigns of 2,000 people on. One deleted in GoPhish since the short list
+    is passed over."""
     base, key, verify = resolve_conn(tenant)
-    return _get(base, key, "/api/campaigns/", verify)
+    for short in _short(base, key, verify):
+        try:
+            whole = _get(base, key, f"/api/campaigns/{short['id']}/results", verify)
+        except GoPhishError as e:
+            if e.status == 404:
+                continue
+            raise
+        if not isinstance(whole, dict):
+            raise GoPhishError(UNREADABLE)
+        yield {**short, **whole}                    # the times are the short list's alone
 
 
 def test_connection(tenant):
@@ -222,9 +253,8 @@ def test_connection(tenant):
     if not out["configured"]:
         return out
     try:
-        camps = list_campaigns(tenant)
+        out["campaign_count"] = len(short_list(tenant))
         out["reachable"] = True
-        out["campaign_count"] = len(camps) if isinstance(camps, list) else 0
     except GoPhishError as e:
         out["error"] = str(e)
     return out
@@ -277,21 +307,29 @@ def _stats(gc):
     return c
 
 
+# our name of a stage -> GoPhish's in its short list
+_COUNTED = {"sent": "sent", "opened": "opened", "clicked": "clicked", "submitted": "submitted_data",
+            "reported": "email_reported"}
+
+
 def list_campaigns_view(tenant):
-    """Lightweight campaign list for the console: id, name, status, stats,
-    and whether it's already linked to a platform campaign."""
+    """Lightweight campaign list for the console: id, name, status, stats -
+    GoPhish's own, as on its dashboard: people, not events -, and whether it's
+    already linked to a platform campaign."""
     from app.db.base import SessionLocal
-    camps = list_campaigns(tenant)
+    camps = short_list(tenant)
     view = []
     s = SessionLocal()
     try:
-        for gc in (camps if isinstance(camps, list) else []):
+        for gc in camps:
+            stats = gc.get("stats") or {}
             ext = str(gc.get("id"))
             linked = s.query(m.Campaign).filter_by(
                 tenant_id=tenant.id, external_ref=ext).first() is not None
             view.append({"id": gc.get("id"), "name": gc.get("name"),
                          "status": gc.get("status"), "launch_date": gc.get("launch_date"),
-                         "stats": _stats(gc), "linked": linked})
+                         "stats": {ours: stats.get(theirs) or 0 for ours, theirs in _COUNTED.items()},
+                         "linked": linked})
     finally:
         s.close()
     return view
@@ -369,20 +407,47 @@ def _campaign_not_synced(out: dict, tenant_id: str, ext: str, held: str, why: st
                            else CAMPAIGN_ID_TOO_LONG.format(why=why)})
 
 
+STOPPED_AFTER = "{why}. {n} campaign(s) were synced before that. Press Sync now again for the rest."
+
+
 def sync_tenant(db, tenant_id):
+    """Pull every campaign of the organisation's GoPhish into the platform; says what was done. GoPhish is
+    asked for one campaign after the other: when it fails at one, those before it are stored and stay so, and
+    the error says how many they are."""
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise GoPhishError("tenant not found")
-    # no connection is held, and no read transaction stays open ("idle in
-    # transaction" on Postgres), for as long as GoPhish takes to answer
-    campaigns = list_campaigns(outbound.before_call(db, tenant, "gophish_api_key"))
-    if not isinstance(campaigns, list):
-        raise GoPhishError("unexpected GoPhish response")
-
     out = {"campaigns_synced": 0, "employees_created": 0,
            "events_ingested": 0, "skipped_existing": 0, "details": [],
            "recipients_not_synced": 0, "campaigns_not_synced": 0, "campaigns_redated": 0,
            "recipients_removed": 0}
+    try:
+        _sync_campaigns(db, tenant, out)
+    except GoPhishError as e:
+        if not out["campaigns_synced"]:
+            raise
+        _note_sync(db, tenant_id, out, stopped=True)
+        raise GoPhishError(STOPPED_AFTER.format(why=e, n=out["campaigns_synced"]), status=e.status) from e
+    _note_sync(db, tenant_id, out)
+    return out
+
+
+def _note_sync(db, tenant_id: str, out: dict, **more) -> None:
+    db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action="sync_gophish",
+                      detail={"campaigns": out["campaigns_synced"],
+                              "events": out["events_ingested"],
+                              # scores move by the first, and by the second somebody is not in them
+                              **{k: out[k] for k in ("campaigns_redated", "recipients_removed") if out[k]},
+                              **more}))
+    db.commit()
+
+
+def _sync_campaigns(db, tenant: m.Tenant, out: dict) -> None:
+    tenant_id = tenant.id
+    # no connection is held, and no read transaction stays open ("idle in
+    # transaction" on Postgres), for as long as GoPhish takes to answer - at the
+    # next campaign neither: each ends with its commit
+    campaigns = list_campaigns(outbound.before_call(db, tenant, "gophish_api_key"))
     gone_people = set()         # addresses left out: their person was removed from the roster (N3860)
 
     # Bulk, and committed per campaign: row-by-row work held SQLite's single
@@ -435,6 +500,7 @@ def sync_tenant(db, tenant_id):
         camp = linked_campaign(db, tenant_id, ext)
         launched = launched_at(gc)
         if camp is None and _holds_nul(gc.get("name")):     # a new link stores its name
+            db.rollback()                                   # the lock, before GoPhish is asked for the next
             _campaign_not_synced(out, tenant_id, ext, "name")
             continue
         if camp is None:
@@ -523,6 +589,7 @@ def sync_tenant(db, tenant_id):
         db.commit()      # release the write lock between campaigns
         out["recipients_not_synced"] += len(left)
         gone_people |= gone
+        out["recipients_removed"] = len(gone_people)
         if gone:
             log.info("gophish sync: %d recipient(s) of campaign %s left out in tenant %s: they were removed "
                      "from the roster", len(gone), one_line(ext), tenant_id)
@@ -530,11 +597,3 @@ def sync_tenant(db, tenant_id):
             log.warning("gophish sync: recipient %s left out of campaign %s in tenant %s: their %s, which "
                         "cannot be stored", mask(em), one_line(ext), tenant_id, held)
 
-    out["recipients_removed"] = len(gone_people)
-    db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action="sync_gophish",
-                      detail={"campaigns": out["campaigns_synced"],
-                              "events": out["events_ingested"],
-                              # scores move by the first, and by the second somebody is not in them
-                              **{k: out[k] for k in ("campaigns_redated", "recipients_removed") if out[k]}}))
-    db.commit()
-    return out

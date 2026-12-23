@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import urllib.error
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -45,11 +46,24 @@ def listed(number: int, launch=OLD, created=OLD, events=(), rid="r1", email="ann
                          for message, at in events]}
 
 
+def _short(campaign: dict) -> dict:
+    """A campaign as the short list has it. GoPhish counts people there, each at the furthest they came."""
+    came = {"Email Sent": "sent", "Email Opened": "opened", "Clicked Link": "clicked",
+            "Submitted Data": "submitted_data", "Email Reported": "email_reported"}
+    stats = dict.fromkeys((*came.values(), "error"), 0)
+    for message, name in came.items():
+        stats[name] = len({ev["email"] for ev in campaign["timeline"] if ev["message"] == message})
+    return {**{k: campaign[k] for k in ("id", "name", "status", "launch_date", "created_date",
+                                        "completed_date")},
+            "stats": {"total": len(campaign["results"]), **stats}}
+
+
 class Org:
     """An organisation with its own GoPhish, which lists `campaigns`; Ann; an operator's sign-in."""
 
     def __init__(self, *campaigns: dict):
         self.campaigns = list(campaigns)
+        self.asked, self.deleted = [], set()    # the paths asked; the numbers gone since the short list
         with base.SessionLocal() as s:
             t = m.Tenant(name=f"Dates {uuid.uuid4().hex[:6]}", gophish_base_url="https://gp.dates.test",
                          gophish_api_key="k")
@@ -72,20 +86,31 @@ class Org:
 
     @contextmanager
     def gophish(self):
+        """GoPhish's own answers (0.12.1): the short list, which has every campaign's times and names nobody;
+        a campaign's results, which have its people and events and not its times; 404 for one it has not."""
         def ask(req, timeout, verify):
             path, method = req.full_url.removeprefix("https://gp.dates.test/api"), req.get_method()
+            self.asked.append(path)
             if method == "POST":                        # a launch
-                return io.BytesIO(json.dumps(self.launched).encode())
-            if path == "/campaigns/":
-                return io.BytesIO(json.dumps(self.campaigns).encode())
-            if path.endswith("/summary"):
-                [one] = [c for c in self.campaigns if path == f"/campaigns/{c['id']}/summary"]
-                return io.BytesIO(json.dumps({k: one[k] for k in (
-                    "id", "name", "status", "launch_date", "created_date", "completed_date")}).encode())
-            return io.BytesIO(b"[]")
+                return self._says(self.launched)
+            if path == "/campaigns/summary":
+                return self._says({"total": len(self.campaigns),
+                                   "campaigns": [_short(c) for c in self.campaigns]})
+            if not path.startswith("/campaigns/"):
+                return self._says([])
+            _, _, number, what = path.split("/")
+            one = {str(c["id"]): c for c in self.campaigns}.get(number)
+            if one is None or number in self.deleted:
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", None, io.BytesIO(b"{}"))
+            return self._says(_short(one) if what == "summary" else {
+                k: one[k] for k in ("id", "name", "status", "results", "timeline")})
         with (mock.patch.object(outbound, "open_url", ask),
               mock.patch.object(settings, "INTEGRATION_HOST_ALLOWLIST", "gp.dates.test")):
             yield
+
+    @staticmethod
+    def _says(answer):
+        return io.BytesIO(json.dumps(answer).encode())
 
     def ask(self, method: str, path: str, body=None, status: int = 200) -> dict:
         with self.gophish():

@@ -175,9 +175,9 @@ def test_a_planned_campaign_moves_no_score_before_it_goes_out():
 
 
 def test_a_local_runs_date_is_never_a_syncs():
-    """Its age counts from its send (N3660), and it has no GoPhish number: a sync finds nothing of it, not
-    even by a campaign that GoPhish lists without an id."""
-    org = Org(listed(1), {"id": None, "launch_date": stamp(OLD), "name": "No id"})
+    """Its age counts from its send (N3660), and it has no GoPhish number: a sync finds nothing of it. (A
+    GoPhish that lists a campaign without an id is none: test_gophish_campaigns_one_at_a_time.py.)"""
+    org = Org(listed(1))
     cid = org.campaign(None)
     with base.SessionLocal() as s:
         s.add(m.SimRun(campaign_id=cid, tenant_id=org.tid, created_by="x", sent_at=NOW))

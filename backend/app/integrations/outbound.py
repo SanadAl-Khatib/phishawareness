@@ -38,8 +38,8 @@ from app.db.base import give_back
 from app.tenancy import is_only_tenant
 
 # A whole answer, from its status line to its last byte - an LDAP server's from the bind to the last page -
-# may take this long, and be this large (N3772). GoPhish answers its list of campaigns with every recipient
-# and event of each: about 700 bytes a person and campaign.
+# may take this long, and be this large (N3772). GoPhish answers for a campaign with every recipient and event
+# of it, about 700 bytes a person: one of about 70,000 people fits (they are asked for one by one, N3861).
 ANSWER_S = 60
 ANSWER_BYTES = 50 * 1024 * 1024
 _ERROR_BYTES = 64 * 1024        # the body of an error answer, read for its message alone

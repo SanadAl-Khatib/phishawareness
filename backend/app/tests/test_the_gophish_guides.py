@@ -130,6 +130,9 @@ def test_whom_a_sync_does_not_add():
 def test_how_long_and_how_large_gophishs_answer_may_be():
     most = outbound.ANSWER_BYTES // (1024 * 1024)
     assert f"arrive within {outbound.ANSWER_S} seconds and be no larger than {most} MB" in GUIDE
+    assert "The sync asks for one campaign after the other" in GUIDE
+    assert "only a single campaign of about 70,000 recipients would reach that" in GUIDE
+    assert 70_000 * 700 < outbound.ANSWER_BYTES < 80_000 * 700      # bytes a person, as measured
 
 
 # --- the GoPhish guide --------------------------------------------------------------------------------------
@@ -151,7 +154,7 @@ def test_where_an_unsigned_webhook_is_taken(env, taken):
 
 
 def test_a_synced_campaign_is_tier_2_credential_harvest_in_every_guide():
-    source = inspect.getsource(gophish_sync.sync_tenant)
+    source = inspect.getsource(gophish_sync._sync_campaigns)
     assert "tier=2, attack_vector=m.AttackVector.credential_harvest" in source
     for text in (GUIDE, GOPHISH, RUNBOOK):
         assert "as Tier 2 and `credential_harvest`" in text

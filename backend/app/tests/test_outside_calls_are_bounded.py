@@ -81,7 +81,9 @@ def asked(monkeypatch):
         path = req.full_url.removeprefix("https://gp.corp.test")
         noted(f"{req.get_method()} {path}")
         answer = {"id": 99, "status": "In progress"}
-        if path.endswith("/") and req.get_method() == "GET":        # a list; the launch's group has Ann in it
+        if path == "/api/campaigns/summary":        # two, so that the sync asks for one after storing another
+            answer = {"total": 2, "campaigns": [{"id": 71, "name": "Linked"}, {"id": 75, "name": "Another"}]}
+        elif path.endswith("/") and req.get_method() == "GET":      # a list; the launch's group has Ann in it
             group = {"id": 1, "name": "G", "targets": [{"email": "ann@acme.test"}]}
             answer = [group] if "groups" in path else []
         return io.BytesIO(json.dumps(answer).encode())

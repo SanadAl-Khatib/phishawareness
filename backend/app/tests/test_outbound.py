@@ -222,7 +222,7 @@ def _admin(client):
 
 
 def test_config_refuses_a_host_off_the_allowlist(client, monkeypatch):
-    monkeypatch.setattr(gp, "list_campaigns", lambda tenant: [])
+    monkeypatch.setattr(gp, "short_list", lambda tenant: [])
     tid, h = _admin(client)
     mg = f"/api/v1/tenants/{tid}/manage/integration"
     r = client.post(f"{mg}/gophish/config", headers=h,

@@ -351,7 +351,7 @@ def test_gophish_config_verify_tls_tri_state(client, monkeypatch):
     """The config endpoint's verify_tls field: omit to leave unchanged,
     true/false to set an override, explicit null to clear back to the
     server default."""
-    monkeypatch.setattr(gp_sync_mod, "list_campaigns", lambda tenant: [])
+    monkeypatch.setattr(gp_sync_mod, "short_list", lambda tenant: [])
 
     body = _seed(client)
     tid = body["tenant_id"]
