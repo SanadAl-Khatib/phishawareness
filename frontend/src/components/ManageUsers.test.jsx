@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import Manage from "./Manage.jsx";
 import ManageUsers from "./ManageUsers.jsx";
+import { typeOwnCode } from "../test/ownCode.js";
 import { announced, deferred, fakeServer } from "../test/server.js";
 
 const USERS = "/api/v1/tenants/t1/manage/users";
@@ -106,6 +107,7 @@ describe("keyboard and screen-reader users (review FX8)", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByLabelText("Email")).toHaveFocus();
     await user.type(screen.getByLabelText("Email"), "op2@example.test");
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
     await announced("status", "Invitation sent to op2@example.test.");
     const again = screen.getByRole("button", { name: "+ Invite user" });
@@ -212,10 +214,11 @@ describe("inviting", () => {
     expect(screen.getByLabelText("Department"))
       .toHaveAccessibleDescription("A department viewer sees only this department.");
     await user.type(screen.getByLabelText("Department"), "HR");
+    await typeOwnCode(user);
     await user.click(send);
     await announced("status", "Invitation sent to viewer@example.test.");
     expect(server.sent(`POST ${USERS}`)[0].json())
-      .toEqual({ email: "viewer@example.test", role: "dept_viewer", department_scope: "HR" });
+      .toEqual({ email: "viewer@example.test", role: "dept_viewer", department_scope: "HR", code: "123456" });
     await waitFor(() => expect(server.sent(`GET ${USERS}`)).toHaveLength(2));
     expect(screen.queryByRole("button", { name: "Send invitation" })).toBeNull();
   });
@@ -225,10 +228,12 @@ describe("inviting", () => {
       ...row("u9", "op2@example.test", "operator", "invited"), outbox: true } } });
     await openInvite(user);
     await user.type(screen.getByLabelText("Email"), "op2@example.test");
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
     await announced("status", "Development server: the email was saved as a file, not sent. The server console names the file.");
     expect(within(screen.getByText(/Development server/)).queryByRole("link")).toBeNull();
-    expect(server.sent(`POST ${USERS}`)[0].json()).toEqual({ email: "op2@example.test", role: "operator" });
+    expect(server.sent(`POST ${USERS}`)[0].json())
+      .toEqual({ email: "op2@example.test", role: "operator", code: "123456" });
   });
 
   test.each([
@@ -241,6 +246,7 @@ describe("inviting", () => {
     const { user } = usersScreen({ [`POST ${USERS}`]: { status, body: { detail } } });
     await openInvite(user);
     await user.type(screen.getByLabelText("Email"), "x@example.test");
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
     await announced("alert", detail);
     expect(screen.getByLabelText("Email")).toHaveValue("x@example.test");
@@ -251,6 +257,7 @@ describe("inviting", () => {
     const { server, user } = usersScreen({ [`POST ${USERS}`]: () => held.promise });
     await openInvite(user);
     await user.type(screen.getByLabelText("Email"), "x@example.test");
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
     const button = await screen.findByRole("button", { name: /Sending/ });
     expect(button).toHaveAttribute("aria-disabled", "true");

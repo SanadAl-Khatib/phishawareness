@@ -39,7 +39,7 @@ describe("refusals", () => {
       { loc: ["body", "name"], msg: "Value error, an organisation needs a name", type: "value_error" },
       { loc: ["body", "admin_email"], msg: "Field required", type: "missing" },
     ] } } });
-    const err = await createOrganisation("", "").catch((e) => e);
+    const err = await createOrganisation("", "", "123456").catch((e) => e);
     expect(err.status).toBe(422);
     expect(err.message).toBe("name: an organisation needs a name; admin_email: field required.");
   });
@@ -101,7 +101,7 @@ describe("a busy server (the super admin's visit note could not be written)", ()
   test("a 503 without Retry-After (the email could not be sent) is not repeated", async () => {
     const server = fakeServer({ [`POST ${USERS}`]: { status: 503, body: {
       detail: "The invitation could not be sent: this server cannot send email yet. Nothing was created." } } });
-    const err = await inviteUser("t1", { email: "a@example.test", role: "operator" }).catch((e) => e);
+    const err = await inviteUser("t1", { email: "a@example.test", role: "operator" }, "123456").catch((e) => e);
     expect(err.status).toBe(503);
     expect(err.busy).toBe(false);
     expect(server.sent(`POST ${USERS}`)).toHaveLength(1);
@@ -613,18 +613,19 @@ describe("account calls send what the backend expects", () => {
     ["forgot password", () => forgotPassword("me@example.test"),
      "POST /api/v1/account/forgot", { email: "me@example.test" }],
     ["list organisations", () => listOrganisations(), "GET /api/v1/organisations", undefined],
-    ["create an organisation", () => createOrganisation("Northwind", "boss@example.test"),
-     "POST /api/v1/organisations", { name: "Northwind", admin_email: "boss@example.test" }],
+    ["create an organisation", () => createOrganisation("Northwind", "boss@example.test", "123456"),
+     "POST /api/v1/organisations", { name: "Northwind", admin_email: "boss@example.test", code: "123456" }],
     ["load sample data", () => seedSample(), "POST /api/v1/seed/synthetic",
      { n_employees: 60, n_campaigns: 8 }],
-    ["invite", () => inviteUser("t1", { email: "a@example.test", role: "dept_viewer", department_scope: "Finance" }),
-     `POST ${USERS}`, { email: "a@example.test", role: "dept_viewer", department_scope: "Finance" }],
+    ["invite", () => inviteUser("t1", { email: "a@example.test", role: "dept_viewer", department_scope: "Finance" },
+                                "123456"),
+     `POST ${USERS}`, { email: "a@example.test", role: "dept_viewer", department_scope: "Finance", code: "123456" }],
     ["resend an invitation", () => resendInvite("t1", "u1"), `POST ${USERS}/u1/resend-invite`, undefined],
     ["send a reset link", () => sendResetLink("t1", "u1"), `POST ${USERS}/u1/reset-password`, undefined],
     ["list service tokens", () => listServiceTokens("t1"), `GET ${TOKENS}`, undefined],
     ["make a service token",
-     () => makeServiceToken("t1", { name: "Nightly import", scopes: ["events:write"], expires_in_days: 90 }),
-     `POST ${TOKENS}`, { name: "Nightly import", scopes: ["events:write"], expires_in_days: 90 }],
+     () => makeServiceToken("t1", { name: "Nightly import", scopes: ["events:write"], expires_in_days: 90 }, "123456"),
+     `POST ${TOKENS}`, { name: "Nightly import", scopes: ["events:write"], expires_in_days: 90, code: "123456" }],
     ["revoke a service token", () => revokeServiceToken("t1", "st1"), `DELETE ${TOKENS}/st1`, undefined],
   ])("%s", async (_name, call, route, body) => {
     // a list's answer is a list (Phase 8, O4: the tokens' answer is checked for what the panel draws)

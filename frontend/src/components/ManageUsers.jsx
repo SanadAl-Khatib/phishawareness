@@ -3,12 +3,16 @@ import {
   deleteUser, inviteUser, listUsers, resendInvite, sendResetLink, updateUser,
 } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
+import { refusalText } from "../twoStep.js";
+import OwnCode, { useOwnCode } from "./OwnCode.jsx";
 import ResetTwoStep from "./ResetTwoStep.jsx";
 import ScrollBox from "./ScrollBox.jsx";
 
 // The console accounts of one organisation. People are INVITED: the emailed
 // link lets them choose their own password - nobody is ever given one
-// (Phase 5b). Organisation administrators are the super administrator's to
+// (Phase 5b). An invitation needs a code of the administrator's own
+// authenticator (OwnCode); one sent again needs none: a code confirmed its
+// address. Organisation administrators are the super administrator's to
 // manage (audit N7); nobody acts on their own account here. The table also
 // says who has set two-step sign-in up (Phase 6b) - and an administrator can
 // reset a lost one, behind a code of their own authenticator (ResetTwoStep).
@@ -24,6 +28,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
   const [sent, setSent] = useState(null);           // {text, outbox} - the last email that went out
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
+  const own = useOwnCode();
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState("");       // "<action>:<user id>" in progress
   const [editing, setEditing] = useState(null);     // {id, role, department_scope}
@@ -64,16 +69,19 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
     e.preventDefault();
     if (busy) return;
     const from = document.activeElement;
-    setBusy(true); setErr(""); setSent(null);
+    setBusy(true); setErr(""); setSent(null); own.sending();
     try {
       const body = { email: form.email, role: form.role };
       if (form.role === "dept_viewer") body.department_scope = form.department_scope;
-      const res = await inviteUser(tenantId, body);
+      const res = await inviteUser(tenantId, body, own.read());
       setSent({ text: `Invitation sent to ${res.email}.`, outbox: res.outbox });
-      setForm(blank); setShowForm(false);
+      setForm(blank); setShowForm(false); own.drop();
       if (focusIsStill(from)) toggle.current?.focus();
       load();
-    } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
+    } catch (ex) {
+      setErr(refusalText(ex));
+      own.refused(ex, from);
+    } finally { setBusy(false); }
   }
 
   // One row action at a time; its answer (or refusal) goes to the banners.
@@ -148,7 +156,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
         <h2 ref={heading} tabIndex={-1} id={headId}>Console users</h2>
         <div className="section-actions">
           <button className="btn btn-xs" ref={toggle} aria-expanded={showForm} aria-controls="invite-form"
-                  onClick={() => setShowForm((v) => !v)}>
+                  onClick={() => { setShowForm((v) => !v); own.drop(); }}>
             {showForm ? "Cancel" : "+ Invite user"}
           </button>
         </div>
@@ -172,9 +180,11 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
                 <span id="invite-dept-hint" className="faint" style={{ fontSize: 11 }}>
                   A department viewer sees only this department.</span></div>
             )}
+            <OwnCode id="invite-code" own={own} errId="users-err" />
           </div>
           <div className="form-actions">
-            <button className="btn btn-primary" disabled={!form.email || needsDept} aria-disabled={busy || undefined}>
+            <button className="btn btn-primary" disabled={!form.email || needsDept || !own.typed}
+                    aria-disabled={busy || undefined}>
               {busy ? "Sending..." : "Send invitation"}
             </button>
             <span className="faint" style={{ fontSize: 12 }}>
@@ -191,7 +201,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
           <> Development server: the email was saved as a file, not sent. The server console names the file.</>
         )}
       </div>
-      <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
+      <div role="alert" id="users-err" className={err ? "banner banner-error" : undefined}>{err}</div>
 
       {/* the table scrolls in a named box the keyboard reaches (T1) */}
       <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={headId}>

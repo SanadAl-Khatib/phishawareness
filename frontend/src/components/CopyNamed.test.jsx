@@ -10,6 +10,7 @@ import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
+import { typeOwnCode } from "../test/ownCode.js";
 import { fakeServer } from "../test/server.js";
 import Integration from "./Integration.jsx";
 import ServiceTokensPanel from "./integration/ServiceTokensPanel.jsx";
@@ -98,6 +99,7 @@ describe("the service token shown once, on the same tab: its Copy is named for i
     await user.click(await screen.findByRole("button", { name: "+ New token" }));
     await user.type(screen.getByLabelText("Name"), "Recompute job");
     await user.click(screen.getByRole("checkbox", { name: /Recompute scores/ }));
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Make token" }));
     await screen.findByLabelText("New service token");
     const copy = screen.getByRole("button", { name: "Copy New service token" });

@@ -4,8 +4,8 @@
 // meanwhile ("phish-confirm-again"), confirmNetwork() sends the code, and each
 // paused request is sent again; a session that ends meanwhile settles them all.
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { ApiError, confirmNetwork, forgotPassword, getCampaigns, getSession, getSummary, logout, renewRecoveryCodes,
-         replaceCancel, replaceConfirm, replaceStart, resetTwoStep, setSession } from "./api.js";
+import { ApiError, confirmNetwork, createOrganisation, forgotPassword, getCampaigns, getSession, getSummary, inviteUser,
+         logout, makeServiceToken, renewRecoveryCodes, replaceCancel, replaceConfirm, replaceStart, resetTwoStep, setSession } from "./api.js";
 import { authenticator, deferred, fakeServer } from "./test/server.js";
 
 const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
@@ -250,6 +250,13 @@ describe("a request that carries a two-step code is not sent again after the pau
      KEY, true],
     ["an administrator's reset of someone's two-step sign-in", () => resetTwoStep("t1", "u2", "100"), RESET,
      { status: 204 }, true],
+    // the user's word at the gate, 23 December 2026: these need the administrator's own code too
+    ["an invitation", () => inviteUser("t1", { email: "op2@example.test", role: "operator" }, "100"),
+     "POST /api/v1/tenants/t1/manage/users", { status: 201 }, true],
+    ["a new organisation", () => createOrganisation("Northwind", "boss@example.test", "100"),
+     "POST /api/v1/organisations", { status: 201 }, true],
+    ["a new service token", () => makeServiceToken("t1", { name: "Job", scopes: ["events:write"] }, "100"),
+     "POST /api/v1/tenants/t1/manage/service-tokens", { status: 201 }, true],
     // the new app's code is checked against its waiting key, with no step rule
     // - but by now it may be past its time (a miss on the key's tries): no
     // code typed before the pause is sent after it

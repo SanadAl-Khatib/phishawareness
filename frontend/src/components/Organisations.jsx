@@ -2,10 +2,13 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { createOrganisation, recompute, seedSample } from "../api.js";
 import { focusIsStill } from "../hooks.js";
 import { localDate } from "../time.js";
+import { refusalText } from "../twoStep.js";
+import OwnCode, { useOwnCode } from "./OwnCode.jsx";
 import ScrollBox from "./ScrollBox.jsx";
 
 // The super administrator's organisations (audit N6, decision G): the list,
-// a new organisation together with its first administrator's invitation,
+// a new organisation together with its first administrator's invitation
+// (behind a code of the super administrator's own authenticator - OwnCode),
 // and - on development servers only - sample data. The list itself lives in
 // App (the top bar's organisation picker shows it too).
 const blank = { name: "", admin_email: "" };
@@ -15,6 +18,7 @@ export default function Organisations({ view, orgs, error, onReload, current, on
   const headId = useId();
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
+  const own = useOwnCode();
   const [busy, setBusy] = useState("");            // "create" | "sample"
   const [err, setErr] = useState("");
   const [done, setDone] = useState(null);          // {text, outbox}
@@ -28,14 +32,17 @@ export default function Organisations({ view, orgs, error, onReload, current, on
     e.preventDefault();
     if (busy) return;
     const from = document.activeElement;
-    setBusy("create"); setErr(""); setDone(null);
+    setBusy("create"); setErr(""); setDone(null); own.sending();
     try {
-      const o = await createOrganisation(form.name.trim(), form.admin_email);
+      const o = await createOrganisation(form.name.trim(), form.admin_email, own.read());
       setDone({ text: `${o.name} created - invitation sent to ${form.admin_email}.`, outbox: o.outbox });
-      setForm(blank); setShowForm(false);
+      setForm(blank); setShowForm(false); own.drop();
       if (focusIsStill(from)) toggle.current?.focus();
       onReload();
-    } catch (ex) { setErr(ex.message); } finally { setBusy(""); }
+    } catch (ex) {
+      setErr(refusalText(ex));
+      own.refused(ex, from);
+    } finally { setBusy(""); }
   }
 
   // Synthetic people and campaigns, no logins (Phase 5b-1); scored at once so the
@@ -73,7 +80,7 @@ export default function Organisations({ view, orgs, error, onReload, current, on
             </button>
           )}
           <button className="btn btn-xs" ref={toggle} aria-expanded={showForm} aria-controls="org-form"
-                  onClick={() => setShowForm((v) => !v)}>
+                  onClick={() => { setShowForm((v) => !v); own.drop(); }}>
             {showForm ? "Cancel" : "+ New organisation"}
           </button>
         </div>
@@ -88,9 +95,10 @@ export default function Organisations({ view, orgs, error, onReload, current, on
             <div className="form-field"><label htmlFor="org-admin">First administrator's email</label>
               <input id="org-admin" required type="email" value={form.admin_email} autoComplete="off"
                      onChange={(e) => setForm({ ...form, admin_email: e.target.value })} /></div>
+            <OwnCode id="org-code" own={own} errId="orgs-err" />
           </div>
           <div className="form-actions">
-            <button className="btn btn-primary" disabled={!form.name.trim() || !form.admin_email}
+            <button className="btn btn-primary" disabled={!form.name.trim() || !form.admin_email || !own.typed}
                     aria-disabled={!!busy || undefined}>
               {busy === "create" ? "Creating..." : "Create and invite"}
             </button>
@@ -109,7 +117,7 @@ export default function Organisations({ view, orgs, error, onReload, current, on
           <> Development server: the email was saved as a file, not sent. The server console names the file.</>
         )}
       </div>
-      <div role="alert" className={err || error ? "banner banner-error" : undefined}>{err || error}</div>
+      <div role="alert" id="orgs-err" className={err || error ? "banner banner-error" : undefined}>{err || error}</div>
 
       {/* the table scrolls in a named box the keyboard reaches (T1) */}
       <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={headId}>

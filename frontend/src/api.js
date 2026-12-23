@@ -659,7 +659,8 @@ export async function getTwoStep() {
 }
 // A step-up's request: its body carries a code - never sent again after a
 // pause (N125; the new app's code too: by then it may be past its time).
-const withCode = (code) => ({ ...post({ code }), oneTimeCode: true });
+// `body`: what the change is, where it is more than its address.
+const withCode = (code, body = {}) => ({ ...post({ ...body, code }), oneTimeCode: true });
 // Ten new recovery codes (the earlier ones stop working) - `code`: the authenticator's. An answer that cannot be read -
 // no JSON, or no codes in it - is a change made all the same (C-4's way, N1565): the server replaced the codes before
 // it answered, so it is said as made - never "try again" as for a read (UNREAD_CHANGE).
@@ -958,8 +959,9 @@ export const forgotPassword = (email) => req("/api/v1/account/forgot", free(post
 // Checked for what the picker and the Organisations view draw (Phase 8, O4b - O4's rule; organisationsShaped, with
 // the management lists below): another shape is a failed read (backend schemas.py OrganisationOut).
 export const listOrganisations = async () => asShaped(await req("/api/v1/organisations"), organisationsShaped);
-export const createOrganisation = (name, admin_email) =>
-  req("/api/v1/organisations", post({ name, admin_email }));
+// (`code`: the ADMINISTRATOR's own authenticator's - a step-up; so below, for an invitation, a service token, a secret)
+export const createOrganisation = (name, admin_email, code) =>
+  req("/api/v1/organisations", withCode(code, { name, admin_email }));
 // "Load sample data": development servers only (anywhere else a plain 404)
 export const seedSample = (n_employees = 60, n_campaigns = 8) =>
   req("/api/v1/seed/synthetic", post({ n_employees, n_campaigns }));
@@ -1177,7 +1179,7 @@ export async function importRoster(tid, file) {
 
 // --- management: users (invitations - nobody is ever given a password) ---
 export const listUsers = async (tid) => asShaped(await req(`${mg(tid)}/users`), usersShaped);
-export const inviteUser = (tid, body) => req(`${mg(tid)}/users`, post(body));
+export const inviteUser = (tid, body, code) => req(`${mg(tid)}/users`, withCode(code, body));
 export const resendInvite = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}/resend-invite`, { method: "POST" });
 export const sendResetLink = (tid, uid) =>
@@ -1194,7 +1196,7 @@ export const resetTwoStep = (tid, uid, code) =>
 // the token itself is in makeServiceToken's answer and nowhere else) ---
 const st = (tid) => `${mg(tid)}/service-tokens`;
 export const listServiceTokens = async (tid) => asShaped(await req(st(tid)), tokensShaped);
-export const makeServiceToken = (tid, body) => req(st(tid), post(body));
+export const makeServiceToken = (tid, body, code) => req(st(tid), withCode(code, body));
 export const revokeServiceToken = (tid, id) => req(`${st(tid)}/${id}`, { method: "DELETE" });
 
 // --- CSV export (auth'd download via blob) ---

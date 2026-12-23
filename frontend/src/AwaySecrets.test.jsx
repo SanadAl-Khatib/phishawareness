@@ -19,6 +19,7 @@ const LEFT_CODES = "It is not shown again after you have left it. If you did not
 import Entrance from "./components/Entrance.jsx";
 import Integration from "./components/Integration.jsx";
 import ServiceTokensPanel from "./components/integration/ServiceTokensPanel.jsx";
+import { typeOwnCode } from "./test/ownCode.js";
 import { LOGIN, accountBlock, deferred, fakeServer, inMinutes, sections, signIn } from "./test/server.js";
 
 installAway();
@@ -298,6 +299,7 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     await user.click(screen.getByRole("button", { name: "+ New token" }));
     await user.type(screen.getByLabelText("Name"), "Recompute job");
     await user.click(screen.getByRole("checkbox", { name: /Recompute scores/ }));
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Make token" }));
     await waitFor(() => expect(screen.getByLabelText("New service token")).toHaveValue(SECRET));
     const { showingAccount } = await import("./away.js");
@@ -326,6 +328,7 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
       await user.click(screen.getByRole("button", { name: "+ New token" }));
       await user.type(screen.getByLabelText("Name"), "Recompute job");
       await user.click(screen.getByRole("checkbox", { name: /Recompute scores/ }));
+      await typeOwnCode(user);
       await user.click(screen.getByRole("button", { name: "Make token" }));
       await waitFor(() => expect(screen.getByLabelText("New service token")).toHaveValue(SECRET));
       const { showingAccount } = await import("./away.js");
@@ -358,6 +361,7 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     await user.click(await screen.findByRole("button", { name: "+ New token" }));      // made first ...
     await user.type(screen.getByLabelText("Name"), "Recompute job");
     await user.click(screen.getByRole("checkbox", { name: /Recompute scores/ }));
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Make token" }));
     await waitFor(() => expect(screen.getByLabelText("New service token")).toHaveValue(SECRET));
     const row = screen.getByText("Portal service token").closest(".int-row");     // ... rotated second, above it

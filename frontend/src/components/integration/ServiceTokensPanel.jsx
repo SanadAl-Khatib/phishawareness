@@ -3,11 +3,14 @@ import { listServiceTokens, makeServiceToken, revokeServiceToken } from "../../a
 import { focusIsStill, useLatest } from "../../hooks.js";
 import { SHOWN_ONCE, holdSecret } from "../../away.js";
 import { localDate, localDateTime } from "../../time.js";
+import { refusalText } from "../../twoStep.js";
+import OwnCode, { useOwnCode } from "../OwnCode.jsx";
 import ScrollBox from "../ScrollBox.jsx";
 
 // Service tokens for the organisation's scripts (Phase 6a-1, Gate 1 Q4; org
 // admins - the server refuses anyone else). A token opens only the endpoints
 // of its scopes, only for this organisation, until it expires or is revoked.
+// Making one needs a code of the administrator's own authenticator (OwnCode).
 // It is in the answer that made it and nowhere else: shown once here, then
 // forgotten ("Done"). The list never holds a token.
 export const SCOPES = [
@@ -33,6 +36,7 @@ export default function ServiceTokensPanel({ tenantId }) {
   const [said, setSaid] = useState("");             // what just happened (status region)
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
+  const own = useOwnCode();
   const [wrong, setWrong] = useState({});           // field -> what is wrong with it
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState("");       // id of the token being revoked
@@ -75,9 +79,10 @@ export default function ServiceTokensPanel({ tenantId }) {
 
   const days = Number(form.days);
   // a field changed: its message goes (the others stay until they change too)
+  const changed = (field) => setWrong(({ [field]: _gone, ...rest }) => rest);
   const change = (field, value) => {
     setForm({ ...form, [field]: value });
-    setWrong(({ [field]: _gone, ...rest }) => rest);
+    changed(field);
   };
   // (the server keeps scopes in its own fixed order)
   const tick = (scope, on) => change("scopes",
@@ -93,6 +98,7 @@ export default function ServiceTokensPanel({ tenantId }) {
     if (!/^\d+$/.test(form.days.trim()) || days < 1 || days > MAX_DAYS) {
       found.days = `Enter whole days from 1 to ${MAX_DAYS}.`;
     }
+    if (!own.typed) found.code = "Type the code your authenticator app shows now.";
     return found;
   }
 
@@ -104,14 +110,20 @@ export default function ServiceTokensPanel({ tenantId }) {
     if (found.name) return firstField.current?.focus();
     if (found.scopes) return firstScope.current?.focus();
     if (found.days) return daysField.current?.focus();
-    setBusy(true); setErr(""); setSaid(""); setCopied("");
+    if (found.code) return own.focus();
+    const from = document.activeElement;
+    setBusy(true); setErr(""); setSaid(""); setCopied(""); own.sending();
     try {
-      const res = await makeServiceToken(tenantId, { name: form.name, scopes: form.scopes, expires_in_days: days });
+      const res = await makeServiceToken(tenantId, { name: form.name, scopes: form.scopes, expires_in_days: days },
+                                         own.read());
       setMade({ name: res.name, token: res.token });
       setSaid(`Token "${res.name}" made. Copy it now - you will not see it again.`);
-      setForm(blank); setShowForm(false);
+      setForm(blank); setShowForm(false); own.drop();
       load();
-    } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
+    } catch (ex) {
+      setErr(refusalText(ex));
+      own.refused(ex, from);
+    } finally { setBusy(false); }
   }
 
   // Both outcomes are SAID (the status region), not only shown: a screen reader
@@ -155,7 +167,7 @@ export default function ServiceTokensPanel({ tenantId }) {
         <h2 ref={heading} tabIndex={-1} id={headId}>Service tokens for scripts</h2>
         <div className="section-actions">
           <button className="btn btn-xs" ref={toggle} aria-expanded={showForm} aria-controls="token-form"
-                  onClick={() => setShowForm((v) => !v)}>
+                  onClick={() => { setShowForm((v) => !v); own.drop(); }}>
             {showForm ? "Cancel" : "+ New token"}
           </button>
         </div>
@@ -200,6 +212,10 @@ export default function ServiceTokensPanel({ tenantId }) {
             ))}
             {wrong.scopes && <span id="token-scopes-wrong" className="field-err">{wrong.scopes}</span>}
           </fieldset>
+          <div className="form-grid" style={{ marginTop: 14 }}>
+            <OwnCode id="token-code" own={own} errId="tokens-err" missing={wrong.code}
+                     onChange={() => changed("code")} />
+          </div>
           <div className="form-actions">
             <button className="btn btn-primary" aria-disabled={busy || undefined}>
               {busy ? "Making..." : "Make token"}
@@ -210,7 +226,7 @@ export default function ServiceTokensPanel({ tenantId }) {
 
       {/* live regions present from the start: what appears in them is announced */}
       <div role="status" ref={message} tabIndex={-1} className={said ? "banner banner-ok" : undefined}>{said}</div>
-      <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
+      <div role="alert" id="tokens-err" className={err ? "banner banner-error" : undefined}>{err}</div>
 
       {made && (
         <div className="panel-body token-once">
