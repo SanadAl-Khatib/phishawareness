@@ -178,6 +178,10 @@ the page says so and offers the simulated draft, which is labelled as not
 written by Claude. `docs/Administration.md`, "Simulations: local runs", has the
 steps of a run.
 
+**Simulations** is in the side menu only while an organisation is open. If it is
+not there, press **Open** in the organisation's row on the **Organisations**
+page.
+
 Today a run can be played only in the demonstration. It needs a company profile,
 and only the demo's data has one.
 
@@ -276,8 +280,11 @@ databases and the `.env` files with this install's keys. Export the tracked tree
 instead (a list in the script names the few files it leaves out):
 
 ```powershell
-.\make-submission.ps1
+powershell -ExecutionPolicy Bypass -File .\make-submission.ps1
 ```
+
+By its default setting Windows runs no `.ps1` file. This command allows it for
+this one script, and leaves the setting as it is.
 
 ## The API
 
