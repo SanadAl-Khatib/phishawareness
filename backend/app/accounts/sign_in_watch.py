@@ -48,7 +48,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import NamedTuple
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.accounts import devices, sessions, trusted_countries
@@ -146,8 +146,8 @@ _WASNT_ME_APP = ("The authenticator app", "it still works - if someone may know 
 # what the reported account made lately and that no "This wasn't me" takes back (N3765): the audit log's
 # actions, by the sign-ins that wrote them
 MADE_SINCE = timedelta(days=7)
-MADE_READ = 200                          # rows read at most: past LINES_MAX only their number is said
 _MADE = ("invite_user", "create_service_token", "rotate_secret", "update_user", "create_organisation")
+_MADE_LATER = {"update_user": 1, "rotate_secret": 2}     # said after the accounts, tokens and organisations
 _SECRETS = {"webhook_secret": "GoPhish webhook secret", "ingest_token": "beacon ingest token",
             "portal_service_token": "portal service token"}
 _SCOPES = {"events:write": "send events", "campaigns:link": "link campaigns",          # the console's words
@@ -680,18 +680,27 @@ def wasnt_me(db: Session, user, session: m.AuthSession) -> list[mailer.Mail]:
 
 def _made_lately(db: Session, user_id: str, now: datetime) -> list[tuple[str, str]]:
     """What the account's sign-ins of the last MADE_SINCE made that gives
-    someone a way in and still stands (N3765): accounts invited, roles
-    changed, service tokens, secrets made new, organisations - one fact each,
-    newest first, LINES_MAX at most and how many more; [] when there is none.
-    From the audit log, by the sign-ins' ids (its index) - so whatever
+    someone a way in and still stands (N3765): accounts invited, service
+    tokens and organisations, then roles changed, then secrets made new - the
+    newest first of each, LINES_MAX at most and how many more; [] when there
+    is none. From the audit log, by the sign-ins' ids (its index) - so whatever
     organisation it was in, and whatever address the account had then. What
-    was taken back since - an account removed, a token revoked - is left out."""
+    was taken back since - an account removed, a token revoked - is left out.
+    Nobody can bury a line under other work (N3851): every row is read, but
+    for the edits of an account that changed no role, and an account, a token
+    or a secret has one line, its last."""
     a, s, u, t = m.AuditLog, m.AuthSession, m.User, m.ServiceToken
     since = now - MADE_SINCE
     own = select(s.id).where(s.user_id == user_id, s.created_at > since - sessions.ABSOLUTE)
-    rows = db.execute(select(a.action, a.detail, a.created_at).where(
-        a.session_id.in_(own), a.action.in_(_MADE), a.created_at >= since)
-        .order_by(a.created_at.desc()).limit(MADE_READ)).all()
+    last = {}                            # of each account, token, secret: its newest row
+    for row in db.execute(select(a.action, a.tenant_id, a.detail, a.created_at).where(
+            a.session_id.in_(own), a.action.in_(_MADE), a.created_at >= since,
+            or_(a.action != "update_user", a.detail["role"].as_string().is_not(None)))
+            .order_by(a.created_at.desc()).execution_options(yield_per=500)):
+        d = row.detail or {}
+        what = d.get("id") or d.get("email") or d.get("admin_email") or d.get("field")
+        last.setdefault((row.action, row.tenant_id, what), row)
+    rows = sorted(last.values(), key=lambda row: _MADE_LATER.get(row.action, 0))
     details = [row.detail or {} for row in rows]
     people = set(db.execute(select(u.email).where(u.email.in_(
         {d.get("email") or d.get("admin_email") for d in details} - {None}))).scalars()) if rows else set()

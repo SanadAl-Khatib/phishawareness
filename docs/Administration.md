@@ -635,11 +635,11 @@ another, and the account goes on the administrators' "To review" list.
 The authenticator app keeps working. Replace it on the Account page if somebody
 may know its key. Without the app, an administrator resets two-step sign-in.
 
-What the account did before is not taken back: accounts it invited, roles it
-changed, service tokens, new secrets and, for a super administrator,
-organisations. The emails to the owner and to the administrators list what its
-sign-ins of the last 7 days made and that is still there, the newest first, ten
-at most and then how many more. Look at each of them, under Manage in Users and
+What the account did before is not taken back: accounts it invited, service
+tokens and, for a super administrator, organisations, then roles it changed and
+new secrets. The emails to the owner and to the administrators list in this
+order what its sign-ins of the last 7 days made and that is still there, ten at
+most and then how many more. Look at each of them, under Manage in Users and
 Integration, and remove what the owner did not make.
 
 ### The portal's administrator sign-ins

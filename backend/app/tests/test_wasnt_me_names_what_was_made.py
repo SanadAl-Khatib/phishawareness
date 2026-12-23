@@ -78,13 +78,54 @@ def test_both_emails_name_what_the_sign_in_made(stolen, tid):
     owner = _said(people["admin"], NOTICE + sign_in_watch.WASNT_ME)
     for body in (_alert(people["admin2"]), _alert(people["boss"]), owner):
         assert MADE in body and "remove what its owner did not make" in body
-        lines = ["UTC: an invitation as operator: helper@evil.test",
-                 'UTC: a service token, "nightly", that may send events, recompute scores',
-                 "UTC: a new portal service token - its value was shown once",
-                 f"UTC: another role, operator: {viewer['email']}"]
+        # the accounts and tokens first, the newest of them first; then the roles, then the secrets (N3851)
+        lines = ['UTC: a service token, "nightly", that may send events, recompute scores',
+                 "UTC: an invitation as operator: helper@evil.test",
+                 f"UTC: another role, operator: {viewer['email']}",
+                 "UTC: a new portal service token - its value was shown once"]
         at = [body.index(line) for line in lines]
-        assert at == sorted(at, reverse=True)                        # the newest first
+        assert at == sorted(at)
         assert f"{datetime.now(timezone.utc):%Y-%m-%d}" in body
+
+
+def _many(browser, of, viewer, how) -> None:
+    """What a script does with the stolen sign-in afterwards, so that nobody reads what it made."""
+    csrf = {"X-CSRF-Token": browser.cookies["pa_csrf"]}
+    for n in range(210 if how != "rotations" else 12):
+        if how == "rotations":
+            r = _post(browser, f"{of}/integration/rotate", json={"field": "ingest_token"})
+        else:
+            r = browser.patch(f"{of}/users/{viewer['id']}", headers=csrf,
+                              json={} if how == "no change" else {"department_scope": f"D{n % 2}"})
+        assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("how", ["no change", "departments", "rotations"])
+def test_what_it_made_cannot_be_buried_under_other_work(stolen, tid, how):
+    """In-1 of the check of the fixes (N3851): the newest 200 rows were read and judged afterwards, and each
+    edit of an account wrote one, a real change of a department too. After 200 of them neither email named
+    anything. Ten rotations of one secret filled the ten lines."""
+    people, browser, of = stolen
+    viewer = make_user(tid, "dept_viewer")
+    _make(browser, of)
+    _many(browser, of, viewer, how)
+    _report(browser)
+    for body in (_alert(people["admin2"]), _said(people["admin"], NOTICE + sign_in_watch.WASNT_ME)):
+        assert "helper@evil.test" in body and '"nightly"' in body and "a new portal service token" in body
+        assert body.count("beacon ingest token") == (how == "rotations")          # each secret once
+        assert "And: " not in body
+
+
+def test_an_account_whose_role_was_changed_twice_is_named_once(stolen, tid):
+    people, browser, of = stolen
+    viewer = make_user(tid, "dept_viewer")
+    csrf = {"X-CSRF-Token": browser.cookies["pa_csrf"]}
+    for change in ({"role": "operator"}, {"role": "dept_viewer", "department_scope": "Sales"},
+                   {"role": "operator"}):
+        assert browser.patch(f"{of}/users/{viewer['id']}", json=change, headers=csrf).status_code == 200
+    _report(browser)
+    body = _alert(people["admin2"])
+    assert body.count(viewer["email"]) == 1 and "another role, operator" in body
 
 
 def test_what_was_taken_back_is_left_out(stolen):

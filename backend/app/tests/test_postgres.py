@@ -109,6 +109,28 @@ def test_the_summarys_breached_people_are_counted_by_postgres():
     every_case_at_once(TestClient(app))
 
 
+def test_what_a_reported_account_made_is_read_from_the_audit_logs_json():
+    """N3851: Postgres picks the edits that changed a role out of the rows' JSON, a row with no detail too."""
+    from app.accounts import sessions, sign_in_watch
+    with base.SessionLocal() as s:
+        tid = s.query(m.Tenant.id).first().id
+        person, helper = make_user(tid, "org_admin"), make_user(tid, "operator")
+        _, session = sessions.issue(s, person["id"], m.SessionApp.console)
+        for action, detail in [("invite_user", {"email": helper["email"], "role": "operator"}),
+                               ("update_user", {"id": helper["id"], "email": helper["email"],
+                                                "role": ["dept_viewer", "operator"]}),
+                               *[("update_user", {"id": helper["id"], "email": helper["email"],
+                                                  "department_scope": [None, "Sales"]})] * 3,
+                               ("update_user", None), ("rotate_secret", {"field": "ingest_token"})]:
+            s.add(m.AuditLog(tenant_id=tid, actor=person["email"], action=action, detail=detail,
+                             session_id=session.id))
+        s.flush()
+        [_, *made] = sign_in_watch._made_lately(s, person["id"], sessions._now())
+        s.rollback()
+    assert [said.split(":")[0].split(" - ")[0] for _, said in made] == [
+        "an invitation as operator", "another role, operator", "a new beacon ingest token"]
+
+
 def test_a_department_viewers_campaigns_are_chosen_by_postgres():
     """N1139: the campaigns a department viewer is served - those that reached their people, by a target or by
     an event - are chosen by Postgres (two IN subqueries over the visible people) as on SQLite. On a client of
