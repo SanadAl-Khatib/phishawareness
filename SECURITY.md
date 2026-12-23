@@ -125,7 +125,10 @@ once and holds 256 random bits; the database keeps only its SHA-256. An
 invitation and the portal's activation link last 72 hours, the first set-up of
 an install 24, a reset one hour. The link carries its token behind the `#`,
 which a browser does not send to a server, and it always points at the address
-in `CONSOLE_URL` or `PORTAL_URL`, never at one taken from a request. "Forgot
+in `CONSOLE_URL` or `PORTAL_URL`, never at one taken from a request. The page
+takes the token out of the address bar at once, so Back does not lead to it. The
+browser's own history may still hold the address as it was opened, so open such a
+link on a computer of your own. "Forgot
 password?" and the portal's sign-up give one answer whoever asks, and the portal
 makes an account only for an active person on the staff list, by whoever opens
 the link in that mailbox.
@@ -940,6 +943,9 @@ The program takes a row back itself in two cases: the record of an alert or a
 summary that no administrator could be emailed, so that it is tried again, and
 those of an organisation whose first invitation could not be sent.
 
+Every time in the two databases is UTC. The console and the portal show it in the
+time of the reader's computer.
+
 ### What a browser keeps
 
 When drawing a page of the console fails, a card with one sentence and Reload
@@ -1487,7 +1493,12 @@ up by hand in every case.
 - [ ] A mail server for each app: `SMTP_HOST`, `SMTP_FROM` and, where it asks
   for them, `SMTP_USER` and `SMTP_PASSWORD`; for the portal the same names with
   `PORTAL_` in front. The first set-up needs it already. The reset link of "This
-  wasn't me", the alerts and the daily summary are emails too.
+  wasn't me", the alerts and the daily summary are emails too. The connection to
+  it uses STARTTLS on port 587. `SMTP_TLS=ssl` is for a server that wants TLS from
+  the start (port 465), and `none` only for a relay on the same machine.
+  `SMTP_PORT` sets another port, and `SMTP_CA_FILE` names the certificate file
+  (PEM) of a company's own authority. The portal has the same three with `PORTAL_`
+  in front.
 - [ ] Databases. The backend: a managed Postgres
   (`DATABASE_URL=postgresql+psycopg2://...`), backed up. The portal: its SQLite
   file on persistent storage, `portal.db` unless `PORTAL_DATABASE_URL` says
@@ -1537,7 +1548,8 @@ up by hand in every case.
   `python -m uvicorn app.main:app --port 8000 --env-file .env` in `backend/`,
   and the same with `--port 8100` in `portal/`. Both listen on `127.0.0.1` only.
   For a proxy on another machine add `--host`, and let nobody but the proxy
-  reach the port.
+  reach the port. In Docker the backend's port is open on that computer only; set
+  `API_BIND=0.0.0.0` in the `.env` beside `docker-compose.yml` for the same case.
 - [ ] Build the console (`npm ci`, then `npm run build` in `frontend/`) and
   serve `frontend/dist/` on the API's own host name, with `/api` passed on to
   the backend. The web server must send the headers that
@@ -1608,6 +1620,12 @@ up by hand in every case.
   not know. A mistyped `AI_DRAFTS` is named only when it is first read. A
   mistyped `PORTAL_UPKEEP`, `COUNTRY_DOWNLOAD` or `PORTAL_COUNTRY_DOWNLOAD` is
   never named and counts as on.
+- [ ] Ask `/health` of each app with a monitoring tool; it needs no sign-in.
+  `"password_check": "unavailable"` means that the list of leaked passwords cannot
+  be read: the status is then `degraded`, and nobody can set a password. The
+  portal's answer also has `mail` (`unconfigured` when it can send no email) and
+  `auto_sync`, with the time of the last automatic sync and `ok`. A sync that
+  failed does not change the status, so watch `ok` as well.
 
 ## 7. Testing and dependency audit
 

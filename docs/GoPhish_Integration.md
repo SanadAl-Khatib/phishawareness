@@ -320,6 +320,14 @@ tab in the same browser and enters the console's address with
 `/api/v1/tenants/<TID>/manage/employees` after it. The answer lists the
 campaigns or the people, each with its `id`.
 
+The same events can be sent as a CSV file to `/events/csv`, in the form field
+`file`. The columns are `campaign_id`, `employee_id` and `event_type`, then `value`
+(the seconds of a `dwell`), `breached` and `occurred_at`, which may be missing.
+`backend/data/sample_events.csv` shows the form, with made-up ids. Write
+`occurred_at` as `2026-12-22T09:15:00+02:00`. A time without an offset is taken as
+UTC, and an event without a time gets the moment it arrives. A row that cannot be
+used is counted under `rejected`, and the rest goes in.
+
 Send one event per occurrence, and nothing else: your script must send nothing a
 person typed. An event for a campaign or a person that is not the
 organisation's, or for a local run, is counted under `rejected` in the answer

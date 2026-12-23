@@ -197,9 +197,11 @@ says "This page was left", with **Start again**, and a link's page says to open
 the link in the e-mail again. An answer that was on its way when they were left
 shows nothing. If it finished a set-up, that sign-in is signed out again at
 once, and the cover says that its recovery codes were never shown and how to
-make new ones. While that sign-out does not work (it is tried again), the cover
-also says that this browser is still signed in to that account. A sign-in that
-is not finished can still be taken up again in that browser (section 9a).
+make new ones. While that sign-out is refused or the portal cannot be reached
+(it is tried again), the cover also says that this browser is still signed in to
+that account. When the server takes the request and never answers it, the page
+goes on waiting, and the cover says nothing of the recovery codes or of the
+sign-in. A sign-in that is not finished can still be taken up again in that browser (section 9a).
 
 With the server stopped, or no answer within 10 seconds, the page stays hidden,
 says that the sign-in could not be checked and offers **Try again**. It does not
@@ -226,7 +228,9 @@ Sign-up looks the person up and adds nobody to the staff list. While
 PhishAwareness does not answer, no activation link goes out: the server log says
 so, and the person can ask again.
 
-A password has 12 to 128 characters and is not on the bundled list of common and
+A password has 12 to 128 characters. The rules are the console's: it is refused
+when it holds the person's name or address, the organisation's or the product's
+name or a simple pattern, and when it is on the bundled list of common and
 leaked ones. The portal also asks Have I Been Pwned (`api.pwnedpasswords.com`),
 which gets only the first 5 characters of the password's SHA-1. Without an
 answer the bundled list decides alone; `PORTAL_PASSWORD_BREACH_CHECK=local`
@@ -750,6 +754,14 @@ of `GET /api/portal/admin/activity`.
 
 The first start of a portal with two-step sign-in signs every employee out once,
 so that everyone sets it up at their next sign-in and not up to 8 hours later.
+
+An account from before the end of September 2026 has to confirm its address
+once. At the next sign-in with the right password the page says so. If the person
+is on the staff list, a link goes to the address. It works for 24 hours and sets
+a new password; until then the account cannot be used.
+
+The first start of any new version changes `portal.db` in place and keeps no copy
+of it. Stop the portal and copy the file before every upgrade.
 
 ### The API the page uses
 

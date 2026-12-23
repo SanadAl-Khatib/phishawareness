@@ -477,6 +477,12 @@ check of the eighth look (2.2).
 
 ### Both apps
 
+- A sign-in ends 8 hours after it began, in both apps, and nobody can make it
+  longer. WCAG 2.2.1 allows a time limit that is essential, and this one protects
+  the account. The other limit, 30 minutes without use, can be put off: both apps
+  ask "Still there?" two minutes before it. A sign-in that is not finished waits
+  5 minutes for the code, or 30 while two-step sign-in is being set up. These two
+  cannot be made longer either: start again with the password.
 - At a change of page the two apps differ. The console takes its notes away when
   another page, organisation or account is shown. The portal keeps its notes
   from page to page until each is dismissed (a sign-out takes them all).

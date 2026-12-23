@@ -196,7 +196,12 @@ In **Manage > Integration**, on the panel **GoPhish sync**:
 
 The same connection serves the sync and the campaign control. An installation
 with a single organisation can have it in `backend/.env` instead, as
-`GOPHISH_API_URL` and `GOPHISH_API_KEY`. Each answer of GoPhish has to arrive
+`GOPHISH_API_URL` and `GOPHISH_API_KEY`. With more than one organisation this
+connection is switched off, so that none of them works in another's GoPhish. The
+organisation that **Load sample data** makes counts too. Each then saves an API key
+of its own on this page.
+
+Each answer of GoPhish has to arrive
 within 60 seconds and be no larger than 50 MB. The list of campaigns may take all
 of that time to begin; a campaign's results have to begin within 20 seconds, and
 the answers of the campaign control within 25. The sync asks for one campaign

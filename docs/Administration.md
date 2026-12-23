@@ -105,6 +105,15 @@ and campaigns". The arrow keys move through the results and Enter opens one.
 Escape, **Close**, Ctrl+K again or a tap outside it closes it. Nothing typed is
 kept.
 
+### Printing
+
+To print a page of the console, use the browser's own command (Ctrl+P, Cmd+P on a
+Mac). It is printed in the light colours, also when the screen is dark, and
+without the side menu, the top bar, the notes and the list of campaign alerts. A
+line at the top names the product, the page and the date and, for the super
+administrator, the organisation. Dialogs and a person's details are not printed.
+We have not tried it on paper.
+
 ### Notes at the foot of the window
 
 The console puts a note at the foot of the window for three things only:
@@ -289,6 +298,12 @@ works for 72 hours and a reset link for 1 hour. Until the reset link is used,
 the current password keeps working (an account set aside by "This wasn't me" has
 none).
 
+Whoever forgot the password can also press **Forgot password?** on the sign-in
+page. The answer there is the same for every address. A link goes only to an
+account that is in use and whose address was once confirmed, at most three times
+an hour. Somebody who has not used the invitation yet needs **Resend
+invitation**.
+
 A new invitation and a higher role ask for your own code, so that nobody can
 give themselves an account, or raise one they have, from a console you left
 open. From the lowest up, the roles are department viewer, operator and
@@ -405,6 +420,12 @@ Manage tab, the id of the person whose score is worked out on "How this score is
 calculated" and, for a super administrator, the id of the organisation open. It
 never holds a name, an email or People's search text.
 
+People keeps its filters and its sort for each organisation, in that browser, and
+opens with them the next time; "Saved view" then stands beside them. An address
+that names a filter or a sort comes first. The search text is never kept. **Clear
+filters** empties the filters and the search and leaves the sort. A sign-out
+deletes every saved view in that browser.
+
 An address opens after the sign-in. But where the server ended a sign-in, after
 inactivity for example, and another account signs in at that tab, that account
 starts on the Overview, with nothing of the address. What the account may not
@@ -430,7 +451,9 @@ those scores were read. "Scores as of ..." is the moment that recompute began to
 read them.
 
 The trend is worked out from the events whenever the page is read ("Trend as of
-today"), so the two can differ until the next recompute. When the saved scores
+today"), so the two can differ until the next recompute. Each of its points is the
+score of that day: it counts only the events up to then, by today's scoring model,
+and only the people who are active today. When the saved scores
 are more than three days old, a note at the top suggests a Recompute or, to a
 department viewer, asking an administrator.
 
@@ -603,6 +626,12 @@ nobody typed are told after 15 minutes. There is one such email an hour at most.
 It lists up to 10 and then says how many more.
 
 If a sign-in was yours, there is nothing to do.
+
+Three kinds of email hold a link: the first set-up, an invitation and a password
+reset (in the portal an activation, the confirmation of an address and a reset).
+Each holds one, to the address in `CONSOLE_URL` or `PORTAL_URL`. An alert, a
+summary or any other notice holds none. If you get one with a link, it did not
+come from PhishAwareness: open the console by its own address.
 
 ### The code to go on
 
@@ -1453,6 +1482,13 @@ The migrations under `backend/migrations/versions/` build the current schema
 (`alembic check` finds no difference from the models). `render_as_batch` is
 enabled so ALTERs work on SQLite too.
 
+Capital and small letters make no difference in an address. A database from
+before October 2026 may hold one address twice. The upgrade merges two people of
+one organisation into the older record, with the events of both, and writes it to
+the audit log (`merge_duplicate_employee`); only the copy from before the upgrade
+undoes that. Two accounts with one address stop the start, and the error names
+them: keep one of each in the table `users` and start again.
+
 ### Going back to an earlier version
 
 An earlier version does not start on a database that a newer one has migrated:
@@ -1535,6 +1571,11 @@ bind password and the Claude key. Without it nobody's authenticator code can be
 checked. So keep a copy of `backend/.env`, apart from the database's backup, and
 back both up.
 
+`setup.bat` and `Start-PhishAwareness.bat` make both `.env` files. On Windows only
+the account that ran them, the system and the administrators can read the files;
+on other systems only their owner. When that cannot be set, the script prints a
+warning.
+
 When the key is lost or the database is moved to another computer, the server
 starts with a new key, but cannot read these values with it. The best cure is
 the old key, listed in `ENCRYPTION_OLD_KEYS`. Without it,
@@ -1561,7 +1602,15 @@ all of them are replaced, start `run_api.bat`, `run_web.bat` and
 
 To change the key on purpose, use `backend/scripts/rotate_encryption_key.py`.
 The first lines of that file have the four steps, and `backend/.env.example`
-adds the demo's.
+adds the demo's. The script ends with 0 when all is done, with 75 when the secrets
+were moved but the file could not be made compact (run it again), and with 1 when
+nothing was changed; the message says why. Older copies of the database are not
+touched: whoever has the earlier key can still read the secrets in them. The
+script names the copies it finds beside the database. Delete those you no longer
+need. An install from before October 2026 began with a key that is printed in the
+source code, so its copies from that time are open to anybody who gets one. If one
+was ever passed on, make new secrets for GoPhish, the directory, the portal and
+the ticketing system.
 
 ## Continuous integration
 

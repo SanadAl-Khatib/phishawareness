@@ -47,8 +47,9 @@ person reached in it: `opened` 2, `clicked` 15, `dwell>10s` 5, `field_focus` 5,
 the chatbot's turns together at most 30. It is capped at 100 per campaign.
 
 The campaign's risk is `r = CD x tier coefficient`, capped at 100. It stands
-directly on the scale of the bands: Low 0-24, Moderate 25-49, High 50-74,
-Critical 75-100. The examples show a campaign's risk on its own day; the older
+directly on the scale of the bands, which have no gaps: Low is below 25, Moderate
+from 25, High from 50 and Critical from 75. The score as shown decides, with its
+one decimal, so 24.9 is Low and 25.0 is Moderate. The examples show a campaign's risk on its own day; the older
 the campaign, the less of it is left in the score.
 
 Example A: a click and nothing more (CD = opened 2 + clicked 15 = 17).

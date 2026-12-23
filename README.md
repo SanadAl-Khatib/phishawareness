@@ -138,7 +138,9 @@ account.
    your browser. Closing the windows stops everything.
 3. In its first start, the API window prints a one-time setup code. In the
    console, enter it under **Set up PhishAwareness** with your email address:
-   you become the super administrator.
+   you become the super administrator. If you close this window before the
+   account is set up, the next start prints a new code, and the old one no longer
+   works.
 4. Without a mail server the platform saves its account emails on this computer.
    Open the newest file in the folder `backend\mail_outbox` with Notepad, copy
    the link and paste it into the browser's address bar. There you choose your
@@ -270,6 +272,20 @@ required secrets, and run `docker compose up --build`. That starts PostgreSQL
 and the backend API. The console and the portal run beside it as above, and a
 local run cannot be played there.
 
+In Docker the setup code is in the output of `docker compose logs backend`.
+Without a mail server the emails stay inside the container. Copy them out with
+`docker compose cp backend:/app/mail_outbox ./mail_outbox` and open the newest
+file there, as in step 4 of the quick start. The page `/dev/outbox` does not work
+in Docker.
+
+To change a package, edit `requirements.in` (or `requirements-dev.in`) of the app
+and make its lock again with the command in the first lines of
+`requirements.txt`. It needs the program `uv`. The portal runs in the backend's
+environment, so both apps need the same versions: do the backend's two locks
+first, then the portal's, and run `python backend/scripts/check_lock_versions.py`.
+The style checks are `ruff check backend portal` in the project's folder and
+`npm run lint` in `frontend/`.
+
 ### Packaging a submission
 
 Zipping the project folder sweeps up `.venv`, `node_modules`, `.git`, the local
@@ -373,8 +389,8 @@ this score is calculated" shows them with worked examples.
    most dangerous to fall for.
 3. Decayed aggregate. A campaign's weight halves every 180 days (a 180-day
    half-life). By default the Human Risk Score (HRS) is half the worst campaign
-   and half the weighted average, from 0 to 100, in four bands: Low, Moderate,
-   High and Critical. The portal can set a floor for a new employee, which
+   and half the weighted average, from 0 to 100, in four bands: Low is below 25,
+   Moderate from 25, High from 50 and Critical from 75. The portal can set a floor for a new employee, which
    raises a score and never lowers one.
 
 The Susceptibility Index weighs the same events the other way round (1.4 for
