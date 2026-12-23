@@ -250,6 +250,9 @@ def test_the_field_figures_say_what_they_come_from_and_what_weakens_them():
                   "Nothing here went through GoPhish"):
         assert limit in said, limit
     assert "`backend/eval/field_runs.json`" in said
+    # the way to work the table out again is this file's own test (chat 76, G48)
+    assert "run `python -m pytest app/tests/test_evaluation_document.py -q` in `backend`" in said
+    assert Path(__file__).name == "test_evaluation_document.py"
     # ... and wherever else the document speaks of them
     summary = _section("## 6. Results summary", "## 7.")
     assert summary.count("| 1.00 in two local runs; GoPhish not measured yet |") == 2
@@ -260,7 +263,8 @@ def test_a_page_on_another_address_is_not_heard_by_default_as_the_threats_say():
     """The final security review's ai-sim-2: a beacon post from a GoPhish page is refused by its preflight."""
     threats = DOC[DOC.rindex("### Threats to validity", 0, DOC.index("## 4. E3")):DOC.index("## 4. E3")]
     assert ("It takes these signals only from the web addresses in `CORS_ORIGINS`, by default the console's "
-            "two. A page on any other address cannot report them yet, in any browser.") in threats
+            "two. A page on any other address cannot report them, in any browser, until its address is added "
+            "there. Only a page on another domain than the console may be added") in threats
     assert len(Settings.CORS_ORIGINS.split(",")) == 2
     asks = {"Origin": "http://gophish.example", "Access-Control-Request-Method": "POST",
             "Access-Control-Request-Headers": "content-type"}

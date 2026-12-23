@@ -81,6 +81,11 @@ cd backend && python scripts/run_eval.py      # its first part
 python -m pytest app/tests/test_eval.py app/tests/test_scoring.py -q
 ```
 
+On Windows, PowerShell does not know `&&`. Type two lines there: `cd backend`,
+then `.venv\Scripts\python.exe scripts\run_eval.py`. The commands of sections 3
+and 4 work in the same way, with `.venv\Scripts\python.exe` for `python`.
+Section 5 has its own for Windows.
+
 ### Threats to validity
 
 The scenarios show that the model is sensible and consistent with itself. They do
@@ -274,7 +279,11 @@ Simulations page) were played by a script, and its list of actions was compared
 with what the platform had recorded. Both were credential-harvest runs of 9
 made-up people each (run 1, Tier 3; run 2, Tier 1), 18 people in all. The logs
 are in `backend/eval/field_runs.json`; the figures are
-`eval/tracking_accuracy.py`'s, by person, run and kind of signal.
+`eval/tracking_accuracy.py`'s, by person, run and kind of signal. To work the
+table out again from that file, run
+`python -m pytest app/tests/test_evaluation_document.py -q` in `backend`: it
+gives the logs to `eval/tracking_accuracy.py` and compares every figure of the
+table.
 
 | Signal | Run 1: done | Run 1: recorded | Run 2: done | Run 2: recorded |
 |---|---|---|---|---|
@@ -322,7 +331,9 @@ browser. On a GoPhish page two things can keep them away, and nothing says so:
   such a browser can refuse (`docs/GoPhish_Integration.md`, section 5).
 - The platform's own setting. It takes these signals only from the web addresses
   in `CORS_ORIGINS`, by default the console's two. A page on any other address
-  cannot report them yet, in any browser.
+  cannot report them, in any browser, until its address is added there. Only a
+  page on another domain than the console may be added:
+  `docs/GoPhish_Integration.md`, section 5, says why and how.
 
 The click and the sent form still arrive, because GoPhish tells them itself. A
 measured compromise depth is a lower bound there.
