@@ -452,7 +452,7 @@ def test_the_mark_for_in_person_awareness_goes_to_the_new_record(client, three, 
     assert her["needs_inperson_awareness"] is False and _user().inperson_escalated is False
 
 
-def test_a_mark_that_did_not_arrive_is_tried_again_an_hour_later(client, three, fake_pa, tickets, monkeypatch):
+def test_a_mark_that_did_not_arrive_is_tried_again_in_an_hour(client, three, fake_pa, tickets, monkeypatch):
     now = _marked(three[ANN])
     _imported_again(fake_pa, risk_floor=35.0)
     fake_pa.set_state(ANN, hrs=60, campaigns=3, engaged=3)

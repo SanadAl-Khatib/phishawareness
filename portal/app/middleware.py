@@ -118,6 +118,7 @@ _TRAINING = re.compile(r"^/api/portal/assignments/[^/]+/(heartbeat|exam)$")
 _PRUNE_AT = 10_000
 _PRUNE_EVERY = 5.0
 _last_prune = 0.0
+_clock = time.monotonic        # never set back: a try counts for a minute, whatever the clock does (N3850)
 
 _hits: dict[tuple[str, str], list[float]] = defaultdict(list)
 
@@ -234,7 +235,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         limit = settings.rate_limit()
         budgets = await _budgets(request, limit) if limit else []
         if budgets:
-            now = time.time()
+            now = _clock()
             if len(_hits) > _PRUNE_AT and now - _last_prune >= _PRUNE_EVERY:
                 _last_prune = now
                 _prune(now)

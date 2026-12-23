@@ -65,7 +65,7 @@ def test_a_try_the_wider_network_refuses_uses_up_nothing_of_its_own(client, monk
     """The /48 is full: a /64 that tried meanwhile, in vain, still has its whole budget once there is room."""
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
     now = [1_000.0]
-    monkeypatch.setattr(middleware.time, "time", lambda: now[0])
+    monkeypatch.setattr(middleware, "_clock", lambda: now[0])
     assert tries(f"2001:db8:1:{n:x}::1" for n in range(1, 11)) == [401] * 10
     now[0] += 30
     assert tries(["2001:db8:1:ff::1"]) == [429]

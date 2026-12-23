@@ -758,7 +758,7 @@ def _tell_phishawareness(db: Session, row: m.PortalSession, network: str | None,
     from app.countries.lookup import NO_COUNTRY
     key, now = (row.id, network, outside.kind), sessions._now()
     with _told_lock:
-        if key in _told and (_told[key] is None or now - _told[key] < CHECK_PAUSE):
+        if key in _told and (_told[key] is None or abs(now - _told[key]) < CHECK_PAUSE):
             return
     try:
         token = row.backend_token            # deferred: read only when asked
@@ -984,6 +984,8 @@ ADMIN_ROLES = ("super_admin", "org_admin", "operator")
 RECHECK_EVERY = timedelta(seconds=60)       # PhishAwareness is asked at most this often
 TRUST_UNREACHABLE = timedelta(minutes=5)    # after the last good answer, then fail closed
 CHECK_PAUSE = timedelta(seconds=15)         # after a check got no answer, that session waits this
+# each of the three is a distance, backwards too: a check made while the clock was ahead is as far off as one
+# long past, and is no reason to wait for that day (N3850)
 _check_failed: dict[str, datetime] = {}     # session id -> when its last check got no answer
 UNREACHABLE = ("PhishAwareness cannot confirm your sign-in right now - try again in a "
                "moment.")
@@ -1034,7 +1036,7 @@ def _unanswered(last, now) -> None:
     """PhishAwareness gave no answer: carry on until TRUST_UNREACHABLE after
     the last good one, then 503 (fail closed - the session is kept for when
     PhishAwareness is back)."""
-    if last is not None and now - last < TRUST_UNREACHABLE:
+    if last is not None and abs(now - last) < TRUST_UNREACHABLE:
         return
     raise HTTPException(503, UNREACHABLE, headers={"Retry-After": "30"}) from None
 
@@ -1042,7 +1044,7 @@ def _unanswered(last, now) -> None:
 def _failed_lately(session_id: str, now: datetime) -> bool:
     """Did a check of this session get no answer within CHECK_PAUSE (review CR-M3)?"""
     failed = _check_failed.get(session_id)
-    return failed is not None and now - failed < CHECK_PAUSE
+    return failed is not None and abs(now - failed) < CHECK_PAUSE
 
 
 def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = False) -> None:
@@ -1061,7 +1063,7 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = F
     sign-ins before it)."""
     now = sessions._now()
     last = as_utc(row.backend_checked_at)
-    if not (force or change) and last is not None and now - last < RECHECK_EVERY:
+    if not (force or change) and last is not None and abs(now - last) < RECHECK_EVERY:
         return
     session_id, subject = row.id, row.subject
     conn = pa.resolve_conn(db)
@@ -1090,7 +1092,7 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = F
     except pa.PAError:
         # requests run on many threads: walk a copy (as sessions.touch does)
         for key, at in list(_check_failed.items()):
-            if now - at >= CHECK_PAUSE:
+            if abs(now - at) >= CHECK_PAUSE:
                 _check_failed.pop(key, None)
         _check_failed[session_id] = now
         _unanswered(last, now)

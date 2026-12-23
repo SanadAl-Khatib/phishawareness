@@ -752,14 +752,15 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
 
     # elevated-duration tracking -> in-person + ticket
     if elevated:
-        if user.elevated_since is None:
+        # a time later than now is of a clock that was ahead, here and below: it counts as none (N3850)
+        if user.elevated_since is None or user.elevated_since > now + AHEAD:
             user.elevated_since = now
         days = (now - user.elevated_since).days
         # False alone: a PhishAwareness that sends no mark says nothing about it
         lost = user.inperson_escalated and sig.get("needs_inperson_awareness") is False
         if lost or (days >= inperson_days(db) and not user.inperson_escalated):
             last = user.escalation_attempted_at
-            if last is not None and now - last < _ESCALATION_RETRY:
+            if last is not None and now - _ESCALATION_RETRY < last <= now + AHEAD:
                 res["actions"].append("inperson_pending")        # not every sync
             else:
                 user.escalation_attempted_at = now
