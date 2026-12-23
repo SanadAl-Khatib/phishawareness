@@ -7,7 +7,7 @@ hosts:
 
 | Signal | When it is told | Depth points | From |
 |---|---|---|---|
-| `clicked` | the page loads, which is the click on the link | 15 | the script or GoPhish (stored once) |
+| `clicked` | the page loads, which is the click on the link | 15 | the script or GoPhish (counted once in the score) |
 | `dwell` (seconds) | the page has been shown for more than 10 s, and again each time it is hidden or left; the platform keeps the longest | 5, above 10 s | the script |
 | `field_focus` | a field of a sign-in form gets the focus: a password field, or one whose name, id or autocomplete holds `pass`, `pwd`, `otp`, `secret`, `user`, `email`, `login` or `account` | 5 | the script |
 | `typed_no_submit` | the page is hidden or left after typing, with the form not sent | 10 | the script |
@@ -77,8 +77,10 @@ address of your page that says "this was a phishing simulation".
 A shared token keeps strangers from posting events. In the console open **Manage
 > Integration**, and on the panel **Landing-page beacon** press **Generate**
 beside "Beacon ingest token". The value is shown once, and the snippet below it
-is then ready to paste. An installation with one organisation can set it in
-`backend/.env` instead:
+then holds it. Before you paste the snippet, replace `beacon.js` in its last line
+with the full address where you host the file, as step 3 below has it. With the
+name alone, a GoPhish page does not load the script, and nothing says so. An
+installation with one organisation can set the token in `backend/.env` instead:
 
 ```
 BEACON_INGEST_TOKEN=<long-random-string>
