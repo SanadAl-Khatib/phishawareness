@@ -1287,10 +1287,10 @@ is only waiting, the text says so.
 - A run's messages hold each person's first name, and in a Tier 3 run their
   manager's name and address, readable in the database as the staff list is.
   They are kept until the run or the person is deleted.
-- The fields for the Claude key and for the other connections' secrets are text
-  fields drawn as dots, because a browser offers to save what stands in a
-  password field. A screen reader can read them aloud while they are typed, and
-  the text can be copied until it is saved.
+- The fields for the Claude key and for the other connections' secrets, in the
+  console and in the portal, are text fields drawn as dots, because a browser
+  offers to save what stands in a password field. A screen reader can read them
+  aloud while they are typed, and the text can be copied until it is saved.
 
 ### Pages given back by the browser
 

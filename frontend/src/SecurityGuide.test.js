@@ -4,6 +4,9 @@
 // portal's token where there were seven, internal hosts that "cannot" be blocked and were, a delete kept for
 // administrators that an operator could make, an outside service nobody was told of (docs-3 to docs-12, be-data-12,
 // po-app-12, po-auth-8, ai-sim-4). The two .env.example files are held here too: every setting the apps read is in them.
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
 import { expect, test } from "vitest";
 import { flat, number, one, part, read } from "./test/documents.js";
 
@@ -114,10 +117,15 @@ test("the stored secrets it lists are every encrypted column of both databases, 
     const said = table === "tenants" || name === "pending_secret" ? `\`${name}\`` : `\`${table}.${name}\``;
     expect(text, `${table}.${name}`).toContain(said);
   }
-  // ... and each .env.example says them where it says what the key is for (docs-10)
-  const [mine, theirs] = ["backend/.env.example", "portal/.env.example"].map((path) => flat(read(path).replace(/^#/gm, "")));
-  for (const [table, name] of backend) expect(mine, `${table}.${name}`).toContain(table === "tenants" ? name : table);
-  for (const [table, name] of portal) expect(theirs, `${table}.${name}`).toContain(table);
+  // ... and each .env.example says them in words where it says what the key is for (docs-10); a new column has no words yet
+  const inWords = { webhook_secret: "the GoPhish webhook secret", ingest_token: "the beacon token", gophish_api_key: "the GoPhish API key",
+    portal_service_token: "the portal service token", entra_client_secret: "the Entra client secret", ldap_bind_password: "the LDAP bind password",
+    api_key: "the Claude key", secret: "authenticator key", pending_secret: "authenticator key", pa_service_token: "the service token",
+    auth_header_value: "the ticketing header's value", backend_token: "the tokens of the administrators' sessions" };
+  for (const [path, held] of [["backend/.env.example", backend], ["portal/.env.example", portal]]) {
+    const key = one(path, /\n(# Encrypts [\s\S]*?)\n# (?:PORTAL_)?ENCRYPTION_KEY=/).replace(/^# ?/gm, "");
+    for (const [table, name] of held) expect(flat(key), `${path}: ${table}.${name}`).toContain(inWords[name]);
+  }
 });
 
 test("connections to outside: the lists of hosts, the certificates, the ends of an answer", () => {
@@ -159,10 +167,17 @@ test("a setting this document names is one the code reads, and the two examples 
   expect(named.size).toBeGreaterThan(40);
   expect([...named].filter((name) => !code.includes(name))).toEqual([]);
   // docs-3, docs-8: a setting that stood in no example file was one nobody could know of
-  const reads = (path) => [...read(path).matchAll(/(?:getenv|_switch|_optional_bool|environ\.get|environ)[([]"([A-Z_]+)"/g)].map((found) => found[1]);
-  const missing = (path, example, but) => [...new Set(reads(path))].filter((name) => !but.includes(name) && !new RegExp(`^(# )?${name}=`, "m").test(read(example)));
-  expect(missing(`${PA}/config.py`, "backend/.env.example", ["USE_DOTENV"])).toEqual([]);              // the tests' own switches
-  expect(missing(`${PORTAL}/config.py`, "portal/.env.example", ["PORTAL_USE_DOTENV", "ENV", "PORTAL_PORT"])).toEqual([]);
+  const missing = (app, but) => {
+    const files = readdirSync(join(process.cwd(), "..", app, "app"), { recursive: true }).map((name) => String(name).replaceAll("\\", "/"))
+      .filter((name) => name.endsWith(".py") && !name.startsWith("tests/"));
+    expect(files).toContain("config.py");
+    const names = files.flatMap((name) => [...read(`${app}/app/${name}`)
+      .matchAll(/(?:getenv|_switch|_optional_bool|environ\.get|environ)[([]\s*"([A-Z_]+)"/g)].map((found) => found[1]));
+    return [...new Set(names)].filter((name) => !but.includes(name) && !new RegExp(`^(# )?${name}=`, "m").test(read(`${app}/.env.example`)));
+  };
+  // left out on purpose: the tests' own switches, ENV (the backend's file has it) and a port no launcher reads
+  expect(missing("backend", ["USE_DOTENV"])).toEqual([]);
+  expect(missing("portal", ["PORTAL_USE_DOTENV", "ENV", "PORTAL_PORT"])).toEqual([]);
 });
 
 test("what every ENV but development turns on, and what asks for production itself", () => {
