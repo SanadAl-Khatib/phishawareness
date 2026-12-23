@@ -34,7 +34,7 @@ test("Import users: skipped - no address, or a new disabled account; a text with
   holds(panel, /notSyncedSaid\(\[\[r\.not_synced, "user\(s\)"\]\], "the directory"\)/);
   holds(panel, /skipped \(of \$\{r\.total\}\)\.\$\{left \? ` \$\{left\}` : ""\} Recompute to score new hires\./);
   expect(guide).not.toContain("upserts the whole directory");
-  expect(guide).toContain("**Import users** upserts the directory into the roster and says how many people were new, "
+  expect(guide).toContain("**Import users** writes the directory into the staff list and says how many people were new, "
     + "updated and skipped (a record with no address, or a new one whose account is disabled), of how many. A record "
     + "with a text that holds a NUL character (0x00), which cannot be stored, is passed over and the rest is imported; "
     + `the line then says how many, ${said("<n> user(s)", "the directory")} Then run a **Recompute**`);
@@ -48,7 +48,7 @@ test("Sync now: a recipient or a campaign whose text holds a NUL - passed over, 
   holds(panel, /notSyncedSaid\(\[\[r\.recipients_not_synced, "recipient\(s\)"\], \[r\.campaigns_not_synced, "campaign\(s\)"\]\],\s*"GoPhish"\)/);
   holds(panel, /<Icon name="recompute" \/>Sync now</);
   expect(guide).toContain("A recipient or a campaign that GoPhish sends with a text holding a NUL character (0x00), "
-    + "which cannot be stored, is passed over and named in the server log - the rest is synced -, and the line after "
+    + "which cannot be stored, is passed over and named in the server log, and the rest is synced. The line after "
     + `**Sync now** says how many: ${said("<n> recipient(s) and <m> campaign(s)", "GoPhish")} (one count alone when the `
     + "other is 0).");
 });
