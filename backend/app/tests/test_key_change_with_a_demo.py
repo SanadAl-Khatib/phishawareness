@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -200,7 +201,8 @@ def test_the_steps_followed_to_the_end_leave_nothing_under_the_previous_key(tmp_
             conn.execute(sa.text("UPDATE tenants SET name = 'Rehearsed'"))
         eng.dispose()
     rehearse()
-    kept.reset(demo)
+    # a time of its own: the copy set aside is named by the second, and a fast machine resets twice within one
+    kept.reset(demo, now=datetime(2026, 12, 21, 9, 30, tzinfo=timezone.utc))
     rehearse()
     under_old = [t for data in _files(demo) for t in re.findall(rb"gAAAAA[\w=-]{60,}", data)]
     assert len(under_old) >= 9                             # three secrets, in the database and in each copy
