@@ -781,19 +781,19 @@ def test_the_gophish_runbook_says_the_step_and_that_recompute_folds_events_in_at
     the container's, UTC unless docker-compose.yml gives it a zone (neither it nor backend/Dockerfile sets
     one, and a TZ in .env does not reach the container: test_upkeep_switch_words.py holds those to the
     files); the lab is run with compose, where "the server's clock" read as the machine's put the step hours
-    off. The button's arrow is the document's own (written here as its escape: this file stays ASCII)."""
+    off."""
     runbook = _text("docs", "GoPhish_Runbook.md")
     at = upkeep.NIGHTLY_AT.strftime("%H:%M")
-    step = runbook[runbook.index("## 5. Run it, then score"):runbook.index("## Troubleshooting")]
+    step = runbook[runbook.index("## 5. Run it, then score"):runbook.index("## 6. ")]
     docker = "in Docker the container's clock, UTC unless docker-compose.yml gives it a zone"
-    assert ("3. In the platform hit **\u21bb Recompute** to fold the new events into HRS at once - the "
-            f"backend's nightly recompute folds them in too (by default at {at} by the server's local clock, "
-            f"`NIGHTLY_RECOMPUTE_AT` - {docker}; off with `NIGHTLY_RECOMPUTE=0`), but only once a night, and "
-            "it cannot be run by hand.") in step
-    assert ("| Scores unchanged after a campaign | not recomputed yet - the nightly recompute runs once a "
-            f"night ({at} by the server's local clock by default, `NIGHTLY_RECOMPUTE_AT` - {docker}; off "
-            "with `NIGHTLY_RECOMPUTE=0`) and cannot be run by hand | **\u21bb Recompute** - it folds the new "
-            "events in at once |") in runbook
+    assert ("3. Press **Recompute** in the console's top bar, and the new events count in the scores at "
+            f"once. The backend also recomputes by itself once a night, by default at {at} by the server's "
+            f"local clock (`NIGHTLY_RECOMPUTE_AT`; {docker}; off with `NIGHTLY_RECOMPUTE=0`). That one "
+            "cannot be started by hand.") in step
+    assert ("| the scores did not change after a campaign | nobody has recomputed; the nightly recompute "
+            f"runs once a night ({at} by the server's local clock by default, `NIGHTLY_RECOMPUTE_AT`; "
+            f"{docker}; off with `NIGHTLY_RECOMPUTE=0`) and cannot be run by hand | **Recompute**, which "
+            "counts the new events at once |") in runbook
     assert "scheduled job" not in runbook and "by the server's clock" not in runbook
     # the switch's off value and the time's setting, as config.py reads them
     config = (BACKEND / "app" / "config.py").read_text(encoding="utf-8")
