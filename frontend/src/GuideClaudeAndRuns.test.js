@@ -163,7 +163,7 @@ test("the beacon's own README says when the stay and the typing are told, and wh
   expect(readme).toContain(`the page has been shown for more than ${passes} s, and again each time it is hidden or left`);
   expect(readme).not.toContain("page unload / tab hidden");
   expect(readme).toContain("the seconds the page was shown");
-  expect(readme).toMatch(/A local run \(Phase 9c\) needs none of the steps below/);
+  expect(readme).toMatch(/A local run needs none of the steps below/);
   expect(readme).toContain("`backend/app/static/beacon.js`");
   expect(readme).toContain("the backend serves its own landing page with the script inside it");
   expect(readme).toMatch(/A browser that blocks trackers can stop this script/);

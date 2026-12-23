@@ -1,95 +1,105 @@
-# Landing-page instrumentation
+# The landing page's script
 
-The scoring platform grades *interaction metadata*. GoPhish supplies the coarse
-backbone (opened / clicked / submitted / reported) through its HMAC-signed
-webhook. This kit supplies the finer signals GoPhish cannot observe, which are
-what make the compromise-depth ladder meaningful:
+The platform scores what people do with a simulated email. GoPhish reports the
+main steps through its signed webhook: opened, clicked, form sent, reported.
+`beacon.js` reports what GoPhish cannot see on a landing page that GoPhish
+hosts:
 
-| Signal | Emitted when | Depth points | Source |
+| Signal | When it is told | Depth points | From |
 |---|---|---|---|
-| `clicked` | landing page loads (the click-through) | 15 | beacon or GoPhish (stored once) |
-| `dwell` (seconds) | the page has been shown for more than 10 s, and again each time it is hidden or left; the platform keeps the longest | +5 if > 10s | beacon |
-| `field_focus` | a credential-type field is focused | +5 | beacon |
-| `typed_no_submit` | the page is hidden or left after typing, with the form not sent | +10 | beacon |
-| `submitted` | the form is posted to GoPhish | +30 | **GoPhish webhook only** |
+| `clicked` | the page loads, which is the click on the link | 15 | the script or GoPhish (stored once) |
+| `dwell` (seconds) | the page has been shown for more than 10 s, and again each time it is hidden or left; the platform keeps the longest | 5, above 10 s | the script |
+| `field_focus` | a field of a sign-in form gets the focus: a password field, or one whose name, id or autocomplete holds `pass`, `pwd`, `otp`, `secret`, `user`, `email`, `login` or `account` | 5 | the script |
+| `typed_no_submit` | the page is hidden or left after typing, with the form not sent | 10 | the script |
+| `submitted` | the form is sent to GoPhish | 30 | GoPhish's webhook only |
+
+Two things can keep these signals away, and nothing says so. On a new install
+the platform takes none from a GoPhish page, because the page stands at another
+web address than the console. A browser that blocks trackers can stop this
+script, or what it tells. `docs/GoPhish_Integration.md`, section 5, has both and
+what can be done. A stay, a field focus or typing that is missing may still have
+happened.
 
 ## Files
 
-- **`beacon.js`** - the client beacon. Drop it on the simulation landing page.
-- **`example_landing.html`** - a ready sign-in page wired to the beacon. Its
-  inputs have no `name` attribute, so its form posts an *empty* body.
+- `beacon.js`: the script for a simulation's landing page.
+- `example_landing.html`: a sign-in page with the script already in it. Its
+  inputs have no `name` attribute, so its form posts an empty body.
 
-A browser that blocks trackers can stop this script, or what it tells, and
-nothing says so (`docs/GoPhish_Integration.md`, section 5): a stay, a field focus
-or typing that is missing may still have happened.
-
-A local run (Phase 9c) needs none of the steps below: the backend serves its
-own landing page with the script inside it, from its own copy,
+A local run needs none of the steps below: the backend serves its own landing
+page with the script inside it, from its own copy,
 `backend/app/static/beacon.js`, kept byte for byte the same as this one. There
 the platform makes each person's `rid` itself, records a sent form on the
 server, and takes events only while the run is running
-(`docs/Administration.md`, "Simulations").
+(`docs/Administration.md`, "Simulations: local runs").
 
 ## Who the events belong to
 
-The beacon's token sits in a public page, so anyone who receives a simulation
-can read it. The beacon therefore identifies the recipient **only** by GoPhish's
-per-recipient id, `rid`: GoPhish adds it to every landing-page URL (`?rid=...`),
-it is random, and a colleague cannot guess yours. Knowing someone's email is not
-enough to put an event on their record.
+The script's token stands in a public page, so anybody who receives a simulation
+can read it. For that reason the script names the recipient only by GoPhish's id
+for each recipient, `rid`. GoPhish adds it to every address of a landing page
+(`?rid=...`). It is random, and a colleague cannot guess yours. Knowing
+somebody's email address is not enough to put an event on their record.
 
-The platform learns which `rid` belongs to whom from trusted sources only: the
-campaign launch result, the GoPhish sync, and the signed webhook. Beacon events
-for a `rid` it hasn't learned yet (the page often loads before GoPhish's own
-webhook arrives) wait at most a day, capped per tenant, and are applied when the
-`rid` arrives. The endpoint answers `202 {"status": "accepted"}` either way, so
-it cannot be used to test which recipients exist.
+The platform learns which `rid` is whose from sources it trusts: the answer to a
+launch, the GoPhish sync and the signed webhook. The page often loads before
+GoPhish's webhook arrives, so events for a `rid` that is not known yet wait for
+it, at most a day and for at most 5,000 recipients of an organisation. The
+endpoint answers `202 {"status": "accepted"}` either way, so it cannot be used
+to find out who is a recipient.
 
-A **submission is never reported by the beacon** - the server refuses it. GoPhish
-receives the form post itself and reports it through the signed webhook.
+The script never reports a sent form, and the server refuses such a report from
+it. GoPhish receives the form itself and reports it through its signed webhook.
 
-## The privacy contract (read this)
+## The privacy contract
 
-The beacon and the server endpoint are built so that capturing a credential is
-not merely *disallowed* but *impossible by construction*:
+The script and the server's endpoint are built so that neither can carry a
+password:
 
-- `beacon.js` never reads any input's `.value`, and never inspects keystroke
-  characters. "Typing happened" is a boolean; the content is never touched.
-- The only number transmitted is the seconds the page was shown. Time in the
+- `beacon.js` never reads any input's `.value` and never looks at a key that was
+  pressed. "Typing happened" is a yes or no.
+- The only number it sends is the seconds the page was shown. Time in the
   background (another tab, a minimised window) is not counted.
-- The server endpoint (`/api/v1/integrations/beacon/events`) accepts **only**
-  `clicked`, `dwell`, `field_focus` and `typed_no_submit`, rejects any event
-  carrying a scalar other than `dwell` seconds, and rejects the whole batch if a
-  field name looks like a credential (`password`, `otp`, `secret`, ...).
-- The landing page's inputs carry **no `name` attribute**. A browser only
-  submits named fields, so when the form posts to GoPhish the body is empty:
-  GoPhish records *that* a submission happened and nothing else.
+- The endpoint (`/api/v1/integrations/beacon/events`) takes only `clicked`,
+  `dwell`, `field_focus` and `typed_no_submit`. It refuses the whole report when
+  an event carries a number other than the seconds of `dwell`, or any field it
+  does not know (`password`, `otp`, `secret`, ...).
+- The landing page's inputs have no `name` attribute. A browser sends only named
+  fields, so the form that reaches GoPhish is empty: GoPhish learns that a form
+  was sent and nothing else.
 
-In GoPhish, set the landing page's **Capture Submitted Data -> ON** (so the
-submission itself is recorded), **Capture Passwords -> OFF**, and **Redirect to**
-your "this was a phishing simulation" teaching page.
+In GoPhish, leave **Capture Passwords** off. Tick **Capture Submitted Data**,
+because the field **Redirect to** appears only with it, and enter there the
+address of your page that says "this was a phishing simulation".
 
-## Server configuration
+## The token
 
-Set a shared token so random traffic can't post events:
+A shared token keeps strangers from posting events. In the console open **Manage
+> Integration**, and on the panel **Landing-page beacon** press **Generate**
+beside "Beacon ingest token". The value is shown once, and the snippet below it
+is then ready to paste. An installation with one organisation can set it in
+`backend/.env` instead:
 
 ```
 BEACON_INGEST_TOKEN=<long-random-string>
 ```
 
-Embed the same value in `window.PHISH_BEACON.token`. The token is a spam-guard
-embedded in a public page - treat it as such (rotate it per program, don't
-reuse a real secret). What stops a colleague misusing it is the `rid`, not the
-token.
+The token stands in a public page, so it is no real secret. Make a new one for
+each programme, and never use one that protects something else. What stops a
+colleague from misusing it is the `rid`. Without any token the server takes
+reports in development only.
 
 ## Wiring
 
-1. Launch the campaign from **Integration -> GoPhish** (or link an existing
-   GoPhish campaign in **Manage -> Campaigns**). A linked campaign needs its
-   real attack vector - GoPhish sends one template and one landing page, so
+1. Launch the campaign from **Manage > Integration**, or link it as
+   `docs/GoPhish_Integration.md`, section 4, says. A linked campaign needs its
+   real attack vector: GoPhish sends one template and one landing page, so
    "mixed" is refused.
-2. Paste this into the GoPhish landing page, once - it works for every campaign
-   that reuses the page, with no campaign id to fill in:
+2. Put `beacon.js` where the recipients' browsers can load it. (GoPhish's own
+   server can host it. By GoPhish's source it serves the folder
+   `static/endpoint` beside its program under `/static/`; we have not tried it.)
+3. Paste this into the GoPhish landing page, once. It works for every campaign
+   that uses the page, with no campaign id to fill in:
 
    ```html
    <script>
@@ -102,7 +112,12 @@ token.
    <script src="https://<where-you-host>/beacon.js" defer></script>
    ```
 
-   The `rid` is read from the page URL. If your landing-page URL doesn't carry
-   `?rid=`, add `rid: "{{.RId}}"` to the config and GoPhish fills it in.
-3. Run the campaign. Events flow in; hit **Recompute** (or let the scheduled job
-   run) to fold them into HRS.
+   The script reads the `rid` from the page's address. If the address of your
+   landing page does not have `?rid=`, add `rid: "{{.RId}}"` to the settings,
+   and GoPhish fills it in.
+4. See that the signals can arrive (`docs/GoPhish_Integration.md`, section 5):
+   the page's address has to be one the platform takes them from. Open the page
+   from a test email, stay on it for more than 10 seconds, and look at "Landing
+   beacon" under **Connection status** on **Manage > Integration**.
+5. Run the campaign, and press **Recompute** (or wait for the nightly
+   recompute), so that the events count in the scores.
