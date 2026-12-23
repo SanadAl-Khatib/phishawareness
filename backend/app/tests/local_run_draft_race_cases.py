@@ -37,6 +37,7 @@ whose counts are removed after.
 """
 from __future__ import annotations
 
+import sys
 import threading
 import time
 import uuid
@@ -262,14 +263,34 @@ def _before(prefix: str, act):
         event.remove(base.engine, "before_cursor_execute", hook)
 
 
+def _stands_at_a_write() -> tuple | None:
+    """The write another thread is in now, as SQLite has not taken it yet: its thread and its words."""
+    here = threading.get_ident()
+    for ident, frame in sys._current_frames().items():
+        while ident != here and frame is not None:
+            if frame.f_code.co_name in ("do_execute", "do_executemany"):
+                said = str(frame.f_locals.get("statement", "")).lstrip()
+                if said.startswith(("INSERT", "UPDATE", "DELETE")):
+                    return ident, id(frame), said
+            frame = frame.f_back
+    return None
+
+
 def _waits_or_ends(thread: threading.Thread) -> None:
     """Until the other request waits at a lock this one holds, or has ended: Postgres says so
-    (pg_stat_activity); SQLite's busy wait shows nothing, so a second there (its one writer: the request
-    paused here holds the write lock)."""
+    (pg_stat_activity). SQLite's busy wait shows nothing, but a request that waits there stands in one write
+    for a second. Until it does it gets the time it needs, to come there or to end: a second in all was too
+    short on GitHub's machine, and the paused request went on before it (23 December)."""
+    deadline = time.monotonic() + 3 * WAIT
     if base.engine.dialect.name != "postgresql":
-        thread.join(1.0)
+        write = since = None
+        while thread.is_alive() and time.monotonic() < deadline:
+            thread.join(0.05)
+            if (now := _stands_at_a_write()) != write or now is None:
+                write, since = now, time.monotonic()
+            elif time.monotonic() - since >= 1.0:
+                return
         return
-    deadline = time.monotonic() + WAIT
     while thread.is_alive() and time.monotonic() < deadline:
         with base.engine.connect() as c:
             if c.execute(text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "

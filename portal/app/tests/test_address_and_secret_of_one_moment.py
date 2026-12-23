@@ -5,7 +5,9 @@ the ticketing webhook; there the webhook's name is looked up between the two, wh
 
 Both are read in one statement now, and of two administrators' saves at once the later one stands whole
 (N4040, N4041). On a database FILE, with a connection for each request as in production (conftest.file_db)."""
+import sys
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -58,14 +60,34 @@ def _before(parts: tuple, act):
     return done, lambda: event.remove(dbm.engine, "before_cursor_execute", hook)
 
 
+def _stands_at_a_write() -> tuple | None:
+    """The write another thread is in now, as SQLite has not taken it yet: its thread and its words."""
+    here = threading.get_ident()
+    for ident, frame in sys._current_frames().items():
+        while ident != here and frame is not None:
+            if frame.f_code.co_name in ("do_execute", "do_executemany"):
+                said = str(frame.f_locals.get("statement", "")).lstrip()
+                if said.startswith(("INSERT", "UPDATE", "DELETE")):
+                    return ident, id(frame), said
+            frame = frame.f_back
+    return None
+
+
 def _meanwhile(do):
-    """`do` in a thread of its own, until it ends or has waited a second at the lock the paused one holds."""
+    """`do` in a thread of its own, until it ends or waits at the lock the paused request holds: then it
+    stands in one write for a second. Until then it gets the time it needs, however slow the machine is."""
     said = {}
-    other = threading.Thread(target=lambda: said.update(answer=do()))
+    other = threading.Thread(target=lambda: said.update(answer=do()))       # one that failed leaves no answer
 
     def act():
         other.start()
-        other.join(1.0)
+        write, since, deadline = None, None, time.monotonic() + 30
+        while other.is_alive() and time.monotonic() < deadline:
+            other.join(0.05)
+            if (now := _stands_at_a_write()) != write or now is None:
+                write, since = now, time.monotonic()
+            elif time.monotonic() - since >= 1.0:
+                return
     return act, lambda: (other.join(40), said["answer"])[1]
 
 
@@ -235,20 +257,22 @@ def test_a_sign_in_sends_the_token_of_the_address_it_goes_to(fake_pa, n):
         db.query(m.Setting).one().pa_tenant_id = "T1"
         db.commit()
     _connection(X, "of x")
+    act, answer = _meanwhile(lambda: _connection(Y, "of y"))
     reads = []
 
     def hook(conn, cursor, statement, parameters, context, executemany):
         if "FROM settings" in statement:
             reads.append(statement)
             if len(reads) == n:
-                _connection(Y, "of y")
+                act()
     event.listen(dbm.engine, "before_cursor_execute", hook)
     try:
         TestClient(app, client=("203.0.113.5", 50000)).post(
             "/api/portal/admin/auth/login", json={"email": BOSS, "password": "pw", "code": "123456"})
+        assert len(reads) >= n
+        answer()
     finally:
         event.remove(dbm.engine, "before_cursor_execute", hook)
-    assert len(reads) >= n
     sent = fake_pa.login_bases[0], fake_pa.forwarded[0]["X-Portal-Token"]
     assert sent in ((X, b"of x"), (Y, b"of y")), sent
 
