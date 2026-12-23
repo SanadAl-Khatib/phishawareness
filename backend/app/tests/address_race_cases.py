@@ -194,4 +194,26 @@ def a_save_after_the_commit_sends_no_secret_elsewhere(n: int):
     org.stands("y", "of y")
 
 
+def two_entra_saves_at_once_leave_no_mixture():
+    """The first keeps the directory on record and changes the client and its secret; the second moves to
+    another directory with its own while the first is about to write. It waits, and stands whole (N4043)."""
+    with base.SessionLocal() as s:
+        t = m.Tenant(name=f"Two saves {uuid.uuid4().hex[:6]}", entra_tenant_id="one.example",
+                     entra_client_id="app-1", entra_client_secret="s-1")
+        s.add(t)
+        s.commit()
+        tid = t.id
+    auth, _ = signed_in(tid, "org_admin")
+
+    def save(directory, n):
+        return _client().post(f"/api/v1/tenants/{tid}/manage/integration/entra/config", headers=auth, json={
+            "tenant_id": directory, "client_id": f"app-{n}", "client_secret": f"s-{n}"}).status_code
+    assert at_once(lambda: save("one.example", 2), lambda: save("two.example", 3),
+                   "UPDATE tenants SET entra") == (200, 200)
+    with base.SessionLocal() as s:
+        t = s.get(m.Tenant, tid)
+        got = t.entra_tenant_id, t.entra_client_id, t.entra_client_secret
+    assert got == ("two.example", "app-3", "s-3"), got
+
+
 SENT = (1, 2, 3)        # the row read again, whether a key is set, what the call needs

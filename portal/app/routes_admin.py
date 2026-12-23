@@ -121,6 +121,10 @@ RESET_BUSY = ("The server is busy, so nothing was reset. Try again in a moment w
 # changing the PhishAwareness connection in Settings (P10)
 CONNECTION_CODE = ("Changing the PhishAwareness connection needs your own code - type the code from your "
                    "authenticator app.")
+CONNECTION_MOVED = ("Somebody else changed the PhishAwareness connection meanwhile, so nothing was saved. "
+                    "Open Settings again to see it.")
+MOVED_AT_SIGN_IN = ("The portal's PhishAwareness connection was changed while you signed in. Sign in again, "
+                    "with a new code.")
 CONNECTION_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was changed. Try again in a moment with "
                           "a new code - the one you typed may have been used.")
 # P14 (6c Gate 2): another organisation's tenant binds the portal there - and
@@ -165,10 +169,11 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
     this portal's own session cookie (Gate 1 Q5 A)."""
     s = rem.ensure_setting(db)
     # Server-side configuration only - the Settings screen or PA_BASE_URL.
-    # Signing in never changes it.
-    base = (s.pa_base_url or settings.PA_BASE_URL).rstrip("/")
-    email = body.email.strip()
+    # Signing in never changes it. The address and the portal's own token of
+    # one moment: the token goes with the request (N4040).
     service = pa.resolve_conn(db)
+    base = service.base_url
+    email = body.email.strip()
     # nothing written yet: the connection goes back to the pool while
     # PhishAwareness checks the password (re-review RR-4, as _recheck does)
     db.rollback()
@@ -216,6 +221,9 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
             if refused:
                 raise _refusal(refused, email, tenant_id, bound)
             if role != "super_admin" and bound is None:
+                _held(db, m.Setting)
+                if pa.resolve_conn(db).base_url != base:        # moved while the password was checked (N4042)
+                    raise HTTPException(409, MOVED_AT_SIGN_IN)
                 s.pa_tenant_id = tenant_id
                 s.updated_at = datetime.now(timezone.utc)
             token, session = sessions.issue(
@@ -1338,8 +1346,9 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
     own organisation - another one, or none, would hand the portal to another
     organisation and sign theirs out (P14); a super administrator may set any."""
     s = rem.ensure_setting(db)
+    seen = pa.resolve_conn(db)
     new, after = _connection_after(s, body)
-    vouched = not _same_connection(after, pa.resolve_conn(db))
+    vouched = not _same_connection(after, seen)         # a change: the administrator's own code stands for it
     if vouched:
         row, who = acting_org_admin(request, db)        # role and organisation as they are now
         own = who.get("tenant_id") or ""
@@ -1352,9 +1361,11 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
     s = rem.ensure_setting(db)
     _held(db, m.Setting)
     db.expire(s)            # read again: another save may have ended while the code's answer was waited for
-    if not vouched and not _same_connection(_connection_after(s, body)[1], pa.resolve_conn(db)):
-        # the connection this form shows is no longer the one in use: saving it would change it back
-        raise StepRefused(403, CONNECTION_CODE, "code_needed")
+    now, after = pa.resolve_conn(db), _connection_after(s, body)[1]
+    moved = (now.base_url, now.tenant_id) != (seen.base_url, seen.tenant_id)
+    if not _same_connection(after, now) and (not vouched or (moved and body.pa_service_token is None)):
+        # no code stood for a change, or the token this form left out is by now another connection's (N4041)
+        raise HTTPException(409, CONNECTION_MOVED)
     before = _in_use(db)
     for field, value in new.items():
         if getattr(body, field) is not None:

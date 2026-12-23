@@ -18,3 +18,7 @@ def test_two_addresses_saved_at_once(fresh_db, case, form):
 @pytest.mark.parametrize("n", cases.SENT)
 def test_a_save_after_the_commit_sends_no_secret_elsewhere(fresh_db, n):
     cases.a_save_after_the_commit_sends_no_secret_elsewhere(n)
+
+
+def test_two_entra_saves_at_once_leave_no_mixture(fresh_db):
+    cases.two_entra_saves_at_once_leave_no_mixture()

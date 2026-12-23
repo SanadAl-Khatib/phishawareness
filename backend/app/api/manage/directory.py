@@ -60,6 +60,11 @@ def set_entra_config(tenant_id: str, body: EntraConfigIn,
         directory = body.tenant_id.strip()
         if directory and not _entra.is_directory_id(directory):
             raise HTTPException(400, _entra.NOT_A_DIRECTORY)
+    # the row as it is now, held until the commit: only what differs from the row is written, so of two saves
+    # at once one's directory stood with the other's client and secret (N4043)
+    lock_roster(db, tenant_id)
+    db.refresh(t)
+    if body.tenant_id is not None:
         t.entra_tenant_id = directory or None
     if body.client_id is not None:
         t.entra_client_id = body.client_id.strip() or None

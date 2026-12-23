@@ -2516,6 +2516,10 @@ def test_a_save_after_the_commit_sends_no_secret_elsewhere_on_postgres(client, n
     address_race_cases.a_save_after_the_commit_sends_no_secret_elsewhere(n)
 
 
+def test_two_entra_saves_at_once_leave_no_mixture_on_postgres(client):
+    address_race_cases.two_entra_saves_at_once_leave_no_mixture()
+
+
 from app.tests import launch_group_cases  # noqa: E402
 
 

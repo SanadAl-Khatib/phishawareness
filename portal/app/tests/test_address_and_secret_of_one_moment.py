@@ -16,6 +16,7 @@ import app.db as dbm
 from app import models as m
 from app import pa_client as pa
 from app import routes_admin, ticket
+from app.config import settings
 from app.main import app
 from app.tests.accounts import admin_sign_in
 from app.tests.conftest import auth
@@ -23,6 +24,7 @@ from app.tests.conftest import auth
 pytestmark = pytest.mark.usefixtures("file_db")
 
 X, Y = "https://x.example", "https://y.example"
+HOLDS_THE_ROW = ("UPDATE settings SET", "settings.id")      # routes_admin._held
 BOSS = "boss@acme.test"
 
 
@@ -176,17 +178,97 @@ def test_a_connection_about_to_be_written_is_waited_for(boss, shown):
     assert _stored_connection() == (here, "new of here")
 
 
-def test_a_save_of_the_policy_never_moves_the_connection_back_without_a_code(boss, shown):
-    """The form sends the connection as it shows it with every save. Another administrator moved it meanwhile,
-    with a code: this save, which had none to give, is asked for one - it moves nothing back."""
+def test_what_the_save_is_decided_on_is_read_under_the_lock(boss, shown):
+    """Another save ends right before this one holds the row: the address it sends is written although it read
+    the same one before - its token never stands beside y."""
     here = shown["pa_base_url"]
     _connection(here, "of here")
     act, answer = _meanwhile(lambda: _connection(Y, "of y"))
-    done, stop = _before(("UPDATE settings SET", "settings.id"), act)           # right before it holds the row
+    done, stop = _before(HOLDS_THE_ROW, act)
+    try:
+        r = _save_connection(boss, shown, pa_service_token="new of here", code="123456")
+        answer()
+    finally:
+        stop()
+    assert done and r.status_code == 200, r.text
+    assert _stored_connection() == (here, "new of here")
+
+
+def test_a_save_of_the_policy_never_moves_the_connection_back(boss, shown):
+    """The form sends the connection as it shows it with every save. Another administrator moved it meanwhile:
+    this save, which had no code to give, is refused with what happened - it moves nothing back."""
+    _connection(shown["pa_base_url"], "of here")
+    act, answer = _meanwhile(lambda: _connection(Y, "of y"))
+    done, stop = _before(HOLDS_THE_ROW, act)
     try:
         r = _save_connection(boss, shown, inperson_after_days=37)
         answer()
     finally:
         stop()
-    assert done and (r.status_code, r.json()["code"]) == (403, "code_needed"), r.text
+    assert done and (r.status_code, r.json()["detail"]) == (409, routes_admin.CONNECTION_MOVED), r.text
     assert _stored_connection() == (Y, "of y")
+
+
+def test_an_address_without_a_token_never_takes_another_connections(boss, shown, monkeypatch):
+    """The form leaves the token out when its field is blank ("blank keeps it"). While PhishAwareness checked
+    the code, another administrator moved the portal to y with y's token: z is not saved beside it."""
+    _connection(shown["pa_base_url"], "of here")
+    asked, once = pa.portal_step_up, []
+
+    def moved_meanwhile(*args, **kwargs):
+        if not once:
+            once.append(True)
+            _connection(Y, "of y")
+        return asked(*args, **kwargs)
+    monkeypatch.setattr(pa, "portal_step_up", moved_meanwhile)
+    r = _save_connection(boss, shown, pa_base_url="https://z.example", code="123456")
+    assert (r.status_code, r.json()["detail"]) == (409, routes_admin.CONNECTION_MOVED), r.text
+    assert _stored_connection() == (Y, "of y")
+
+
+# --- an administrator's sign-in --------------------------------------------------------------
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_a_sign_in_sends_the_token_of_the_address_it_goes_to(fake_pa, n):
+    """The portal's own token goes with the sign-in, before any password is judged. Another save ends right
+    before the `n`-th time the sign-in reads the settings."""
+    with dbm.SessionLocal() as db:
+        db.query(m.Setting).one().pa_tenant_id = "T1"
+        db.commit()
+    _connection(X, "of x")
+    reads = []
+
+    def hook(conn, cursor, statement, parameters, context, executemany):
+        if "FROM settings" in statement:
+            reads.append(statement)
+            if len(reads) == n:
+                _connection(Y, "of y")
+    event.listen(dbm.engine, "before_cursor_execute", hook)
+    try:
+        TestClient(app, client=("203.0.113.5", 50000)).post(
+            "/api/portal/admin/auth/login", json={"email": BOSS, "password": "pw", "code": "123456"})
+    finally:
+        event.remove(dbm.engine, "before_cursor_execute", hook)
+    assert len(reads) >= n
+    sent = fake_pa.login_bases[0], fake_pa.forwarded[0]["X-Portal-Token"]
+    assert sent in ((X, b"of x"), (Y, b"of y")), sent
+
+
+def test_a_first_sign_in_never_binds_a_portal_that_moved_meanwhile(client, fake_pa, monkeypatch):
+    """Nobody's portal yet: the first administrator's organisation claims it - at the address that checked the
+    password, not at one saved while it did (N4042)."""
+    with dbm.SessionLocal() as db:
+        db.query(m.Setting).one().pa_tenant_id = None
+        db.commit()
+    monkeypatch.setattr(settings, "PA_TENANT_ID", "")
+    _connection(X, "of x")
+    asked = pa.login_verify
+
+    def moved_meanwhile(*args, **kwargs):
+        answer = asked(*args, **kwargs)
+        _connection(Y, "of y")
+        return answer
+    monkeypatch.setattr(pa, "login_verify", moved_meanwhile)
+    r = client.post("/api/portal/admin/auth/login", json={"email": BOSS, "password": "pw", "code": "123456"})
+    assert (r.status_code, r.json()["detail"]) == (409, routes_admin.MOVED_AT_SIGN_IN), r.text
+    with dbm.SessionLocal() as db:
+        assert db.query(m.Setting).one().pa_tenant_id is None

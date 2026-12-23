@@ -27,8 +27,21 @@ test("a key goes with the address it was typed for", async () => {
   expect(await saved(OURS, { key: "k-new" })).toEqual({ verify_tls: null, base_url: OURS.base_url, api_key: "k-new" });
 });
 
-test("the server's own address is not saved as the organisation's", async () => {
-  expect(await saved({ ...OURS, source: "server" }, { key: "k-new" })).toEqual({ verify_tls: null, api_key: "k-new" });
+test("the server's own address is not saved as the organisation's: the key goes with none of its own", async () => {
+  expect(await saved({ ...OURS, source: "server" }, { key: "k-new" }))
+    .toEqual({ verify_tls: null, base_url: "", api_key: "k-new" });
+});
+
+// N4044 (chat 79): an address whose key was dropped, or never set, has no source: the key went alone, and a second
+// administrator's address saved meanwhile was sent it at once
+test("a key typed for an address that has none yet goes with it too", async () => {
+  expect(await saved({ ...OURS, source: null, api_key_set: false, configured: false }, { key: "k-new" }))
+    .toEqual({ verify_tls: null, base_url: OURS.base_url, api_key: "k-new" });
+});
+
+test("a key typed while no address is shown says so", async () => {
+  expect(await saved({ ...OURS, source: null, base_url: "", api_key_set: false, configured: false }, { key: "k-new" }))
+    .toEqual({ verify_tls: null, base_url: "", api_key: "k-new" });
 });
 
 test("a save without a key says nothing of an address that was not edited", async () => {
