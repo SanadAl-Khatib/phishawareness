@@ -5,10 +5,11 @@ import Dialog from "./Dialog.jsx";
 import OwnCode, { useOwnCode } from "./OwnCode.jsx";
 
 // A dialog that asks for the administrator's own code before a change is made: someone's two-step sign-in reset
-// (ResetTwoStep), a secret's Rotate or Generate (Integration). `title`; `children`: what the change does - the dialog
-// is described by it; `submit` / `busyWith`: its button's words; `danger`: its look. `work(code)` makes the change, and
-// the screen that asked then closes the dialog; refused, it throws, and that is said here - a wrong code is never an
-// ended session. `onCancel` is not heard while the code is being checked.
+// (ResetTwoStep), a secret's Rotate or Generate (Integration), a higher role (ManageUsers). `title`;
+// `children`: what the change does - the dialog is described by it; `submit` / `busyWith`: its button's words;
+// `danger`: its look. `work(code)` makes the change, and the screen that asked then closes the dialog; refused, it
+// throws, and that is said here - a wrong code is never an ended session. `onCancel` is not heard while the code is
+// being checked.
 export default function CodeDialog({ title, submit, busyWith, danger = false, work, onCancel, children }) {
   const id = useId();
   const own = useOwnCode();

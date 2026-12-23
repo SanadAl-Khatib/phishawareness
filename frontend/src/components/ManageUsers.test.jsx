@@ -318,8 +318,10 @@ describe("row actions", () => {
     const r = await rowOf("new@example.test");
     await user.selectOptions(within(r).getByLabelText("Role of new@example.test"), "operator");
     await user.click(within(r).getByRole("button", { name: "Save" }));
+    await typeOwnCode(user);                                   // a higher role: RaiseRole.test.jsx
+    await user.click(screen.getByRole("button", { name: "Raise role" }));
     await waitFor(() => expect(server.sent(route)).toHaveLength(1));
-    expect(server.sent(route)[0].json()).toEqual({ role: "operator", department_scope: "" });
+    expect(server.sent(route)[0].json()).toEqual({ role: "operator", department_scope: "", code: "123456" });
   });
 
   test("an org admin's role list in a row has no organisation admin", async () => {

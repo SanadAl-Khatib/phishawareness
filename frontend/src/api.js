@@ -1184,8 +1184,9 @@ export const resendInvite = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}/resend-invite`, { method: "POST" });
 export const sendResetLink = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}/reset-password`, { method: "POST" });
-export const updateUser = (tid, uid, body) =>
-  req(`${mg(tid)}/users/${uid}`, { method: "PATCH", body: JSON.stringify(body) });
+// `code`: the ADMINISTRATOR's own authenticator's, for a role that ranks higher (a step-up); any other change has none
+export const updateUser = (tid, uid, body, code) =>
+  req(`${mg(tid)}/users/${uid}`, { ...(code === undefined ? post(body) : withCode(code, body)), method: "PATCH" });
 export const deleteUser = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}`, { method: "DELETE" });
 // someone's lost two-step sign-in - `code`: the ADMINISTRATOR's own authenticator's (a step-up)
