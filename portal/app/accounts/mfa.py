@@ -52,7 +52,7 @@ from app import models as m
 from app import sessions
 from app.accounts import totp
 from app.crypto import CryptoError
-from app.timeutil import as_utc
+from app.timeutil import AHEAD, as_utc
 
 # recovery codes look like the backend's setup codes
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # 32 symbols: no 0/O, no 1/I
@@ -275,6 +275,8 @@ def check(db: Session, user_id: str, typed, *, recovery: bool = True,
     row = _row(db, user_id)
     if row is None or not is_set_up(db, user_id):
         raise NotSetUp()
+    if _forget_what_is_ahead(row, when):
+        db.flush()
     if row.locked_until is not None and as_utc(row.locked_until) > when:
         raise Locked(as_utc(row.locked_until))
     code = recovery_code(typed) if recovery else None
@@ -290,6 +292,23 @@ def check(db: Session, user_id: str, typed, *, recovery: bool = True,
         return BY_RECOVERY_CODE
     until = _count_miss(db, row.id, when)
     raise Locked(until, just_now=True) if until is not None else WrongCode()
+
+
+def _forget_what_is_ahead(row, when: datetime) -> bool:
+    """A lock that ends later than the longest one made now, and a count that begins later than now, were
+    written while this server's clock was ahead - when every code of the app is wrong (N3880). They end with
+    that clock: the lock would hold until its day, and each wrong code lock again. True when there was one."""
+    def later(at, than) -> bool:
+        return at is not None and as_utc(at) > than + AHEAD
+    lock, quick, daily = (later(row.locked_until, when + LOCK_FOR[-1]), later(row.failed_since, when),
+                          later(row.failed_day_since, when))
+    if lock:
+        row.locked_until, row.lock_level = None, 0
+    if quick:
+        row.failed_count, row.failed_since = 0, None
+    if daily:
+        row.failed_day_count, row.failed_day_since = 0, None
+    return lock or quick or daily
 
 
 def _use_step(db: Session, row_id: str, step: int) -> bool:
