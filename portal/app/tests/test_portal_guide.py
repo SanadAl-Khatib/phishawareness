@@ -152,7 +152,7 @@ def test_the_example_file_says_what_the_encryption_key_protects():
     example = _words((REPO / "portal" / ".env.example").read_text(encoding="utf-8").replace("#", " "))
     assert ("Encrypts the secrets in portal.db: the service token, the ticketing header's value, every "
             "employee's authenticator key and the tokens of the administrators' sessions.") in example
-    assert "60 a minute everywhere but in development" in example          # config.rate_limit
+    assert "Unset = 60, off in development alone; 0 disables it everywhere." in example      # config.rate_limit
 
 
 @pytest.mark.parametrize("name", [
