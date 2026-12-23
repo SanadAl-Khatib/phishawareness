@@ -475,7 +475,7 @@ def test_the_guide_says_when_the_scores_were_read_and_that_the_newer_read_wins()
 def test_the_gophish_guide_says_what_recomputes_answer_says_when_it_left_them():
     gophish = _text("GoPhish_Integration.md")
     section = gophish[gophish.index("## 7. Recompute scores"):gophish.index("## 8.")]
-    assert ("Its answer counts what it scored (`employees_scored`, `campaign_scores`); when scores read "
-            "after its own read were saved first - by another recompute, the portal's floor write or the "
-            f"nightly one - it leaves those as they are and says so: `\"left\": \"{LEFT}\"`, with "
+    assert ("Its answer counts what it scored (`employees_scored`, `campaign_scores`). When scores read "
+            "after its own read were saved first, by another recompute, the portal's floor write or the "
+            f"nightly one, it leaves those as they are and says so: `\"left\": \"{LEFT}\"`, with "
             "`newer_scores_at`, when those were read.") in section

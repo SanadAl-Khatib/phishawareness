@@ -38,7 +38,7 @@ test("what a send does: nothing in the HRS, a zero in the Susceptibility Index a
 });
 
 test("the upgrade's note is in both guides: the first sync back-fills, the index can go down once, the webhook alone does not", () => {
-  const notes = [part(GUIDE, "### Upgrading to Phase 9c: the sends of past campaigns"),
+  const notes = [part(GUIDE, "### Upgrading an older install: the sends of past campaigns"),
     part(ADMIN, "### Sent emails in the Susceptibility Index")];
   for (const note of notes) {
     expect(note).toContain("**Sync now**");

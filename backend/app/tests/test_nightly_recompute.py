@@ -766,7 +766,7 @@ def test_the_documents_say_what_the_step_does():
     assert "`NIGHTLY_RECOMPUTE=0` turns it off" in dates
     gophish = _text("docs", "GoPhish_Integration.md")
     section = gophish[gophish.index("## 7. Recompute scores"):gophish.index("## 8.")]
-    assert f"once a night (`NIGHTLY_RECOMPUTE`, at `NIGHTLY_RECOMPUTE_AT` - {at} by default)" in section
+    assert f"once a night (`NIGHTLY_RECOMPUTE`, at `NIGHTLY_RECOMPUTE_AT`, {at} by default)" in section
     security = _text("SECURITY.md")
     assert "the backend's also recomputes every organisation's scores once a night (`NIGHTLY_RECOMPUTE`" \
         in security
