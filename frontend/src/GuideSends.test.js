@@ -39,7 +39,7 @@ test("what a send does: nothing in the HRS, a zero in the Susceptibility Index a
 
 test("the upgrade's note is in both guides: the first sync back-fills, the index can go down once, the webhook alone does not", () => {
   const notes = [part(GUIDE, "### Upgrading to Phase 9c: the sends of past campaigns"),
-    part(ADMIN, "### Sent emails in the Susceptibility Index (Phase 9c)")];
+    part(ADMIN, "### Sent emails in the Susceptibility Index")];
   for (const note of notes) {
     expect(note).toContain("**Sync now**");
     // not everybody's: it stays where nothing is left to lower, or the evidence floor holds it - worked out by the engine
@@ -51,7 +51,7 @@ test("the upgrade's note is in both guides: the first sync back-fills, the index
     expect(note).toMatch(/uses only the webhook/);
     expect(note).toMatch(/The HRS[^.]*(?:do|does) not (?:move|change)/);
   }
-  expect(notes[1]).toContain("**At the upgrade the index can go down, once.**");
+  expect(notes[1]).toContain("At the upgrade the index can go down, once.");
   expect(notes[1]).toContain(`${WAIT()} days`);
   expect(flat(read("frontend/src/components/integration/GoPhishSyncPanel.jsx"))).toContain("Sync now");
   // the portal never reads the index: none of its modules names it
@@ -67,8 +67,8 @@ test("a local run ended before the wait is over is not counted, wherever the rul
   const early = `A local run that was completed or halted before those ${WAIT()} days had passed is not counted`;
   const places = {
     [GUIDE]: part(GUIDE, "## 5. Event mapping"),
-    [`${ADMIN}, the calculation`]: flat(read(ADMIN)).match(/The Susceptibility Index always uses the weighted mean\.[\s\S]*?\. Change the mode/)?.[0],
-    [`${ADMIN}, the sends`]: part(ADMIN, "### Sent emails in the Susceptibility Index (Phase 9c)"),
+    [`${ADMIN}, the calculation`]: flat(read(ADMIN)).match(/The Susceptibility Index always uses the weighted mean\.[\s\S]*?\. To change the way/)?.[0],
+    [`${ADMIN}, the sends`]: part(ADMIN, "### Sent emails in the Susceptibility Index"),
     "docs/Capstone2_Spec.md": part("docs/Capstone2_Spec.md", "### Secondary metric B: Susceptibility Index"),
     "docs/Evaluation.md": part("docs/Evaluation.md", "#### Ignored campaigns"),
   };
@@ -90,8 +90,8 @@ test("a local run ended before the wait is over is not counted, wherever the rul
   expect(places[GUIDE]).toContain("A GoPhish campaign counts whenever it was completed");
   expect(load.match(/\n +ends = .*/g)).toEqual(["\n    ends = dict(session.execute(select(SimRun.campaign_id, ended_at)"]);
   // and where a manager is told to press Complete
-  const steps = part(ADMIN, "## Simulations: local runs (Phase 9c)");
-  const end = steps.slice(steps.indexOf("7. **End it:**"), steps.indexOf("**What is recorded:**"));
+  const steps = part(ADMIN, "## Simulations: local runs");
+  const end = steps.slice(steps.indexOf("7. End the run."), steps.indexOf("### What the page shows"));
   expect(end).toContain(`A run ended before ${WAIT()} days have passed since its send counts for nobody who did nothing with their email: `
     + "it does not lower their Susceptibility Index.");
   // no place tells the wait without it: each that names it in days is one of these
@@ -151,7 +151,7 @@ test("the specification: an ignored email is no part of the HRS and a zero in th
 
 test("Manage's Sent figure is said: people, apart from the events, and what a dash means", () => {
   expect(flat(read("frontend/src/components/ManageCampaigns.jsx"))).toMatch(/<th[^>]*>Sent<\/th>/);
-  const text = part(ADMIN, "## Management (the \"Manage\" page / API)");
+  const text = part(ADMIN, "## Management: the Manage page");
   expect(text).toMatch(/\*\*Sent\*\* is how many people were sent the campaign/);
   expect(text).toMatch(/"-" means that no send was ever recorded/);
 });

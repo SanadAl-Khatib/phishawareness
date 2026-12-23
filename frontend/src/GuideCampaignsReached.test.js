@@ -17,9 +17,10 @@ const guide = () => read("docs", "Administration.md").replace(/\s+/g, " ");
 
 // changed on purpose (C56-3): "(events can come without a target: imported, or from the landing-page beacon)"
 test("the guide says a department viewer's campaigns are those its people were targeted in, or have an event in", () => {
-  expect(guide()).toContain("only the campaigns that reached them - those in which one of its people was targeted or "
-    + "has an event recorded (events can come without a target: sent through the events API or imported from a CSV - "
-    + "`POST /api/v1/tenants/{tid}/events`, `/events/csv`).");
+  expect(guide()).toContain("only the campaigns that reached them.");
+  expect(guide()).toContain("A campaign reached them when one of the department's people was targeted in it or has an event "
+    + "recorded. An event can come without a target, when it was sent through the events API or imported from a CSV "
+    + "(`POST /api/v1/tenants/{tid}/events`, `/events/csv`).");
   expect(guide()).not.toContain("those in which one of its people was targeted. ");
   expect(guide()).not.toContain("from the landing-page beacon)");
 });
@@ -29,7 +30,7 @@ test("the guide says a department viewer's campaigns are those its people were t
 test("a local run is in a department viewer's lists from its send on: the guide, SECURITY.md and the filter", () => {
   const SAID = "A local run reaches them when it is sent; until then it is in none of their lists.";
   const viewers = guide().slice(guide().indexOf("A department viewer's dashboards are their department's:"));
-  expect(viewers.slice(0, viewers.indexOf("**Campaign alerts**"))).toContain(SAID);
+  expect(viewers.slice(0, viewers.indexOf("### Campaign alerts"))).toContain(SAID);
   const security = read("SECURITY.md").replace(/\s+/g, " ");
   expect(security).toContain(`is left out of every list and count, as if it did not exist. ${SAID}`);
   expect(guide()).toContain("a department viewer sees it there once it was sent to someone of their department");

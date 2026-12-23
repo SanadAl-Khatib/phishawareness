@@ -110,9 +110,9 @@ describe("writing an address", () => {
 
 // R1d: the administrators' guide says what an address keeps - and what it never holds
 test("the guide says what the console's addresses keep, and never hold", () => {
-  const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8");
+  const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
   expect(doc).toContain("### The console's addresses");
   expect(doc).toContain("People's department, band and role filters and its sort, the Trends range, the Manage tab");
   expect(doc).toContain("It never holds a name, an email or People's search text.");
-  expect(doc).toContain("a filter, a range or a tab changed replaces the entry, it adds none.");
+  expect(doc).toContain("A changed filter, range or tab replaces the entry; it adds none.");
 });

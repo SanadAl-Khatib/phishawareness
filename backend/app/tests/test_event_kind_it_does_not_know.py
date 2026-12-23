@@ -653,12 +653,12 @@ def test_the_administrators_guide_names_the_warning():
     start = guide.index("## Score calibration (HRS aggregation)")
     section = guide[start:guide.index("## Serving the console")]
     assert service.UNKNOWN_SAID_EVERY == timedelta(days=1)
-    assert ("Events of a kind this version does not know - a newer version's, read after going back to this "
-            "one - are left out of every score, count and list, as if they were not there: a campaign in "
-            "which a person has only such events is not scored for them, and nothing fails. When an "
-            "organisation's scores are recomputed (**Recompute**, the nightly recompute, the portal's floor "
-            "write), the server log says so in a WARNING - at most once a day per organisation, by each "
+    assert ("After going back from a newer version, the database can hold events of a kind this version does "
+            "not know. They are left out of every score, count and list, as if they were not there: a "
+            "campaign in which a person has only such events is not scored for them, and nothing fails. When "
+            "an organisation's scores are recomputed, by Recompute, the nightly recompute or the portal's "
+            "floor write, the server log says so in a WARNING, at most once a day per organisation by each "
             "server process: `scoring: organisation ... holds N event(s) of kinds this version does not know "
-            "(...)`, each kind with its count; never a person or a secret.") in section
+            "(...)`, each kind with its count, never a person or a secret.") in section
     code = (REPO / "backend" / "app" / "scoring" / "service.py").read_text(encoding="utf-8")
     assert '"scoring: organisation %s holds %d event(s) of kinds this version does not know (%s) - "' in code

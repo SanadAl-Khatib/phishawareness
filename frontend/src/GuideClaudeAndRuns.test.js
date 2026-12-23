@@ -13,8 +13,8 @@ const GUIDE = "docs/Administration.md";
 const PROVIDER = "backend/app/ai/provider.py";
 const RUNS = "backend/app/api/sim_runs.py";
 const VIEW = "frontend/src/components/AIProvider.jsx";
-const ai = () => part(GUIDE, "## AI provider: Claude for the local runs (Phase 9c)");
-const sims = () => part(GUIDE, "## Simulations: local runs (Phase 9c)");
+const ai = () => part(GUIDE, "## AI provider: Claude for the local runs");
+const sims = () => part(GUIDE, "## Simulations: local runs");
 const back = () => part(GUIDE, "### Going back to an earlier version");
 
 test("the AI provider's section names the page's own buttons and fields", () => {
@@ -29,7 +29,11 @@ test("the AI provider's section names the page's own buttons and fields", () => 
     expect(text, name).toContain(name);
   }
   expect(text).toContain("`sk-ant-api` and two digits, or with `sk-ant-usr-`");
-  expect(text).toMatch(/If the browser offers to save the Claude key, decline/);
+  // a text field drawn as dots (hooks.js STORED_SECRET), so no browser offers to save the key - and what that costs
+  expect(text).toMatch(/shows dots, but it is a text field: Edge and Brave did not offer to save the key/);
+  expect(text).toMatch(/A screen reader reads aloud what you type there/);
+  expect(read("frontend/src/hooks.js")).toContain('export const STORED_SECRET = { type: "text", autoComplete: "off"');
+  expect(view).toMatch(/ref=\{keyField\} className="input mono" \{\.\.\.STORED_SECRET\}/);
 });
 
 test("... the caps' bounds and first values, the UTC day, and what stops the calls", () => {
@@ -49,7 +53,9 @@ test("... the caps' bounds and first values, the UTC day, and what stops the cal
   expect(text).toMatch(/[Tt]hree failures in a row stop every call for five minutes/);
   const off = words("backend/app/config.py", "SWITCH_OFF").filter((word) => word !== "off");
   expect(text).toContain(`\`AI_DRAFTS=off\` (or ${off.map((word) => `\`${word}\``).sort().join(", ")})`);
-  expect(text).toMatch(/any other value is taken as off/);
+  expect(text).toMatch(/Any other value is taken as off/);
+  // the headers the SDK would add to every request: no call is made while they are set (annex row D14)
+  expect(text).toContain(`\`${one("backend/app/ai/client.py", /\nCUSTOM_HEADERS = "(\w+)"/)}\` in the server's environment stops every call`);
   expect(read("docker-compose.yml")).toMatch(/^ {6}AI_DRAFTS: /m);
   expect(text).toContain("in `backend/.env`, or for Docker in the `.env` beside `docker-compose.yml`");
 });
@@ -142,7 +148,7 @@ test("going back: the revision named is the last one before Phase 9c's, whose mi
 });
 
 test("the menu lists the three new pages, and the scoring part warns of a changed model", () => {
-  const layout = part(GUIDE, "## The console's layout (Phase 8)");
+  const layout = part(GUIDE, "## The console's layout");
   const pages = one("frontend/src/App.jsx", /\nconst PAGES = \{([\s\S]*?)\n\};/);
   for (const name of ["How this score is calculated", "Simulations", "AI provider"]) {
     expect(pages).toContain(`name: "${name}"`);

@@ -51,7 +51,7 @@ test("the demo of a local run: its launcher, and where its steps are", () => {
   const text = start();
   expect(text).toContain("`Start-Demo.bat`");
   expect(text).toContain('`docs/Administration.md`, "Simulations: local runs", has the steps of a run.');
-  expect(read("docs/Administration.md")).toMatch(/\n## Simulations: local runs \(Phase 9c\)\n/);
+  expect(read("docs/Administration.md")).toMatch(/\n## Simulations: local runs\n/);
   for (const file of ["Start-Demo.bat", "docs/Administration.md", "setup.bat", "Start-PhishAwareness.bat"]) {
     expect(isThere(file), file).toBe(true);
   }

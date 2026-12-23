@@ -17,8 +17,8 @@ import { THEME_KEY } from "./theme.js";
 const root = process.cwd();                                                // run from frontend/
 const read = (...path) => readFileSync(join(root, ...path), "utf-8");
 const guide = read("..", "docs", "Administration.md").replace(/\s+/g, " ");
-const START = "## The console's layout (Phase 8)";
-const layout = guide.slice(guide.indexOf(START), guide.indexOf(" ## Management"));
+const START = "## The console's layout";
+const layout = guide.slice(guide.indexOf(START), guide.indexOf(" ## Organisations"));
 // the one value a pattern finds in a file - none is a failure, named by the pattern
 const one = (text, pattern) => {
   const found = text.match(pattern);
@@ -26,9 +26,9 @@ const one = (text, pattern) => {
   return found[1];
 };
 
-test("the guide has the layout's section, before Management", () => {
+test("the guide has the layout's section, before Organisations", () => {
   expect(guide.indexOf(START)).toBeGreaterThan(-1);
-  expect(guide.indexOf(START)).toBeLessThan(guide.indexOf(" ## Management"));
+  expect(guide.indexOf(START)).toBeLessThan(guide.indexOf(" ## Organisations"));
   expect(layout.length).toBeGreaterThan(1500);
 });
 

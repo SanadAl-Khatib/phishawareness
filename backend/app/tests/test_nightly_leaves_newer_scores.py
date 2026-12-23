@@ -258,6 +258,7 @@ def test_scores_stamped_at_the_very_moment_of_its_read_are_not_newer(nightly, mo
 def test_the_guide_says_its_audit_line_can_say_it_left_newer_scores():
     guide = " ".join(GUIDE.read_text(encoding="utf-8").split())
     dates = guide[guide.index("### The Overview's dates"):guide.index("## Two-step sign-in")]
-    assert (f"leaves a `{upkeep.NIGHTLY}` line in its audit log (how many people and campaign scores, and "
-            "how long the scoring took - or, when a **Recompute** or the portal's floor write read the "
-            "events after it and saved its scores first, that it left those as they were)") in dates
+    assert (f"leaves a `{upkeep.NIGHTLY}` line in its audit log: how many people and campaign scores there "
+            "were, and how long the scoring took. When a Recompute or the portal's floor write had read the "
+            "events after it and saved its scores first, the line says that it left those as they "
+            "were.") in dates

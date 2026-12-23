@@ -205,14 +205,14 @@ describe("the browser keeps nothing of it", () => {
   // changed on purpose (B4-1, N1705): the occasions of the next read, in words true for a department viewer too
   test("the administrators' guide says so", () => {
     const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
-    expect(doc).toContain("What you were shown is kept on the server for your account, not in the browser: opening the "
-      + "alerts in one browser marks them seen in every other browser after its next read (the Overview opened again, "
-      + "a reload, or - where you may - a Recompute), and another account at the same browser has its own count.");
+    expect(doc).toContain("What you were shown is kept on the server for your account, not in the browser. So opening "
+      + "the alerts in one browser marks them seen in every other browser after its next read: the Overview opened again, "
+      + "a reload or, where you may, a Recompute. Another account at the same browser has its own count.");
     // changed on purpose (the code review's C56b-4, its twin in the accessibility statement): it said "When marking
     // them fails, the alerts say so, and they stay new until you open them again." - a failure answered after the
     // alerts were closed is said nowhere (AlertsBell: only in its own opening), and the next opening marks again
     expect(doc).toContain("When marking them fails, they stay new, and their next opening marks them again; the "
-      + "alerts say so while they are open - a failure answered after they were closed is not said.");
+      + "alerts say so while they are open. A failure answered after they were closed is not said.");
     // ... the code it rests on: a failed mark is said only in its own opening and for its own read
     expect(readFileSync(join(process.cwd(), "src", "components", "AlertsBell.jsx"), "utf-8"))
       .toContain("markFail && markFail.read === read && markFail.opening === opening");

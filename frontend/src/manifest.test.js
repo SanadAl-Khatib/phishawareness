@@ -20,7 +20,7 @@ const html = readFileSync(join(root, "index.html"), "utf-8");
 // security review's S56b-4): it went on "so without the host that serves it - stopped, or out of reach - neither the
 // page nor the installed app shows anything of the console" - more than the code proves (the browser may still show a
 // page from its history); now only what the code does: no worker, and the caching the host and the backend set
-const NO_OFFLINE = "**There is no offline mode:** the console has no service worker.";
+const NO_OFFLINE = "There is no offline mode: the console has no service worker.";
 
 // a PNG's size and its pixels, straight RGBA - each row filtered "none", as scripts/icons.js writes them
 function readPng(file) {
@@ -79,7 +79,7 @@ describe("the manifest (O2a)", () => {
     const words = doc.replace(/\s+/g, " ");                               // the guide's lines wrap anywhere
     expect(words).toContain("its app manifest `/manifest.webmanifest` and the icons under `/icons/`");
     expect(words).toContain("`/fonts/`, `/favicon.svg`, `/manifest.webmanifest` and `/icons/` keep their names");
-    expect(doc).toContain("`image/png`, and `application/manifest+json` for the manifest.");
+    expect(words).toContain("`image/png`, and `application/manifest+json` for the manifest.");
     // changed on purpose (U2, 5 Dec): no worker at all - it said "It has no service worker yet"
     expect(words).toContain(NO_OFFLINE);
     expect(words).not.toContain("neither the page nor the installed app shows anything");     // S56b-4
@@ -112,10 +112,10 @@ describe("the manifest (O2a)", () => {
     expect(away).toMatch(/window\.addEventListener\(\s*"pageshow",/);
     expect(readFileSync(join(root, "src", "main.jsx"), "utf-8")).toMatch(/\ninstallAway\(\);\n/);
     const words = readFileSync(join(root, "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
-    expect(words).toContain("A console page the browser kept in its back-forward cache - left for another site, then "
-      + "come back to with Back - is covered until the server confirms that its account is still signed in (\"Checking "
-      + "your sign-in\"): nothing of the account shows on the browser's word alone. With the server stopped - or with no "
-      + "answer from it within ten seconds - the cover stays and says so, with \"Try again\"; Back or Forward between "
+    expect(words).toContain("A console page the browser kept in its back-forward cache, left for another site and then "
+      + "come back to with Back, is covered until the server confirms that its account is still signed in (\"Checking "
+      + "your sign-in\"): nothing of the account shows on the browser's word alone. With the server stopped, or with no "
+      + "answer from it within ten seconds, the cover stays and says so, with \"Try again\". Back or Forward between "
       + "the console's own pages still draws them, their reads failing; a reload shows the browser's own error page.");
     // ... the ten seconds (N2403) are away.js's own
     expect(away).toMatch(/const NO_ANSWER_MS = 10_000;/);

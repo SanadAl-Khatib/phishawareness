@@ -105,9 +105,8 @@ def test_the_documents_say_when_it_catches_up():
     assert upkeep.FIRST_DAILY == timedelta(minutes=1)        # "a minute" below
     guide = _text(ROOT / "docs" / "Administration.md")
     dates = guide[guide.index("### The Overview's dates"):guide.index("## Two-step sign-in")]
-    assert ("or, when the server was off then, at its first run a minute or more after it starts - the job's "
-            f"second run, about {every} minutes after the start (it runs every {every} minutes) - not at the "
-            "start itself.") in dates
+    assert ("When the server was off at that time, the recompute comes with the upkeep job's second run, "
+            f"about {every} minutes after the start, not at the start itself.") in dates
     assert "or at its first run after that when the server was off then" not in dates
     example = _comments(ROOT / "backend" / ".env.example")
     assert ("or, when the server was off then, at the job's first run a minute or more after it starts "

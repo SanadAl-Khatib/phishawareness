@@ -12,7 +12,7 @@ const DRAWER = "frontend/src/components/ScoreExplanation.jsx";
 const CONSTANTS = "backend/app/scoring/constants.py";
 // what a component draws, not its comments
 const drawn = (path) => flat(read(path).replace(/^\s*\/\/.*$/gm, ""));
-const section = () => part(GUIDE, "## How this score is calculated (Phase 9c)");
+const section = () => part(GUIDE, "## How this score is calculated");
 const calibration = () => part(GUIDE, "## Score calibration (HRS aggregation)");
 
 test("the page's section names each of its parts, in the page's own order and words", () => {
@@ -27,7 +27,7 @@ test("the page's section names each of its parts, in the page's own order and wo
   const parts = [...titles.slice(0, 4), table, ...titles.slice(4)];
   expect(parts).toHaveLength(6);
   const text = section();
-  const at = parts.map((title) => text.indexOf(`**${title}`));
+  const at = parts.map((title) => text.indexOf(`"${title}"`));
   for (const [i, title] of parts.entries()) expect(at[i], title).toBeGreaterThan(-1);
   expect([...at].sort((a, b) => a - b)).toEqual(at);
   expect(text).toContain("It has six parts");
@@ -45,7 +45,7 @@ test("... who may open it, that it changes nothing, and where one person's sum i
     expect(drawer, words).toContain(words);
     expect(text, words).toContain(words);
   }
-  expect(text).toContain(`${number(CONSTANTS, "DECAY_HALF_LIFE_DAYS")} days (90 until Phase 9b)`);
+  expect(text).toContain(`${number(CONSTANTS, "DECAY_HALF_LIFE_DAYS")} days (90 until December 2026)`);
   // the study's values are shown beside today's, never used
   expect(text).toMatch(/the formula uses none of them/);
   expect(text).toContain("`docs/Evaluation.md`");
@@ -80,7 +80,7 @@ test("an ignored email, since D1: no part of the HRS - never diluting it - and a
   expect(engine).toMatch(/\n {4}hrs_average = max\(0\.0, min\(num \/ den_f, 100\.0\)\)\n/);
   expect(engine).toMatch(/\n +den_si \+= w\n/);
   // the version before Phase 9c does not know the kind (after "Going back")
-  expect(text).toMatch(/the version before Phase 9c does with the `sent` events/);
+  expect(text).toMatch(/the version before the local runs does with the `sent` events/);
 });
 
 test("what was written new holds no long dash", () => {

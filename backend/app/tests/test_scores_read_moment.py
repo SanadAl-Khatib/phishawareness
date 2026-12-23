@@ -462,15 +462,14 @@ def _text(name: str) -> str:
 def test_the_guide_says_when_the_scores_were_read_and_that_the_newer_read_wins():
     guide = _text("Administration.md")
     dates = guide[guide.index("### The Overview's dates"):guide.index("## Two-step sign-in")]
-    assert ("The Overview's tiles, risk bands and department heatmap are drawn from the scores saved at the "
-            "last recompute (**Recompute**, the portal's floor write or the nightly one below), and each "
-            "says when the events those scores count were read (\"Scores as of ...\": the moment that "
-            "recompute began to read them; the scores are worked out from what it read).") in dates
+    assert ("The Overview's tiles, risk bands and department heatmap come from the scores saved at the last "
+            "recompute: a press on **Recompute**, the portal's write of a new hire's floor, or the nightly "
+            "one below. Each says when the events behind those scores were read. \"Scores as of ...\" is the "
+            "moment that recompute began to read them.") in dates
     assert "each says when those were computed" not in dates
-    assert ("Two recomputes can overlap - a **Recompute** while the portal writes a new hire's floor, or "
-            "while the nightly one runs. The scores of the one that read the events later are kept, "
-            "whichever of the two finishes first: the other, read earlier, leaves them as they are and saves "
-            "nothing of its own.") in dates
+    assert ("A Recompute can overlap with the nightly one, or with the portal while it writes a new hire's "
+            "floor. The scores of the one that read the events later are kept, whichever of the two finishes "
+            "first. The other leaves them as they are and saves nothing of its own.") in dates
 
 
 def test_the_gophish_guide_says_what_recomputes_answer_says_when_it_left_them():

@@ -12,7 +12,7 @@ const names = () => Object.fromEntries([...one(PROVIDER, /^MODELS = \(([\s\S]*?)
 test("F-a: the model a new install starts with is the one both documents name, and the others are all offered", () => {
   const start = names()[one("backend/app/db/models.py", /\nAI_DEFAULT_MODEL = "([^"]+)"/)];
   const spec = part("docs/Capstone2_Spec.md", "## 4. ");
-  const guide = part("docs/Administration.md", "## AI provider: Claude for the local runs (Phase 9c)");
+  const guide = part("docs/Administration.md", "## AI provider: Claude for the local runs");
   for (const text of [spec, guide]) {
     expect(text).toContain(`${start} on a new install`);
     // every model a sentence offers is on the list: "can choose A, B or C instead" / "A, B and C can be chosen instead"
@@ -24,7 +24,7 @@ test("F-a: the model a new install starts with is the one both documents name, a
 
 test("R10-b/c: the guide's step 5 is the inbox's and the trace's own words", () => {
   const parts = (name) => flat(read(`frontend/src/components/simulations/${name}`).replace(/^\s*\/\/.*$/gm, ""));
-  const text = part("docs/Administration.md", "## Simulations: local runs (Phase 9c)");
+  const text = part("docs/Administration.md", "## Simulations: local runs");
   for (const label of ["Open", "Report phishing"]) {
     expect(parts("DemoInbox.jsx"), label).toContain(`"${label}"`);
     expect(text, label).toContain(label);
@@ -38,7 +38,7 @@ test("R10-b/c: the guide's step 5 is the inbox's and the trace's own words", () 
 
 test("R10-d, CC-b: ... and its numbered names, its depth in points, and the calculation under the two", () => {
   const drawn = (name) => flat(read(`frontend/src/components/simulations/${name}`).replace(/^\s*\/\/.*$/gm, ""));
-  const text = part("docs/Administration.md", "## Simulations: local runs (Phase 9c)");
+  const text = part("docs/Administration.md", "## Simulations: local runs");
   // once it runs, the inbox and the trace come to the top of the window
   // (but where a press was refused as the run ran already: then the head, which says so)
   const live = drawn("RunLive.jsx");
@@ -46,7 +46,7 @@ test("R10-d, CC-b: ... and its numbered names, its depth in points, and the calc
     + "if (!below) toTheTop(box.current);");
   expect(live).toMatch(/<div className="sim-live" ref=\{box\}> <DemoInbox [\s\S]*?<LiveTrace /);
   expect(drawn("toTheTop.js")).toContain('box.scrollIntoView?.({ block: "start" });');
-  expect(text).toContain("the page brings the demo inbox and the live trace to the top");
+  expect(text).toContain("The page brings the demo inbox and the live trace to the top");
   // two people of one name (run.js numbered)
   expect(drawn("run.js")).toContain("full_name: `${p.full_name} (${ids.sort().indexOf(p.employee_id) + 1})`");
   expect(text).toContain("Two people of one name are numbered, (1) and (2)");
@@ -58,7 +58,7 @@ test("R10-d, CC-b: ... and its numbered names, its depth in points, and the calc
   // the calculation, its two scores by their own names
   const calculation = drawn("RunCalculation.jsx");
   expect(calculation).toContain("<h2>The calculation</h2>");
-  expect(text).toContain("**The calculation** under them");
+  expect(text).toContain('"The calculation" under them');
   expect(calculation).toContain('words="HRS before the run"');
   expect(calculation).toContain('words="HRS now"');
   expect(text).toContain("the person's HRS before the run and now");
@@ -71,6 +71,6 @@ test("D-b2: Manage draws \"-\" for a campaign no send was ever recorded for", ()
   // the server's null (its name in schemas.CampaignOut), drawn as a dash and never as 0
   expect(read("backend/app/api/schemas.py")).toMatch(/\n {4}sent: (?:Optional\[int\]|int \| None) = None/);
   expect(flat(read("frontend/src/components/ManageCampaigns.jsx"))).toMatch(/c\.sent (?:\?\? "-"|=== null \? "-" : c\.sent)/);
-  expect(part("docs/Administration.md", "## Management (the \"Manage\" page / API)"))
+  expect(part("docs/Administration.md", "## Management: the Manage page"))
     .toContain('"-" means that no send was ever recorded for it');
 });

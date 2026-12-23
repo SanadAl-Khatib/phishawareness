@@ -169,7 +169,8 @@ def test_the_backend_env_example_and_the_guides_say_the_off_words():
     assert ("On unless 0 / false / no / off (and off with UPKEEP; another value is taken as on, and said in "
             "the log when the job starts); a bad time is said in the log and 02:00 used.") in example
     guide = _text(ROOT / "docs" / "Administration.md")
-    assert ("`UPKEEP` turns it off (`0`, `false`, `no`, `off`; another value is taken as on, and the log "
-            "says so when the job starts) - only for the tests: without it nothing above happens.") in guide
+    assert ("`UPKEEP` turns the job off (`0`, `false`, `no`, `off`; another value is taken as on, and the "
+            "log says so when the job starts). That is only for the tests: without it nothing above "
+            "happens.") in guide
     security = _text(ROOT / "SECURITY.md")
     assert "(`UPKEEP`, `PORTAL_UPKEEP` - on unless 0 / false / no / off; off only in the tests)" in security

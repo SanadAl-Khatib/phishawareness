@@ -126,5 +126,5 @@ def test_a_stamp_up_to_the_present_is_still_a_newer_read(fresh_db, said):
 def test_the_guide_says_a_stamp_after_the_present_counts_as_older():
     guide = " ".join(GUIDE.read_text(encoding="utf-8").split())
     dates = guide[guide.index("### The Overview's dates"):guide.index("## Two-step sign-in")]
-    assert ("Saved scores stamped later than the server's present - its clock was moved forward and back - "
-            "count as older: they are replaced as usual, and the server log says so.") in dates
+    assert ("Saved scores stamped later than the server's present, because its clock was moved forward and "
+            "back, count as older: they are replaced as usual, and the server log says so.") in dates

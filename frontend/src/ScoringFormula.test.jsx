@@ -107,19 +107,19 @@ describe("the administrators' guide's score calibration", () => {
     expect(mode).toBe("blend");
     // docker-compose.yml passes the same default on
     expect(read("docker-compose.yml")).toContain(`\n      HRS_AGGREGATION: \${HRS_AGGREGATION:-${mode}}\n`);
-    expect([...section().matchAll(/- \*\*`(\w+)`\*\* \(default\) - /g)].map((found) => found[1])).toEqual([mode]);
+    expect([...section().matchAll(/- `(\w+)` \(the default\): /g)].map((found) => found[1])).toEqual([mode]);
   });
 
   test("writes each product with an x, as the guide writes r = CD x tier - never with a minus sign", () => {
     const { alpha } = defaults();
-    expect(section()).toContain("- **`average`** - decay-weighted mean, `sum(r x w)/max(sum(w), 1)`: the evidence "
-      + "floor makes a lone, stale failure fade in absolute terms instead of scoring as if it happened yesterday. "
-      + "Faithful to the original spec; a single severe failure is diluted by the person's other scored campaigns, one "
+    expect(section()).toContain("- `average`: the decay-weighted mean, `sum(r x w)/max(sum(w), 1)`. The evidence "
+      + "floor makes a lone, stale failure fade in absolute terms, where it would otherwise score as if it happened yesterday. "
+      + "This is the original specification's way. A single severe failure is diluted by the person's other scored campaigns, one "
       + "whose email they only opened among them. A campaign they were only sent is not scored, so it dilutes nothing.");
-    expect(section()).toContain("- **`blend`** (default) - `HRS_BLEND_ALPHA x peak + (1-alpha) x average` (alpha "
-      + `default ${alpha}); a tunable middle ground.`);
+    expect(section()).toContain("- `blend` (the default): `HRS_BLEND_ALPHA x peak + (1-alpha) x average`, with "
+      + `alpha ${alpha} unless set.`);
     const guide = read("docs", "Administration.md");
-    expect(guide).toContain("Campaign risk `r = CD x tier`");
+    expect(guide.replace(/\s+/g, " ")).toContain("Campaign risk `r = CD x tier`");
     for (const sign of MINUS_FOR_TIMES) expect(guide).not.toMatch(sign);
     expect(read("backend", "app", "scoring", "engine.py")).toContain(BLEND);
   });
@@ -132,11 +132,11 @@ describe("the administrators' guide's score calibration", () => {
     expect(engine).toContain("\n    den_f = max(den, C.EVIDENCE_FLOOR)\n");
     expect(engine).toContain("\n    hrs_average = max(0.0, min(num / den_f, 100.0))\n");
     const floor = evidenceFloor();
-    expect(section()).toContain(`decay-weighted mean, \`sum(r x w)/max(sum(w), ${floor})\`: the evidence floor `
-      + "makes a lone, stale failure fade in absolute terms instead of scoring as if it happened yesterday.");
+    expect(section()).toContain(`decay-weighted mean, \`sum(r x w)/max(sum(w), ${floor})\`. The evidence floor `
+      + "makes a lone, stale failure fade in absolute terms, where it would otherwise score as if it happened yesterday.");
     // what the floor does, as the guide's recalibration note says it and the specification
-    expect(read("docs", "Administration.md").replace(/\s+/g, " ")).toContain(`An **evidence floor** (sumw floored at `
-      + `${floor}) makes a lone, stale failure fade in absolute terms instead of scoring as if it happened yesterday.`);
+    expect(read("docs", "Administration.md").replace(/\s+/g, " ")).toContain(`An evidence floor (sumw floored at `
+      + `${floor}) makes a lone, stale failure fade in absolute terms.`);
     expect(read("docs", "Capstone2_Spec.md")).toContain(`\`HRS_average = sum(r x w) / max(sumw, ${floor})\` (the `
       + "evidence floor makes a lone stale failure fade in absolute terms)");
     expect(section()).not.toContain("`sum(r x w)/sum(w)`");

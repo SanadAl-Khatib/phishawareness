@@ -121,8 +121,8 @@ describe("no view changes under an open dialog (R-4, N1135)", () => {
 
   test("the administrators' guide says so", () => {
     const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
-    expect(doc).toContain("While a dialog is open - a person's details, the search (Ctrl+K), a question the console "
-      + "asks - Back, Forward and an address typed in change nothing: the address is put back, and the dialog stays as "
+    expect(doc).toContain("While a dialog is open (a person's details, the search, a question the console "
+      + "asks), Back, Forward and an address typed in change nothing: the address is put back, and the dialog stays as "
       + "it is. Close it first.");
   });
 });

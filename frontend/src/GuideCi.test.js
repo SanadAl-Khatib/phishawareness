@@ -26,7 +26,7 @@ test("the guide names every job of the workflow, by the name GitHub lists it und
   const jobs = [...read(".github", "workflows", "ci.yml").matchAll(/^ {4}name: (.+)$/gm)].map((found) => found[1].trim());
   expect(jobs.length).toBeGreaterThan(5);
   const text = section();
-  for (const name of jobs) expect(text, name).toContain(`**${name}**`);
+  for (const name of jobs) expect(text, name).toContain(`| ${name} |`);
 });
 
 test("it runs on every push to main, every pull request and by hand - as the section says", () => {

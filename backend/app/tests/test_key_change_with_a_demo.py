@@ -226,5 +226,5 @@ def test_the_steps_followed_to_the_end_leave_nothing_under_the_previous_key(tmp_
     "its Claude key cannot be read", "stay open to whoever holds the previous key"])
 def test_the_administrators_guide_says_it_where_it_tells_of_the_demo(said):
     guide = " ".join((BACKEND.parent / "docs" / "Administration.md").read_text(encoding="utf-8").split())
-    demo = guide[guide.index("**The demo.**"):]
+    demo = guide[guide.index("### The demo "):]
     assert said in demo[:demo.index(" ## ")]

@@ -1,0 +1,65 @@
+// Phase 11a: the administrators' guide writes in bold only what stands on a screen - the name of a page, a button, a
+// field or a choice. Each is looked for here in what the console draws (its sources without their comments), so a button
+// that is renamed fails here until the guide follows.
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
+import { expect, test } from "vitest";
+import { flat, one, part, read } from "./test/documents.js";
+
+const GUIDE = "docs/Administration.md";
+const src = join(process.cwd(), "src");
+const sources = (dir) => readdirSync(dir).flatMap((name) => {
+  const path = join(dir, name);
+  if (statSync(path).isDirectory()) return name === "test" ? [] : sources(path);
+  return /\.jsx?$/.test(name) && !/\.test\./.test(name) ? [path] : [];
+});
+// comments out, a JSX entity and an escape as the character they draw
+const drawn = () => flat(sources(src).map((path) => readFileSync(path, "utf-8")).join("\n")
+  .replace(/\{\/\*[\s\S]*?\*\/\}/g, "").replace(/^\s*\/\/.*$/gm, "").replaceAll("&apos;", "'").replaceAll("\\u00d7", "×"));
+
+test("every name in bold is one the console draws", () => {
+  const names = [...new Set([...flat(read(GUIDE)).matchAll(/\*\*(.+?)\*\*/g)].map(([, name]) => name))];
+  expect(names.length).toBeGreaterThan(60);
+  const text = drawn();
+  // a button's words stand between tags or in quotes; the tick names the service by its own name
+  const there = (name) => name === "Also check with IPinfo Lite"
+    ? text.includes("Also check with {lk.provider}")
+    : [`>${name}<`, `> ${name}<`, `>${name} `, `> ${name} <`, `> ${name}{`, `"${name}"`, `"${name}: `, `\`${name}: `]
+      .some((words) => text.includes(words))
+      || text.includes(`</span>${name}</>`) || text.includes(`/>${name}<`);
+  expect(names.filter((name) => !there(name))).toEqual([]);
+});
+
+test("the Users tab: who manages whom, as the server has it", () => {
+  const text = part(GUIDE, "### Users");
+  expect(text).toContain("An organisation administrator invites, changes and removes operators and department viewers. "
+    + "Organisation administrators are the super administrator's to manage.");
+  const code = read("backend/app/api/manage/users.py");
+  expect(code).toContain("if target.role == m.UserRole.org_admin and not actor.is_super_admin:");
+  expect(code).toContain('if role == "org_admin" and not actor.is_super_admin:');
+});
+
+test("Campaigns: after it is made, the page changes a campaign's status alone", () => {
+  expect(part(GUIDE, "### Campaigns")).toContain("After that the page changes a campaign's status, and **Delete** removes it "
+    + "with its events. Its name, tier, attack vector and GoPhish number are changed through the API");
+  const page = read("frontend/src/components/ManageCampaigns.jsx");
+  expect([...page.matchAll(/updateCampaign\(([^)]*)\)/g)].map(([, given]) => given)).toEqual(["tenantId, cid, { status }"]);
+});
+
+test("the demo leaves the real install's connections out, and this install's keys in", () => {
+  const text = part(GUIDE, "### The demo");
+  expect(text).toContain("but not its GoPhish, webhook, beacon and directory settings");
+  const left = one("backend/scripts/demo_api.py", /\nTHE_INSTALLS_OWN = \(([\s\S]*?)\)/);
+  for (const name of ["GOPHISH_API_KEY", "GOPHISH_WEBHOOK_SECRET", "BEACON_INGEST_TOKEN", "ENTRA_CLIENT_SECRET", "LDAP_URI"]) {
+    expect(left).toContain(`"${name}"`);
+  }
+  expect(left).not.toMatch(/ENCRYPTION|SMTP/);
+  for (const off of ['set "NIGHTLY_RECOMPUTE=0"', 'set "SIGN_IN_COUNTRIES=off"']) expect(read("Start-Demo.bat")).toContain(off);
+});
+
+test("no name of our own phases, no dash in a comma's place", () => {
+  const text = read(GUIDE).replace(/```[\s\S]*?```/g, "").replace(/`[^`]*`/g, "").replace(/"[^"]*"/g, "");
+  expect(text).not.toMatch(/Phase \d|chat \d|\bN\d{3,4}\b|[\u2013\u2014]/);
+  expect(text.split("\n").filter((line) => !line.startsWith("|") && / - /.test(line))).toEqual([]);
+});

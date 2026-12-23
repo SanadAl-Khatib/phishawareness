@@ -76,8 +76,8 @@ describe("another account at a tab whose session ended starts afresh (U-2, N1128
 
   test("the administrators' guide says so", () => {
     const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
-    expect(doc).toContain("An address opens after the sign-in - but where the server ended a sign-in (after "
-      + "inactivity, say) and another account signs in at that tab, that account starts on the Overview, with nothing "
+    expect(doc).toContain("An address opens after the sign-in. But where the server ended a sign-in, after "
+      + "inactivity for example, and another account signs in at that tab, that account starts on the Overview, with nothing "
       + "of the address.");
   });
 });

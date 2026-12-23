@@ -79,14 +79,14 @@ def test_the_writes_the_guide_names_wait_so():
 def test_the_guide_says_what_waits_and_what_is_refused():
     guide = _text(GUIDE)
     dates = guide[guide.index("### The Overview's dates"):guide.index("## Two-step sign-in")]
-    assert ("On SQLite an organisation's new scores are written under the database's write lock "
-            "(measured: about 15 s for 12,000 people; on Postgres the time is not measured). Reading goes on "
-            "meanwhile, but a sign-in - the console's, or a portal administrator's through PhishAwareness -, "
-            "a sign-out, a change of two-step sign-in and the other writes that may not hang behind a long "
-            "one (among them the Security page's actions, the \"To review\" list's and a save of the sign-in "
-            f"countries setting) wait at most {WAIT_S} s for it and are then refused with "
-            f"\"{two_step.BUSY}\" (a 503 with Retry-After 5 s; nothing is changed, and a try after the write "
-            f"goes through); other writes wait up to {OTHERS_S} s. So choose a quiet hour.") in dates
+    assert ("On SQLite an organisation's new scores are written under the database's write lock: "
+            "about 15 s for 12,000 people when it was measured (on Postgres the time is not measured). "
+            f"Reading goes on meanwhile. Some writes wait at most {WAIT_S} s for the lock and are then "
+            f"refused with \"{two_step.BUSY}\" (a 503 with Retry-After 5 s). These are a sign-in to the "
+            "console, a portal administrator's sign-in through PhishAwareness, a sign-out, a change of "
+            "two-step sign-in, the Security page's actions, those of the \"To review\" list, a save of the "
+            "sign-in countries setting and a few more. Nothing is changed then, and a try after the write "
+            f"goes through. Other writes wait up to {OTHERS_S} s. So choose a quiet hour.") in dates
     assert "other writes wait while" not in dates
 
 

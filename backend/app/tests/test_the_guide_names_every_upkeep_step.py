@@ -18,19 +18,18 @@ from app.countries import refresh
 GUIDE = Path(__file__).resolve().parents[3] / "docs" / "Administration.md"
 # each step, by the name run_once gives _step, and what the guide's list says of it
 STEPS = {
-    "the wrong passwords' write": "the wrong-password counts",
-    "the delayed sign-in emails": "the delayed emails",
-    "the administrators' summary": "the daily summary",
-    "the 90-day cleanup": "once a day the 90-day cleanup",
-    "the country data": ("the country data (its own note below): its saved table read again when another "
-                         "writer changed it, and once a day its refresh - with the download on, the "
-                         "registries' file fetched when it changed, in a thread of its own so that the other "
-                         "steps do not wait;"),
-    "the nightly recompute": ("the nightly recompute (at the end of \"The Overview's dates\" above): every "
-                              "organisation's scores, once a night;"),
-    "the -wal's checkpoint": "last, on SQLite, the `-wal` emptied",
+    "the wrong passwords' write": "1. writes the wrong-password counts;",
+    "the delayed sign-in emails": "2. sends the delayed emails;",
+    "the 90-day cleanup": "3. once a day, deletes what is old (the table below);",
+    "the country data": ("4. reads the country data's saved table again when another writer changed it and, "
+                         "once a day, refreshes it: with the download on, the registries' file is fetched "
+                         "when it changed, in a thread of its own so that the other steps do not wait;"),
+    "the administrators' summary": "5. once a day, sends the administrators' summary;",
+    "the nightly recompute": ("6. once a night, recomputes every organisation's scores "
+                              "([\"The nightly recompute\"]"),
+    "the -wal's checkpoint": "7. on SQLite, empties the `-wal` file into the database.",
 }
-IN_ORDER = ("the 90-day cleanup", "the country data", "the nightly recompute", "the -wal's checkpoint")
+IN_ORDER = tuple(STEPS)          # the guide numbers them all, in the job's own order
 
 
 def _steps() -> list[str]:
@@ -39,10 +38,11 @@ def _steps() -> list[str]:
 
 
 def _item() -> str:
-    """The list's item, its lines joined: from "*The upkeep job*" to the next item."""
+    """The guide's part on the job, its lines joined: from its heading to the next one."""
     text = " ".join(GUIDE.read_text(encoding="utf-8").split())
-    start = text.index("- *The upkeep job* runs in the backend's own thread every 5 minutes:")
-    return text[start:text.index(" - *The device cookie*", start)]
+    start = text.index("### The upkeep job This job runs in the backend's own thread every 5 minutes. "
+                       "In this order it")
+    return text[start:text.index(" ### ", start + 1)]
 
 
 def test_the_guide_names_every_step_the_upkeep_job_runs():
@@ -52,8 +52,7 @@ def test_the_guide_names_every_step_the_upkeep_job_runs():
 
 
 def test_its_order_is_the_jobs_where_it_gives_one():
-    """The country data and the nightly recompute come after the cleanup, the checkpoint last - as run_once
-    runs them."""
+    """Every step, numbered as run_once runs them; the checkpoint last."""
     steps, item = _steps(), _item()
     assert [steps.index(step) for step in IN_ORDER] == sorted(steps.index(step) for step in IN_ORDER)
     assert steps[-1] == "the -wal's checkpoint"

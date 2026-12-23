@@ -82,7 +82,7 @@ describe("Back never opens another account's pages (N1562)", () => {
   test("the guide says so", () => {
     const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
     expect(doc).toContain("A page opened while another account was signed in at that tab is never opened again: Back "
-      + "or Forward onto it leaves the page on show, and puts its address back.");
+      + "or Forward onto it leaves the page on show and puts its address back.");
   });
 
   test("a page loaded on another account's entry opens none of it", async () => {

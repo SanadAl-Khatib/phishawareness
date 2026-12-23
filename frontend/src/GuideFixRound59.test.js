@@ -60,8 +60,8 @@ test("(c) the Users tab: invited and reset by an e-mailed link - nobody is given
   const guide = words("docs", "Administration.md");
   expect(guide).not.toContain("one-time password");
   expect(guide).toContain("Nobody is given a password: a new account gets an invitation by e-mail, and a reset a "
-    + "link by e-mail, with which the person chooses their own - until that link is used, the current password keeps "
-    + "working (an account set aside by \"This wasn't me\" has none).");
+    + "link by e-mail, with which the person chooses their own.");
+  expect(guide).toContain("Until the reset link is used, the current password keeps working (an account set aside by \"This wasn't me\" has none).");
   expect(read("backend", "app", "api", "manage", "users.py")).toContain("set_aside=u.password_hash == RESET_BY_OWNER");
   const users = read("frontend", "src", "components", "ManageUsers.jsx");
   expect(users).toMatch(/inviteUser/);
