@@ -7,6 +7,7 @@ only campaign's HRS is 61.1 x 0.2451 = 15.0, Low."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -220,3 +221,28 @@ def test_a_local_runs_date_is_never_a_syncs():
 def test_the_launch_says_the_time_in_utc():
     assert gophish_sync.launched_at({"launch_date": "2026-03-01T01:30:00+03:00"}) == datetime(
         2026, 2, 28, 22, 30, tzinfo=timezone.utc)
+
+
+def test_the_guides_way_out_of_a_number_that_names_another_campaign_now():
+    """docs/GoPhish_Integration.md, "The date of a linked campaign": the call that links, with an empty number and
+    a service token (it named a PATCH that no service token may send). GoPhish's campaign gets one of its own."""
+    text = " ".join((Path(__file__).resolve().parents[3] / "docs/GoPhish_Integration.md")
+                    .read_text(encoding="utf-8").split())
+    assert ("take the number off it: send the call that links (above) for the old campaign with "
+            "`{\"external_ref\": \"\"}`. Then press **Sync now**: GoPhish's campaign gets one of its own.") in text
+    org = Org(listed(1, events=FAILED))
+    org.sync()
+    with base.SessionLocal() as s:
+        [ours] = s.query(m.Campaign.id).filter_by(tenant_id=org.tid).one()
+    recent = NOW - timedelta(hours=2)
+    org.campaigns = [listed(1, recent, recent, [("Clicked Link", recent)], rid="new")]
+    assert org.sync()["campaigns_date_kept"] == 1
+    person, org.auth = org.auth, cases.headers_for(org.client, org.tid)
+    token = org.ask("POST", "/manage/service-tokens", {"name": "link", "scopes": ["campaigns:link"]}, 201)["token"]
+    org.auth = {"Authorization": f"Bearer {token}"}
+    org.ask("PATCH", f"/manage/campaigns/{ours}", {"external_ref": ""}, 403)
+    org.ask("POST", f"/campaigns/{ours}/link", {"external_ref": ""})
+    org.auth = person
+    out = org.sync()
+    assert (out["campaigns_date_kept"], out["events_ingested"]) == (0, 1)
+    assert org.dates() == {"": as_kept(OLD), "1": as_kept(recent)}

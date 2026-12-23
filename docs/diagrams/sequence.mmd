@@ -19,7 +19,7 @@ sequenceDiagram
     EM->>GP: opens it, follows the link, sends the form
     GP-->>BE: webhook with a signature: sent, opened, clicked, submitted or reported
     EM-->>BE: beacon.js on the page: time shown, a field in focus, that typing happened
-    Note over BE,EM: The platform never stores what was typed: the backend drops it from the webhook, and beacon.js never reads it. GoPhish itself keeps it if its landing page is set to capture it, so leave that off.
+    Note over BE,EM: The platform never stores what was typed: the backend drops it from the webhook, and beacon.js never reads it. GoPhish itself keeps the fields that its landing page captures, so never tick Capture Passwords there.
     OP->>BE: an administrator presses Sync now
     BE->>GP: reads the results
     GP-->>BE: the same events, for any webhook that was missed

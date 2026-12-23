@@ -24,8 +24,9 @@ reviewers and a second one for each finding who tried to disprove it. Nothing
 critical or high was reported. 19 findings of medium weight, 49 of low weight and
 9 smaller ones were confirmed, some of them the same defect found twice, and a
 last reader added ten more, three of them medium. What needed a change of the
-code was changed on 22 and 23 December. What was accepted or left for later is in
-section 5.
+code was changed on 22 and 23 December. Those changes were then reviewed in the
+same way, which found 27 more points: two medium ones, none above. They were
+settled on 23 December. What was accepted or left for later is in section 5.
 
 The reviewers were AI agents (Claude), directed by the project's author. No
 outside company has tested the product, and it has not yet run on a public
