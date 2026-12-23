@@ -4,11 +4,12 @@
 // the person must do to see it; never "try again" as for a read (tried again, a rotation makes a second secret, and
 // the first one, never shown, has replaced the old one already). A save's caveat is said where its "Saved" is (the
 // status line, as "Saved, but GoPhish isn't reachable."); a rotation that cannot be shown is a problem: its alert says
-// to rotate again. The directory's two saves follow the same rule since F-c. Only fetch and the browser's "are you sure?" are replaced.
+// to rotate again. The directory's two saves follow the same rule since F-c. Only fetch is replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
+import { answerSecret } from "../test/ownCode.js";
 import { fakeServer, signIn } from "../test/server.js";
 import { setting } from "../test/signInCountries.jsx";
 import Integration from "./Integration.jsx";
@@ -42,7 +43,6 @@ const SHAPES = [["of another shape", "json"], ["that is no JSON", "page"]];
 
 describe("a change whose answer cannot be read is said as made (C-4, N1131)", () => {
   test.each(SHAPES)("a rotation's answer %s: its alert says the old value is gone, and to rotate again", async (_, how) => {
-    vi.stubGlobal("confirm", () => true);
     fakeServer({ [`GET ${M}/integration`]: { body: INTEGRATION }, [`GET ${M}/integration/status`]: NEVER,
       [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
       [`GET ${M}/service-tokens`]: NEVER,
@@ -52,6 +52,7 @@ describe("a change whose answer cannot be read is said as made (C-4, N1131)", ()
     const user = userEvent.setup();
     const row = (await screen.findByText("Webhook signing secret")).closest(".int-row");
     await user.click(within(row).getByRole("button", { name: "Rotate Webhook signing secret" }));   // N1823
+    await answerSecret(user, "Webhook signing secret");
     await waitFor(() => expect(said("alert")).toContain(ROTATED));
     expect(said("alert")).not.toMatch(/try again/i);
   });

@@ -1222,8 +1222,8 @@ const integrationShaped = (c) => aRecord(c) && ["tenant_id", "webhook_url", "bea
 export const getIntegration = async (tid) => asShaped(await req(`${mg(tid)}/integration`), integrationShaped);
 // `first`: no value was there before - its row said "not set", its button Generate - so its words speak of no old
 // value and of nothing rotated (I1, N1712); the row says "configured" by then, its button Rotate (Integration.jsx)
-export const rotateSecret = async (tid, field, { first = false } = {}) => change(`${mg(tid)}/integration/rotate`,
-  { method: "POST", body: JSON.stringify({ field }) }, (r) => aRecord(r) && aText(r.value),
+export const rotateSecret = async (tid, field, code, { first = false } = {}) => change(
+  `${mg(tid)}/integration/rotate`, withCode(code, { field }), (r) => aRecord(r) && aText(r.value),
   first ? "A value was made, but the server's answer could not be read, so it cannot be shown. Rotate it to get one "
     + "you can copy."
     : "A new value was made, but the server's answer could not be read, so it cannot be shown - the old value no longer "

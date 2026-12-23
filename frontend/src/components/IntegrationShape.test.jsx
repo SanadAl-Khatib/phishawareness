@@ -10,6 +10,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import App from "../App.jsx";
+import { answerSecret } from "../test/ownCode.js";
 import { fakeServer, signIn } from "../test/server.js";
 import { setting } from "../test/signInCountries.jsx";
 import Integration from "./Integration.jsx";
@@ -112,15 +113,16 @@ describe("the Integration tab's configuration", () => {
 
   test("a rotation's answer: its value is shown - one of another shape is said as made: rotate again (C-4)",
     async () => {
-    vi.stubGlobal("confirm", () => true);
     const server = { [`GET ${M}/integration`]: { body: INTEGRATION },
       [`POST ${M}/integration/rotate`]: [{ body: { tenant_id: "t1", field: "webhook_secret", value: { v: 1 } } },
                                          { body: { tenant_id: "t1", field: "webhook_secret", value: "s3cr3t-v4lue" } }] };
     const user = open(server);
     const row = (await screen.findByText("Webhook signing secret")).closest(".int-row");
     await user.click(within(row).getByRole("button", { name: "Rotate Webhook signing secret" }));   // N1823
+    await answerSecret(user, "Webhook signing secret");
     await saidInAlert(ROTATED_UNREAD);
     await user.click(within(row).getByRole("button", { name: "Rotate Webhook signing secret" }));   // N1823
+    await answerSecret(user, "Webhook signing secret");
     expect(await within(row).findByText("s3cr3t-v4lue")).toBeInTheDocument();
     });
 });

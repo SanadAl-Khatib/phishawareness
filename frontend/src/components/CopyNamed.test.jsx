@@ -9,8 +9,8 @@
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
-import { typeOwnCode } from "../test/ownCode.js";
+import { describe, expect, test } from "vitest";
+import { makeSecret, typeOwnCode } from "../test/ownCode.js";
 import { fakeServer } from "../test/server.js";
 import Integration from "./Integration.jsx";
 import ServiceTokensPanel from "./integration/ServiceTokensPanel.jsx";
@@ -24,7 +24,6 @@ const INTEGRATION = { tenant_id: "t1", webhook_url: WEBHOOK_URL, beacon_url: BEA
   portal_service_token: null };
 
 function integration() {
-  vi.stubGlobal("confirm", () => true);
   fakeServer({ [`GET ${M}/integration`]: { body: INTEGRATION }, [`GET ${M}/integration/status`]: NEVER,
     [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
     [`GET ${M}/service-tokens`]: NEVER, [`GET ${M}/integration/gophish/campaigns`]: NEVER,
@@ -36,7 +35,6 @@ function integration() {
 }
 const addressRow = async (url) => (await screen.findByText(url)).closest(".int-url");
 const snippetHead = async () => (await screen.findByText("Landing-page snippet")).closest(".int-snippet-head");
-const rotate = async (user, label) => user.click(screen.getByRole("button", { name: `Rotate ${label}` }));
 // what is seen on the button is its name's first word (2.5.3)
 const seenFirst = (button) => expect(button.getAttribute("aria-label").startsWith(`${button.textContent} `)).toBe(true);
 
@@ -57,11 +55,9 @@ describe("the Integration tab's Copy buttons are named for what they copy, their
   test("a value just shown once is named for its secret - two values shown at once are told apart", async () => {
     const user = integration();
     await screen.findByText(WEBHOOK_URL);
-    await rotate(user, "Webhook signing secret");            // one at a time: the next waits for this one's value
+    await makeSecret(user, "Webhook signing secret");
     const webhook = (await screen.findByText("new-webhook_secret")).closest(".int-reveal");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Rotate Beacon ingest token" }))
-      .not.toHaveAttribute("aria-disabled"));
-    await rotate(user, "Beacon ingest token");
+    await makeSecret(user, "Beacon ingest token");
     const beacon = (await screen.findByText("new-ingest_token")).closest(".int-reveal");
     const first = within(webhook).getByRole("button", { name: "Copy Webhook signing secret" });
     const second = within(beacon).getByRole("button", { name: "Copy Beacon ingest token" });

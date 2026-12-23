@@ -5,7 +5,7 @@ import { focusIsStill, useTypedSecret } from "../hooks.js";
 // The code of the administrator's OWN authenticator that a change asks for (a step-up): someone's two-step sign-in
 // reset (Phase 6b) and, since the gate of 23 December 2026, an invitation, a new organisation, a service token and a new
 // secret - a session alone, left open or stolen, makes none of them. `useOwnCode()` holds the field for the form it is
-// in; <OwnCode> draws it, the form's last one. What is typed is in the field alone (useTypedSecret): a recovery code
+// in; <OwnCode> draws it, the form's last one (CodeDialog: a dialog that asks for nothing else). What is typed is in the field alone (useTypedSecret): a recovery code
 // typed there by mistake is refused and stays good.
 // * `typed`: is there a code to send?  `read()`: the code.  `drop()`: the form is closed, or its change was made.
 // * `sending()`: a new try - the last one's mark goes.

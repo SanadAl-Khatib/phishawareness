@@ -19,7 +19,7 @@ const LEFT_CODES = "It is not shown again after you have left it. If you did not
 import Entrance from "./components/Entrance.jsx";
 import Integration from "./components/Integration.jsx";
 import ServiceTokensPanel from "./components/integration/ServiceTokensPanel.jsx";
-import { typeOwnCode } from "./test/ownCode.js";
+import { answerSecret, typeOwnCode } from "./test/ownCode.js";
 import { LOGIN, accountBlock, deferred, fakeServer, inMinutes, sections, signIn } from "./test/server.js";
 
 installAway();
@@ -231,7 +231,6 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
   test("Manage > Integration, a value just made: gone from its row and the snippet, the row's line", async () => {
     const M = "/api/v1/tenants/t1/manage";
     const NEVER = () => new Promise(() => {});
-    vi.stubGlobal("confirm", () => true);
     fakeServer({ [`GET ${M}/integration`]: { body: { tenant_id: "t1", webhook_url: "http://api.test/w",
       beacon_url: "http://api.test/b?tenant=t1", webhook_secret_set: true, ingest_token_set: true,
       portal_service_token_set: true } }, [`GET ${M}/integration/status`]: NEVER,
@@ -242,6 +241,7 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     render(<main><Integration tenantId="t1" role="org_admin" /></main>);
     const row = (await screen.findByText("Beacon ingest token")).closest(".int-row");
     await user.click(within(row).getByRole("button", { name: "Rotate Beacon ingest token" }));
+    await answerSecret(user, "Beacon ingest token");
     await within(row).findByText("tok-made-1");
     vi.unstubAllGlobals();
     const { showingAccount } = await import("./away.js");
@@ -264,7 +264,6 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     async () => {
       const M = "/api/v1/tenants/t1/manage";
       const NEVER = () => new Promise(() => {});
-      vi.stubGlobal("confirm", () => true);
       fakeServer({ [`GET ${M}/integration`]: { body: { tenant_id: "t1", webhook_url: "http://api.test/w",
         beacon_url: "http://api.test/b?tenant=t1", webhook_secret_set: true, ingest_token_set: true,
         portal_service_token_set: true } }, [`GET ${M}/integration/status`]: NEVER,
@@ -275,6 +274,7 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
       render(<main><Integration tenantId="t1" role="org_admin" /></main>);
       const row = (await screen.findByText("Beacon ingest token")).closest(".int-row");
       await user.click(within(row).getByRole("button", { name: "Rotate Beacon ingest token" }));
+      await answerSecret(user, "Beacon ingest token");
       await within(row).findByText("tok-made-2");
       vi.unstubAllGlobals();
       const { showingAccount } = await import("./away.js");
@@ -347,7 +347,6 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     const M = "/api/v1/tenants/t1/manage";
     const NEVER = () => new Promise(() => {});
     const SECRET = "pa_svc_" + "C".repeat(43);
-    vi.stubGlobal("confirm", () => true);
     fakeServer({ [`GET ${M}/integration`]: { body: { tenant_id: "t1", webhook_url: "http://api.test/w",
       beacon_url: "http://api.test/b?tenant=t1", webhook_secret_set: true, ingest_token_set: true,
       portal_service_token_set: true } }, [`GET ${M}/integration/status`]: NEVER,
@@ -366,6 +365,7 @@ describe("a signed-in screen: the value dropped at the return, a line says so - 
     await waitFor(() => expect(screen.getByLabelText("New service token")).toHaveValue(SECRET));
     const row = screen.getByText("Portal service token").closest(".int-row");     // ... rotated second, above it
     await user.click(within(row).getByRole("button", { name: "Rotate Portal service token" }));
+    await answerSecret(user, "Portal service token");
     await within(row).findByText("pst-1");
     vi.unstubAllGlobals();
     const { showingAccount } = await import("./away.js");

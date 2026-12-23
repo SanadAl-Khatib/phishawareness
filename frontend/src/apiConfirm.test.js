@@ -5,7 +5,8 @@
 // paused request is sent again; a session that ends meanwhile settles them all.
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ApiError, confirmNetwork, createOrganisation, forgotPassword, getCampaigns, getSession, getSummary, inviteUser,
-         logout, makeServiceToken, renewRecoveryCodes, replaceCancel, replaceConfirm, replaceStart, resetTwoStep, setSession } from "./api.js";
+         logout, makeServiceToken, renewRecoveryCodes, replaceCancel, replaceConfirm, replaceStart, resetTwoStep, rotateSecret,
+         setSession } from "./api.js";
 import { authenticator, deferred, fakeServer } from "./test/server.js";
 
 const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
@@ -257,6 +258,8 @@ describe("a request that carries a two-step code is not sent again after the pau
      "POST /api/v1/organisations", { status: 201 }, true],
     ["a new service token", () => makeServiceToken("t1", { name: "Job", scopes: ["events:write"] }, "100"),
      "POST /api/v1/tenants/t1/manage/service-tokens", { status: 201 }, true],
+    ["a new secret", () => rotateSecret("t1", "webhook_secret", "100"),
+     "POST /api/v1/tenants/t1/manage/integration/rotate", { body: { value: "whsec-1" } }, true],
     // the new app's code is checked against its waiting key, with no step rule
     // - but by now it may be past its time (a miss on the key's tries): no
     // code typed before the pause is sent after it

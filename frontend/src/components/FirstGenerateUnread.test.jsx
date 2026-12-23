@@ -4,12 +4,13 @@
 // nothing had been rotated. Now it speaks of no old value, and the row says at once what the page knows the server
 // holds - "configured", its button "Rotate" - so the line's "Rotate it" names the button beside it, re-read or not.
 // A rotation of a value that was there keeps its sentence byte for byte - also where the value was made and shown in
-// this page and the page's re-read has not come. A refusal made nothing: the row stays as it was. Only fetch and the
-// browser's "are you sure?" are replaced.
+// this page and the page's re-read has not come. A refusal made nothing: the row stays as it was, and the dialog that
+// asks for the code says it (N3923). Only fetch is replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
+import { answerSecret } from "../test/ownCode.js";
 import { fakeServer } from "../test/server.js";
 import Integration from "./Integration.jsx";
 
@@ -34,7 +35,6 @@ const status = () => row().querySelector(".int-status");
 // the page's reads in turn (NEVER: a re-read that does not come), and the rotation's answers in turn: an answer the
 // fake server gives, or PAGE - a 200 that is no JSON, after the fake server made the change
 function integration(reads, rotations) {
-  vi.stubGlobal("confirm", () => true);
   fakeServer({ [READ]: reads, [`GET ${M}/integration/status`]: NEVER,
     [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
     [`GET ${M}/service-tokens`]: NEVER, [`GET ${M}/integration/gophish/campaigns`]: NEVER,
@@ -53,9 +53,11 @@ function integration(reads, rotations) {
   render(<main><Integration tenantId="t1" role="org_admin" /></main>);
   return userEvent.setup();
 }
-const press = async (user, word) => user.click(within(
-  await screen.findByText("Beacon ingest token").then((t) => t.closest(".int-row")))
-  .getByRole("button", { name: `${word} Beacon ingest token` }));
+async function press(user, word) {
+  await user.click(within(await screen.findByText("Beacon ingest token").then((t) => t.closest(".int-row")))
+    .getByRole("button", { name: `${word} Beacon ingest token` }));
+  await answerSecret(user, "Beacon ingest token");
+}
 
 describe("a first Generate whose answer cannot be read speaks of no old value (I1)", () => {
   test("its line: a value was made, rotate it - the row says configured, its button Rotate, as the line is said",
