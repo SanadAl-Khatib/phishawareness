@@ -15,12 +15,13 @@ export function timeAgo(iso) {
 // What a sync could not take, in words (N1816 - S11's `3e6fd37`: a sync passes over the ONE record whose text holds a NUL
 // character, which no database is given, or whose address or id is longer than its column (N3779), syncs the rest, and
 // counts it): `counts` - [how many, "recipient(s)"] pairs,
-// said in their order where above 0 - and `source`, where the text came from. "" when none is above 0, or the server
-// sent none (an older one): nothing new is said. The server log names which (the record, masked, and its text).
-export function notSyncedSaid(counts, source) {
+// said in their order where above 0 - and `source`, where the text came from; `more`: another reason there may be. ""
+// when none is above 0, or the server sent none (an older one): nothing new is said. The server log names which (the
+// record, masked, and its text).
+export function notSyncedSaid(counts, source, more = "") {
   const left = counts.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`);
   return left.length ? `Not synced: ${left.join(" and ")} - a text of theirs in ${source} holds a NUL character (0x00) `
-    + "or is too long, so it cannot be stored. The server log says which." : "";
+    + `or is too long, so it cannot be stored${more}. The server log says which.` : "";
 }
 
 // Copy says what it did (A56b-8, the manager's call N1818), as the console's other Copy buttons (the two-step key's,

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { expect, test } from "vitest";
+import { one } from "./test/documents.js";
 
 const repo = join(process.cwd(), "..");                                    // run from frontend/
 const read = (...path) => readFileSync(join(repo, ...path), "utf-8");
@@ -14,12 +15,12 @@ const guide = read("docs", "INTEGRATIONS_GUIDE.md").replace(/\s+/g, " ");
 // a fact of the code, as a pattern: spaces around its parts may change, a line may gain or lose a neighbour
 const holds = (text, pattern) => expect(text, String(pattern)).toMatch(pattern);
 // the console's words, as the guide quotes them (`<n>` for a number)
-const said = (counts, source) => `"Not synced: ${counts} - a text of theirs in ${source} holds a NUL character (0x00) `
-  + "or is too long, so it cannot be stored. The server log says which.\"";
+const said = (counts, source, more = "") => `"Not synced: ${counts} - a text of theirs in ${source} holds a NUL character `
+  + `(0x00) or is too long, so it cannot be stored${more}. The server log says which."`;
 
 test("the console's words for what a sync could not take are one function's", () => {
   const util = read("frontend", "src", "components", "integration", "util.jsx");
-  holds(util, /`Not synced: \$\{left\.join\(" and "\)\} - a text of theirs in \$\{source\} holds a NUL character \(0x00\) `\s*\+\s*"or is too long, so it cannot be stored\. The server log says which\."/);
+  holds(util, /`Not synced: \$\{left\.join\(" and "\)\} - a text of theirs in \$\{source\} holds a NUL character \(0x00\) `\s*\+\s*`or is too long, so it cannot be stored\$\{more\}\. The server log says which\.`/);
   holds(util, /counts\.filter\(\(\[n\]\) => n > 0\)/);                 // a count of 0 is not said
 });
 
@@ -45,10 +46,11 @@ test("Sync now: a recipient or a campaign whose text holds a NUL - passed over, 
   holds(sync, /out\["recipients_not_synced"\]\s*\+=\s*len\(left\)/);    // each recipient left out of its campaign
   holds(sync, /out\["campaigns_not_synced"\]\s*\+=\s*1/);               // a campaign not synced
   const panel = read("frontend", "src", "components", "integration", "GoPhishSyncPanel.jsx");
-  holds(panel, /notSyncedSaid\(\[\[r\.recipients_not_synced, "recipient\(s\)"\], \[r\.campaigns_not_synced, "campaign\(s\)"\]\],\s*"GoPhish"\)/);
+  holds(panel, /notSyncedSaid\(\[\[r\.recipients_not_synced, "recipient\(s\)"\], \[r\.campaigns_not_synced, "campaign\(s\)"\]\],\s*"GoPhish", r\.campaigns_not_synced > 0 \? GIVEN_NONE : ""\)/);
+  const none = one("frontend/src/components/integration/GoPhishSyncPanel.jsx", /\nconst GIVEN_NONE = "([^"]+)";/);
   holds(panel, /<Icon name="recompute" \/>Sync now</);
   expect(guide).toContain("A recipient or a campaign that GoPhish sends with a text holding a NUL character (0x00), "
     + "which cannot be stored, is passed over and named in the server log, and the rest is synced. The line after "
-    + `**Sync now** says how many: ${said("<n> recipient(s) and <m> campaign(s)", "GoPhish")} (one count alone when the `
-    + "other is 0).");
+    + `**Sync now** says how many: ${said("<n> recipient(s) and <m> campaign(s)", "GoPhish", none)} (one count alone when the `
+    + "other is 0; without campaigns the words about them are left out).");
 });

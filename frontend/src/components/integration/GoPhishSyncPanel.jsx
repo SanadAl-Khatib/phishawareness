@@ -7,6 +7,9 @@ import { Icon } from "../icons.jsx";
 import ScrollBox from "../ScrollBox.jsx";
 import { notSyncedSaid } from "./util.jsx";
 
+// the other reason why a campaign is not synced: its answer too large, or refused (N3966)
+const GIVEN_NONE = ", or GoPhish could not give the campaign";
+
 export default function GoPhishSyncPanel({ tenantId, role }) {
   const ids = useId();            // each label tied to its field (O1)
   const isAdmin = role === "org_admin" || role === "super_admin";
@@ -87,7 +90,8 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   // because GoPhish sent a text of theirs that holds a NUL character. Said in the line that says the sync's result,
   // which stays - how many of each, why, and where to look; nothing new when none was left (or an older server says
   // nothing of it). Campaigns whose date it corrected are said the same way: the next Recompute moves scores (N3856);
-  // so are those that kept theirs (N3862), and the people it did not bring back (N3860) - both N3883.
+  // so are those that kept theirs (N3862), and the people it did not bring back (N3860) - both N3883 -, and the
+  // campaigns whose number is another one's in a GoPhish that was set up anew (N3960).
   const doSync = async () => {
     if (busy) return;
     setBusy("sync"); setErr(""); setMsg("");
@@ -96,14 +100,16 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
         const r = await syncGoPhish(tenantId);
         const synced = `Synced ${r.campaigns_synced} campaign(s): ${r.events_ingested} new event(s) ingested, ${r.skipped_existing} already known.`;
         const left = notSyncedSaid([[r.recipients_not_synced, "recipient(s)"], [r.campaigns_not_synced, "campaign(s)"]],
-                                   "GoPhish");
+                                   "GoPhish", r.campaigns_not_synced > 0 ? GIVEN_NONE : "");
         const redated = r.campaigns_redated > 0
           && `${r.campaigns_redated} campaign(s) now have the date of their launch in GoPhish - recompute to bring the scores up to date.`;
+        const moved = r.campaigns_unlinked > 0
+          && `${r.campaigns_unlinked} campaign(s) lost their GoPhish number: in GoPhish it belongs to another campaign now, which has a record of its own here. The server log says which.`;
         const kept = r.campaigns_date_kept > 0
-          && `${r.campaigns_date_kept} campaign(s) kept their date: their number belongs to another campaign in GoPhish now, and its results are added to the old one. The server log says which.`;
+          && `${r.campaigns_date_kept} campaign(s) kept their date, because they have results from before GoPhish launched the campaign of their number. That is right for one that had another number before. If GoPhish was set up anew, docs/GoPhish_Integration.md, section 4, says what to do. The server log says which.`;
         const removed = r.recipients_removed > 0
           && `${r.recipients_removed} recipient(s) left out: they were removed from the roster.`;
-        setMsg([synced, redated, kept, removed, left].filter(Boolean).join(" "));
+        setMsg([synced, redated, moved, kept, removed, left].filter(Boolean).join(" "));
       } catch (e) {
         // made, its answer unread (C-4, N1131): said as made where the result is said - and, as after any sync, the
         // campaigns are read again

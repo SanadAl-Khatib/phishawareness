@@ -321,10 +321,12 @@ A recipient or a campaign that GoPhish sends with a text holding a NUL character
 (0x00), which cannot be stored, is passed over and named in the server log, and
 the rest is synced. The line after **Sync now** says how many: "Not synced: <n>
 recipient(s) and <m> campaign(s) - a text of theirs in GoPhish holds a NUL
-character (0x00) or is too long, so it cannot be stored. The server log says
-which." (one count alone when the other is 0). A recipient whose address is
-longer than 200 characters is left out and counted in the same way; the server
-log gives the reason.
+character (0x00) or is too long, so it cannot be stored, or GoPhish could not
+give the campaign. The server log says which." (one count alone when the other
+is 0; without campaigns the words about them are left out). A recipient whose
+address is longer than 200 characters is left out and counted in the same way,
+and so is a campaign that GoPhish refused to give or whose answer was too large;
+the server log gives the reason.
 
 ## 5. The API
 

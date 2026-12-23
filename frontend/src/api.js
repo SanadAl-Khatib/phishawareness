@@ -1327,11 +1327,12 @@ export const listGoPhishCampaigns = async (tid) =>
   asShaped(await req(`${mg(tid)}/integration/gophish/campaigns`), gophishCampaignsShaped);
 // The sync's answer (GoPhishSyncResult) - what its line draws: the campaigns synced, the events ingested and those
 // already known, each a whole number, 0 or more; and the recipients left out of their campaign and the campaigns not
-// synced because GoPhish sent a text holding a NUL character, which no database is given (N1816, S11's `3e6fd37`) - an
-// older server leaves those two out. A sync is a change: an answer it cannot read is said as made (C-4, N1131).
+// synced because GoPhish sent a text holding a NUL character, which no database is given (N1816, S11's `3e6fd37`), or
+// did not give the campaign (N3966) - an older server leaves those two out. A sync is a change: an answer it cannot read is said as made (C-4, N1131).
 const gophishSyncShaped = (r) => aRecord(r)
   && ["campaigns_synced", "events_ingested", "skipped_existing"].every((k) => aCount(r[k]))
-  && ["recipients_not_synced", "campaigns_not_synced", "campaigns_redated", "campaigns_date_kept", "recipients_removed"]
+  && ["recipients_not_synced", "campaigns_not_synced", "campaigns_redated", "campaigns_date_kept",
+    "campaigns_unlinked", "recipients_removed"]
     .every((k) => noneOr(r[k], aCount));
 export const syncGoPhish = (tid) => change(`${mg(tid)}/integration/gophish/sync`, { method: "POST" },
   gophishSyncShaped,
