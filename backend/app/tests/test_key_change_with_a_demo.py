@@ -161,6 +161,19 @@ def _runs_name(path: Path) -> str:
         return con.execute("SELECT name FROM tenants").fetchone()[0]
 
 
+def _files(folder) -> list[bytes]:
+    """What stands in each file of the folder. Windows, or a virus scanner, may put a file of its own there
+    for a moment as a database is closed (PHISHAWARENESS-DEMO.DB.TMP-SHM.tmp): one that is gone again holds
+    nothing."""
+    found = []
+    for path in folder.iterdir():
+        try:
+            found.append(path.read_bytes())
+        except FileNotFoundError:
+            assert not path.exists(), path
+    return found
+
+
 def test_the_steps_followed_to_the_end_leave_nothing_under_the_previous_key(tmp_path, monkeypatch):
     install, demo = _install(tmp_path), tmp_path / "demo"
     monkeypatch.setattr(kept.demo_ready, "taken", lambda _ports: [])               # the demo is stopped
@@ -189,7 +202,7 @@ def test_the_steps_followed_to_the_end_leave_nothing_under_the_previous_key(tmp_
     rehearse()
     kept.reset(demo)
     rehearse()
-    under_old = [t for p in demo.iterdir() for t in re.findall(rb"gAAAAA[\w=-]{60,}", p.read_bytes())]
+    under_old = [t for data in _files(demo) for t in re.findall(rb"gAAAAA[\w=-]{60,}", data)]
     assert len(under_old) >= 9                             # three secrets, in the database and in each copy
     # the install's own steps: its database is re-encrypted, and the demo's files are named - all of them
     run = _rotate(install, demo)
@@ -210,7 +223,7 @@ def test_the_steps_followed_to_the_end_leave_nothing_under_the_previous_key(tmp_
     assert [name for name in names(demo) if name != "demo-start.lock"] == [DEMO, KEPT]
     for path in (demo / DEMO, demo / KEPT):
         assert _unreadable(path) == [] and _runs_name(path) == "As the judges should see it"
-    blob = b"".join(p.read_bytes() for p in demo.iterdir())
+    blob = b"".join(_files(demo))
     assert not [token for token in under_old if token in blob]
     # and the demo starts on it, with the new key alone
     monkeypatch.setattr(settings, "ENCRYPTION_KEY", NEW)
