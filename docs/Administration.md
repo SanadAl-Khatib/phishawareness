@@ -205,7 +205,9 @@ a person's row:
 - **Mark departed** keeps their history but takes them out of the scores, the
   dashboards and the targets. **Reactivate** brings them back; press Recompute
   to score them again.
-- **Remove** deletes them with all their events.
+- **Remove** deletes them with all their events. A GoPhish sync does not bring
+  them back. If it was a mistake, add them again; the next sync then brings what
+  GoPhish has of them.
 
 The page has no form for changing a person's details, and a service token cannot
 change them either. Import them again with the new ones, or let the directory

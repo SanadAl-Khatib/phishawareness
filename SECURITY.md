@@ -563,7 +563,10 @@ An organisation administrator invites, changes and removes operators and
 department viewers; organisation administrators are the super administrator's.
 An operator can delete any campaign of their organisation with its events and
 scores, and any person with theirs. That cannot be undone, and the audit log
-keeps the deleted one's id, not its name.
+keeps the deleted one's id, not its name. Of a person it also keeps marks, an
+HMAC-SHA256 of the address and of the ids GoPhish gave them, so that a GoPhish
+sync does not bring them back. Whoever can read the database can test an address
+they guess against such a mark.
 
 ### SQL, CSV and LDAP
 

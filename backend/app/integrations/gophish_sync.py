@@ -21,7 +21,7 @@ from app.crypto import CryptoError
 from app.db import models as m
 from app.db.base import NUL, _holds_nul
 from app.db.maintenance import normalise_email
-from app.integrations import outbound
+from app.integrations import outbound, removed
 from app.integrations.lengths import cut, too_long
 from app.integrations.recipients import linked_campaign, record_recipients
 from app.logging_config import get_logger, one_line
@@ -381,7 +381,9 @@ def sync_tenant(db, tenant_id):
 
     out = {"campaigns_synced": 0, "employees_created": 0,
            "events_ingested": 0, "skipped_existing": 0, "details": [],
-           "recipients_not_synced": 0, "campaigns_not_synced": 0, "campaigns_redated": 0}
+           "recipients_not_synced": 0, "campaigns_not_synced": 0, "campaigns_redated": 0,
+           "recipients_removed": 0}
+    gone_people = set()         # addresses left out: their person was removed from the roster (N3860)
 
     # Bulk, and committed per campaign: row-by-row work held SQLite's single
     # write lock for the whole sync, so webhooks arriving meanwhile failed
@@ -460,9 +462,12 @@ def sync_tenant(db, tenant_id):
                 person[em] = by_id[bound[rid]]
 
         # 1) a roster record for every other address GoPhish mentions - one flush;
-        #    one whose details hold a NUL gets none, and is left out (N1816)
+        #    one whose details hold a NUL gets none, and is left out (N1816), and so
+        #    is one whose person was removed from the roster (N3860)
+        gone = removed.among(db, tenant_id, {em: rid for em, rid in rids.items()
+                                             if em not in person and em not in roster})
         for em in rids:
-            if em not in person:
+            if em not in person and em not in gone:
                 if em not in roster:
                     details = names.get(em, {})
                     held = next((f for f in _NEW_PERSON_FIELDS if _holds_nul(details.get(f))), None)
@@ -487,7 +492,7 @@ def sync_tenant(db, tenant_id):
         #    again with the recipients held when any is new (rd-4)
         told = []
         for et, em, ev in timeline:
-            if em in person:                 # else left out (N1816)
+            if em in person:                 # else left out (N1816, N3860)
                 # one whose time cannot be read is dated as its campaign, the same at every sync
                 occurred = time_of(ev.get("time")) or launched or camp.created_at
                 told.append(((person[em].id, et, as_utc(occurred)), occurred, ev))     # stored in UTC (M8)
@@ -513,18 +518,23 @@ def sync_tenant(db, tenant_id):
         out["campaigns_synced"] += 1
         out["details"].append({"gophish_id": ext, "name": gc.get("name"),
                                "events_ingested": ingested, "stats": _stats(gc),
-                               "recipients_not_synced": len(left)})
+                               "recipients_not_synced": len(left),
+                               **({"recipients_removed": len(gone)} if gone else {})})
         db.commit()      # release the write lock between campaigns
         out["recipients_not_synced"] += len(left)
+        gone_people |= gone
+        if gone:
+            log.info("gophish sync: %d recipient(s) of campaign %s left out in tenant %s: they were removed "
+                     "from the roster", len(gone), one_line(ext), tenant_id)
         for em, held in left.items():
             log.warning("gophish sync: recipient %s left out of campaign %s in tenant %s: their %s, which "
                         "cannot be stored", mask(em), one_line(ext), tenant_id, held)
 
+    out["recipients_removed"] = len(gone_people)
     db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action="sync_gophish",
                       detail={"campaigns": out["campaigns_synced"],
                               "events": out["events_ingested"],
-                              # scores move by it: the trail says so
-                              **({"campaigns_redated": out["campaigns_redated"]}
-                                 if out["campaigns_redated"] else {})}))
+                              # scores move by the first, and by the second somebody is not in them
+                              **{k: out[k] for k in ("campaigns_redated", "recipients_removed") if out[k]}}))
     db.commit()
     return out

@@ -56,8 +56,10 @@ test("who may delete: an operator the platform's campaigns and people, an admini
   expect(text).toContain("| Delete a campaign in GoPhish itself | yes | no | no |");
   expect(text).toMatch(/\| Make, change and delete campaigns and people;[^|]*\| yes \| yes \| no \|/);
   expect(text).toContain("An operator can delete any campaign of their organisation with its events and scores, and any person with theirs.");
-  for (const [file, action] of [["campaigns", "delete_campaign"], ["roster", "delete_employee"]]) {
-    expect(read(`${PA}/api/manage/${file}.py`)).toMatch(new RegExp(`"${action}", \\{"id": \\w+\\}\\)`));       // the id alone
+  expect(text).toContain("the audit log keeps the deleted one's id, not its name. Of a person it also keeps marks, an HMAC-SHA256 of the address and of the ids GoPhish gave them");
+  for (const [file, kept] of [["campaigns", String.raw`"delete_campaign", \{"id": \w+\}\)`],
+    ["roster", String.raw`"delete_employee", \{"id": \w+, "removed": marks\}\)`]]) {
+    expect(read(`${PA}/api/manage/${file}.py`)).toMatch(new RegExp(kept));
   }
 });
 

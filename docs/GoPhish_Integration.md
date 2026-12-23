@@ -129,7 +129,8 @@ An event whose campaign has no link here is acknowledged with a 200 and not
 stored. The answer says `unmapped`, and so do the server log and the audit log,
 with the campaign and the person. The same happens when a person is not on the
 staff list. Once the link is there, press **Sync now** (Manage > Integration):
-it brings what was missed, and adds people who are missing.
+it brings what was missed, and adds people who are missing, but nobody who was
+removed from the list.
 
 ### The date of a linked campaign
 

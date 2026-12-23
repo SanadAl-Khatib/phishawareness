@@ -120,6 +120,13 @@ def test_what_an_import_changes():
         assert inspect.signature(module.preview).parameters["limit"].default == 15
 
 
+def test_whom_a_sync_does_not_add():
+    """Held to the rule by test_a_removed_person_stays_removed.py."""
+    assert ("Somebody who was removed from the staff list stays off it: the sync leaves them and their "
+            "events out.") in GUIDE
+    assert "adds people who are missing, but nobody who was removed from the list." in GOPHISH
+
+
 def test_how_long_and_how_large_gophishs_answer_may_be():
     most = outbound.ANSWER_BYTES // (1024 * 1024)
     assert f"arrive within {outbound.ANSWER_S} seconds and be no larger than {most} MB" in GUIDE

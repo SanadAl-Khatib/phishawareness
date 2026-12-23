@@ -29,6 +29,7 @@ from app.api.uploads import column_names, csv_lines, csv_rows
 from app.db import models as m
 from app.db.base import _holds_nul, get_db
 from app.db.narrowed import of_tenant
+from app.integrations import removed
 from app.tenancy import lock_roster
 
 router = APIRouter()
@@ -153,6 +154,7 @@ def delete_employee(tenant_id: str, employee_id: str,
     hold_for_delete(db, tenant_id, person, select(t.id).where(of_tenant(t.tenant_id, tenant_id),
                                                               t.employee_id == employee_id),
                     "employee not found")
+    marks = removed.marks_of(db, tenant_id, employee_id)    # by which a GoPhish sync knows them (N3860)
     # their local runs' messages go with their targets, by the database's cascade (Phase 9c, R7; decision 44)
     for of in (m.InteractionEvent, t, m.CampaignScoreRow, m.EmployeeScoreRow):
         db.query(of).filter(of_tenant(of.tenant_id, tenant_id),
@@ -160,7 +162,7 @@ def delete_employee(tenant_id: str, employee_id: str,
     # a statement, not the ORM's delete of the object: that one took every event left that names the person,
     # another organisation's too (N3726)
     db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).delete(synchronize_session=False)
-    _audit(db, tenant_id, user.email, "delete_employee", {"id": employee_id})
+    _audit(db, tenant_id, user.email, "delete_employee", {"id": employee_id, "removed": marks})
     db.commit()
     return {"deleted": employee_id}
 

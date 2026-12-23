@@ -730,6 +730,8 @@ class GoPhishSyncResult(BaseModel):
     campaigns_not_synced: int = 0
     # campaigns whose date was corrected to GoPhish's launch: their people's scores move (N3774)
     campaigns_redated: int = 0
+    # people GoPhish lists who were removed from the roster: not made again, nothing of theirs counted (N3860)
+    recipients_removed: int = 0
 
 
 # --- first-run setup and recovery (Phase 5b-1) -----------------------------
