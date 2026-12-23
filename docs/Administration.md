@@ -148,10 +148,11 @@ that wait and the active people of each.
 To add one:
 
 1. Press **+ New organisation**.
-2. Type its name and its first administrator's email address.
+2. Type its name and its first administrator's email address, and under **Code
+   from your own authenticator app** the code your app shows now.
 3. Press **Create and invite**. The administrator gets an email with a link to
    choose a password, which works for 72 hours. If that email cannot be sent,
-   nothing is created.
+   nothing is created, and the next try needs the app's next code.
 
 To work in an organisation, press **Open** in its row, or choose it in the top
 bar and press **Open** there. The console has no way to rename or delete one.
@@ -271,7 +272,7 @@ Organisation administrators are the super administrator's to manage.
 
 | You want to | Do this |
 |---|---|
-| Give somebody an account | **+ Invite user**, then the address, the role and, for a department viewer, the department; **Send invitation** |
+| Give somebody an account | **+ Invite user**, then the address, the role and, for a department viewer, the department; the code your app shows under **Code from your own authenticator app**; **Send invitation** |
 | Send the invitation again | **Resend invitation** |
 | Change a role or a department | **Edit**. A new role ends the person's sign-ins |
 | Help with a forgotten password | **Send reset link** |
@@ -283,6 +284,11 @@ reset a link by e-mail, with which the person chooses their own. An invitation
 works for 72 hours and a reset link for 1 hour. Until the reset link is used,
 the current password keeps working (an account set aside by "This wasn't me" has
 none).
+
+A new invitation asks for your own code, so that nobody can give themselves an
+account from a console you left open. A wrong code counts on your account, and
+nothing is sent. Sending an invitation again and sending a reset link ask for no
+code: both go to the address the account already has.
 
 A new password has 12 to 128 characters. It is refused when it holds the
 person's name or address, the organisation's or the product's name, a simple
@@ -303,6 +309,11 @@ here. Administrators also make service tokens for scripts here. In the console
 only administrators change a connection, make a new secret, import from the
 directory or press **Sync now**. `docs/INTEGRATIONS_GUIDE.md` has the steps.
 
+- A service token for scripts, and a new webhook secret, beacon token or portal
+  service token (**Generate**, later **Rotate**), take the code your
+  authenticator app shows now. The form for a token has a field for it, and a new
+  secret opens a dialog with one: **Code from your own authenticator app**. When
+  the code is wrong, nothing is made and the old secret goes on working.
 - A saved GoPhish API key belongs to the address it was saved for, and so does
   the directory's bind password. When you save another scheme, host or port and
   type no new secret, the saved one is dropped and the page asks for it again.
@@ -494,8 +505,8 @@ password or the code is wrong, and a paused account gets it too: it reads
 
 A pause does not touch sign-ins that are already running, and it always ends by
 itself. An administrator's reset of the person's two-step sign-in ends it at
-once. Sign-ins that used up their tries, pauses, and codes refused in the
-dialogs below are written to the audit log.
+once. Sign-ins that used up their tries, pauses, and codes refused where a
+change asks for your own code are written to the audit log.
 
 ### Your own two-step sign-in
 
@@ -1536,8 +1547,9 @@ all of them are replaced, start `run_api.bat`, `run_web.bat` and
    the administrator's own app, so theirs has to work first.
 5. In Manage, Integration, type the GoPhish API key, the Entra client secret and
    the LDAP bind password again, and make a new webhook secret, beacon token and
-   portal service token; GoPhish, the landing pages and the portal need the new
-   values. On the AI provider page paste the Claude key again.
+   portal service token, each with a code of your own app; GoPhish, the landing
+   pages and the portal need the new values. On the AI provider page paste the
+   Claude key again.
 
 To change the key on purpose, use `backend/scripts/rotate_encryption_key.py`.
 The first lines of that file have the four steps, and `backend/.env.example`

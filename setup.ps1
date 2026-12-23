@@ -196,7 +196,7 @@ Write-Host "=====================================================" -ForegroundCo
 # exists until the operator seeds or creates one. So flag the step instead.
 Write-Host "`n One more step for the Awareness Portal's automation:" -ForegroundColor Yellow
 Write-Host "   1. Console (:5173)  -> Manage -> Integration" -ForegroundColor White
-Write-Host "   2. 'Awareness & Remediation Portal' -> Generate the service token" -ForegroundColor White
+Write-Host "   2. 'Awareness & Remediation Portal' -> Generate the service token (type your authenticator app's code)" -ForegroundColor White
 Write-Host "   3. Portal (:8100)   -> Administrator -> Settings -> paste it in" -ForegroundColor White
 Write-Host " Training and the console work without this; only the portal's" -ForegroundColor DarkGray
 Write-Host " background sync (risk floors, in-person marks) needs it." -ForegroundColor DarkGray

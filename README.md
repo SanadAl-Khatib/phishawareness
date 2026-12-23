@@ -341,6 +341,15 @@ administrator resets a lost one with
 of the acting person's own authenticator. Whoever lost the phone can change to a
 new app with one of their recovery codes instead (`docs/Administration.md`).
 
+Four more requests take that code, in the field `code`, because what they make
+outlives the session: `POST /tenants/{t}/manage/users` (an invitation),
+`POST /organisations`, `POST /tenants/{t}/manage/service-tokens` and
+`POST /tenants/{t}/manage/integration/rotate` (a new webhook secret, beacon token
+or portal service token). A wrong code is a 403 with `wrong_code`, and nothing is
+made. It is looked at last, so a request refused for another reason leaves the
+code good. The one exception is a mail server that does not take the invitation:
+by then the code is used.
+
 ## The scoring model
 
 Three layers make the score, and three more figures stand beside it. The

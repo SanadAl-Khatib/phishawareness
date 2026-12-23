@@ -65,11 +65,17 @@ test("who may delete: an operator the platform's campaigns and people, an admini
 
 test("which changes ask for a code, and which do not", () => {
   const asks = section("### Two-step sign-in");
-  expect(asks).toContain("Inviting an account, changing a role, making a service token and generating a new secret ask for no code (section 5).");
-  expect(section("### Administrators and their sessions")).toContain("Whether these steps should ask for a code is still open.");
-  for (const [file, name] of [["users", "invite_user"], ["users", "update_user"], ["service_tokens", "make_service_token"],
-    ["integration", "rotate_integration_secret"]]) {
-    expect(body(`${PA}/api/manage/${file}.py`, name), name).not.toMatch(/step_up/);
+  // the user's word at the gate, 23 December 2026: what outlives a stolen session asks for one
+  expect(asks).toContain("- the invitation of a new account, and a new organisation, which invites its administrator;");
+  expect(asks).toContain("- a service token for scripts, and a new webhook secret, beacon token or portal service token;");
+  for (const [file, name] of [["manage/users", "invite_user"], ["manage/service_tokens", "make_service_token"],
+    ["manage/integration", "rotate_integration_secret"], ["routes_organisations", "create_organisation"]]) {
+    expect(body(`${PA}/api/${file}.py`, name), name).toMatch(/two_step\.own_code\([\s\S]*\n +ask\(body\.code, /);
+  }
+  expect(asks).toContain("Sending an invitation again and a password reset ask for none, because both go to the address the account already has. Changing a role asks for none either (section 5).");
+  expect(section("### Administrators and their sessions")).toContain("- Changing a role asks for no code.");
+  for (const name of ["resend_invite", "reset_password", "update_user"]) {
+    expect(body(`${PA}/api/manage/users.py`, name), name).not.toMatch(/step_up|own_code/);
   }
   for (const [file, name] of [["manage/users", "reset_two_step"], ["manage/sign_in_countries", "set_sign_in_countries"],
     ["routes_review", "allow_until"], ["routes_auth", "renew_recovery_codes"], ["routes_auth", "replace_start"]]) {

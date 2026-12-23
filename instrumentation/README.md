@@ -76,11 +76,12 @@ address of your page that says "this was a phishing simulation".
 
 A shared token keeps strangers from posting events. In the console open **Manage
 > Integration**, and on the panel **Landing-page beacon** press **Generate**
-beside "Beacon ingest token". The value is shown once, and the snippet below it
-then holds it. Before you paste the snippet, replace `beacon.js` in its last line
-with the full address where you host the file, as step 3 below has it. With the
-name alone, a GoPhish page does not load the script, and nothing says so. An
-installation with one organisation can set the token in `backend/.env` instead:
+beside "Beacon ingest token" and type the code your authenticator app shows. The
+value is shown once, and the snippet below it then holds it. Before you paste
+the snippet, replace `beacon.js` in its last line with the full address where
+you host the file, as step 3 below has it. With the name alone, a GoPhish page
+does not load the script, and nothing says so. An installation with one
+organisation can set the token in `backend/.env` instead:
 
 ```
 BEACON_INGEST_TOKEN=<long-random-string>

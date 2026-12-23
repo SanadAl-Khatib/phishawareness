@@ -52,8 +52,9 @@ adds the stay, the focus on a field and typing without sending.
    enter `https://127.0.0.1:3333` as **GoPhish admin URL** and the key from
    GoPhish's **Account Settings** as **API key**, and press **Save & connect**.
    The line above the form then says "connected to".
-2. On the panel **GoPhish webhook** copy the address, press **Generate** beside
-   "Webhook signing secret", and copy the value, which is shown once.
+2. On the panel **GoPhish webhook** copy the address. Press **Generate** beside
+   "Webhook signing secret", type the code your authenticator app shows, and copy
+   the value, which is shown once.
 3. In GoPhish open **Webhooks** and press **New Webhook**. Enter a name, the
    address as **URL**, the value as **Secret**, tick **Is active**, and press
    **Save changes**.
@@ -117,9 +118,10 @@ before that what keeps its signals away: on a new install the platform takes
 none from a GoPhish page, and a tracker blocker can stop the script
 (`docs/GoPhish_Integration.md`, section 5). The console's panel **Landing-page
 beacon** has the address and the snippet, and shows the token once, when you
-press **Generate**. Before you paste the snippet, replace `beacon.js` in its
-last line with the full address where you host the file. With the name alone, a
-GoPhish page does not load the script, and nothing says so.
+press **Generate** and type the code your authenticator app shows. Before you
+paste the snippet, replace `beacon.js` in its last line with the full address
+where you host the file. With the name alone, a GoPhish page does not load the
+script, and nothing says so.
 
 ## If something does not work
 

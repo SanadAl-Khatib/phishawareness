@@ -482,7 +482,8 @@ PhishAwareness with a service token for its organisation (header
 `X-Portal-Token`). An organisation administrator makes the token in the
 PhishAwareness console, under Manage -> Integration, "Awareness & Remediation
 Portal": **Generate** beside "Portal service token" (`portal_service_token`),
-later **Rotate**, which stops the old one at once. It is shown once; paste it
+later **Rotate**, which stops the old one at once. Either asks for the code the
+administrator's own authenticator app shows. The token is shown once; paste it
 into the portal's Settings page.
 
 The token opens the seven endpoints of `backend/app/api/routes_portal.py`, all
@@ -635,9 +636,10 @@ them are replaced, start `run_api.bat`, `run_web.bat` and `run_portal.bat`
 instead. Administrators can sign in to the portal. Then:
 
 1. An organisation administrator presses **Rotate** beside "Portal service
-   token" in the console (Manage, Integration), pastes the new token into
-   Settings and types the header value again in Ticketing. Until then the sync
-   can ask about nobody and no ticket goes out.
+   token" in the console (Manage, Integration), types the code their
+   authenticator app shows, pastes the new token into Settings and types the
+   header value again in Ticketing. Until then the sync can ask about nobody and
+   no ticket goes out.
 2. Every employee has to set two-step sign-in up again, because their app's
    codes cannot be checked. Somebody with two recovery codes left can do it
    alone: one signs them in, the other starts **Change authenticator app**. For
@@ -1145,14 +1147,15 @@ A walk through all of it, on one computer:
    one organisation binds a new portal to that organisation. The super
    administrator belongs to none and types the **Tenant ID** in the next step;
    with the organisation open, the console's address shows it (`org=...`).
-4. In the console, open Manage -> Integration and press **Generate** beside
-   "Portal service token". Paste the token into **Service token** on the
-   portal's Settings page, type the code your authenticator app shows in **Your
-   code** and press **Save connection**. **Test connection** says how many
-   employees it found. The sync and the upkeep job sign in with this token, not
-   with your account. A change of the URL, the tenant ID or the service token
-   always needs your own code, which PhishAwareness checks, and an organisation
-   administrator can set only their own organisation's tenant ID.
+4. In the console, open Manage -> Integration, press **Generate** beside "Portal
+   service token" and type the code your authenticator app shows. Paste the
+   token into **Service token** on the portal's Settings page, type the app's
+   next code in **Your code** (each code works once) and press **Save
+   connection**. **Test connection** says how many employees it found. The sync
+   and the upkeep job sign in with this token, not with your account. A change
+   of the URL, the tenant ID or the service token always needs your own code,
+   which PhishAwareness checks, and an organisation administrator can set only
+   their own organisation's tenant ID.
 5. In the portal, choose **I'm an employee**, then **Create account**, and type
    the address of one of the sample employees (the console lists them under
    Manage -> Employees). Open the link in the email: it is in the newest file of

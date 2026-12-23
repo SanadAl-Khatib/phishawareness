@@ -12,6 +12,7 @@ reset (it goes to the account's own address), a token revoked, the first set-up.
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -360,3 +361,31 @@ def test_exactly_these_routes_take_a_code():
                     f"DELETE {MANAGE}/service-tokens/{{token_id}}"):
         method, path = without.split(" ")
         assert method.lower() in spec["paths"][path], without              # there, and not in the list above
+
+
+# --- the guides ------------------------------------------------------------------------------------------
+FIELD = "**Code from your own authenticator app**"        # as the console's forms and its dialog call it
+
+
+@pytest.mark.parametrize("guide, said", [
+    ("docs/Administration.md", f"administrator's email address, and under {FIELD} the code your app shows "
+                               "now. 3. Press **Create and invite**."),
+    ("docs/Administration.md", f"the code your app shows under {FIELD}; **Send invitation** |"),
+    ("docs/Administration.md", "(**Generate**, later **Rotate**), take the code your authenticator app"),
+    ("docs/Administration.md", "portal service token, each with a code of your own app;"),
+    ("docs/INTEGRATIONS_GUIDE.md", "A new secret, and a service token for scripts, also need the code from "
+                                   "the administrator's own authenticator app;"),
+    ("docs/GoPhish_Integration.md", "**Generate**, and type the code your authenticator app shows under "
+                                    f"{FIELD}."),
+    ("docs/GoPhish_Integration.md", '"expires_in_days": 365, "code": "<6 digits>"}`'),
+    ("docs/GoPhish_Runbook.md", '"Webhook signing secret", type the code your authenticator app shows,'),
+    ("docs/GoPhish_Runbook.md", "press **Generate** and type the code your authenticator app shows. Before"),
+    ("instrumentation/README.md", '"Beacon ingest token" and type the code your authenticator app shows.'),
+    ("docs/PORTAL_GUIDE.md", "Either asks for the code the administrator's own authenticator app shows."),
+    ("docs/PORTAL_GUIDE.md", "(Manage, Integration), types the code their authenticator app shows, pastes"),
+    ("docs/PORTAL_GUIDE.md", '"Portal service token" and type the code your authenticator app shows. Paste'),
+    ("README.md", "Four more requests take that code, in the field `code`,"),
+])
+def test_a_guide_says_that_the_code_is_typed_where_a_reader_makes_one(guide, said):
+    text = (Path(__file__).resolve().parents[3] / guide).read_text(encoding="utf-8")
+    assert said in " ".join(text.split())

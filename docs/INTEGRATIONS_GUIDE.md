@@ -57,6 +57,9 @@ delete a campaign. Operators see the state of each connection, preview the
 directory, push a target group and launch a campaign. The API is wider: there an
 operator may import, sync and complete too (section 5).
 
+A new secret, and a service token for scripts, also need the code from the
+administrator's own authenticator app; the console has a field for it.
+
 ## 2. Microsoft Entra ID (Azure AD)
 
 ### In the Azure portal, once

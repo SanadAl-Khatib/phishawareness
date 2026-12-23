@@ -48,8 +48,9 @@ after the form.
 1. In the console open **Manage > Integration** and go to the panel **GoPhish
    webhook**. Copy the address there. It has the form
    `https://<your-console-host>/api/v1/integrations/gophish/webhook?tenant_id=<TENANT_ID>`.
-2. Beside "Webhook signing secret" press **Generate** and copy the value. It is
-   shown once, and only administrators can make one.
+2. Beside "Webhook signing secret" press **Generate**, and type the code your
+   authenticator app shows under **Code from your own authenticator app**. Then
+   copy the value. It is shown once, and only administrators can make one.
 3. In GoPhish, signed in as an administrator, open **Webhooks** and press **New
    Webhook**. Enter a name, the address as **URL** and the value as **Secret**,
    tick **Is active**, and press **Save changes**.
@@ -96,7 +97,9 @@ sign-in ends the earlier one, so a script finds nothing there to use. An
 organisation's administrator makes a token for the scopes a script needs, in the
 console (**Manage > Integration**, "Service tokens for scripts") or with
 `POST /api/v1/tenants/<TID>/manage/service-tokens`
-`{"name": "nightly import", "scopes": ["campaigns:link"], "expires_in_days": 365}`.
+`{"name": "nightly import", "scopes": ["campaigns:link"], "expires_in_days": 365, "code": "<6 digits>"}`.
+The code is the one the administrator's own authenticator app shows now. Without
+it no token is made: neither an open session nor another token is enough.
 The token (`pa_svc_...`) is shown once, and only its SHA-256 is stored. It works
 for that organisation only, for at most a year, and can be revoked there at any
 time. The audit log names its actions `service:<name>`.
