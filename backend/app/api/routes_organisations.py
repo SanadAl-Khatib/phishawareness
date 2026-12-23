@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.accounts import links
 from app.api import schemas as s
 from app.api.addresses import account_address, add_account
-from app.api.mail_errors import send_or_undo
+from app.api.mail_errors import send_or_undo, written
 from app.api.manage.common import _audit
 from app.api.security import CurrentUser, require_roles
 from app.db import models as m
@@ -85,8 +85,10 @@ def create_organisation(body: s.OrganisationCreate, db: Session = Depends(get_db
     _audit(db, tenant.id, user.email, "create_organisation", detail)
     # the mail and the undo need nothing from the database after the commit
     tenant_id, admin_id = tenant.id, admin.id
-    mail = templates.invite(email, org_name=body.name, role="org_admin", link=links.url(token),
-                            expires_hours=links.TTL_HOURS[m.LinkPurpose.invite])
+    said = {"what": "The administrator's invitation", "undone": "Nothing was created."}
+    mail = written(lambda: templates.invite(
+        email, org_name=body.name, role="org_admin", link=links.url(token),
+        expires_hours=links.TTL_HOURS[m.LinkPurpose.invite]), **said)
     db.commit()                          # saved first: no transaction while mail is sent
 
     def undo(db: Session) -> bool:       # never once its administrator has set up
@@ -100,7 +102,5 @@ def create_organisation(body: s.OrganisationCreate, db: Session = Depends(get_db
         db.query(m.Tenant).filter_by(id=tenant_id).delete(synchronize_session=False)
         _audit(db, None, user.email, "organisation_mail_failed", detail)
         return True
-    where = send_or_undo(db, mail, undo, what="The administrator's invitation",
-                         undone="Nothing was created.",
-                         ref=f"organisation {tenant_id}, account {admin_id}")
+    where = send_or_undo(db, mail, undo, **said, ref=f"organisation {tenant_id}, account {admin_id}")
     return {**_out(db.get(m.Tenant, tenant_id), _counts(db)), "outbox": where != "smtp"}

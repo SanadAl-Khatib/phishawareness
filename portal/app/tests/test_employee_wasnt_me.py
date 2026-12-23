@@ -255,6 +255,24 @@ def test_a_link_that_cannot_be_sent_leaves_the_report_standing(ann, monkeypatch,
     assert any("reset link" in rec.getMessage() and "not sent" in rec.getMessage() for rec in caplog.records)
 
 
+@pytest.mark.parametrize("env,address", [("staging", "http://portal.example.test"),
+                                         ("development", "portal.example.test")])
+def test_a_portal_url_that_cannot_be_linked_is_a_link_not_sent(ann, monkeypatch, caplog, env, address):
+    """Chat 75, H-3 (N3842): the templates refuse such a link, and the email was written after the commit
+    but outside the try that sends it: a plain 500, and nothing told the administrators."""
+    browser = _browser()
+    _sign_in(browser)
+    monkeypatch.setattr(settings, "ENV", env)
+    monkeypatch.setattr(settings, "PORTAL_URL", address)
+    r = _press(browser)
+    assert (r.status_code, r.json()) == (200, {"status": "reported", "link": "not_sent"})
+    assert _user(ann).password_hash == security.RESET_BY_OWNER                 # the report stands
+    assert [s for s in _sessions(ann) if s.revoked_at is None] == []
+    assert len(_events(ann, "wasnt_me_mail_failed")) == 1
+    assert any("reset link was not sent" in rec.getMessage() and "PORTAL_URL" in rec.getMessage()
+               for rec in caplog.records)
+
+
 def test_the_answer_says_not_sent_even_when_its_entry_cannot_be_written(ann, monkeypatch, caplog):
     """The database refuses the entry too: the answer still says the link was not
     sent (never a 500 after the report was committed), the log says both."""

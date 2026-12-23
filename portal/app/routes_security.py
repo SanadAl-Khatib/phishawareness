@@ -22,6 +22,7 @@ code, or asks an administrator.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import delete, select
@@ -157,21 +158,23 @@ def wasnt_me(response: Response, signed=Depends(signed_employee), db: Session = 
         two_step.record(db, user, "wasnt_me", ip=this.ip, session_id=this.id, sessions_ended=ended,
                         devices_forgotten=forgotten, recovery_codes_cancelled=cancelled)
     db.commit()
-    link = _send_link(db, templates.password_reset(user.email, link=links.url(token),
-                                                   expires_hours=links.TTL_HOURS[m.LINK_RESET],
-                                                   set_aside=True,    # not "the password stays" (D1)
-                                                   reason="wasnt_me"),   # its opening says why (G2-F 4)
-                      user.id, where)
+    link = _send_link(db, lambda: templates.password_reset(
+        user.email, link=links.url(token), expires_hours=links.TTL_HOURS[m.LINK_RESET],
+        set_aside=True,                  # not "the password stays" (D1)
+        reason="wasnt_me"),              # its opening says why (G2-F 4)
+        user.id, where)
     two_step.notify(*notices)
     clear_session_cookies(response, sessions.EMPLOYEE)
     return {"status": "reported", "link": link}
 
 
-def _send_link(db: Session, mail: mailer.Mail, user_id: str, where: dict) -> str:
+def _send_link(db: Session, write: Callable[[], mailer.Mail], user_id: str, where: dict) -> str:
     """Send the reset link now (the report is committed and stands either
-    way): "sent", or "not_sent" - logged and on the administrators' list."""
+    way): "sent", or "not_sent" - logged and on the administrators' list. The
+    email is written here too: a PORTAL_URL that the templates refuse is one
+    more reason why it was not sent (N3842)."""
     try:
-        mailer.send(mail)
+        mailer.send(write())
         return "sent"
     except Exception as exc:     # deliberate: whatever broke, the report stands - the answer says so
         log.error("This wasn't me: the reset link was not sent (employee %s) - %s: %s", user_id,

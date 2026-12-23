@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.accounts import links, setup
 from app.api import schemas as s
 from app.api.addresses import account_address, add_account
-from app.api.mail_errors import send_or_undo
+from app.api.mail_errors import send_or_undo, written
 from app.api.manage.common import _audit
 from app.db import models as m
 from app.db.base import get_db
@@ -23,6 +23,7 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/setup", tags=["setup"])
 
 ACTOR = "setup-code"
+WHAT = "The confirmation email"
 
 
 @router.get("/status", response_model=s.SetupStatus, responses=s.refusals(429))
@@ -73,7 +74,8 @@ def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
     # so no transaction can be open while the mail server is talked to
     user_id = user.id
     hours = setup.RECOVERY_HOURS if recovery else links.TTL_HOURS[m.LinkPurpose.setup]
-    mail = templates.setup_confirmation(email, link=links.url(token), expires_hours=hours)
+    mail = written(lambda: templates.setup_confirmation(email, link=links.url(token), expires_hours=hours),
+                   what=WHAT, undone="Nothing was created.")
     db.commit()                          # saved first: no transaction while mail is sent
 
     def undo(db: Session) -> bool:       # never once the account is set up
@@ -86,6 +88,6 @@ def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
         return bool(gone)
     undone = "Nothing was created." + (
         " The earlier setup email no longer works - send the code again." if replaced else "")
-    where = send_or_undo(db, mail, undo, what="The confirmation email", undone=undone,
+    where = send_or_undo(db, mail, undo, what=WHAT, undone=undone,
                          ref=f"account {user_id}")
     return {"sent_to": email, "expires_hours": hours, "outbox": where != "smtp"}

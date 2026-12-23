@@ -1444,9 +1444,10 @@ up by hand in every case.
 - [ ] The addresses people type, both `https`: `CONSOLE_URL` for the console and
   `PORTAL_URL` for the portal. Every emailed link points there. With an address
   that is not `https`, or with the default, no link can be sent: the first
-  set-up, an invitation and "This wasn't me" then end in an error, and the
-  emails with a link do not go out. `PUBLIC_BASE_URL` is the backend's address
-  as GoPhish and the landing pages reach it.
+  set-up, an invitation and a new organisation are refused with a sentence that
+  names `CONSOLE_URL`, and "This wasn't me" takes the sign-ins away but says that
+  its reset link was not sent. `PUBLIC_BASE_URL` is the backend's address as
+  GoPhish and the landing pages reach it.
 - [ ] A mail server for each app: `SMTP_HOST`, `SMTP_FROM` and, where it asks
   for them, `SMTP_USER` and `SMTP_PASSWORD`; for the portal the same names with
   `PORTAL_` in front. The first set-up needs it already. The reset link of "This

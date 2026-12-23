@@ -22,7 +22,7 @@ from app.accounts import links, mfa, sessions
 from app.api import schemas as s
 from app.api import two_step
 from app.api.addresses import account_address, add_account
-from app.api.mail_errors import send_or_undo
+from app.api.mail_errors import send_or_undo, written
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
 from app.api.security import RESET_BY_OWNER, CurrentUser, enforce_tenant, served_department
 from app.db import models as m
@@ -125,7 +125,8 @@ def invite_user(tenant_id: str, body: s.UserInvite,
     _audit(db, tenant_id, user.email, "invite_user", {"email": email, "role": body.role})
     # the mail and the undo need nothing from the database after the commit,
     # so no transaction can be open while the mail server is talked to
-    mail, user_id = _invitation(db, u, token), u.id
+    said = {"what": "The invitation", "undone": "Nothing was created."}
+    mail, user_id = written(lambda: _invitation(db, u, token), **said), u.id
     db.commit()                          # saved first: no transaction while mail is sent
 
     def undo(db: Session) -> bool:       # never an account someone has set up meanwhile
@@ -136,8 +137,7 @@ def invite_user(tenant_id: str, body: s.UserInvite,
         if gone:
             _audit(db, tenant_id, user.email, "invite_mail_failed", {"email": email})
         return bool(gone)
-    where = send_or_undo(db, mail, undo, what="The invitation", undone="Nothing was created.",
-                         ref=f"account {user_id}")
+    where = send_or_undo(db, mail, undo, **said, ref=f"account {user_id}")
     db.refresh(u)
     return s.UserInvited(**_user_out(u).model_dump(), outbox=where != "smtp")
 
@@ -156,13 +156,13 @@ def resend_invite(tenant_id: str, user_id: str,
     token, link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email,
                               revoke_earlier=False)
     link_id, link_at, email, user_ref = link.id, link.created_at, u.email, u.id
-    mail = _invitation(db, u, token)
+    said = {"what": "The invitation", "undone": "The earlier invitation still works."}
+    mail = written(lambda: _invitation(db, u, token), **said)
     _audit(db, tenant_id, user.email, "resend_invite", {"email": email})
     db.commit()                          # saved first: no transaction while mail is sent
     where = send_or_undo(db, mail, _link_taker(link_id, tenant_id, user.email,
                                                "resend_invite_mail_failed", email),
-                         what="The invitation", undone="The earlier invitation still works.",
-                         ref=f"account {user_ref}, link {link_id}")
+                         **said, ref=f"account {user_ref}, link {link_id}")
     links.revoke(db, user_ref, m.LinkPurpose.invite, older_than=link_at)
     db.commit()
     return {"sent_to": email, "outbox": where != "smtp"}
@@ -236,16 +236,16 @@ def reset_password(tenant_id: str, user_id: str,
     token, link = links.issue(db, u, m.LinkPurpose.reset, created_by=user.email,
                               revoke_earlier=False)
     link_id, link_at, email, user_ref = link.id, link.created_at, u.email, u.id
-    mail = templates.password_reset(email, link=links.url(token),
-                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
-                                    set_aside=u.password_hash == RESET_BY_OWNER,   # N120
-                                    reason="admin")                                # G2-F 4
+    said = {"what": "The reset email", "undone": "Any earlier reset link still works."}
+    mail = written(lambda: templates.password_reset(
+        email, link=links.url(token), expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
+        set_aside=u.password_hash == RESET_BY_OWNER,   # N120
+        reason="admin"), **said)                       # G2-F 4
     _audit(db, tenant_id, user.email, "send_reset_link", {"email": email})
     db.commit()                          # saved first: no transaction while mail is sent
     where = send_or_undo(db, mail, _link_taker(link_id, tenant_id, user.email,
                                                "reset_mail_failed", email),
-                         what="The reset email", undone="Any earlier reset link still works.",
-                         ref=f"account {user_ref}, link {link_id}")
+                         **said, ref=f"account {user_ref}, link {link_id}")
     links.revoke(db, user_ref, m.LinkPurpose.reset, older_than=link_at)
     db.commit()
     return {"sent_to": email, "outbox": where != "smtp"}
