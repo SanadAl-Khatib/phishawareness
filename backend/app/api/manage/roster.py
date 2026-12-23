@@ -171,7 +171,9 @@ async def import_roster(tenant_id: str, file: UploadFile = File(...),
     """Bulk-load employees from CSV. Columns:
     full_name,email,department,job_title[,manager_email,seniority_level]
     Existing employees (matched by email) are updated; new ones are created.
-    Credential-like columns are rejected."""
+    A column named exactly like a credential (password, pin, otp, token...)
+    refuses the file; any other the import does not know, `user_password` too,
+    is left out."""
     enforce_tenant(user, tenant_id)
     from app.api.uploads import read_upload_capped
     raw = (await read_upload_capped(file)).decode("utf-8-sig", errors="replace")

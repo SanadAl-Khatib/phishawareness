@@ -1,4 +1,4 @@
-"""API routes: ingestion + scoring.
+"""API routes: ingestion + recompute. The scores are read through routes_dashboard.py.
 
 Endpoints
 ---------
@@ -6,8 +6,7 @@ POST /api/v1/seed/synthetic                     sample data (development, super 
 POST /api/v1/tenants/{tid}/events               ingest a batch of events (JSON)
 POST /api/v1/tenants/{tid}/events/csv           ingest events from a CSV upload
 POST /api/v1/tenants/{tid}/recompute            recompute + cache all scores
-GET  /api/v1/tenants/{tid}/scores               list employee scores
-GET  /api/v1/tenants/{tid}/employees/{eid}/score  one employee, with campaigns
+POST /api/v1/tenants/{tid}/campaigns/{cid}/link  link a campaign to its GoPhish number
 """
 
 from __future__ import annotations
@@ -179,8 +178,9 @@ async def ingest_events_csv(tenant_id: str, file: UploadFile = File(...),
                             db: Session = Depends(get_db),
                             user: CurrentUser = Depends(_EVENTS)):
     """CSV columns: campaign_id,employee_id,event_type,value,breached,occurred_at
-    `value`, `breached`, `occurred_at` are optional. Credential-like columns
-    are rejected."""
+    `value`, `breached`, `occurred_at` are optional. A column named exactly like
+    a credential (password, pin, otp, token...) refuses the file; any other the
+    import does not know, `user_password` too, is left out."""
     enforce_tenant(user, tenant_id)
     from app.api.uploads import read_upload_capped
     raw = (await read_upload_capped(file)).decode("utf-8-sig", errors="replace")

@@ -112,8 +112,9 @@ class Settings:
     # its self-signed admin cert is the norm). 1/0 forces it on/off for all.
     GOPHISH_VERIFY_TLS: bool | None = _optional_bool("GOPHISH_VERIFY_TLS")
     # Extra hosts integrations may call (GoPhish, LDAP), comma-separated;
-    # ".example.com" includes subdomains, "*" allows any. Loopback and the
-    # hosts of GOPHISH_API_URL / LDAP_URI are always allowed (audit H8).
+    # ".example.com" includes subdomains, "*" allows any PUBLIC host. The hosts
+    # of GOPHISH_API_URL / LDAP_URI need no entry, nor does loopback while the
+    # install has one organisation (audit H8; integrations/outbound.py).
     INTEGRATION_HOST_ALLOWLIST: str = os.getenv("INTEGRATION_HOST_ALLOWLIST", "")
     # Entra ID (Azure AD) sync, client-credentials app. Reads metadata only; per-tenant overridable.
     ENTRA_TENANT_ID: str = os.getenv("ENTRA_TENANT_ID", "")
