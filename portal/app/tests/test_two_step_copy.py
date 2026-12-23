@@ -26,13 +26,13 @@ _BACKEND_IMPORTS = (
     "from app.accounts.setup import ALPHABET, LENGTH  # recovery codes look like setup codes\n"
     "from app.crypto import CryptoError\n"
     "from app.db import models as m\n"
-    "from app.timeutil import as_utc\n")
+    "from app.timeutil import AHEAD, as_utc\n")
 _PORTAL_IMPORTS = (
     "from app import models as m\n"
     "from app import sessions\n"
     "from app.accounts import totp\n"
     "from app.crypto import CryptoError\n"
-    "from app.timeutil import as_utc\n")
+    "from app.timeutil import AHEAD, as_utc\n")
 # the backend's setup-code alphabet: the portal has no setup codes, so it is
 # written out here (test_the_recovery_code_alphabet_is_the_backends)
 ALPHABET_LINES = ('ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # 32 symbols: no 0/O, no 1/I\n'
