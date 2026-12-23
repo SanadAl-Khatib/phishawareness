@@ -220,11 +220,14 @@ def read_json(answer: bytes):
         raise GoPhishError(UNREADABLE, may_have_arrived=True) from e
 
 
-def _get(base, key, path, verify, timeout=20):
+SHORT_LIST = "/api/campaigns/summary"
+
+
+def _get(base, key, path, verify):
     if not base or not key:
         raise GoPhishError("GoPhish base URL or API key not configured")
     req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + key})
-    return read_json(ask(req, timeout, verify))
+    return read_json(ask(req, outbound.ANSWER_S if path == SHORT_LIST else 20, verify))      # why: _short
 
 
 def _short(base, key, verify) -> list[dict]:
@@ -232,7 +235,7 @@ def _short(base, key, verify) -> list[dict]:
     people came how far - nobody by name, no event. GoPhish 0.12.1 reads all its recipients several times for
     each campaign of it, so a large one's first byte may take as long as a whole answer (N3965; the guide says
     from which size on, and what makes it quick)."""
-    answer = _get(base, key, "/api/campaigns/summary", verify, timeout=outbound.ANSWER_S)
+    answer = _get(base, key, SHORT_LIST, verify)
     if not isinstance(answer, dict) or "campaigns" not in answer:
         raise GoPhishError(UNREADABLE)
     campaigns = answer["campaigns"] or []
