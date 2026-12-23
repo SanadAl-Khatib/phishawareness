@@ -12,18 +12,9 @@ const PROMPT = "backend/app/ai/prompt.py";
 const RUNS = "backend/app/api/sim_runs.py";
 const LANDING = "backend/app/api/sim_landing.py";
 const MODELS = "backend/app/db/models.py";
-// one bullet of a section, from its bold name to the next bullet at the margin
-const bullet = (name) => {
-  const text = read(DOC);
-  const at = text.indexOf(`\n- **${name}`);
-  expect(at, name).toBeGreaterThan(-1);
-  const rest = text.slice(at + 1);
-  const next = rest.slice(1).search(/\n(?:- \*\*|## )/);
-  return flat(rest.slice(0, next + 1));
-};
-const claude = () => bullet("Claude, the AI provider (Phase 9c):");
-const runs = () => bullet("Local runs (Phase 9c):");
-const remains = () => bullet("Claude and the local runs - what remains (Phase 9c).");
+const claude = () => part(DOC, "### Claude, the AI provider");
+const runs = () => part(DOC, "### Local runs");
+const remains = () => part(DOC, "### Claude and the local runs");
 
 test("the key: the super administrator's, coded, write-only, encrypted, one read - in the two forms accepted", () => {
   const text = claude();
@@ -35,7 +26,7 @@ test("the key: the super administrator's, coded, write-only, encrypted, one read
   expect(form).toBe("sk-ant-(?:api[0-9]{2}|usr)-[A-Za-z0-9_-]{80,300}");
   expect(text).toContain("`sk-ant-api`, two digits and a dash, or `sk-ant-usr-`, then 80 to 300 letters, digits, dashes "
     + "or underscores");
-  expect(bullet("Secrets:")).toContain("`ai_provider.api_key`");
+  expect(part(DOC, "### Stored secrets")).toContain("`ai_provider.api_key`");
 });
 
 test("the call: one fixed address, no redirect, the environment ignored, its deadline", () => {
@@ -127,19 +118,19 @@ test("a local run: ten people on reserved domains, a random id, the PC alone, no
   expect(read(LANDING)).toContain("    return beacon.ingest_beacon(batch, tenant_id, db)\n");
   expect(read(LANDING)).toContain("is_loopback_host(request.client.host)");
   expect(read(LANDING)).toMatch(/SESSION_COOKIES = tuple\(/);
-  expect(text).toMatch(/departmental viewer is refused/);
+  expect(text).toMatch(/department viewer is refused/);
 });
 
 test("the trust boundaries: the run's link in the table, and the console on localhost alone", () => {
   const boundaries = part(DOC, "## 2. Trust boundaries");
-  expect(boundaries).toContain("| A local run's link (`/sim/l?rid=...`, Phase 9c) |");
-  expect(boundaries).toMatch(/\*\*Open the console on `localhost`, never on `127\.0\.0\.1`\*\*/);
+  expect(boundaries).toContain("| A local run's link (`/sim/l?rid=...`) |");
+  expect(boundaries).toContain("### Open the console on `localhost`, not on `127.0.0.1`");
   expect(read("Start-Demo.bat")).toContain('start "" http://localhost:5173');
-  expect(bullet("Inbound ingestion:")).toContain("local run's landing page");
+  expect(runs()).toContain("The public beacon records nothing for a local run that is not running");
 });
 
 test("the deployment checklist has the outbound address, and no long dash came in", () => {
   const list = part(DOC, "## 6. Production deployment checklist");
-  expect(list).toMatch(/- \[ \] Claude \(Phase 9c\)[^[]*outbound HTTPS[^[]*`api\.anthropic\.com`/);
+  expect(list).toContain("- [ ] Claude, where a key is set: outbound HTTPS from the backend to `api.anthropic.com`");
   expect([claude(), runs(), remains()].join(" ")).not.toContain("\u2014");
 });

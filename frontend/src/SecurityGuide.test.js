@@ -1,0 +1,210 @@
+// Phase 11a: SECURITY.md is what a security reviewer and the judges read, so the names and numbers its sentences rest
+// on are held to the code that sets them (the pattern of SecurityClaude.test.js, which holds what it says of Claude and
+// the local runs). The final security review found sentences there that the code had left behind: five endpoints for the
+// portal's token where there were seven, internal hosts that "cannot" be blocked and were, a delete kept for
+// administrators that an operator could make, an outside service nobody was told of (docs-3 to docs-12, be-data-12,
+// po-app-12, po-auth-8, ai-sim-4). The two .env.example files are held here too: every setting the apps read is in them.
+import { expect, test } from "vitest";
+import { flat, number, one, part, read } from "./test/documents.js";
+
+const DOC = "SECURITY.md";
+const PA = "backend/app";
+const PORTAL = "portal/app";
+const section = (name) => part(DOC, name);
+const minutes = (path, name) => Number(one(path, new RegExp(`\\n${name} = timedelta\\(minutes=(\\d+)\\)`)));
+const hours = (path, name) => Number(one(path, new RegExp(`\\n${name} = timedelta\\(hours=(\\d+)\\)`)));
+// a function of a Python file, from its `def` to the next line at the margin
+const body = (path, name) => one(path, new RegExp(`\\ndef ${name}\\(([\\s\\S]*?)(?:\\n(?=[^\\s)])|$)`));
+
+test("the portal's token: the endpoints it opens are the router's, all seven, and the daily bounds are its own", () => {
+  const router = `${PA}/api/routes_portal.py`;
+  const routes = [...read(router).matchAll(/\n@router\.(get|post)\("([^"]+)"/g)].map(([, how, at]) => `\`${how.toUpperCase()} ${at}\``);
+  const text = section("### Service tokens and the portal's token");
+  expect(routes).toHaveLength(7);
+  expect(text).toContain("It opens seven endpoints below `/api/v1/tenants/{tenant_id}/portal`");
+  expect([...text.matchAll(/`(?:GET|POST) \/[^`]+`/g)].map((found) => found[0]).sort()).toEqual([...routes].sort());
+  // ... and each asks for the token
+  expect(read(router).match(/Depends\(require_portal_token\)/g)).toHaveLength(7);
+  expect(text).toContain(`${number(router, "ALERTS_A_DAY")} a day for the organisation (and `
+    + `${number(router, "COUNTRY_ALERTS_A_DAY")} of the two country kinds)`);
+  expect(section("## 2. Trust boundaries")).toContain("The seven endpoints for portals (section 3), and its word counts for the "
+    + "address an administrator signs in from");
+  expect(read(DOC)).not.toMatch(/five endpoints|persists\s+nothing/);
+});
+
+test("a local run's page shows the organisation's id and the beacon token, and the table says so", () => {
+  expect(read(`${PA}/api/sim_landing.py`)).toContain('{"endpoint": SIGNALS, "tenantId": tenant_id, "token": token}');
+  const row = one(DOC, /\n(\| A local run's link [^\n]*)/);
+  expect(row).toContain("The page shows the organisation's id and the beacon token, and nothing of a person");
+  expect(row).not.toContain("reads nothing back");
+});
+
+test("who may delete: an operator the platform's campaigns and people, an administrator alone GoPhish's and accounts", () => {
+  const gate = (file, route) => one(`${PA}/api/manage/${file}.py`,
+    new RegExp(`\\n@router\\.delete\\("${route}"[\\s\\S]*?user: CurrentUser = Depends\\((\\w+)\\)`));
+  expect([gate("campaigns", "/campaigns/{campaign_id}"), gate("roster", "/employees/{employee_id}")]).toEqual(["_MANAGE", "_MANAGE"]);
+  expect([gate("gophish", "/integration/gophish/campaigns/{gophish_id}"), gate("users", "/users/{user_id}")]).toEqual(["_ADMIN", "_ADMIN"]);
+  expect(read(`${PA}/api/manage/common.py`)).toMatch(/\n_MANAGE = require_roles\("org_admin", "operator"\)\n_ADMIN = require_roles\("org_admin"\)\n/);
+  const text = section("### Who may do what");
+  expect(text).toContain("| Delete a campaign in GoPhish itself | yes | no | no |");
+  expect(text).toMatch(/\| Make, change and delete campaigns and people;[^|]*\| yes \| yes \| no \|/);
+  expect(text).toContain("An operator can delete any campaign of the platform with all its events and scores, and any person with theirs.");
+  for (const [file, action] of [["campaigns", "delete_campaign"], ["roster", "delete_employee"]]) {
+    expect(read(`${PA}/api/manage/${file}.py`)).toMatch(new RegExp(`"${action}", \\{"id": \\w+\\}\\)`));       // the id alone
+  }
+});
+
+test("which changes ask for a code, and which do not", () => {
+  const asks = section("### Two-step sign-in");
+  expect(asks).toContain("Inviting an account, changing a role, making a service token and generating a new secret ask for no code (section 5).");
+  expect(section("### Administrators and their sessions")).toContain("Whether these steps should ask for a code is still open.");
+  for (const [file, name] of [["users", "invite_user"], ["users", "update_user"], ["service_tokens", "make_service_token"],
+    ["integration", "rotate_integration_secret"]]) {
+    expect(body(`${PA}/api/manage/${file}.py`, name), name).not.toMatch(/step_up/);
+  }
+  for (const [file, name] of [["manage/users", "reset_two_step"], ["manage/sign_in_countries", "set_sign_in_countries"],
+    ["routes_review", "allow_until"], ["routes_auth", "renew_recovery_codes"], ["routes_auth", "replace_start"]]) {
+    expect(body(`${PA}/api/${file}.py`, name), name).toMatch(/step_up\(/);
+  }
+  // what "This wasn't me" lists of them
+  const days = one(`${PA}/accounts/sign_in_watch.py`, /\nMADE_SINCE = timedelta\(days=(\d+)\)/);
+  expect(section("### The Security page and \"This wasn't me\"")).toContain(`sign-ins of the last ${days} days made and still stands`);
+});
+
+test("the numbers of a sign-in: the password's rounds, a session's ends, the tries and the pauses", () => {
+  expect(section("### Passwords")).toContain(`PBKDF2-HMAC-SHA256 with ${number(`${PA}/api/security.py`, "_PBKDF2_ROUNDS").toLocaleString("en-US")} rounds`);
+  expect(number(`${PORTAL}/security.py`, "_ROUNDS")).toBe(number(`${PA}/api/security.py`, "_PBKDF2_ROUNDS"));
+  for (const sessions of [`${PA}/accounts/sessions.py`, `${PORTAL}/sessions.py`]) {
+    expect(section("### Sessions")).toContain(`A session ends ${minutes(sessions, "IDLE")} minutes after its last request and `
+      + `${hours(sessions, "ABSOLUTE")} hours after the sign-in at the latest`);
+  }
+  const mfa = `${PA}/accounts/mfa.py`;
+  const text = section("### Two-step sign-in");
+  expect([number(mfa, "LOCK_AFTER"), number(mfa, "DAY_AFTER")]).toEqual([10, 30]);
+  expect(read(mfa)).toContain("LOCK_FOR = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4), timedelta(hours=24))");
+  expect(text).toContain("Ten wrong codes within 15 minutes, or thirty within a day, pause the account's code checks");
+  expect(text).toMatch(/The first pause lasts 15 minutes\. One that follows [^.]* lasts an hour, the next 4 hours, and then 24 hours each time/);
+  expect(text).toContain(`takes ${number(mfa, "TRIES_PER_SIGN_IN")} tries`);
+  // the kind of browser alone is compared, never its version (sessions.ua_family)
+  expect(section("### New devices, \"This wasn't me\" and the emails")).toContain("compares the kind of browser and of system");
+  expect(read(`${PA}/accounts/sessions.py`)).toMatch(/browser and system families only, never\s+versions/);
+});
+
+test("the password check: what goes to Have I Been Pwned, and the two switches", () => {
+  const text = section("### Passwords");
+  for (const app of [PA, PORTAL]) expect(text).toContain(`\`${one(`${app}/accounts/breach.py`, /\nAPI = "([^"]+)"/)}\``);
+  expect(read(`${PA}/accounts/breach.py`)).toContain("_ask, digest[:5])");
+  expect(text).toContain("Only the first five characters of the password's SHA-1 leave the server");
+  expect(text).toContain("`PASSWORD_BREACH_CHECK=local`");
+  expect(text).toContain("`PORTAL_PASSWORD_BREACH_CHECK=local`");
+  expect(read(`${PORTAL}/config.py`)).toContain('os.getenv("PORTAL_PASSWORD_BREACH_CHECK", "hibp")');
+});
+
+test("the stored secrets it lists are every encrypted column of both databases, by table and name", () => {
+  // each class of the models with its table and its EncryptedSecret columns (AIKeySecret is one)
+  const columns = (path) => read(path).split(/\nclass /).slice(1).flatMap((held) => {
+    const table = held.match(/__tablename__ = "(\w+)"/)?.[1];
+    return [...held.matchAll(/\n {4}(\w+): Mapped\[[^\]]*\] = mapped_column\((?:EncryptedSecret|AIKeySecret)\b/g)].map((found) => [table, found[1]]);
+  });
+  const text = section("### Stored secrets");
+  const [backend, portal] = [columns(`${PA}/db/models.py`), columns(`${PORTAL}/models.py`)];
+  expect(backend.filter(([table]) => table === "tenants")).toHaveLength(6);
+  expect([backend.length, portal.length]).toEqual([9, 5]);
+  for (const [table, name] of [...backend, ...portal]) {
+    const said = table === "tenants" || name === "pending_secret" ? `\`${name}\`` : `\`${table}.${name}\``;
+    expect(text, `${table}.${name}`).toContain(said);
+  }
+  // ... and each .env.example says them where it says what the key is for (docs-10)
+  const [mine, theirs] = ["backend/.env.example", "portal/.env.example"].map((path) => flat(read(path).replace(/^#/gm, "")));
+  for (const [table, name] of backend) expect(mine, `${table}.${name}`).toContain(table === "tenants" ? name : table);
+  for (const [table, name] of portal) expect(theirs, `${table}.${name}`).toContain(table);
+});
+
+test("connections to outside: the lists of hosts, the certificates, the ends of an answer", () => {
+  const text = section("### Connections to outside services");
+  expect(read(`${PA}/integrations/outbound.py`)).toContain("settings.INTEGRATION_HOST_ALLOWLIST");
+  expect(text).toContain("`INTEGRATION_HOST_ALLOWLIST`");
+  expect(read(`${PORTAL}/outbound.py`)).toContain("settings.TICKET_HOST_ALLOWLIST");
+  expect(text).toContain("`PORTAL_TICKET_HOST_ALLOWLIST`");
+  expect(read(`${PA}/integrations/outbound.py`)).toMatch(/if entry == "\*" and not all\(a\.is_global for a in addrs\):\n {12}return False/);
+  expect(text).toContain("`*` means any public host");
+  // unset, the certificate is checked on every host but this computer
+  expect(one(`${PA}/integrations/outbound.py`, /\ndef verify_tls_default\([\s\S]*?\n {4}return (not [^\n]*)/)).toBe("not is_loopback(host_of(url))");
+  expect(text).toContain("The certificate of a GoPhish or LDAP server is checked for every host but `localhost`");
+  expect(text).toContain(`${number(`${PA}/integrations/outbound.py`, "ANSWER_S")} seconds and 50 MB for GoPhish, Entra and LDAP`);
+  expect(read(`${PA}/integrations/outbound.py`)).toContain("\nANSWER_BYTES = 50 * 1024 * 1024\n");
+  expect(text).toContain(`${one(`${PORTAL}/ticket.py`, /\nCALL_S = (\d+)\.0/)} seconds for the ticketing system`);
+  for (const host of one(`${PA}/integrations/entra.py`, /\n_ALLOWED_HOSTS = \{([^}]*)\}/).match(/[\w.]+\.com/g)) {
+    expect(text).toContain(`\`${host}\``);
+  }
+  expect(read(DOC)).not.toMatch(/do\s+not\s+\(and\s+cannot\)\s+block/);
+});
+
+test("the egress list of the checklist names every fixed outside host of the code", () => {
+  const hosts = [[`${PA}/accounts/breach.py`, "API"], [`${PA}/countries/refresh.py`, "URL"], [`${PA}/countries/lookup.py`, "API"],
+    [`${PA}/ai/client.py`, "BASE_URL"], [`${PA}/integrations/entra.py`, "GRAPH"], [`${PA}/integrations/entra.py`, "LOGIN"]]
+    .map(([path, name]) => new URL(one(path, new RegExp(`\\n${name} = "(https://[^"]+)"`))).host);
+  const list = section("## 6. Production deployment checklist");
+  expect(new Set(hosts).size).toBe(6);
+  for (const host of hosts) expect(list, host).toContain(`\`${host}\``);
+});
+
+test("a setting this document names is one the code reads, and the two examples name every one it reads", () => {
+  const code = [`${PA}/config.py`, `${PORTAL}/config.py`, "docker-compose.yml", `${PA}/ai/client.py`].map(read).join("\n");
+  const named = new Set([...read(DOC).matchAll(/`([A-Z][A-Z_]{3,})(?:=[^`]*)?`/g)].map((found) => found[1]));
+  for (const name of ["GET", "HEAD", "OPTIONS", "ENV"]) named.delete(name);
+  // uvicorn's own, which run_api.bat and run_portal.bat hand to it
+  expect(read("backend/scripts/api_start.py")).toContain("FORWARDED_ALLOW_IPS");
+  named.delete("FORWARDED_ALLOW_IPS");
+  expect(named.size).toBeGreaterThan(40);
+  expect([...named].filter((name) => !code.includes(name))).toEqual([]);
+  // docs-3, docs-8: a setting that stood in no example file was one nobody could know of
+  const reads = (path) => [...read(path).matchAll(/(?:getenv|_switch|_optional_bool|environ\.get|environ)[([]"([A-Z_]+)"/g)].map((found) => found[1]);
+  const missing = (path, example, but) => [...new Set(reads(path))].filter((name) => !but.includes(name) && !new RegExp(`^(# )?${name}=`, "m").test(read(example)));
+  expect(missing(`${PA}/config.py`, "backend/.env.example", ["USE_DOTENV"])).toEqual([]);              // the tests' own switches
+  expect(missing(`${PORTAL}/config.py`, "portal/.env.example", ["PORTAL_USE_DOTENV", "ENV", "PORTAL_PORT"])).toEqual([]);
+});
+
+test("what every ENV but development turns on, and what asks for production itself", () => {
+  const text = section("### Outside a development environment");
+  for (const config of [`${PA}/config.py`, `${PORTAL}/config.py`]) {
+    const words = one(config, /def is_development\(self\)[\s\S]*?\.strip\(\)\.lower\(\) in \(([^)]*)\)/).match(/\w+/g);
+    for (const word of words) expect(text).toContain(`\`${word}\``);
+    expect(words).toHaveLength(4);
+    expect(read(config)).toContain("return 0 if self.is_development() else 60");
+  }
+  expect(text).toContain("The `Secure` and `__Host-` cookies, `Strict-Transport-Security` and the missing `/docs` need `production` (or `prod`) itself.");
+  for (const security of [`${PA}/api/security.py`, `${PORTAL}/security.py`]) {
+    expect(read(security)).toContain('return f"__Host-{name}" if settings.is_production() else name');
+  }
+  expect(section("### Rate limits")).toContain("a budget of 60 requests a minute for each address");
+  expect([number(`${PA}/api/ratelimit.py`, "WIDE_FACTOR"), number(`${PORTAL}/middleware.py`, "WIDE_FACTOR")]).toEqual([10, 10]);
+  expect(section("### Rate limits")).toContain("a /64 has the budget of one IPv4 address, and a whole /48 ten times that");
+});
+
+test("the limits it admits are the code's: no page for the audit log, addresses in the access log, no account deleted", () => {
+  const limits = section("### Administrators and their sessions");
+  expect(limits).toContain("The backend's audit log has no page and no export.");
+  for (const file of ["routes_dashboard", "routes", "routes_security", "routes_review", "manage/integration", "manage/users"]) {
+    expect(read(`${PA}/api/${file}.py`), file).not.toMatch(/@router\.get\("[^"]*audit/);
+  }
+  expect(limits).toContain("The portal has no button that deletes an account.");
+  for (const file of ["routes_admin", "leavers", "remediation"]) expect(read(`${PORTAL}/${file}.py`), file).not.toMatch(/delete\(m\.PortalUser\)|db\.delete\(u/);
+  expect(section("### Running a server")).toContain("(`/employees/by-email?email=...`)");
+  expect(read(`${PORTAL}/pa_client.py`)).toMatch(/employees\/by-email",\n\s+params=\{"email": email\}/);
+  // the beacon says nothing of an id it does not know: only GoPhish's webhook is logged and audited (annex row D18)
+  expect(section("### Events from outside")).toContain("says nothing about an unknown one in the log either");
+  expect(one(`${PA}/integrations/beacon.py`, /\n {4}if target is None:\n([\s\S]*?)\n {4}else:/)).not.toMatch(/log\.|AuditLog/);
+});
+
+test("no sentence of a state that is over: a signed token, a count of September, an audit still to be wired in", () => {
+  const text = flat(read(DOC));
+  expect(text).not.toMatch(/JWT/);
+  expect(text).not.toMatch(/\b\d[\d,]* (?:automated )?tests\b/);           // the counts stand in docs/Evaluation.md, with their date
+  expect(section("## 7. Testing and dependency audit")).toContain("`docs/Evaluation.md`, section 5");
+  const ci = read(".github/workflows/ci.yml");
+  expect([/pip-audit -r requirements\.txt/.test(ci), /npm audit --audit-level=high/.test(ci)]).toEqual([true, true]);
+  expect(section("## 7. Testing and dependency audit")).toContain("fails from the level \"high\" on");
+  expect(section("## 8. Reporting a weakness")).not.toMatch(/pip-audit|npm audit/);
+  expect(text).not.toMatch(/\u2014|Phase \d|\bN\d{3,4}\b|\bFX\d|Gate \d/);
+});

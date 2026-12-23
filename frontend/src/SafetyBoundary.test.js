@@ -12,8 +12,6 @@ const README = "README.md";
 const SCHEMAS = "backend/app/api/schemas.py";
 // an .env.example, each line's leading "#" taken off and the lines joined
 const comments = (path) => flat(read(path).replace(/^#/gm, ""));
-// one bullet of a document, from its bold name to the next bullet at the margin
-const bulletOf = (path, name) => flat(one(path, new RegExp(`\\n(- \\*\\*${name}[\\s\\S]*?)\\n(?:- \\*\\*|## )`)));
 
 test("no statement says any more that nothing here writes a lure", () => {
   const OLD = [
@@ -74,7 +72,7 @@ test("what a target types: what our own ways in keep is code, and what a script 
   }
   const guide = part("docs/GoPhish_Integration.md", "## 6. ");
   expect(guide).not.toContain("no free-text content is accepted");
-  for (const [text, where] of [[scope, README], [guide, "the guide"], [bulletOf("SECURITY.md", "Validation:"), "SECURITY.md"]]) {
+  for (const [text, where] of [[scope, README], [guide, "the guide"], [part("SECURITY.md", "### Input validation"), "SECURITY.md"]]) {
     expect(text, where).toMatch(/name is or holds a credential's word \([^)]*\)(?: is refused)?, however deep it stands/);
     expect(text, where).toMatch(/under (?:any )?other names? (?:is|are) kept as sent/);
     expect(text, where).toMatch(/must (?:never send anything|send nothing) a person typed/);
@@ -104,7 +102,7 @@ test("a script's own data: the names refused and how much of it is read, as the 
   const tried = read("backend/app/tests/test_event_metadata_names.py");
   const examples = { user_password: "password", smsOTP: "otp", token_count: "token", card_id: "card" };
   for (const [text, where] of [[part(README, "## Scope & the safety boundary"), README],
-    [part("docs/GoPhish_Integration.md", "## 6. "), "the guide"], [bulletOf("SECURITY.md", "Validation:"), "SECURITY.md"]]) {
+    [part("docs/GoPhish_Integration.md", "## 6. "), "the guide"], [part("SECURITY.md", "### Input validation"), "SECURITY.md"]]) {
     for (const [name, word] of Object.entries(examples)) {
       expect(text, where).toContain(`\`${name}\``);
       expect(words(SCHEMAS, "_FORBIDDEN_KEYS")).toContain(word);
@@ -155,7 +153,7 @@ test("a field with a credential's name: which way in refuses it, and which drops
   const guide = part("docs/GoPhish_Integration.md", "## 6. ");
   expect(boundaries).not.toMatch(/ingestion endpoints refuse a field/);
   expect(scope).not.toMatch(/A CSV column with a credential's name is refused/);
-  expect(bulletOf("SECURITY.md", "Inbound ingestion:")).not.toMatch(/reject credential-shaped fields/);
+  expect(part("SECURITY.md", "### Events from outside")).not.toMatch(/reject credential-shaped fields/);
   // the events API: the event and the list of events take any field and keep those they know, which the guide names
   const fields = [...one(SCHEMAS, /\nclass EventIn\(BaseModel\):([\s\S]*?)\n\n/).matchAll(/^ {4}(\w+): /gm)].map((field) => field[1]);
   const own = fields.filter((field) => field !== "event_metadata").map((field) => `\`${field}\``);
@@ -192,7 +190,8 @@ test("the audit log of a local run: each event that is added, and no row for a l
   expect(read("backend/app/integrations/recipients.py")).toMatch(/and _raise_longest\([^\n]*\):\n {12}continue\n {8}db\.add\(m\.InteractionEvent\([\s\S]*?\n {8}added \+= 1\n/);
   // ... so what the beacon stores is on it: only what it cannot place is not
   expect(security).not.toContain("The beacon path deliberately writes no audit row -");
-  expect(security).toContain("The beacon path deliberately writes no audit row for them -");
+  expect(security).toContain("The beacon path deliberately writes no audit row for them, because its token stands in a "
+    + "public page");
 });
 
 // H-c, the final review's CC-2: both said that a local run's draft is the only phishing email the platform writes. The AI

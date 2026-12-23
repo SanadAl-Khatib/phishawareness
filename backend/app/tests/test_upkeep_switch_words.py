@@ -173,4 +173,4 @@ def test_the_backend_env_example_and_the_guides_say_the_off_words():
             "log says so when the job starts). That is only for the tests: without it nothing above "
             "happens.") in guide
     security = _text(ROOT / "SECURITY.md")
-    assert "(`UPKEEP`, `PORTAL_UPKEEP` - on unless 0 / false / no / off; off only in the tests)" in security
+    assert "(`UPKEEP`, `PORTAL_UPKEEP`: on unless 0 / false / no / off; off only in the tests)" in security
