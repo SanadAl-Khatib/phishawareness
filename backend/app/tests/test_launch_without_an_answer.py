@@ -26,8 +26,7 @@ LAUNCH = {"name": "Spring", "template": "T", "page": "P", "smtp": "S", "group": 
           "tier": 3, "attack_vector": "link_only", "authorized": True}
 MAY = ("GoPhish did not confirm this launch - Tier 3, link_only -, and it may have gone out. Do not launch "
        "it again before an administrator's Sync now shows whether it did. Sync now gives it Tier 2, "
-       "credential_harvest: change that to Tier 3, link_only through the API afterwards - the console's "
-       "Campaigns page cannot.")
+       "credential_harvest: change that to Tier 3, link_only with Edit in Manage > Campaigns afterwards.")
 
 
 @contextmanager

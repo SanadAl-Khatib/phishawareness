@@ -69,11 +69,13 @@ export default function ManageCampaigns({ tenantId }) {
     setErr(""); setOk("");
     setEditing(campaign);
   }
-  // Saved: the dialog goes, and the focus is back on the row's button. The row shows the old tier until the list is
-  // read again, so no row action starts before that.
-  async function edited(said) {
-    setRowBusy(`edit:${editing.id}`);
+  // Saved: the dialog goes, and the focus is back on the row's button. The row has what was sent at once, should the
+  // list not be read again; no row action starts before it is. Nothing sent (`change` is empty): read again all the same.
+  async function edited(said = "", change = {}) {
+    const { id } = editing;
+    setRowBusy(`edit:${id}`);
     setEditing(null);
+    setRows((all) => all.map((c) => (c.id === id ? { ...c, ...change } : c)));
     await load();
     setOk(said);
     setRowBusy("");
@@ -219,7 +221,7 @@ export default function ManageCampaigns({ tenantId }) {
         )}
       </ScrollBox>
 
-      {editing && <EditCampaign tenantId={tenantId} campaign={editing} onSaved={edited}
+      {editing && <EditCampaign tenantId={tenantId} campaign={editing} onSaved={edited} onUnchanged={() => edited()}
                                 onCancel={() => setEditing(null)} />}
     </div>
   );

@@ -158,6 +158,21 @@ describe.each([["an invitation", INVITE], ["a new organisation", CREATE], ["a ne
       await send("000000");
       await alertSays(`${LOCKED_SAID} Try again after ${checkedAgain(until)}.`);
       form.kept();
+      expect(field()).toHaveValue("");              // no code outlives a lock (N3949)
+    });
+
+    // chat 77 (N3949): the server may have made it - the same code again would count as a wrong one
+    test("no answer at all: the code may have been used, so the field is emptied", async () => {
+      const { send } = await opened(form, form.made);
+      const fake = globalThis.fetch;
+      vi.stubGlobal("fetch", async (url, opts = {}) => {
+        if (opts.method === "POST") throw new TypeError("Failed to fetch");
+        return fake(url, opts);
+      });
+      await send("123456");
+      await waitFor(() => expect(field()).toHaveValue(""));
+      expect(field()).not.toHaveAttribute("aria-invalid");
+      form.kept();
     });
 
     test("a refusal that came before the code was looked at: the code stays, and goes again", async () => {

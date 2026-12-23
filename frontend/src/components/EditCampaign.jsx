@@ -8,9 +8,10 @@ export const vectorWords = (vector) => vector.replace(/_/g, " ");
 
 // A campaign's tier and attack vector, corrected after it was made (N3942): a GoPhish sync gives a campaign it does not
 // know Tier 2 and credential harvest, and the tier moves people's scores. Never a local run's: both are what its drafts
-// were written for (backend sim_guards.refuse_edit). `campaign`: its row; `onSaved(said)`: saved - what it is now, in
-// words; `onCancel()`: closed, nothing sent.
-export default function EditCampaign({ tenantId, campaign, onSaved, onCancel }) {
+// were written for (backend sim_guards.refuse_edit). `campaign`: its row; `onSaved(said, change)`: saved - what it is
+// now, in words, and what was sent; `onUnchanged()`: Save with nothing changed against the row, which may be older than
+// the campaign (N3948); `onCancel()`: closed, nothing sent.
+export default function EditCampaign({ tenantId, campaign, onSaved, onUnchanged, onCancel }) {
   const ids = useId();
   const [tier, setTier] = useState(campaign.tier);
   const [vector, setVector] = useState(campaign.attack_vector);
@@ -26,7 +27,7 @@ export default function EditCampaign({ tenantId, campaign, onSaved, onCancel }) 
     if (tier !== campaign.tier) change.tier = tier;
     if (vector !== campaign.attack_vector) change.attack_vector = vector;
     if (!Object.keys(change).length) {
-      onCancel();
+      onUnchanged();
       return;
     }
     setErr("");
@@ -40,7 +41,7 @@ export default function EditCampaign({ tenantId, campaign, onSaved, onCancel }) 
     }
     const now = [change.tier && `Tier ${change.tier}`, change.attack_vector && vectorWords(change.attack_vector)];
     onSaved(`Saved "${campaign.name}": ${now.filter(Boolean).join(", ")}.`
-      + (change.tier ? " Scores refresh on Recompute." : ""));
+      + (change.tier ? " Scores refresh on Recompute." : " Their details refresh on Recompute."), change);
   }
 
   function cancel() {
@@ -51,7 +52,8 @@ export default function EditCampaign({ tenantId, campaign, onSaved, onCancel }) 
     <Dialog title={`Edit "${campaign.name}"`} describedBy={`${ids}-text`} onCancel={cancel}>
       <p id={`${ids}-text`}>
         A new tier can change the scores of the people in this campaign at the next Recompute, or at the nightly one.
-        A new attack vector changes no score; it moves the &quot;reached&quot; percentage in their details.
+        A new attack vector changes no score; it moves the &quot;reached&quot; percentage in their details, also at
+        the next Recompute.
       </p>
       <form onSubmit={submit}>
         <div className="field">

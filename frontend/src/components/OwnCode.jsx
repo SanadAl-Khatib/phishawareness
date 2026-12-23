@@ -5,16 +5,16 @@ import { focusIsStill, useTypedSecret } from "../hooks.js";
 // The code of the administrator's OWN authenticator that a change asks for (a step-up): someone's two-step sign-in
 // reset (Phase 6b) and, since the gate of 23 December 2026, an invitation, a new organisation, a service token and a new
 // secret - a session alone, left open or stolen, makes none of them. `useOwnCode()` holds the field for the form it is
-// in; <OwnCode> draws it, the form's last one (CodeDialog: a dialog that asks for nothing else). What is typed is in the field alone (useTypedSecret): a recovery code
-// typed there by mistake is refused and stays good.
+// in; <OwnCode> draws it, the form's last one (CodeDialog: a dialog that asks for nothing else). What is typed is in the
+// field alone (useTypedSecret): a recovery code typed there by mistake is refused and stays good.
 // * `typed`: is there a code to send?  `read()`: the code.  `drop()`: the form is closed, or its change was made.
 // * `sending()`: a new try - the last one's mark goes.
 // * `refused(ex, from)`: what a refusal leaves of the code. The server asks for it last, so after any other refusal (an
 //   address that is taken) it is still good and stays. It is used up, or may be, after a wrong code, after the code to
 //   go on (api.js NOT_RESENT, N125 - the focus comes once that question's dialog has given it back), after a yes that
-//   could not be read, and after a server error that is not "busy": an invitation's email is sent last, once the code
-//   was taken. Then the field is emptied for the next one and has the focus - unless the person moved it (`from`).
-const used = (ex) => ex.code === "wrong_code" || ex.code === NOT_RESENT
+//   could not be read or no answer at all, and after a server error that is not "busy": an invitation's email is sent
+//   last, once the code was taken. No code outlives a lock (N3949). Then the field is emptied for the next one and has the focus - unless the person moved it (`from`).
+const used = (ex) => ["wrong_code", "locked", NOT_RESENT].includes(ex.code) || ex.status === 0
   || (ex.status >= 200 && ex.status < 300) || (ex.status >= 500 && !ex.busy);
 
 export function useOwnCode() {
@@ -65,7 +65,8 @@ export default function OwnCode({ id, own, errId, missing = "", className = "for
         }}
       />
       <div id={`${id}-hint`} className="field-hint">
-        It proves that it is you doing this. A recovery code does not work here.
+        It proves that it is you doing this. Each code works once: after your sign-in or another change, wait for the
+        next one. A recovery code does not work here.
       </div>
       {missing && <span id={`${id}-missing`} className="field-err">{missing}</span>}
     </div>

@@ -124,7 +124,7 @@ def a_launch_beside_nothing_records_its_campaign_and_everybody() -> None:
         _expect((r.status_code, r.json()["gophish_id"], r.json()["status"], r.json()["warning"]),
                 (200, launch.gid, "In progress", None if not known else
                  "This campaign was on record here already, as Tier 2, credential_harvest: change that to "
-                 "Tier 1, link_only through the API - the console's Campaigns page cannot."))
+                 "Tier 1, link_only with Edit in Manage > Campaigns."))
         launch.holds(launch.ann, launch.bo)
         with base.SessionLocal() as s:
             c = s.get(m.Campaign, r.json()["local_campaign_id"])
@@ -143,7 +143,7 @@ def a_launch_on_record_already_as_it_was_launched_needs_no_warning() -> None:
         launch = Launch(known=True, tier=tier, vector=vector)
         with launch.gophish():
             said = launch.ask().json()["warning"]
-        assert f"change that to Tier {tier}, {vector} through the API" in said, said
+        assert f"change that to Tier {tier}, {vector} with Edit in" in said, said
 
 
 def a_person_deleted_as_a_launch_records_its_recipients_waits_for_it() -> None:
@@ -232,7 +232,7 @@ def a_launch_that_cannot_be_recorded_at_all_says_not_to_launch_it_again() -> Non
         as_synced = (tier, vector) == (2, "credential_harvest")
         if not as_synced:
             said += (f" Sync now gives it Tier 2, credential_harvest: change that to Tier {tier}, {vector} "
-                     "through the API afterwards - the console's Campaigns page cannot.")
+                     "with Edit in Manage > Campaigns afterwards.")
         _expect((r.status_code, r.json()), (503, {"detail": said}))
         ((line, *values),) = [call.args for call in logged.call_args_list]
         _expect(line % tuple(values),

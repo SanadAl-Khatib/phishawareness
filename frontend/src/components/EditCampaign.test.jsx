@@ -20,7 +20,8 @@ const RUN = { ...SYNCED, id: "r1", name: "Payroll check", external_ref: null, lo
 const REFUSED = { status: 422, body: { detail: "a GoPhish campaign sends one template and one landing page - choose its "
   + "real attack vector instead of 'mixed'" } };
 const SCORES = "A new tier can change the scores of the people in this campaign at the next Recompute, or at the nightly "
-  + "one. A new attack vector changes no score; it moves the \"reached\" percentage in their details.";
+  + "one. A new attack vector changes no score; it moves the \"reached\" percentage in their details, also at "
+  + "the next Recompute.";
 
 const rowOf = async (name) => within((await screen.findByRole("rowheader", { name })).closest("tr"));
 const choices = (select) => within(select).getAllByRole("option").map((o) => o.textContent);
@@ -82,7 +83,7 @@ describe("the form", () => {
 describe("Save", () => {
   test.each([
     ["the tier", { tier: 3 }, "Tier 3. Scores refresh on Recompute."],
-    ["the vector", { attack_vector: "attachment_download" }, "attachment download."],
+    ["the vector", { attack_vector: "attachment_download" }, "attachment download. Their details refresh on Recompute."],
     ["both", { tier: 1, attack_vector: "link_only" }, "Tier 1, link only. Scores refresh on Recompute."],
   ])("sends only what changed - %s -, says it in the status line, and gives the row's button the focus", async (_, change, said) => {
     const saved = { ...SYNCED, ...change };
@@ -100,14 +101,28 @@ describe("Save", () => {
     expect(cells.slice(0, 2)).toEqual([`T${saved.tier}`, saved.attack_vector.replace(/_/g, " ")]);
   });
 
-  test("with nothing changed closes and sends nothing", async () => {
-    const { server, user, from, tier, save } = await open({ [LIST]: { body: [SYNCED] } });
+  // chat 77 (N3948): the row may be older than the campaign - somebody else has set Tier 3 meanwhile
+  test("with nothing changed closes, sends nothing, and reads the list again", async () => {
+    const { server, user, from, tier, save } = await open({
+      [LIST]: [{ body: [SYNCED] }, { body: [{ ...SYNCED, tier: 3 }] }] });
     await user.selectOptions(tier, "3");
     await user.selectOptions(tier, "2");
     await user.click(save);
     await closed();
     expect(from).toHaveFocus();
-    expect(server.requests.map((r) => r.method)).toEqual(["GET"]);
+    expect(await screen.findByRole("cell", { name: "T3" })).toBeInTheDocument();
+    expect(server.requests.map((r) => r.method)).toEqual(["GET", "GET"]);
+  });
+
+  test("the row has what was saved, even where the list cannot be read again", async () => {
+    const { user, tier, save } = await open({
+      [LIST]: [{ body: [SYNCED] }, { status: 500, body: { detail: "The list could not be read." } }],
+      [SAVE]: { body: { ...SYNCED, tier: 3 } } });
+    await user.selectOptions(tier, "3");
+    await user.click(save);
+    await closed();
+    expect(await screen.findByText("The list could not be read.")).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "T3" })).toBeInTheDocument();
   });
 
   test("refused: the dialog says why, what was chosen stays, and it can be tried again", async () => {

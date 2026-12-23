@@ -294,13 +294,12 @@ LAUNCH_NOT_CONFIRMED = ("GoPhish did not confirm this launch - Tier {tier}, {vec
 RECIPIENTS_NOT_RECORDED = ("The campaign is recorded here, but its recipients could not be: an "
                            "administrator's Sync now adds them.")
 # a sync knows neither the tier nor the vector chosen at the launch, and the campaign is scored by the ones on
-# record (Phase 9c, I-b; N3727). The console's Campaigns page shows them; only the API's edit changes them
+# record (Phase 9c, I-b; N3727). Edit in the console's Campaigns page changes them (N3942)
 SYNCED_AS = (2, m.AttackVector.credential_harvest)      # what gophish_sync.sync_tenant gives a new one
-_CHANGE = "change that to Tier {tier}, {vector} through the API"
-SYNCED_OTHERWISE = ("Sync now gives it Tier {as_tier}, {as_vector}: " + _CHANGE
-                    + " afterwards - the console's Campaigns page cannot.")
-RECORDED_OTHERWISE = ("This campaign was on record here already, as Tier {as_tier}, {as_vector}: " + _CHANGE
-                      + " - the console's Campaigns page cannot.")
+_CHANGE = "change that to Tier {tier}, {vector} with Edit in Manage > Campaigns"
+SYNCED_OTHERWISE = ("Sync now gives it Tier {as_tier}, {as_vector}: " + _CHANGE + " afterwards.")
+RECORDED_OTHERWISE = ("This campaign was on record here already, as Tier {as_tier}, {as_vector}: "
+                      + _CHANGE + ".")
 
 
 def _unless_as_launched(words: str, recorded: tuple, launched: tuple) -> str | None:
