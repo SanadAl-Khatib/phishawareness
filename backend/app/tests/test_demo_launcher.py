@@ -282,7 +282,7 @@ def test_the_launcher_checks_the_keys_and_ports_then_seeds_at_every_start():
 
 def test_the_launcher_starts_the_api_and_the_console_and_nothing_else():
     """The API on 127.0.0.1:8000, through the script that takes the start's lock for as long as it runs
-    (I-c, N3730); the console with `npm run dev` itself - Vite, never --host, never
+    (I-c, N3730); the console with Vite by node itself, as run_web.bat starts it - never --host, never
     run_web.bat (its npm ci); no GoPhish, no portal; the console opened on http://localhost:5173, never
     127.0.0.1 (decision 18)."""
     lines = _lines()
@@ -291,7 +291,8 @@ def test_the_launcher_starts_the_api_and_the_console_and_nothing_else():
     assert starts == [
         'start "PhishAwareness demo - API" /d "%~dp0backend" cmd /k ".venv\\Scripts\\python.exe '
         'scripts\\demo_api.py --host 127.0.0.1 --port 8000"',
-        'start "PhishAwareness demo - console" /d "%~dp0frontend" cmd /k "npm run dev -- --strictPort"',
+        'start "PhishAwareness demo - console" /d "%~dp0frontend" cmd /k '
+        '"node node_modules\\vite\\bin\\vite.js --strictPort"',
         'start "" http://localhost:5173',
     ]
     wait = _index(lines, "demo_ready.py --wait")
@@ -302,6 +303,37 @@ def test_the_launcher_starts_the_api_and_the_console_and_nothing_else():
     for never in ("gophish", "portal", "8100", "3333", "run_web", "run_api", "0.0.0.0", "127.0.0.1:5173"):
         assert never not in commands, never
     assert "--host" not in starts[1]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe")
+@pytest.mark.parametrize("name", ["with space (1)", "R&D x", "a %ODDNAME% b", "up^caret"])
+def test_its_two_windows_start_whatever_the_folder_is_called(tmp_path, monkeypatch, name):
+    """Start-5 of the check of the fixes (N3854): in a folder with an "&" in its path `npm run dev` starts
+    nothing, because of the file npm starts Vite through. The two start lines themselves, without the windows
+    (/b /wait, cmd /c), on stand-ins that say where they run; node is the real one."""
+    monkeypatch.setenv("ODDNAME", "elsewhere")
+    folder = tmp_path / name
+    bin_ = folder / "frontend" / "node_modules" / "vite" / "bin"
+    bin_.mkdir(parents=True)
+    (bin_ / "vite.js").write_text("console.log('vite', process.argv.slice(2).join(' '), 'in', process.cwd())",
+                                  encoding="ascii")
+    scripts = folder / "backend" / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "demo_api.py").write_text("import os, sys\nprint('api', *sys.argv[1:], 'in', os.getcwd())",
+                                         encoding="ascii")
+    starts = [line for line in _lines() if line.startswith('start "PhishAwareness demo - ')]
+    lines = [re.sub(r'^start ("[^"]+")', r"start \1 /b /wait", line).replace(" cmd /k ", " cmd /c ")
+             .replace(".venv\\Scripts\\python.exe", Path(sys.executable).as_posix().replace("/", "\\"))
+             for line in starts]
+    if " " in sys.executable:                       # cmd /c "<path with a space> ..." would end at the space
+        lines = [line.replace(sys.executable, "%PYTHON_OF_THE_TEST%") for line in lines]
+        monkeypatch.setenv("PYTHON_OF_THE_TEST", f'"{sys.executable}"')
+    (folder / "starts.bat").write_bytes("\r\n".join(["@echo off", *lines, ""]).encode("ascii"))
+    run = subprocess.run(["cmd", "/d", "/c", ".\\starts.bat"], cwd=folder, stdin=subprocess.DEVNULL,
+                         capture_output=True, text=True, timeout=120)
+    assert run.stderr == "" and run.stdout.splitlines() == [
+        f"api --host 127.0.0.1 --port 8000 in {folder / 'backend'}",
+        f"vite --strictPort in {folder / 'frontend'}"]
 
 
 def _after_the_windows(tmp_path, *, answered: bool) -> subprocess.CompletedProcess:
@@ -357,10 +389,13 @@ def test_the_launcher_installs_nothing_and_names_no_real_database():
 
 
 def test_the_launcher_tells_how_to_read_the_setup_link():
-    """TR-10: the setup screen's own link arrives same-site, which the viewer refuses (routes_dev.py) -
-    the address is typed; with SMTP_HOST in backend/.env the link is in the mailbox instead."""
+    """TR-10: the viewer refuses a click from another page (routes_dev.py) - the address is typed; with
+    SMTP_HOST in backend/.env the link is in the mailbox instead. The setup screen has had no link of its own
+    to the viewer since chat 75 (N3841), and the launcher speaks of none."""
     text = "\r\n".join(_lines())
     assert "http://localhost:8000/dev/outbox" in text and "TYPING" in text and "SMTP server" in text
+    assert "own link" not in text and "<a " not in (
+        ROOT / "frontend/src/components/Setup.jsx").read_text(encoding="utf-8")
     assert "SETUP CODE" in text and "never on 127.0.0.1" in text
 
 

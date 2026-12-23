@@ -255,6 +255,7 @@ def test_gophish_is_found_whatever_the_folder_is_called(folder):
 
 
 # --- portal/.env --------------------------------------------------------------------------------------------
+UVICORN = "-m uvicorn app.main:app --port 8100 %ENVFILE%"
 _PORTAL_SETTINGS = """
 import os
 from app.config import settings
@@ -281,9 +282,9 @@ def test_the_portal_it_opens_has_what_its_env_file_says(tmp_path, monkeypatch, e
     lines = _lines("run_portal.bat")
     [python] = [i for i, line in enumerate(lines) if line.startswith('set "PYEXE=')]
     lines[python] = f'set "PYEXE={sys.executable}"'
-    [uvicorn] = [i for i, line in enumerate(lines) if " -m uvicorn app.main:app --port 8100" in line]
-    lines[uvicorn] = '"%PYEXE%" show.py'
-    _bat(tmp_path / "run_portal.bat", [line for line in lines[1:-2] if " -m pip " not in line])
+    [uvicorn] = [i for i, line in enumerate(lines) if UVICORN in line]
+    lines[uvicorn] = lines[uvicorn].replace(UVICORN, "show.py")
+    _bat(tmp_path / "run_portal.bat", [line for line in lines[1:] if " -m pip " not in line])
     for name in ("PA_BASE_URL", "PORTAL_AUTO_SYNC_SECONDS", "PORTAL_USE_DOTENV"):
         monkeypatch.delenv(name, raising=False)
     run = _run_bat(tmp_path, "run_portal.bat")
@@ -348,7 +349,7 @@ def test_the_portal_trusts_the_proxy_its_env_file_names(tmp_path, no_proxy_named
     lines = [line.replace('"%PYEXE%" -m uvicorn', '"%PYEXE%" trusts.py') for line in _lines("run_portal.bat")]
     [python] = [i for i, line in enumerate(lines) if line.startswith('set "PYEXE=')]
     lines[python] = f'set "PYEXE={sys.executable}"'
-    _bat(tmp_path / "run_portal.bat", [line for line in lines[1:-2] if " -m pip " not in line])
+    _bat(tmp_path / "run_portal.bat", [line for line in lines[1:] if " -m pip " not in line])
     run = _run_bat(tmp_path, "run_portal.bat")
     assert run.returncode == 0 and f"trusts {trusted}" in run.stdout.splitlines(), run.stdout + run.stderr
 
@@ -423,9 +424,12 @@ def test_setup_makes_a_half_made_environment_again(venv_stage):
 
 @pytest.fixture
 def web(tmp_path, monkeypatch):
-    """run_web.bat beside a frontend folder, with an npm and a node that say what they are asked."""
+    """run_web.bat beside a frontend folder, with an npm and a node that say what they are asked. That npm
+    writes what the real one writes last, unless it fails."""
     (tmp_path / "bin").mkdir()
-    _bat(tmp_path / "bin" / "npm.cmd", ["echo asked: npm %*", 'if "%1"=="ci" exit /b %NPM_CI%'])
+    _bat(tmp_path / "bin" / "npm.cmd", [
+        "echo asked: npm %*", 'if not "%NPM_CI%"=="0" exit /b %NPM_CI%',
+        "if not exist node_modules mkdir node_modules", "echo {}>node_modules\\.package-lock.json"])
     _bat(tmp_path / "bin" / "node.cmd", ["echo asked: node %*"])
     (tmp_path / "frontend").mkdir()
     (tmp_path / "run_web.bat").write_bytes((ROOT / "run_web.bat").read_bytes())
@@ -453,10 +457,75 @@ def test_the_console_installs_again_what_was_installed_in_part(web, there, asked
 
 
 @windows
-def test_a_console_that_could_not_be_installed_is_not_started(web, monkeypatch):
-    monkeypatch.setenv("NPM_CI", "1")
+@pytest.mark.parametrize("code", ["1", "-4082"])
+def test_a_console_that_could_not_be_installed_is_not_started(web, monkeypatch, code):
+    """Start-2 of the check of the fixes (N3852): npm ends with a number below 0 when a file is held open
+    (EBUSY), which `if errorlevel 1` does not see."""
+    monkeypatch.setenv("NPM_CI", code)
     run = _run_bat(web, "run_web.bat")
     assert run.returncode == 1 and "asked: node" not in run.stdout and "[ERROR]" in run.stdout
+
+
+# --- two windows of the same file (start-3 and start-4 of the check of the fixes; N3852, N3853) -------------
+HOLDS = """
+import pathlib, sys, time
+print("holds:", *sys.argv[1:], flush=True)
+end = time.monotonic() + 60
+while not pathlib.Path("go on").exists() and time.monotonic() < end:
+    time.sleep(0.05)
+"""
+
+
+@windows
+def test_a_second_window_does_not_install_beside_the_first(web, tmp_path):
+    """Two `npm ci` in one folder take each other's files away: both failed, and nothing was installed."""
+    (web / "frontend" / "holds.py").write_text(HOLDS, encoding="ascii")
+    npm = web / "bin" / "npm.cmd"
+    npm.write_bytes(npm.read_bytes().replace(b"@echo off", b'@echo off\r\n"' + sys.executable.encode()
+                                             + b'" holds.py npm %*'))
+    said = tmp_path / "the first window.txt"
+    with _window(["cmd", "/d", "/c", str(web / "run_web.bat")], said) as first:
+        _until(said, "holds: npm ci")
+        second = _run_bat(web, "run_web.bat")
+        assert second.returncode == 1 and "asked: " not in second.stdout, second.stdout
+        assert "holds:" not in second.stdout and "Another window is installing" in second.stdout
+        (web / "frontend" / "go on").touch()
+        first.communicate(b"\r\n", timeout=60)
+    assert re.findall(r"^asked: (.*?) *\r?$", said.read_text(), re.M) == ["npm ci", VITE]
+    assert "asked: node" in _run_bat(web, "run_web.bat").stdout                   # and the next start works
+
+
+@windows
+def test_a_second_portal_ends_before_it_loads_the_app(folder, tmp_path):
+    """On a new install two portals made the database at the same moment, and one of them, at times both,
+    ended in "table ... already exists". Whatever the folder is called: the line has its path in it."""
+    (folder / "portal").mkdir()
+    (folder / "portal" / "holds.py").write_text(HOLDS, encoding="ascii")
+    lines = [line.replace(UVICORN, "holds.py portal") for line in _lines("run_portal.bat")]
+    [python] = [i for i, line in enumerate(lines) if line.startswith('set "PYEXE=')]
+    lines[python] = f'set "PYEXE={sys.executable}"'
+    _bat(folder / "run_portal.bat", [line for line in lines[1:] if " -m pip " not in line])
+    said = tmp_path / "the first window.txt"
+    with open(said, "wb") as out:
+        first = subprocess.Popen(["cmd", "/d", "/c", ".\\run_portal.bat"], cwd=folder,
+                                 stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT)
+        try:
+            _until(said, "holds: portal")
+            second = _run_bat(folder, "run_portal.bat")
+            assert second.returncode == 1 and "holds:" not in second.stdout, second.stdout
+            assert "[ERROR] The portal was not started" in second.stdout
+            assert "Close this window" in second.stdout
+        finally:
+            (folder / "portal" / "go on").touch()
+            first.communicate(b"\r\n", timeout=60)
+    assert first.returncode == 0 and "[ERROR]" not in said.read_text()
+    assert "holds: portal" in _run_bat(folder, "run_portal.bat").stdout
+
+
+def test_the_lock_files_are_never_committed():
+    ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    for name, lock in (("run_web.bat", ".npm-ci.lock"), ("run_portal.bat", ".portal.lock")):
+        assert f") 9>{lock}" in "\n".join(_lines(name)) and lock in ignored
 
 
 def _sha256(path):
@@ -572,7 +641,8 @@ def test_the_portal_is_not_started_when_its_packages_were_refused(tmp_path, refu
     [uvicorn] = [i for i, line in enumerate(lines) if " -m uvicorn " in line]
     [python] = [i for i, line in enumerate(lines) if line.startswith('set "PYEXE=')]
     lines[python] = f'set "PYEXE={sys.executable}"'
-    lines[pip], lines[uvicorn] = f"cmd /d /c exit {refused}", "echo the portal starts"
+    lines[pip] = f"cmd /d /c exit {refused}"
+    lines[uvicorn] = lines[uvicorn].replace(f'"%PYEXE%" {UVICORN}', "echo the portal starts")
     _bat(tmp_path / "run_portal.bat", lines[1:])
     run = _run_bat(tmp_path, "run_portal.bat")
     assert ("the portal starts" in run.stdout, "[ERROR]" in run.stdout) == (not refused, bool(refused))

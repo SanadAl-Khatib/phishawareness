@@ -42,10 +42,11 @@ if not exist "%DEMO_DIR%\" mkdir "%DEMO_DIR%"
 "%PYEXE%" scripts\demo_seed.py
 if errorlevel 1 goto SEEDFAIL
 
-REM --- 3. the demo's API on 127.0.0.1:8000; its console, Vite's dev server on localhost:5173.
+REM --- 3. the demo's API on 127.0.0.1:8000; its console, Vite's dev server on localhost:5173,
+REM     started by node itself: npm starts nothing in a folder with an ampersand in its path.
 REM     demo_api.py is uvicorn with the start's lock held while it runs: a second start is refused ---
 start "PhishAwareness demo - API" /d "%~dp0backend" cmd /k ".venv\Scripts\python.exe scripts\demo_api.py --host 127.0.0.1 --port 8000"
-start "PhishAwareness demo - console" /d "%~dp0frontend" cmd /k "npm run dev -- --strictPort"
+start "PhishAwareness demo - console" /d "%~dp0frontend" cmd /k "node node_modules\vite\bin\vite.js --strictPort"
 
 REM --- 4. the console opened once both answer: on localhost, never 127.0.0.1 (decision 18);
 REM     one that does not answer is said, with what to do - never that the demo runs ---
@@ -67,8 +68,8 @@ echo  A new demo database: the API window prints a one-time SETUP CODE.
 echo  Enter it in the console to make the super administrator. Then read
 echo  the setup link by TYPING this address into the browser's bar:
 echo      http://localhost:8000/dev/outbox
-echo  - a click on the setup screen's own link is refused there. If
-echo  backend\.env names an SMTP server, the link is in that mailbox.
+echo  - a click from another page is refused there. If backend\.env
+echo  names an SMTP server, the link is in that mailbox.
 echo.
 echo  No GoPhish and no portal run in the demo.
 echo  To STOP the demo: close its two windows.
