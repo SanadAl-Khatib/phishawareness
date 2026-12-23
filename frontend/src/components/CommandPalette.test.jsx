@@ -14,6 +14,7 @@ import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
 import { media, rulesFor } from "../test/css.js";
 import { accountBlock, deferred, fakeServer, signIn } from "../test/server.js";
+import { noExplanation } from "../test/explanation.js";  // Phase 9c (C4): the drawer's explanation read
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = (tid) => `/api/v1/tenants/${tid}/dashboard`;
@@ -78,7 +79,8 @@ describe("the command palette (F8)", () => {
   test("Go to: the views this role may open, Account too; a case-blind contains", async () => {
     const { user } = await console_();
     await user.keyboard("{Control>}k{/Control}");
-    expect(options("Go to")).toEqual(["Overview", "People", "Trends", "Manage", "To review", "Account"]);
+    expect(options("Go to")).toEqual(["Overview", "People", "Trends", "How this score is calculated", "Simulations",
+      "Manage", "To review", "Account"]);
     await user.type(field(), "TRE");
     expect(options("Go to")).toEqual(["Trends"]);
   });
@@ -86,7 +88,7 @@ describe("the command palette (F8)", () => {
   test("a department viewer's Go to has no Manage, no To review", async () => {
     const { user } = await console_({ ...ANA, role: "dept_viewer", department_scope: "Finance" });
     await user.keyboard("{Control>}k{/Control}");
-    expect(options("Go to")).toEqual(["Overview", "People", "Trends", "Account"]);
+    expect(options("Go to")).toEqual(["Overview", "People", "Trends", "How this score is calculated", "Account"]);
     expect(screen.queryByRole("group", { name: "Campaigns" })).toBeNull();
   });
 
@@ -142,7 +144,8 @@ describe("the command palette (F8)", () => {
 
   test("a person opens on People, in their drawer", async () => {
     const { user } = await console_(ANA, { [`GET ${D("t1")}/employees/e2`]: NOT_HERE,
-                                           [`GET ${D("t1")}/employees/e2/trend`]: NOT_HERE });
+                                           [`GET ${D("t1")}/employees/e2/trend`]: NOT_HERE,
+                                           ...noExplanation("t1", "e2") });
     await waitFor(() => expect(window.location.hash).toBe("#/overview"));
     const entries = window.history.length;
     await user.keyboard("{Control>}k{/Control}");
@@ -199,7 +202,8 @@ describe("the command palette (F8)", () => {
 
   test("never over another dialog: Ctrl+K inside a person's drawer opens nothing", async () => {
     const { user } = await console_(ANA, { [`GET ${D("t1")}/employees/e1`]: NOT_HERE,
-                                           [`GET ${D("t1")}/employees/e1/trend`]: NOT_HERE });
+                                           [`GET ${D("t1")}/employees/e1/trend`]: NOT_HERE,
+                                           ...noExplanation("t1", "e1") });
     await user.click(within(document.querySelector(".tabs")).getByRole("link", { name: "People" }));
     await user.click(await screen.findByRole("button", { name: "Ana Lima" }));
     await screen.findByRole("dialog", { name: /Ana Lima/ });

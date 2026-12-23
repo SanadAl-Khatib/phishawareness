@@ -10,6 +10,7 @@ import { linkInAddress, takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { accountMark, readRoute, routeHash } from "./route.js";
 import { useShell } from "./shell.js";
+import { orgLabels } from "./orgNames.js";
 import { localDate, localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
@@ -22,10 +23,13 @@ import Organisations from "./components/Organisations.jsx";
 import Overview from "./components/Overview.jsx";
 import People from "./components/People.jsx";
 import ReviewList from "./components/ReviewList.jsx";
+import ScoreCalculation from "./components/ScoreCalculation.jsx";
 import SecurityPanel from "./components/SecurityPanel.jsx";
+import Simulations from "./components/Simulations.jsx";
 import StillThere from "./components/StillThere.jsx";
 import CommandPalette from "./components/CommandPalette.jsx";
 import AlertsBell, { forgetOldAlerts } from "./components/AlertsBell.jsx";
+import AIProvider from "./components/AIProvider.jsx";
 import Toasts from "./components/Toasts.jsx";
 import Announce from "./components/Announce.jsx";
 import Trends from "./components/Trends.jsx";
@@ -61,14 +65,22 @@ const SIGN_OUT_UNCONFIRMED = "You are signed out here, but the server did not co
 // and who may open it (Phase 8, S7; the code review's lead 10: ONE list for the sidebar and the command palette;
 // route.js keeps a copy of its ids, which routeLists.test.js holds equal - R-12, R-13). `inOrg`: only while an
 // organisation is open; `roles`: only those (none: everyone); `own`: the person's own page - its button is in the
-// account block, not in the navigation. The navigation lists the others in this order.
+// account block, not in the navigation. The navigation lists the others in this order. Phase 9c's three (S4, N3116):
+// the calculation beside the scores it explains, the runs beside Manage, the AI provider beside Organisations - both
+// of the install's, not an organisation's.
 const MANAGERS = ["super_admin", "org_admin", "operator"];
 const PAGES = {
   overview: { name: "Overview", line: "Risk across the organisation at a glance", inOrg: true },
   people: { name: "People", line: "Each person's scores, band and department", inOrg: true },
   trends: { name: "Trends", line: "How risk moves over time", inOrg: true },
+  calculation: { name: "How this score is calculated", line: "Each step's points, the tiers, the decay and the weights",
+                 inOrg: true },
+  simulations: { name: "Simulations", line: "Small runs: the draft, the demo inbox, the live trace and the calculation",
+                 inOrg: true, roles: MANAGERS },
   manage: { name: "Manage", line: "Campaigns, people and settings", inOrg: true, roles: MANAGERS },
   organisations: { name: "Organisations", line: "Open an organisation to work in", roles: ["super_admin"] },
+  aiprovider: { name: "AI provider", line: "The Claude key, the model, the caps and who may use it",
+                roles: ["super_admin"] },
   review: { name: "To review", line: "Sign-ins and changes worth a look", roles: ["super_admin", "org_admin"] },
   account: { name: "Account", line: "Your two-step sign-in and your security", own: true },
 };
@@ -447,6 +459,7 @@ function Console({ initialLink }) {
   async function linkDone(email) {
     const finished = link;
     if (session) {
+      moveOn();
       setLeaving(true);             // "Signing out": no Cancel, no sign-in until it has ended
       setSess(null);
       setSelected(null);
@@ -534,6 +547,7 @@ function Console({ initialLink }) {
     const onExpire = (e) => {
       const was = signedIn.current;
       if (!was) return;
+      scope.current += 1;           // an Export still on its way is not saved for whoever sits here next
       setSess(null);
       setSelected(null);
       setNotice("");
@@ -588,6 +602,7 @@ function Console({ initialLink }) {
   // stored profile is the other tab's now - it stays.
   function otherAccount() {
     forgetThisAccount();            // what the signed-out screen asks is no longer the old account's
+    moveOn();
     setSess(null);
     setSelected(null);
     setNotice("");
@@ -602,6 +617,7 @@ function Console({ initialLink }) {
   // The organisation on show: the account's own - or the super admin's pick,
   // once the list confirms it still exists (a stale id opens nothing).
   const org = isSuper ? (orgs || []).find((o) => o.id === orgId) || null : null;
+  const orgNames = orgLabels(isSuper && orgs ? orgs : []);      // two of one name are told apart (F-c, R11-3)
   const tid = isSuper ? (org ? org.id : null) : session?.tenant_id ?? null;
   // the two lines a later wait could take back (F57-3 (b)); "Showing <organisation>" cannot: a later wait begins only
   // while the list is not known - no organisation is shown then
@@ -612,8 +628,11 @@ function Console({ initialLink }) {
   // administrators' "To review" list (Phase 7a, N20 - the super admin's spans organisations):
   // neither needs an organisation open
   const canReview = allowed("review", session?.role);
+  // ... and "aiprovider" the install's AI provider, the super administrator's (Phase 9c, S4): it needs none either
+  const canAI = allowed("aiprovider", session?.role);
   // the view on show: the one chosen - or, with no organisation open, the list of them (a super administrator's)
-  const shown = view === "account" || (view === "review" && canReview) ? view : tid ? view : "organisations";
+  const shown = view === "account" || (view === "review" && canReview) || (view === "aiprovider" && canAI) ? view
+    : tid ? view : "organisations";
   // the phone drawer is closed whenever the console is not shown - a sign-out (its button is in the drawer), a 401, a
   // link's page: the next sign-in in this tab starts with the page live, its first words heard (FR1, RR1). Menu is
   // gone then, so no focus moves.
@@ -912,7 +931,7 @@ function Console({ initialLink }) {
     setExporting(true);
     setNotice("");
     try {
-      await downloadEmployeesCsv(tid);
+      await downloadEmployeesCsv(tid, () => scope.current === mine);
     } catch (e) {
       if (scope.current === mine) setNotice(`Export failed: ${e.message}`);
     } finally {
@@ -1105,7 +1124,7 @@ function Console({ initialLink }) {
               <select id="org-picker" className="select" value={choice ?? (org ? org.id : "")}
                       disabled={!orgs?.length} onChange={(e) => setChoice(e.target.value)}>
                 <option value="">{orgs ? "Choose..." : orgsErr ? "Could not load" : "Loading..."}</option>
-                {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                {(orgs || []).map((o) => <option key={o.id} value={o.id}>{orgNames.get(o.id)}</option>)}
               </select>
               {/* aria-disabled, not disabled: it is disabled right after use, while focused */}
               <button className="btn btn-xs" aria-label="Open organisation"
@@ -1117,7 +1136,7 @@ function Console({ initialLink }) {
               {/* the organisation open, said as it changes - quiet while the notice line says the address's was not
                   opened (R1b3): its sentence names the one shown, and is heard once */}
               <span className="sr-only" aria-live="polite">{!orgRefused && org && !nameWaits
-                ? `Showing ${org.name}` : ""}</span>
+                ? `Showing ${orgNames.get(org.id)}` : ""}</span>
             </div>
           )}
           {/* busy: aria-disabled, never disabled - a disabled button drops the keyboard focus (RA15, FX9's rule) */}
@@ -1194,6 +1213,7 @@ function Console({ initialLink }) {
                                                titleRef={accountTitle} />}
           {shown === "account" && <SecurityPanel role={session.role} />}
           {shown === "review" && <ReviewList key={session.email} role={session.role} />}
+          {shown === "aiprovider" && isSuper && <AIProvider key={session.email} />}
           {shown === "organisations" && isSuper && (
             <Organisations view={orgsView} orgs={orgs} error={orgsFailure} onReload={loadOrgs}
                            current={tid} onOpen={pick} sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
@@ -1206,6 +1226,14 @@ function Console({ initialLink }) {
           {shown === "trends" && (
             <Trends key={tid} tenantId={tid} refreshKey={refreshKey} settings={settings} onSettings={setSettings}
                     scope={session.role === "dept_viewer" ? session.department_scope : null} />
+          )}
+          {/* its settings (`person`, from a drawer's link) as Trends' (Phase 9c, S4 - TR-08) */}
+          {shown === "calculation" && (
+            <ScoreCalculation key={tid} tenantId={tid} refreshKey={refreshKey} settings={settings}
+                              onSettings={setSettings} />
+          )}
+          {shown === "simulations" && allowed("simulations", session.role) && (
+            <Simulations key={tid} tenantId={tid} role={session.role} email={session.email} />
           )}
           {shown === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email}
                                                      settings={settings} onSettings={setSettings} />}
@@ -1222,6 +1250,13 @@ function Console({ initialLink }) {
             employeeId={selected.id}
             name={selected.name}
             onClose={() => setSelected(null)}
+            // the drawer's link to "How this score is calculated" for this person (Phase 9c, S4 - TR-08): the drawer
+            // is a dialog, and while one is open the console puts back any change of the address - so the console
+            // closes it, then shows the view with the person in its settings (its address `#/calculation?person=`)
+            onCalculation={(personId) => unlessHeld(() => {
+              setSelected(null);
+              showView("calculation", { focus: () => pageTitle.current, push: true, settings: { person: personId } });
+            })}
           />
         )}
         {palette && (
@@ -1229,7 +1264,7 @@ function Console({ initialLink }) {
             views={[...listed, "account"].map((id) => ({ id, name: PAGES[id].name, act: () => paletteGo(id) }))}
             // the organisation already open is not opened again - a Recompute running for it goes on (R-6): its act
             // is its Overview
-            organisations={isSuper ? (orgs || []).map((o) => ({ id: o.id, name: o.name,
+            organisations={isSuper ? (orgs || []).map((o) => ({ id: o.id, name: orgNames.get(o.id),
               act: o.id === tid ? () => paletteGo("overview") : () => unlessHeld(() => pick(o.id)) })) : null}
             tenantId={tid} canManage={canManage && Boolean(tid)}
             // a person opens in their drawer - on People, a move from another view; People on show is left exactly

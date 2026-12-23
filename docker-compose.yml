@@ -27,7 +27,10 @@ services:
     # database not ready yet) the process exits and compose starts it again
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-phish}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-phishawareness}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-phish}@db:5432/${POSTGRES_DB:-phishawareness}
+      # the driver takes the password from here: in the address an "@" or a "%" of it would be read as
+      # part of the address, and the host's name in the log would hold the rest of the password
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       ENV: ${ENV:-development}
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env}
@@ -44,6 +47,10 @@ services:
       USE_ALEMBIC: ${USE_ALEMBIC:-}
       HRS_AGGREGATION: ${HRS_AGGREGATION:-blend}
       HRS_BLEND_ALPHA: ${HRS_BLEND_ALPHA:-0.5}
+      # the nightly recompute of every organisation's scores (0 = off) and its
+      # time of day, HH:MM on the container's clock - UTC unless given a zone
+      NIGHTLY_RECOMPUTE: ${NIGHTLY_RECOMPUTE:-1}
+      NIGHTLY_RECOMPUTE_AT: ${NIGHTLY_RECOMPUTE_AT:-02:00}
       # hibp | local - local never calls api.pwnedpasswords.com
       PASSWORD_BREACH_CHECK: ${PASSWORD_BREACH_CHECK:-hibp}
       # account email (no SMTP_HOST: development keeps it in the container's
@@ -71,6 +78,10 @@ services:
       COUNTRY_LOOKUP: ${COUNTRY_LOOKUP:-}
       COUNTRY_LOOKUP_KEY: ${COUNTRY_LOOKUP_KEY:-}
       COUNTRY_LOOKUP_DAILY_MAX: ${COUNTRY_LOOKUP_DAILY_MAX:-}
+      # Claude (Phase 9c): off = no call to it at all; empty (not set in .env) =
+      # calls are allowed; any other value that is no "on" word is off too. The
+      # key is saved in the console, never here.
+      AI_DRAFTS: ${AI_DRAFTS:-}
     # the last good country data outlives the container (a new one would
     # check nobody until its first download)
     volumes:

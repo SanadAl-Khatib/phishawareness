@@ -6,7 +6,7 @@ import { BandChip, bandOf, people } from "./shared.jsx";
 import Skeleton from "./Skeleton.jsx";
 
 // Org-level HRS trend. The backend re-scores the tenant at several past dates (decay makes older failures weigh
-// less at each point), so this shows whether the population is improving without any historical-snapshot table.
+// less at each point), so this shows how the mean moved without any historical-snapshot table.
 // Phase 8, S13: where the mean stands now and how it moved, in numbers and in words; one chart - the mean as a line
 // on its own scale (left axis), the people at High or Critical as bars (right axis), in flat fills (G21) - told in
 // one sentence, every value being in the period table under it (so no pointer tooltip: N749); the range as pressed
@@ -197,7 +197,8 @@ function Drawn({ points, scope, showAll, onShowAll }) {
         </div>
         <p className="tr-note">
           Bars count the people at <strong>High or Critical</strong> (right axis). The line is the decay-weighted
-          mean HRS (left axis): a falling line means the population is improving.
+          mean HRS (left axis). A falling line means less risk, but the mean also falls with time alone, because
+          older mistakes count less.
         </p>
       </div>
 

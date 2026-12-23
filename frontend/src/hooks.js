@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 // Stale-response guard (audit M9). Call it when a request starts; the
 // function it returns tells whether that request is still the latest one
@@ -17,6 +17,39 @@ export function useLatest() {
     return () => alive.current && mine === seq.current;
   }, []);
 }
+
+// A field a password, a connection's secret or a recovery code is typed into (Phase 9c, F-a, N3536 - as the Claude
+// key's, N3410 -, and F-c): an UNCONTROLLED input, `ref={field.ref}` and no `value`. React writes a controlled
+// input's value into its value ATTRIBUTE, so what was typed stood in the page's HTML - DevTools, a saved copy, a CSS
+// attribute selector's reach; here it is in the field's value property alone. `read()` - what the field holds now;
+// `empty()` empties it; `focus()` sends the focus to it. While the field is not shown (the directory's other form)
+// what was typed is kept in memory, as a state would keep it, and is in the field again when it is.
+export function useTypedSecret() {
+  const node = useRef(null);
+  const kept = useRef("");
+  return useMemo(() => ({
+    ref: (input) => {
+      if (input) input.value = kept.current;
+      else if (node.current) kept.current = node.current.value;
+      node.current = input;
+    },
+    read: () => (node.current ? node.current.value : kept.current),
+    empty: () => {
+      kept.current = "";
+      if (node.current) node.current.value = "";
+    },
+    focus: () => node.current?.focus(),
+  }), []);
+}
+
+// The field of a connection's stored secret (Phase 9c, SR-11; F-c, TS-4): a text field drawn as dots (styles.css,
+// `data-secret`). As a password field it brought the browser's offer to keep the secret, in clear, in its password
+// store: Chromium takes a field that a script empties after the save for a changed password (the final security
+// review, screens-5). No saved password is filled into a text field either. "off" keeps what is typed out of the
+// browser's form history and out of the pages it restores; without a spell check or writing suggestions no service is
+// sent it. The password managers that read an attribute of their own are asked to leave it alone.
+export const STORED_SECRET = { type: "text", autoComplete: "off", spellCheck: false, autoCapitalize: "off",
+  writingsuggestions: "false", "data-secret": "", "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "" };
 
 // What a live region says. A region whose text does not change is not
 // announced - so the same sentence said twice would be heard once: the

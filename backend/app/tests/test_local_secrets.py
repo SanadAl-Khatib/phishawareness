@@ -21,6 +21,7 @@ import subprocess  # noqa: E402
 import sys  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
 from dataclasses import replace  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -147,7 +148,7 @@ def test_a_fresh_install_gets_strong_keys_of_its_own(install, capsys):
     assert "ENCRYPTION_OLD_KEYS" not in b and "PORTAL_ENCRYPTION_OLD_KEYS" not in p
     said = capsys.readouterr()
     assert not any(k in said.out + said.err for k in keys)    # never printed
-    assert names(install.path) == ["backend.env", "portal.env"]  # no database made
+    assert names(install.path) == ["backend.env", "backend.env.lock", "portal.env"]  # no database made
 
 
 def test_two_installs_never_share_a_key(install, tmp_path_factory, monkeypatch):
@@ -375,6 +376,103 @@ def test_keys_reach_the_reencryption_only_through_its_environment(install, monke
     backend_env = [env for args, env, _ in rekey if str(BACKEND) in " ".join(map(str, args))][0]
     assert backend_env["ENCRYPTION_KEY"] == b["ENCRYPTION_KEY"]
     assert backend_env["ENCRYPTION_OLD_KEYS"] == BACKEND_DEV
+
+
+# --- two runs at once (final security review, scripts-1) ---------------------------------------------
+_ANOTHER_RUN = f"""
+import importlib.util, sys
+from dataclasses import replace
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("make_local_secrets_of_another_run", r"{GENERATOR}")
+gen = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = gen
+spec.loader.exec_module(gen)
+folder, ports, held = Path(sys.argv[1]), sys.argv[2:4], sys.argv[4]
+gen.APPS = tuple(replace(app, env_file=folder / f"{{app.name}}.env", port=int(port))
+                 for app, port in zip(gen.APPS, ports))
+gen.LOCK_WAIT_S = 120                            # not the script's 21 minutes: a test that fails ends too
+real = getattr(gen, held, None)
+
+def hold(*args):
+    print("held", flush=True)
+    sys.stdin.readline()
+    return real(*args)
+
+if real is not None:
+    setattr(gen, held, hold)
+sys.exit(gen.main([]))
+"""
+
+
+@contextmanager
+def _another_run(install, held="nowhere"):
+    """The generator in a process of its own, on this test's files; held at its step `held` until a line
+    comes."""
+    run = subprocess.Popen([sys.executable, "-c", _ANOTHER_RUN, str(install.path), str(install.backend.port),
+                            str(install.portal.port), held], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, env={**os.environ, "PYTHONUNBUFFERED": "1"})
+    try:
+        yield run
+    finally:
+        run.kill()
+        run.communicate(timeout=60)
+
+
+def _until(run, words):
+    """What `run` says up to the line with `words` - or to its end."""
+    said = []
+    for line in run.stdout:
+        said.append(line)
+        if words in line:
+            break
+    return "".join(said)
+
+
+def test_two_runs_at_once_never_leave_the_secrets_under_a_key_that_is_in_no_file(install):
+    """Start-PhishAwareness.bat double-clicked twice on an install whose secrets are under the published key,
+    or started beside setup.bat: both runs found the key missing. The first wrote its key over the one the
+    second had moved the database to - every stored secret was lost, and the next start said that all was in
+    place. The second run waits for the first one's end, says so, and finds the keys there."""
+    eng = _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")))
+    peng = _portal_db(_under(PORTAL_DEV, "svc"))
+    with _another_run(install, "_write") as first:
+        assert "held" in _until(first, "held")              # it has found no key, and has written none yet
+        with _another_run(install) as second:               # begun only now: on a busy PC it could come first
+            said = _until(second, "waiting")
+            first.communicate("\n" * 8, timeout=300)
+            said += second.communicate(timeout=300)[0]
+    b, p = _env(install.backend.env_file), _env(install.portal.env_file)
+    assert _opens(b["ENCRYPTION_KEY"], _one(eng, "SELECT gophish_api_key FROM tenants")) == "gp"
+    assert _opens(p["PORTAL_ENCRYPTION_KEY"], _one(peng, "SELECT pa_service_token FROM settings")) == "svc"
+    assert "ENCRYPTION_OLD_KEYS" not in b and "PORTAL_ENCRYPTION_OLD_KEYS" not in p
+    assert (first.returncode, second.returncode) == (0, 0)
+    assert "another run is making this install's keys" in said and said.count("own keys are in place") == 2
+
+
+def test_a_run_that_cannot_have_its_turn_changes_nothing(install, monkeypatch, capsys):
+    """The run that has the lock does not end - the database it moves is held by another program, say. The
+    other one gives up, with the launcher's stop. The lock is the operating system's: the run killed, it is
+    free, and the empty file it was taken on stops nobody."""
+    assert gen.LOCK_WAIT_S > 2 * gen.ROTATE_TIMEOUT_S    # the other run may move both databases
+    monkeypatch.setattr(gen, "LOCK_WAIT_S", 0.2)
+    with _another_run(install, "ensure") as other:
+        assert "held" in _until(other, "held")
+        assert gen.main([]) == 1
+        said = capsys.readouterr().out
+        assert "waiting" in said and "did not end" in said and "Nothing was changed" in said
+        assert names(install.path) == ["backend.env.lock"]
+    monkeypatch.setattr(gen, "LOCK_WAIT_S", 60)      # Windows may take a moment to give a dead process's back
+    assert gen.main([]) == 0
+    assert (install.path / "backend.env.lock").stat().st_size == 0
+
+
+def test_a_lock_that_cannot_be_opened_stops_the_run(install, capsys):
+    """Never on without it: two such runs at once are what loses the secrets."""
+    (install.path / "backend.env.lock").mkdir()
+    assert gen.main([]) == 1
+    said = capsys.readouterr().out
+    assert "backend.env.lock" in said and "Nothing was changed" in said
+    assert names(install.path) == ["backend.env.lock"]
 
 
 # --- the files -------------------------------------------------------------------

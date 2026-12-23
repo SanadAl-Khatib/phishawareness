@@ -437,7 +437,7 @@ def a_text_another_system_sent_is_not_called_the_requests():
     tid, headers, client = _org()
     lines, listening = logged_by(main, "error")
     odd = [{"id": "77\x00", "name": "Odd"}]
-    with patch.object(gophish_sync, "list_campaigns", lambda tenant: odd), listening:
+    with patch.object(gophish_sync, "short_list", lambda tenant: odd), listening:
         answered_as_not_the_requests(client.get(f"/api/v1/tenants/{tid}/manage/integration/gophish/campaigns",
                                                 headers=headers))
     assert lines == [f"GET /api/v1/tenants/{tid}/manage/integration/gophish/campaigns met a NUL character "

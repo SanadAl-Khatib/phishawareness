@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal, NoReturn
@@ -28,8 +29,8 @@ from sqlalchemy.orm import Session
 
 from app import models as m
 from app import pa_client as pa
+from app import policy_files, sessions, ticket, two_step
 from app import remediation as rem
-from app import sessions, ticket, two_step
 from app.accounts import mfa, networks, sign_in_watch, trusted_countries
 from app.config import settings
 from app.countries import NAMES, country_of, is_code, lookup, name_of, refresh
@@ -38,7 +39,7 @@ from app.db import get_db
 from app.mail import templates
 from app.outbound import HostNotAllowed, check_webhook_url
 from app.routes_employee import NEEDS_APPROVAL
-from app.sanitize import safe_video_embed, sanitize_html
+from app.sanitize import MAX_HTML, UnreadableMarkup, safe_video_embed, sanitize_html
 from app.security import (
     BUSY,
     SessionEnded,
@@ -72,7 +73,7 @@ from app.upkeep import SETTING_GONE_AFTER
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
 log = logging.getLogger(__name__)
 
-_POLICY_DIR = os.path.join("data", "policies")
+_POLICY_DIR = policy_files.FOLDER
 _MAX_POLICY_BYTES = 15 * 1024 * 1024   # 15 MB cap on an uploaded policy doc
 _ALLOWED_POLICY_EXT = {".pdf", ".doc", ".docx", ".txt", ".md", ".rtf",
                        ".odt", ".html", ".htm"}
@@ -120,6 +121,10 @@ RESET_BUSY = ("The server is busy, so nothing was reset. Try again in a moment w
 # changing the PhishAwareness connection in Settings (P10)
 CONNECTION_CODE = ("Changing the PhishAwareness connection needs your own code - type the code from your "
                    "authenticator app.")
+CONNECTION_MOVED = ("Somebody else changed the PhishAwareness connection meanwhile, so nothing was saved. "
+                    "Open Settings again to see it.")
+MOVED_AT_SIGN_IN = ("The portal's PhishAwareness connection was changed while you signed in. Sign in again, "
+                    "with a new code.")
 CONNECTION_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was changed. Try again in a moment with "
                           "a new code - the one you typed may have been used.")
 # P14 (6c Gate 2): another organisation's tenant binds the portal there - and
@@ -164,10 +169,11 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
     this portal's own session cookie (Gate 1 Q5 A)."""
     s = rem.ensure_setting(db)
     # Server-side configuration only - the Settings screen or PA_BASE_URL.
-    # Signing in never changes it.
-    base = (s.pa_base_url or settings.PA_BASE_URL).rstrip("/")
-    email = body.email.strip()
+    # Signing in never changes it. The address and the portal's own token of
+    # one moment: the token goes with the request (N4040).
     service = pa.resolve_conn(db)
+    base = service.base_url
+    email = body.email.strip()
     # nothing written yet: the connection goes back to the pool while
     # PhishAwareness checks the password (re-review RR-4, as _recheck does)
     db.rollback()
@@ -190,6 +196,8 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
         # recovery code it used up is said too - the key only then (C1, N645)
         raise StepRefused(403, stopped.detail or NEEDS_APPROVAL, "needs_approval",
                           **({"recovery_used": True} if stopped.recovery_used else {})) from None
+    except pa.PATwoStepUnreadable as refused:   # no code was checked: said as PhishAwareness said it (N3760)
+        raise StepRefused(403, refused.detail or two_step.UNREADABLE, "two_step_unreadable") from None
     except pa.PAError:
         raise HTTPException(401, REFUSED) from None
     backend_token = info["session_token"]
@@ -213,6 +221,9 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
             if refused:
                 raise _refusal(refused, email, tenant_id, bound)
             if role != "super_admin" and bound is None:
+                _held(db, m.Setting)
+                if pa.resolve_conn(db).base_url != base:        # moved while the password was checked (N4042)
+                    raise HTTPException(409, MOVED_AT_SIGN_IN)
                 s.pa_tenant_id = tenant_id
                 s.updated_at = datetime.now(timezone.utc)
             token, session = sessions.issue(
@@ -250,8 +261,10 @@ def admin_logout(request: Request, response: Response, ended: bool = False,
     token, by_cookie = presented_token(request, sessions.ADMIN)
     try:
         session = sessions.find(db, token, sessions.ADMIN)
-    except sessions.Ended:
+    except sessions.Ended as over:
         session = None
+        if over.session is not None:           # that account's own tab is still told why it ended (po-auth-4)
+            check_tab(request, over.session)
     if session is not None:
         require_same_browser(request, db, session)      # a copied cookie's sign-out is told too (N6 i)
     if (session is None and not from_this_page(request)) or (session is not None and ended):
@@ -946,7 +959,8 @@ def _policy_row(db, p) -> dict:
             "requires_ack": p.requires_ack,
             "triggers_remediation": p.triggers_remediation,
             "remediation_module_key": p.remediation_module_key,
-            "file_name": p.file_name, "active": p.active,
+            "file_name": p.file_name, "file_available": policy_files.available(p),
+            "active": p.active,
             "acks": acks, "of_users": users,
             "created_at": p.created_at.isoformat() if p.created_at else None}
 
@@ -957,10 +971,19 @@ def admin_list_policies(admin=Depends(current_admin), db: Session = Depends(get_
             db.query(m.Policy).order_by(m.Policy.created_at.desc()).all()]
 
 
+def _cleaned(text: str) -> str:
+    """The text of a policy or a lesson as it is kept - or a 422 that says what
+    is wrong with it (annex row D16)."""
+    try:
+        return sanitize_html(text)
+    except UnreadableMarkup as unreadable:
+        raise HTTPException(422, str(unreadable)) from None
+
+
 class PolicyIn(BaseModel):
     title: str
     version: str = "1.0"
-    body_html: str = ""
+    body_html: str = Field(default="", max_length=MAX_HTML)      # a longer one was cut without a word
     requires_ack: bool = True
     triggers_remediation: bool = True
     remediation_module_key: str | None = None
@@ -970,7 +993,7 @@ class PolicyIn(BaseModel):
 def create_policy(body: PolicyIn, admin=Depends(current_org_admin),
                   db: Session = Depends(get_db)):
     p = m.Policy(title=body.title, version=body.version,
-                 body_html=sanitize_html(body.body_html),
+                 body_html=_cleaned(body.body_html),
                  requires_ack=body.requires_ack,
                  triggers_remediation=body.triggers_remediation,
                  remediation_module_key=body.remediation_module_key,
@@ -1069,7 +1092,7 @@ class ModuleIn(BaseModel):
     kind: Literal[m.KINDS] = m.KIND_REMEDIATION
     level: int = 1
     description: str = ""
-    lesson_html: str = ""
+    lesson_html: str = Field(default="", max_length=MAX_HTML)
     resource_url: str | None = None
     video_embed_url: str | None = None
     min_seconds: int = 60
@@ -1088,7 +1111,7 @@ def create_module(body: ModuleIn, admin=Depends(current_org_admin),
                                  "or a host listed in PORTAL_VIDEO_EMBED_HOSTS")
     mod = m.Module(key=body.key, title=body.title, kind=body.kind,
                    level=body.level, description=body.description,
-                   lesson_html=sanitize_html(body.lesson_html),
+                   lesson_html=_cleaned(body.lesson_html),
                    resource_url=_http_url_or_none(body.resource_url),
                    video_embed_url=video,
                    min_seconds=body.min_seconds,
@@ -1115,6 +1138,36 @@ def deactivate_module(module_id: str, admin=Depends(current_org_admin),
 
 
 # --- ticketing integration ---------------------------------------------
+# what a header can carry: its name's own characters (RFC 9110), its value in printable ASCII. Anything
+# else would be refused only when it is sent, with an error that names the whole value (po-app-4)
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,120}")
+_HEADER_VALUE = re.compile(r"[ -~]*")
+HEADER_NAME_REFUSED = ("The auth header's name can hold letters, digits and hyphens - no space, no colon "
+                       "(for example Authorization or X-Api-Key). Nothing was saved.")
+HEADER_VALUE_REFUSED = ("The auth header's value holds a character a header cannot carry - a line break, a "
+                        "tab or a letter outside plain ASCII. Copy it again. Nothing was saved.")
+TOKEN_REFUSED = ("The service token holds a character it cannot have - a line break, a tab or a letter "
+                 "outside plain ASCII. Copy it again from PhishAwareness. Nothing was saved.")
+
+
+def _on_record(db: Session, request: Request, admin: dict, action: str, changed: list[str], **detail) -> None:
+    """A change of the portal's own settings on its record (portal_audit_log,
+    the Activity list), in the caller's transaction: who, from where, which
+    fields - a secret by its field's name alone. Nothing changed: no row."""
+    if changed:
+        db.add(m.PortalAuditLog(action=action, actor_id=admin.get("id"), actor_email=admin.get("email"),
+                                ip=client_ip(request), detail={"changed": changed, **detail}))
+
+
+def _held(db: Session, model) -> None:
+    """One save of this form at a time, until the transaction ends (N4041): the row's no-op UPDATE takes its
+    lock, on SQLite the database's write lock. What is decided after it is decided on the row as it is now:
+    of two administrators' saves at once the later one stands whole - never one's address with the other's
+    secret."""
+    db.execute(update(model).where(model.id == "singleton").values(id=model.id)
+               .execution_options(synchronize_session=False))
+
+
 class TicketConfigIn(BaseModel):
     enabled: bool = False
     webhook_url: str | None = None
@@ -1130,34 +1183,72 @@ def get_ticket_config(admin=Depends(current_org_admin), db: Session = Depends(ge
         c = m.TicketConfig(id="singleton")
         db.add(c)
         db.commit()
+    try:
+        header_set, unreadable = bool(c.auth_header_value), False
+    except CryptoError:                      # another PORTAL_ENCRYPTION_KEY: to be typed again
+        header_set, unreadable = False, True
     return {"enabled": c.enabled, "webhook_url": c.webhook_url,
             "auth_header_name": c.auth_header_name,
-            "auth_header_set": bool(c.auth_header_value),
+            "auth_header_set": header_set, "auth_header_unreadable": unreadable,
             "system_label": c.system_label}
 
 
+def _header_kept(c: m.TicketConfig, value: str | None) -> bool:
+    """Is `value` the stored auth header as it is? One this server cannot read is no value's twin."""
+    try:
+        return (c.auth_header_value or None) == value
+    except CryptoError:
+        return False
+
+
 @router.put("/ticket-config")
-def set_ticket_config(body: TicketConfigIn, admin=Depends(current_org_admin),
+def set_ticket_config(body: TicketConfigIn, request: Request, admin=Depends(current_org_admin),
                       db: Session = Depends(get_db)):
-    c = db.query(m.TicketConfig).filter_by(id="singleton").first() or m.TicketConfig(id="singleton")
+    """The ticketing webhook. The stored auth header is the server's it was
+    saved for: when the address names another one (scheme, host or port - an
+    emptied address too) and no value comes with it, the header is dropped,
+    and the answer says so (`auth_header_dropped`). No screen shows it, so a
+    changed address must not be the way to read it (the final review's
+    po-app-5). What changed is on the portal's record."""
     url = (body.webhook_url or "").strip()
     if url and not url.lower().startswith(("http://", "https://")):
         raise HTTPException(400, "webhook_url must be an http(s) URL")
-    c.enabled = body.enabled
+    name, value = (body.auth_header_name or "").strip(), (body.auth_header_value or "").strip()
+    if name and not _HEADER_NAME.fullmatch(name):
+        raise HTTPException(422, HEADER_NAME_REFUSED)
+    if not _HEADER_VALUE.fullmatch(value):
+        raise HTTPException(422, HEADER_VALUE_REFUSED)
     if url:
         try:
             check_webhook_url(url)          # not into the portal's own network (H8)
         except HostNotAllowed as e:
             raise HTTPException(400, str(e)) from e
-    c.webhook_url = url or None
-    c.auth_header_name = (body.auth_header_name or "").strip() or None
+    # read only now: the name's look-up may have taken seconds, and another save may have ended meanwhile
+    _held(db, m.TicketConfig)
+    c = db.query(m.TicketConfig).filter_by(id="singleton").first() or m.TicketConfig(id="singleton")
+    new = {"enabled": body.enabled, "webhook_url": url or None, "auth_header_name": name or None,
+           "system_label": body.system_label or "Jira"}
+    changed = [field for field, now in new.items() if (getattr(c, field) or None) != (now or None)]
+    before, after = ticket.origin(c.webhook_url), ticket.origin(url)
+    detail, dropped = {}, False
+    if before != after:
+        detail = {"address": after, "address_before": before}       # never the path: some hold a secret
     if body.auth_header_value is not None:
-        c.auth_header_value = body.auth_header_value.strip() or None
-    c.system_label = body.system_label or "Jira"
+        if not _header_kept(c, value or None):
+            c.auth_header_value = value or None
+            detail["auth_header"] = "set" if value else "removed"
+    elif before != after and not _header_kept(c, None):
+        c.auth_header_value, dropped = None, True
+        detail["auth_header"] = "dropped"
+    if "auth_header" in detail:
+        changed.append("auth_header")
+    for field, now in new.items():
+        setattr(c, field, now)
     c.updated_at = datetime.now(timezone.utc)
     db.add(c)
+    _on_record(db, request, admin, "ticketing_changed", changed, **detail)
     db.commit()
-    return get_ticket_config(admin, db)
+    return {**get_ticket_config(admin, db), "auth_header_dropped": dropped}
 
 
 @router.post("/ticket-config/test")
@@ -1181,17 +1272,25 @@ class SettingsIn(BaseModel):
     pa_base_url: str | None = None
     pa_tenant_id: str | None = None
     pa_service_token: str | None = None
-    onboarding_floor: float | None = None
-    inperson_after_days: int | None = None
+    # in range, as the portal uses them (rem.onboarding_floor / inperson_days - the final review's po-app-11)
+    onboarding_floor: float | None = Field(default=None, ge=rem.FLOOR_RANGE[0], le=rem.FLOOR_RANGE[1],
+                                           allow_inf_nan=False)
+    inperson_after_days: int | None = Field(default=None, ge=rem.DAYS_RANGE[0], le=rem.DAYS_RANGE[1])
     # the administrator's own code - asked only when the connection changes (P10)
     code: str | None = Field(default=None, max_length=64)
 
 
-def _connection_after(s, body: SettingsIn) -> dict:
-    """The connection's stored values as `body` leaves them (a field not
-    sent stays as it is)."""
-    out = {"pa_base_url": s.pa_base_url, "pa_tenant_id": s.pa_tenant_id,
-           "pa_service_token": s.pa_service_token}
+def _connection_after(s, body: SettingsIn) -> tuple[dict, pa.PAConn]:
+    """(the connection's stored values as `body` leaves them - a field not
+    sent stays as it is -, the connection they make). A stored token this
+    server cannot read is not read when a new one comes for it."""
+    out, unreadable = {"pa_base_url": s.pa_base_url, "pa_tenant_id": s.pa_tenant_id,
+                       "pa_service_token": None}, False
+    if body.pa_service_token is None:
+        try:
+            out["pa_service_token"] = s.pa_service_token
+        except CryptoError:
+            unreadable = True
     if body.pa_base_url is not None:
         u = body.pa_base_url.strip().rstrip("/")
         if u and not u.lower().startswith(("http://", "https://")):
@@ -1201,11 +1300,24 @@ def _connection_after(s, body: SettingsIn) -> dict:
         out["pa_tenant_id"] = body.pa_tenant_id.strip() or None
     if body.pa_service_token is not None:
         out["pa_service_token"] = body.pa_service_token.strip() or None
-    return out
+        if not _HEADER_VALUE.fullmatch(out["pa_service_token"] or ""):
+            raise HTTPException(422, TOKEN_REFUSED)
+    return out, pa.connection(out["pa_base_url"], out["pa_tenant_id"], out["pa_service_token"],
+                              unreadable=unreadable)
 
 
 def _same_connection(a: pa.PAConn, b: pa.PAConn) -> bool:
-    return (a.base_url, a.tenant_id, a.token) == (b.base_url, b.tenant_id, b.token)
+    return ((a.base_url, a.tenant_id, a.token, a.unreadable)
+            == (b.base_url, b.tenant_id, b.token, b.unreadable))
+
+
+def _in_use(db: Session) -> dict:
+    """The settings as the portal goes by them now (the stored ones over the
+    boot values) - what a change is judged by for the record."""
+    conn = pa.resolve_conn(db)
+    return {"pa_base_url": conn.base_url, "pa_tenant_id": conn.tenant_id,
+            "pa_service_token": (conn.token, conn.unreadable),
+            "onboarding_floor": rem.onboarding_floor(db), "inperson_after_days": rem.inperson_days(db)}
 
 
 @router.get("/settings")
@@ -1216,6 +1328,7 @@ def get_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)
         "pa_base_url": conn.base_url,
         "pa_tenant_id": conn.tenant_id,
         "pa_service_token_set": bool(conn.token),
+        "pa_service_token_unreadable": conn.unreadable,
         "onboarding_floor": rem.onboarding_floor(db),
         "inperson_after_days": rem.inperson_days(db),
     }
@@ -1233,9 +1346,10 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
     own organisation - another one, or none, would hand the portal to another
     organisation and sign theirs out (P14); a super administrator may set any."""
     s = rem.ensure_setting(db)
-    new = _connection_after(s, body)
-    after = pa.connection(new["pa_base_url"], new["pa_tenant_id"], new["pa_service_token"])
-    if not _same_connection(after, pa.resolve_conn(db)):
+    seen = pa.resolve_conn(db)
+    new, after = _connection_after(s, body)
+    vouched = not _same_connection(after, seen)         # a change: the administrator's own code stands for it
+    if vouched:
         row, who = acting_org_admin(request, db)        # role and organisation as they are now
         own = who.get("tenant_id") or ""
         if who.get("role") != "super_admin" and after.tenant_id != own:
@@ -1244,7 +1358,15 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
         if not code:
             raise StepRefused(403, CONNECTION_CODE, "code_needed")
         _own_code(db, row, code, at="connection", employee=None, unavailable=CONNECTION_UNAVAILABLE)
-        s = rem.ensure_setting(db)                      # read again: the answer took a while
+    s = rem.ensure_setting(db)
+    _held(db, m.Setting)
+    db.expire(s)            # read again: another save may have ended while the code's answer was waited for
+    now, after = pa.resolve_conn(db), _connection_after(s, body)[1]
+    moved = (now.base_url, now.tenant_id) != (seen.base_url, seen.tenant_id)
+    if not _same_connection(after, now) and (not vouched or (moved and body.pa_service_token is None)):
+        # no code stood for a change, or the token this form left out is by now another connection's (N4041)
+        raise HTTPException(409, CONNECTION_MOVED)
+    before = _in_use(db)
     for field, value in new.items():
         if getattr(body, field) is not None:
             setattr(s, field, value)
@@ -1253,6 +1375,12 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
     if body.inperson_after_days is not None:
         s.inperson_after_days = body.inperson_after_days
     s.updated_at = datetime.now(timezone.utc)
+    db.flush()                      # written: _in_use reads the connection from its columns
+    now = _in_use(db)
+    changed = [field for field in now if now[field] != before[field]]
+    shown = {name: value for field in changed if field != "pa_service_token"
+             for name, value in ((field, now[field]), (f"{field}_before", before[field]))}
+    _on_record(db, request, admin, "settings_changed", changed, **shown)
     db.commit()
     return get_settings(admin, db)
 

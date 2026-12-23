@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Integration from "../Integration.jsx";
 import ServiceTokensPanel from "./ServiceTokensPanel.jsx";
+import { typeOwnCode } from "../../test/ownCode.js";
 import { deferred, fakeServer } from "../../test/server.js";
 import { localDate, localDateTime } from "../../time.js";
 
@@ -118,10 +119,11 @@ describe("making a token", () => {
     await user.click(screen.getByRole("checkbox", { name: /Recompute scores/ }));
     await user.clear(screen.getByLabelText("Expires after (days)"));
     await user.type(screen.getByLabelText("Expires after (days)"), "90");
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Make token" }));
     await waitFor(() => expect(server.sent(`POST ${TOKENS}`)).toHaveLength(1));
     expect(server.sent(`POST ${TOKENS}`)[0].json())
-      .toEqual({ name: "Recompute job", scopes: ["scores:recompute"], expires_in_days: 90 });
+      .toEqual({ name: "Recompute job", scopes: ["scores:recompute"], expires_in_days: 90, code: "123456" });
     const field = await screen.findByLabelText("New service token");
     expect(field).toHaveValue(SECRET);
     expect(field).toHaveAttribute("readonly");
@@ -177,7 +179,9 @@ describe("making a token", () => {
     await user.clear(screen.getByLabelText("Expires after (days)"));
     await user.click(screen.getByRole("button", { name: "Make token" }));
     expect(screen.getByLabelText("Name")).toHaveFocus();
-    for (const text of [NAME_ERR, SCOPE_ERR, DAYS_ERR]) expect(screen.getByText(text)).toBeInTheDocument();
+    for (const text of [NAME_ERR, SCOPE_ERR, DAYS_ERR, "Type the code your authenticator app shows now."]) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
     await user.type(screen.getByLabelText("Name"), "Job");
     expect(screen.queryByText(NAME_ERR)).toBeNull();
     expect(screen.getByLabelText("Name")).not.toHaveAttribute("aria-invalid");
@@ -197,6 +201,7 @@ describe("making a token", () => {
     await user.click(screen.getByRole("checkbox", { name: /Send events/ }));
     await user.clear(screen.getByLabelText("Expires after (days)"));
     await user.type(screen.getByLabelText("Expires after (days)"), days);
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Make token" }));
     await waitFor(() => expect(server.sent(`POST ${TOKENS}`)).toHaveLength(1));
     expect(server.sent(`POST ${TOKENS}`)[0].json().expires_in_days).toBe(Number(days));
@@ -208,6 +213,7 @@ describe("making a token", () => {
     await openForm(user);
     await user.type(screen.getByLabelText("Name"), "Job");
     await user.click(screen.getByRole("checkbox", { name: /Send events/ }));
+    await typeOwnCode(user);
     const make = screen.getByRole("button", { name: "Make token" });
     await user.click(make);
     expect(make).toHaveTextContent("Making...");
@@ -223,6 +229,7 @@ describe("making a token", () => {
     await openForm(user);
     await user.type(screen.getByLabelText("Name"), "Job");
     await user.click(screen.getByRole("checkbox", { name: /Send events/ }));
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Make token" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("role 'operator' not permitted here"));
     expect(screen.getByLabelText("Name")).toHaveValue("Job");
@@ -234,6 +241,7 @@ describe("the token shown once", () => {
     await openForm(user);
     await user.type(screen.getByLabelText("Name"), "Recompute job");
     await user.click(screen.getByRole("checkbox", { name: /Recompute scores/ }));
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Make token" }));
     return screen.findByLabelText("New service token");
   }

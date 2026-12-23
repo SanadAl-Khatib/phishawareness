@@ -185,7 +185,7 @@ def gophish(monkeypatch):
 
     def fake_get(base_url, key, path, verify):
         calls.append((key, "GET", path))
-        return []
+        return {"total": 0, "campaigns": []}
 
     monkeypatch.setattr(gpa, "_request", fake)
     monkeypatch.setattr(gp, "_get", fake_get)

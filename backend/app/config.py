@@ -7,6 +7,7 @@ import binascii
 import os
 from pathlib import Path
 
+from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 
 
@@ -19,6 +20,26 @@ def _optional_bool(name: str) -> bool | None:
     return None
 
 
+# A switch's words (Phase 9b, N3004 - the country data's, countries/refresh._OFF and _ON): off is 0, false,
+# no or off; on is 1, true, yes or on - any case, spaces round them; empty (set with nothing after "=") is
+# as unset.
+SWITCH_OFF = ("0", "false", "no", "off")
+SWITCH_ON = ("", "1", "true", "yes", "on")
+
+
+def _switch(name: str) -> bool:
+    """A switch that is on unless set to an off word (SWITCH_OFF). A value that is neither an on nor an
+    off word is on too - and said when the upkeep job starts (_not_known)."""
+    return os.getenv(name, "1").strip().lower() not in SWITCH_OFF
+
+
+def _not_known(*names: str) -> dict[str, str]:
+    """Each of the switches `names` set to a value that is neither an on nor an off word: its value, as
+    set."""
+    return {name: os.environ[name] for name in names
+            if os.environ.get(name, "1").strip().lower() not in SWITCH_ON + SWITCH_OFF}
+
+
 def fernet_key_bytes(value: str) -> bytes | None:
     """The 32 bytes a Fernet key decodes to, as Fernet decodes it: another
     spelling of a key (standard base64, a stray character, extra padding) is
@@ -28,6 +49,16 @@ def fernet_key_bytes(value: str) -> bytes | None:
     except (ValueError, binascii.Error):
         return None
     return raw if len(raw) == 32 else None
+
+
+def is_fernet_key(value: str) -> bool:
+    """Would Fernet take it? Asked of Fernet itself, as the first secret read
+    or saved would be (crypto._fernet)."""
+    try:
+        Fernet(value.encode())
+    except ValueError:
+        return False
+    return True
 
 
 # Load backend/.env if present (scripts/make_local_secrets.py writes this
@@ -67,6 +98,13 @@ class Settings:
     GOPHISH_WEBHOOK_SECRET: str = os.getenv("GOPHISH_WEBHOOK_SECRET", "")
     # Spam-guard token for the public beacon endpoint. Empty = accept unsigned (dev).
     BEACON_INGEST_TOKEN: str = os.getenv("BEACON_INGEST_TOKEN", "")
+    # --- local runs (Phase 9c, area R: app/api/sim_runs.py, sim_landing.py) ---
+    # SIM_LANDING_BASE: where a local run's traced link points - our own landing page on this PC,
+    # <base>/sim/l?rid=<rid>. Taken only as http://127.0.0.1:<port> or http://[::1]:<port> (N3110): never
+    # localhost, the console's cookies' host, and never PUBLIC_BASE_URL. Unset or empty: the API's own
+    # http://127.0.0.1:8000. Any other value is not used - the default is, and that is said once
+    # (app/api/sim_runs.landing_base).
+    SIM_LANDING_BASE: str = os.getenv("SIM_LANDING_BASE", "").strip()
     # GoPhish REST API for the read-only results sync (per-tenant overridable in Manage).
     GOPHISH_API_URL: str = os.getenv("GOPHISH_API_URL", "https://127.0.0.1:3333")
     GOPHISH_API_KEY: str = os.getenv("GOPHISH_API_KEY", "")
@@ -74,8 +112,9 @@ class Settings:
     # its self-signed admin cert is the norm). 1/0 forces it on/off for all.
     GOPHISH_VERIFY_TLS: bool | None = _optional_bool("GOPHISH_VERIFY_TLS")
     # Extra hosts integrations may call (GoPhish, LDAP), comma-separated;
-    # ".example.com" includes subdomains, "*" allows any. Loopback and the
-    # hosts of GOPHISH_API_URL / LDAP_URI are always allowed (audit H8).
+    # ".example.com" includes subdomains, "*" allows any PUBLIC host. The hosts
+    # of GOPHISH_API_URL / LDAP_URI need no entry, nor does loopback while the
+    # install has one organisation (audit H8; integrations/outbound.py).
     INTEGRATION_HOST_ALLOWLIST: str = os.getenv("INTEGRATION_HOST_ALLOWLIST", "")
     # Entra ID (Azure AD) sync, client-credentials app. Reads metadata only; per-tenant overridable.
     ENTRA_TENANT_ID: str = os.getenv("ENTRA_TENANT_ID", "")
@@ -114,8 +153,8 @@ class Settings:
     # SameSite=Lax and the CSRF cookie is host-only, so a console on another host
     # cannot work (serve the built console on the API's host). Never "*".
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-    # Per-IP/minute cap on login and the public beacon. Unset: 60 in
-    # production, off elsewhere (audit M14); 0 always disables.
+    # Per-IP/minute cap on login and the public beacon. Unset: 60, off in
+    # development alone (audit M14; N3768); 0 always disables.
     RATE_LIMIT_PER_MINUTE: int | None = (
         int(os.environ["RATE_LIMIT_PER_MINUTE"]) if os.getenv("RATE_LIMIT_PER_MINUTE") else None)
     # Max upload size (MB) for CSV import; guards against memory exhaustion.
@@ -150,10 +189,22 @@ class Settings:
     # The outbox viewer (/dev/outbox) is off unless switched on here, and
     # even then answers only in development, to a browser on this machine.
     DEV_OUTBOX_VIEWER: bool = os.getenv("DEV_OUTBOX_VIEWER", "").lower() in ("1", "true", "yes")
-    # The upkeep job (app/accounts/upkeep.py): the 90-day cleanup of sign-in
-    # records, in the app's own background thread. Off only where something
-    # else must not run it - the tests.
-    UPKEEP: bool = os.getenv("UPKEEP", "1").lower() not in ("0", "false", "no")
+    # The upkeep job (app/accounts/upkeep.py), in the app's own background
+    # thread: the sign-in records' emails and their 90-day cleanup, the
+    # administrators' summary and, once a night, every organisation's scores
+    # recomputed. Off only where something else must not run it - the tests.
+    UPKEEP: bool = _switch("UPKEEP")
+    # Its nightly recompute (Phase 9b, N2922-N2924): every organisation's
+    # scores, as Recompute stores them, once a night at NIGHTLY_RECOMPUTE_AT -
+    # HH:MM, 24-hour, the server's local time (a bad value is said, and 02:00
+    # used) - or, when the server was off then, at the job's first run a
+    # minute or more after its start (N3003). On unless 0 / false / no / off;
+    # off with UPKEEP too.
+    NIGHTLY_RECOMPUTE: bool = _switch("NIGHTLY_RECOMPUTE")
+    NIGHTLY_RECOMPUTE_AT: str = os.getenv("NIGHTLY_RECOMPUTE_AT", "02:00")
+    # ... either switch set to a value that is neither an on nor an off word -
+    # taken as on: the upkeep job says it when it starts (N3004)
+    SWITCHES_NOT_KNOWN: dict[str, str] = _not_known("UPKEEP", "NIGHTLY_RECOMPUTE")
 
     # --- trusted countries (Phase 7b, app/countries) ---
     # The regional registries' daily file of address blocks by country: the
@@ -176,6 +227,16 @@ class Settings:
     COUNTRY_LOOKUP: str = os.getenv("COUNTRY_LOOKUP", "").strip().lower()
     COUNTRY_LOOKUP_KEY: str = os.getenv("COUNTRY_LOOKUP_KEY", "").strip()
     COUNTRY_LOOKUP_DAILY_MAX: int = int(os.getenv("COUNTRY_LOOKUP_DAILY_MAX", "") or "10000")
+
+    # --- Claude (Phase 9c, area K: app/ai) ---
+    # AI_DRAFTS: every call to Claude - a run's drafts, the AI provider's Test call and its sample drafts.
+    # On only when unset or an on word (SWITCH_ON); an off word - and ANY other value - is off: for a switch
+    # that stops spending and data leaving this PC, off is the safe side (N3127 - unlike UPKEEP,
+    # NIGHTLY_RECOMPUTE and SIGN_IN_COUNTRIES, where a value not known is on). Off: no call at all, and
+    # the AI provider screen says so. AI_DRAFTS_NOT_KNOWN: the value as set when it is neither an on nor an
+    # off word - taken as off, and said once (app/ai/provider.drafts_on).
+    AI_DRAFTS: bool = os.getenv("AI_DRAFTS", "").strip().lower() in SWITCH_ON
+    AI_DRAFTS_NOT_KNOWN: str | None = _not_known("AI_DRAFTS").get("AI_DRAFTS")
 
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
@@ -212,6 +273,26 @@ class Settings:
             named.append("ENCRYPTION_OLD_KEYS")
         return named
 
+    def malformed_keys(self) -> list[str]:
+        """What is wrong with an encryption setting that holds no Fernet key
+        (N3754): with one, no secret at all can be read or saved. An old key is
+        named by its place in the list, counted between the commas; blank
+        entries are allowed. A published placeholder is named as that alone
+        (published_keys)."""
+        problems = []
+        if not is_fernet_key(self.ENCRYPTION_KEY) and not self._published_fernet(self.ENCRYPTION_KEY):
+            problems.append("ENCRYPTION_KEY is not a Fernet key (32 url-safe base64 bytes) - secrets "
+                            "stored already open only with the key they were saved under")
+        places = [str(place) for place, key in enumerate((self.ENCRYPTION_OLD_KEYS or "").split(","), 1)
+                  if key.strip() and not is_fernet_key(key.strip()) and not self._published_fernet(key)]
+        if len(places) == 1:
+            problems.append(f"ENCRYPTION_OLD_KEYS: entry {places[0]} is not a Fernet key - correct it "
+                            "or take it out")
+        elif places:
+            problems.append(f"ENCRYPTION_OLD_KEYS: entries {', '.join(places[:-1])} and {places[-1]} "
+                            "are not Fernet keys - correct them or take them out")
+        return problems
+
     def key_problems(self) -> list[str]:
         """Why these keys may not be used outside development (none = fine).
         Names the settings, never their values."""
@@ -220,7 +301,7 @@ class Settings:
                     "published with PhishAwareness"] if named else []
         if "SECRET_KEY" not in named and len(self.SECRET_KEY.strip()) < self.MIN_SECRET_LENGTH:
             problems.append(f"SECRET_KEY is shorter than {self.MIN_SECRET_LENGTH} characters")
-        return problems
+        return problems + self.malformed_keys()
 
     def is_production(self) -> bool:
         return self.ENV.strip().lower() in ("production", "prod")
@@ -234,7 +315,7 @@ class Settings:
     def rate_limit(self) -> int:
         if self.RATE_LIMIT_PER_MINUTE is not None:
             return self.RATE_LIMIT_PER_MINUTE
-        return 60 if self.is_production() else 0
+        return 0 if self.is_development() else 60
 
 
 settings = Settings()

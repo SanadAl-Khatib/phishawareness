@@ -30,6 +30,7 @@ from app.tests.accounts import (  # noqa: E402
     login,
     login_with,
     make_user,
+    own_code,
     sent_mail,
 )
 
@@ -115,7 +116,8 @@ def test_an_admin_sends_a_reset_link_and_the_old_password_works_until_it_is_used
 
 
 def test_only_a_set_up_active_account_gets_a_reset_link(client, org):
-    client.post(org.url, headers=org.admin, json={"email": "new@northwind.test", "role": "operator"})
+    client.post(org.url, headers=org.admin, json={"email": "new@northwind.test", "role": "operator",
+                                                       "code": own_code(org.admin)})
     with _db() as db:
         invited = db.query(m.User).filter_by(email="new@northwind.test").one().id
         db.get(m.User, org.op["id"]).status = m.UserStatus.disabled
@@ -223,7 +225,8 @@ def test_forgot_emails_a_reset_link_to_an_active_account(client, org):
 
 
 def test_forgot_answers_the_same_whatever_the_address(client, org):
-    client.post(org.url, headers=org.admin, json={"email": "new@northwind.test", "role": "operator"})
+    client.post(org.url, headers=org.admin, json={"email": "new@northwind.test", "role": "operator",
+                                                       "code": own_code(org.admin)})
     with _db() as db:
         db.get(m.User, org.admin_id).status = m.UserStatus.disabled
         db.commit()

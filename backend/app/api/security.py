@@ -48,7 +48,9 @@ from urllib.parse import unquote
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security.utils import get_authorization_scheme_param
 from sqlalchemy import or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.accounts import devices, service_tokens, sessions
@@ -234,17 +236,19 @@ def portal_forwarded(headers, db: Session) -> tuple[str, str | None, str] | None
     logged (review SF3): the portal's stale token - rotated in the console
     before the portal's Settings, or none left - which N124 makes a sign-in
     with no network; the organisation it named and why, never a token or the
-    address it forwarded."""
+    address it forwarded. A token this server cannot read is said as that,
+    with the CryptoError's own words (the second review's R2)."""
     claim = forwarded_claim(headers)
     if claim is None:
         return None
     ip, ua, tenant_id, token = claim
-    stored = portal_service_token(db, tenant_id)
+    stored, unreadable = _portal_token_read(db, tenant_id)
     if not stored or not hmac.compare_digest(token.encode("utf-8", "surrogateescape"),
                                              stored.encode("utf-8")):
         log.warning("a sign-in forwarded by a portal for the organisation %r was not proved: %s - the "
                     "caller's own address is recorded, with no network", tenant_id[:64],
                     "its token is not the organisation's portal service token" if stored
+                    else f"its portal service token cannot be read ({unreadable})" if unreadable
                     else "there is no portal service token for that organisation (or no such organisation)")
         return None
     return ip, ua, tenant_id
@@ -267,13 +271,22 @@ def forwarded_claim(headers) -> tuple[str, str | None, str, str] | None:
 def portal_service_token(db: Session, tenant_id: str) -> str | None:
     """The organisation's portal service token (a database read and a
     decryption) - None: no such organisation, no token, or unreadable under
-    this server's key (no proof)."""
+    this server's key (no proof). The token column alone is read (N2984)."""
+    return _portal_token_read(db, tenant_id)[0]
+
+
+def _portal_token_read(db: Session, tenant_id: str) -> tuple[str | None, str | None]:
+    """(the organisation's portal service token - None: no such
+    organisation, no token, or unreadable -, why it cannot be read - None
+    when it could): portal_service_token's read, with the CryptoError's own
+    message kept for portal_forwarded's line (the second review's R2) -
+    crypto's messages name a setting, never a value."""
     from app.crypto import CryptoError
     try:
-        tenant = db.get(m.Tenant, tenant_id)
-        return tenant.portal_service_token if tenant is not None else None
-    except CryptoError:
-        return None
+        token = db.execute(select(m.Tenant.portal_service_token).where(m.Tenant.id == tenant_id)).scalar()
+    except CryptoError as unreadable:
+        return None, str(unreadable)
+    return token, None
 
 
 def set_session_cookies(response: Response, token: str, session: m.AuthSession) -> None:
@@ -432,6 +445,30 @@ def presented_token(request: Request, header_token: Optional[str]) -> tuple[Opti
     if header_token:
         return header_token, False
     return request.cookies.get(cookie_name(SESSION_COOKIE)), True
+
+
+def may_send_a_file(request: Request) -> bool:
+    """Does the request come from somebody - a console session or a script's
+    service token that can be used now (N3767)? Asked before a large body is
+    taken (body_limit.py), so an outsider's file is never written; the
+    route's own check still decides what they may do, and says why not. When
+    the database cannot say right now, the route answers for itself."""
+    from app.db import base
+    scheme, value = get_authorization_scheme_param(request.headers.get("authorization"))
+    token, by_cookie = presented_token(request, value if scheme.lower() == "bearer" else None)
+    if not token:
+        return False
+    try:
+        with base.SessionLocal() as db:
+            if not by_cookie and service_tokens.looks_like(token):
+                service_tokens.find(db, token)
+            else:
+                sessions.find(db, token, m.SessionApp.console)
+    except (service_tokens.Refused, sessions.Ended):
+        return False
+    except SQLAlchemyError:
+        pass
+    return True
 
 
 # --- dependencies --------------------------------------------------------
@@ -620,7 +657,6 @@ def _outside_on_record(request: Request, db: Session, row: m.AuthSession, accoun
     (base.side_write, as networks.note_pause), waiting at most
     sessions.TOUCH_WAIT_MS; the emails after ITS commit. A busy database:
     skipped and logged - the next request tries again."""
-    from sqlalchemy.exc import SQLAlchemyError
 
     from app.accounts import sign_in_watch
     from app.api import two_step
@@ -923,6 +959,22 @@ def require_roles(*roles: str):
 
     return _dep
 
+def require_roles_quiet(*roles: str):
+    """require_roles WITHOUT counting as activity (Phase 9c, S4 - SR-02): for a page that polls - R9's live
+    trace, C2's run explanation - which must never keep a session alive, as asking "am I still signed in?"
+    does not (get_session_user: `_authenticate(..., touch=False)`). Every other check is require_roles' own -
+    the session's, the same browser, the tab's account, CSRF by cookie, the account read again, a viewer's
+    department, the network, the super administrator's note - and its roles (super_admin always ok)."""
+    allowed = set(roles) | {"super_admin"}
+
+    def _dep(user: CurrentUser = Depends(get_session_user)) -> CurrentUser:
+        if user.role not in allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                f"role '{user.role}' not permitted here")
+        return user
+
+    return _dep
+
 
 def require_roles_or_scope(scope: str, *roles: str):
     """People with `roles` (super_admin always) - or a script's service token
@@ -1002,12 +1054,17 @@ def visible_employee_ids(tenant_id: str, user: CurrentUser):
 def visible_campaign_filter(tenant_id: str, user: CurrentUser) -> list:
     """Which campaigns the caller is served: the tenant's, only those that reached their people for a
     departmental viewer (N1139) - someone of `visible_employee_ids` was targeted in it or has an event in it
-    (the events API records events without a target row). Any other campaign is left out of every list and
-    count, as if it did not exist."""
+    (the events API records events without a target row) of a kind this version knows (M3, N3010). A local
+    run reached nobody before its send, though its targets are written at its create: until its own row says
+    it was sent it is none of theirs, whatever its status says (Phase 9c, N3646). Any other campaign is left
+    out of every list and count, as if it did not exist."""
     conds = [m.Campaign.tenant_id == tenant_id]
     if dept_filter_for(user):
         people = visible_employee_ids(tenant_id, user)
         targeted = select(m.CampaignTarget.campaign_id).where(m.CampaignTarget.employee_id.in_(people))
-        with_events = select(m.InteractionEvent.campaign_id).where(m.InteractionEvent.employee_id.in_(people))
-        conds.append(or_(m.Campaign.id.in_(targeted), m.Campaign.id.in_(with_events)))
+        with_events = select(m.InteractionEvent.campaign_id).where(m.InteractionEvent.employee_id.in_(people),
+                                                                   m.known_event_kinds())
+        run = m.SimRun
+        unsent = select(run.campaign_id).where(run.campaign_id == m.Campaign.id, run.sent_at.is_(None))
+        conds += [or_(m.Campaign.id.in_(targeted), m.Campaign.id.in_(with_events)), ~unsent.exists()]
     return conds

@@ -103,7 +103,7 @@ describe("a bell drawn again does not count again what it marked (R-3, N1514)", 
   test("the administrators' guide says when another browser follows", () => {
     const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
     expect(doc).toContain("opening the alerts in one browser marks them seen in every other browser after its next "
-      + "read (the Overview opened again, a reload, or - where you may - a Recompute), and another account at the same "
+      + "read: the Overview opened again, a reload or, where you may, a Recompute. Another account at the same "
       + "browser has its own count.");
   });
 });

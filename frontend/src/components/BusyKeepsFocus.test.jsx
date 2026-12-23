@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import App from "../App.jsx";
 import { declsOf, outside } from "../test/css.js";
+import { answerSecret, typeOwnCode } from "../test/ownCode.js";
 import { deferred, fakeServer, signIn } from "../test/server.js";
 import { setting } from "../test/signInCountries.jsx";
 import Integration from "./Integration.jsx";
@@ -275,23 +276,26 @@ describe("a busy control keeps the focus: aria-disabled, never disabled - a seco
   const integration = { [`GET ${M}/integration`]: { body: INTEGRATION }, [`GET ${M}/integration/status`]: NEVER,
     [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
     [`GET ${M}/service-tokens`]: NEVER };
+  // the row's button opens a dialog that asks for a code (the gate of 23 December 2026): the dialog's own waits, and the
+  // other secrets with it - the page behind it is inert
+  const dialogOf = (label, word) => async (user) => {
+    await user.click(within((await screen.findByText(label)).closest(".int-row"))
+      .getByRole("button", { name: `${word} ${label}` }));                          // named for its secret (N1823)
+    await typeOwnCode(user);
+  };
   test("a secret's Rotate - and the other secrets wait with it", async () => {
-    sure();
     await pressHeld({ routes: integration, view: <main><Integration tenantId="t1" role="org_admin" /></main>,
-      request: `POST ${M}/integration/rotate`,
-      control: async () => within((await screen.findByText("Webhook signing secret")).closest(".int-row"))
-        .getByRole("button", { name: "Rotate Webhook signing secret" }),            // named for its secret (N1823)
-      working: { name: "Rotating... Webhook signing secret" } });
-    busy(within(screen.getByText("Beacon ingest token").closest(".int-row"))
-      .getByRole("button", { name: "Generate Beacon ingest token" }));
+      request: `POST ${M}/integration/rotate`, before: dialogOf("Webhook signing secret", "Rotate"),
+      control: () => within(screen.getByRole("dialog")).getByRole("button", { name: "Rotate" }),
+      working: { name: "Rotating..." } });
+    busy(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Beacon ingest token").closest("[inert]")).not.toBeNull();
   });
   test("a secret's Generate", async () => {
-    sure();
     await pressHeld({ routes: integration, view: <main><Integration tenantId="t1" role="org_admin" /></main>,
-      request: `POST ${M}/integration/rotate`,
-      control: async () => within((await screen.findByText("Beacon ingest token")).closest(".int-row"))
-        .getByRole("button", { name: "Generate Beacon ingest token" }),
-      working: { name: "Generating... Beacon ingest token" } });
+      request: `POST ${M}/integration/rotate`, before: dialogOf("Beacon ingest token", "Generate"),
+      control: () => within(screen.getByRole("dialog")).getByRole("button", { name: "Generate" }),
+      working: { name: "Generating..." } });
   });
 });
 
@@ -454,15 +458,15 @@ describe("what Manage and Integration answer is heard: regions present from the 
   });
 
   test("the secrets: a refused rotate", async () => {
-    sure();
     fakeServer({ [`GET ${M}/integration`]: { body: INTEGRATION }, [`GET ${M}/integration/status`]: NEVER,
       [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
       [`GET ${M}/service-tokens`]: NEVER, [`POST ${M}/integration/rotate`]: REFUSED });
     render(<main><Integration tenantId="t1" role="org_admin" /></main>);
     const user = userEvent.setup();
     const row = (await screen.findByText("Webhook signing secret")).closest(".int-row");
-    const alerts = screen.getAllByRole("alert");
     await user.click(within(row).getByRole("button", { name: "Rotate Webhook signing secret" }));
+    const alerts = within(screen.getByRole("dialog")).getAllByRole("alert");       // there before the code is sent
+    await answerSecret(user, "Webhook signing secret");
     await saidBy(alerts, REFUSED.body.detail);
   });
 });
@@ -477,7 +481,6 @@ describe("the same refusal twice is said twice: each press starts clean", () => 
   }
 
   test("a secret's Rotate", async () => {
-    sure();
     const held = deferred();
     fakeServer({ [`GET ${M}/integration`]: { body: INTEGRATION }, [`GET ${M}/integration/status`]: NEVER,
       [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
@@ -485,8 +488,8 @@ describe("the same refusal twice is said twice: each press starts clean", () => 
     render(<main><Integration tenantId="t1" role="org_admin" /></main>);
     const user = userEvent.setup();
     const row = (await screen.findByText("Webhook signing secret")).closest(".int-row");
-    await twice(() => user.click(within(row).getByRole("button", { name: /^Rotat/ })),
-                () => screen.getAllByRole("alert"));
+    await user.click(within(row).getByRole("button", { name: "Rotate Webhook signing secret" }));
+    await twice(() => answerSecret(user, "Webhook signing secret"), () => screen.getAllByRole("alert"));
   });
 
   test("the connection status's Refresh", async () => {

@@ -11,7 +11,12 @@ answers with a clear error - never a bare 500:
     password, THEN the server reported an error) - the action then counts as
     done, since the email evidently arrived;
   * if the undo itself fails, the answer says so and the log names the rows.
-The mail server's own reply is in the server log (app/mail/mailer.py)."""
+The mail server's own reply is in the server log (app/mail/mailer.py).
+
+The email itself is written before the caller saves: written() refuses there,
+with nothing saved, when CONSOLE_URL is no address its link may lead to.
+require_mail() refuses earlier still, before a route looks at a code, where the
+server's settings let no email go at all."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -36,6 +41,26 @@ def mail_failure(exc: MailError, what: str, undone: str) -> HTTPException:
         return HTTPException(422, f"{what} could not be sent: {exc}. {undone}")
     return HTTPException(502, f"{what} could not be sent: the mail server did not accept it "
                               f"(the server log has its reply). {undone}")
+
+
+def require_mail(*, what: str, undone: str) -> None:
+    """The 503 of send_or_undo() for a server that cannot send email yet, before anything is done: a code
+    asked for afterwards is not used up by a request that could not succeed (N3908)."""
+    try:
+        mailer.check_settings()
+    except MailNotConfigured as exc:
+        raise mail_failure(exc, what, undone) from None
+
+
+def written(write: Callable[[], mailer.Mail], *, what: str, undone: str) -> mailer.Mail:
+    """write() - an account email with its link - or, when the templates refuse the link, a 503 that names
+    the setting it is made from (N3842). Call it before the commit: what the request added goes with it."""
+    try:
+        return write()
+    except InvalidMail:
+        raise HTTPException(
+            503, f"{what} could not be sent: CONSOLE_URL in the server's settings must be the console's full "
+                 f"address, https:// outside development. {undone}") from None
 
 
 def send_or_undo(db: Session, mail: mailer.Mail, undo: Callable[[Session], bool], *,

@@ -137,6 +137,19 @@ def sign_in(client, email: str, password: str = PASSWORD) -> dict:
     return {**r.json(), "session": r.cookies[cookie_name(EMPLOYEE_SESSION_COOKIE)]}
 
 
+def choose_password(client, email: str, password: str = PASSWORD) -> None:
+    """What the link of "Forgot password?" does: a new password, by whoever
+    reads the mailbox - the way in for an account that opened again (the final
+    review's po-app-2)."""
+    from app.accounts import links
+    with dbm.SessionLocal() as db:
+        user = db.query(m.PortalUser).filter(func.lower(m.PortalUser.email) == email).one()
+        token, _ = links.issue(db, email, m.LINK_RESET, user_id=user.id)
+        db.commit()
+    r = client.post("/api/portal/account/link/complete", json={"token": token, "password": password})
+    assert r.status_code == 200, r.text
+
+
 def admin_sign_in(client, email: str = "ops@acme.test") -> dict:
     """An administrator's sign-in through the (fake) PhishAwareness - needs
     the fake_pa fixture. The answer ({admin, signed_in_until}) plus

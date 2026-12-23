@@ -16,11 +16,24 @@ from datetime import datetime, timezone
 from app.db import models as m
 from app.db.base import _holds_nul
 from app.db.maintenance import normalise_email
+from app.integrations import removed
+from app.integrations.lengths import cut, too_long
 from app.logging_config import get_logger
 from app.mail.mailer import mask
 from app.tenancy import lock_roster
 
 log = get_logger(__name__)      # the backend's log stream (review S56c-5) - not Python's last-resort handler
+
+# what a record only shows of a person: cut to its column. Their address and directory id never are (N3779)
+_SHOWN = ("full_name", "department", "job_title", "office_location")
+
+
+def no_longer_used(directory) -> bool:
+    """Has the organisation stopped using this directory (its `connection`), so
+    the other one may take its people over? No usable connection - but not one
+    whose secret this server cannot read: it is still set up, and its people
+    are its own when the secret is entered again (N3751)."""
+    return directory.problem is not None and not directory.unreadable
 
 
 def upsert_roster_from_directory(
@@ -50,8 +63,9 @@ def upsert_roster_from_directory(
     # employee row, so the two can't deadlock on Postgres
     lock_roster(db, tenant_id)
     # "skipped": a record left out by design (no address; a new one whose account is disabled);
-    # "not_synced": one passed over because a text of it holds a NUL - its own count, by the
-    # name the portal's sync gives its own (N1827)
+    # "not_synced": one passed over because a text of it holds a NUL, or because its address or its
+    # directory id is longer than its column (N3779) - its own count, by the name the portal's sync gives
+    # its own (N1827)
     counts = dict.fromkeys(("created", "updated", "skipped", "not_synced", "renamed", "reactivated",
                             "deactivated", "conflicts"), 0)
     now = datetime.now(timezone.utc)
@@ -61,6 +75,7 @@ def upsert_roster_from_directory(
     roster = db.query(m.Employee).filter(m.Employee.tenant_id == tenant_id).all()
     by_dir = {e.directory_id: e for e in roster if e.directory_id is not None}
     by_email = {e.email: e for e in roster}
+    before = []             # whose address changes, and the one they had
     rows = []
     for raw in users:
         d = map_fn(raw)
@@ -70,6 +85,7 @@ def upsert_roster_from_directory(
     listed = {did for d, did in rows if did and d.get("enabled", True)}
 
     for d, did in rows:
+        freed = False           # did this row free an address or a directory id that a later one may take?
         enabled = d.get("enabled", True)
         email = normalise_email(d["email"])
         if not email:
@@ -84,6 +100,16 @@ def upsert_roster_from_directory(
                         "which cannot be stored", mask(email), tenant_id, held)
             counts["not_synced"] += 1
             continue
+        # ... and so is one that names its person with a text longer than its column (N3779)
+        long = {"email": too_long(email, m.Employee.email),
+                "directory_id": too_long(did, m.Employee.directory_id)}
+        held = next((field for field, why in long.items() if why), None)
+        if held:
+            log.warning("directory record %s not synced in tenant %s: its %s %s, which cannot be stored",
+                        mask(email), tenant_id, held, long[held])
+            counts["not_synced"] += 1
+            continue
+        d.update({field: cut(d[field], getattr(m.Employee, field)) for field in _SHOWN})
         emp = by_dir.get(did) if did else None
         if emp is not None and emp.email != email:
             if email in by_email:
@@ -95,8 +121,10 @@ def upsert_roster_from_directory(
                 counts["conflicts"] += 1
             else:
                 by_email.pop(emp.email, None)
+                before.append((emp, emp.email))
                 emp.email = email
                 by_email[email] = emp
+                freed = True
                 counts["renamed"] += 1
         if emp is None:
             emp = by_email.get(email)
@@ -104,6 +132,7 @@ def upsert_roster_from_directory(
             if did and old and old != did and takeover and not old.startswith(mine):
                 by_dir.pop(old, None)            # the other directory is no longer used
                 emp.directory_id = None
+                freed = True
             elif did and old and old != did and old.startswith(mine):
                 if old in in_this_run:
                     log.warning("two %s accounts claim %s in tenant %s; record left as is",
@@ -112,6 +141,7 @@ def upsert_roster_from_directory(
                     continue
                 by_dir.pop(old, None)            # re-created under a new id
                 emp.directory_id = None
+                freed = True
         try:
             sl = m.SeniorityLevel(d["seniority_level"])
         except ValueError:
@@ -144,10 +174,16 @@ def upsert_roster_from_directory(
         if enabled and owned and emp.active is False:
             emp.active, emp.deactivated_at = True, None
             counts["reactivated"] += 1
-        # written row by row, so the unique email and directory-id indexes see
-        # the changes in the order they are made (a freed address or id can
-        # be taken by a later row)
-        db.flush()
+        # Written at once, with everything before it, so that the unique email and
+        # directory-id indexes see a freed address or id before a later row takes
+        # it: a flush writes its new rows before its changed ones. The others wait
+        # for the end and are written together - one by one they held SQLite's
+        # write lock 15 seconds for 20,000 people (N3865)
+        if freed:
+            db.flush()
+
+    for emp, address in before:         # their rows are written by now, these together at the end
+        removed.address_changed(db, tenant_id, actor, emp.id, address)
 
     if users:
         for did, emp in by_dir.items():

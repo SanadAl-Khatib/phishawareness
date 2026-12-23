@@ -48,7 +48,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import NamedTuple
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.accounts import devices, sessions, trusted_countries
@@ -59,7 +59,7 @@ from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
 from app.mail import mailer, templates
-from app.timeutil import as_utc
+from app.timeutil import AHEAD, as_utc
 
 log = get_logger(__name__)
 
@@ -125,6 +125,13 @@ _STOPPED_WORDS = {
     K.bad_code: "the password was typed - then a wrong code",
     K.network_paused: "your sign-in was used from a new network - and the code asked for there was not typed",
 }
+# the portal's one-call sign-in, refused right after its password (turned_away; the event's `step`)
+_TURNED_AWAY = {
+    "not_for_the_portal": "the password was typed - this account cannot sign in there",
+    "set_up_first": "the password was typed - two-step sign-in is not set up yet, so it went no further",
+    "two_step_unreadable": "the password was typed - its two-step sign-in cannot be read on the server",
+}
+_STOPPED_WORDS.update({(K.unfinished, why): words for why, words in _TURNED_AWAY.items()})
 _STOPPED_FACT = ("What it means", "whoever did it knows your password - or, on a new network, has your "
                  "sign-in; if it was not you, change your password or say \"This wasn't me\" under "
                  "Security")         # where Security is: the notice's closing (G2-F 1)
@@ -136,6 +143,20 @@ _WASNT_ME_DONE = ("What happened", "every sign-in of the account ended, its pass
 _WASNT_ME_APP = ("The authenticator app", "it still works - if someone may know its key, replace it in "
                  "the Account view after signing in; without it, an administrator must reset two-step "
                  "sign-in")
+# what the reported account made lately and that no "This wasn't me" takes back (N3765): the audit log's
+# actions, by the sign-ins that wrote them
+MADE_SINCE = timedelta(days=7)
+_MADE = ("invite_user", "create_service_token", "rotate_secret", "update_user", "create_organisation")
+_MADE_LATER = {"update_user": 1, "rotate_secret": 2}     # said after the accounts, tokens and organisations
+_SECRETS = {"webhook_secret": "GoPhish webhook secret", "ingest_token": "beacon ingest token",
+            "portal_service_token": "portal service token"}
+_SCOPES = {"events:write": "send events", "campaigns:link": "link campaigns",          # the console's words
+           "scores:recompute": "recompute scores"}
+_ROLES = {"org_admin": "organisation administrator", "operator": "operator",
+          "dept_viewer": "department viewer"}
+_MADE_FACT = ("What it made", "in its sign-ins of the last 7 days the account made what follows. None of it "
+              "was taken back: look under Manage, in Users and Integration, and remove what its owner did "
+              "not make")
 NETWORK_CODES = "Wrong codes were typed for your sign-in from a new network - it was ended"
 NETWORK_CODES_ADMIN = "Wrong codes were typed for a sign-in from a new network - it was ended"
 _NETWORK_CODES_FACT = ("What it means", "your sign-in was used from a network it had not used, and the "
@@ -353,7 +374,7 @@ def _session_full(db: Session, user_id: str, session_id: str, now: datetime) -> 
     e = m.SignInEvent
     rows = db.execute(select(e.id).where(
         e.user_id == user_id, e.kind.in_((K.outside_country, K.blocked_country)),
-        e.created_at >= now - timedelta(hours=1), e.session_id == session_id)
+        e.created_at >= now - timedelta(hours=1), e.created_at <= now + AHEAD, e.session_id == session_id)
         .limit(OUTSIDE_PER_SESSION_HOUR)).all()
     return len(rows) >= OUTSIDE_PER_SESSION_HOUR
 
@@ -562,7 +583,8 @@ def _told_of(db: Session, user_id: str, kind: K, since: datetime, countries, *, 
     person and country: a sign-in from a country not told of yet is told."""
     e = m.SignInEvent
     # these kinds are mailed when written (notified_at == created_at): both read the index's window (S4)
-    q = select(e.detail).where(e.user_id == user_id, e.kind == kind, e.created_at >= since)
+    q = select(e.detail).where(e.user_id == user_id, e.kind == kind, e.created_at >= since,
+                               e.created_at <= _now() + AHEAD)      # not of a clock that was ahead (N3784)
     q = q if admins else q.where(e.notified_at >= since)
     told = set()
     for detail in db.execute(q).scalars():
@@ -644,13 +666,75 @@ def wasnt_me(db: Session, user, session: m.AuthSession) -> list[mailer.Mail]:
     """The person said a sign-in wasn't them, from `session` (N9, Q3) - the
     caller has ended every sign-in, locked the password and forgotten the
     devices. High risk: on the "To review" list, the person and their
-    administrators told."""
-    app, family, network = m.SessionApp(session.app), session.ua_family, session.ip_prefix
+    administrators told - and with it what the account made lately
+    (_made_lately): an invitation, a token or a role given with its sign-in
+    outlives the sign-in."""
+    app, family, network, now = m.SessionApp(session.app), session.ua_family, session.ip_prefix, _now()
     row = _event(db, user.id, app, K.wasnt_me, session_id=session.id, family=family, network=network,
-                 now=_now(), mailed=True, listed=True)
+                 now=now, mailed=True, listed=True)
     facts = [("Said in", _APP_WORDS[app]), ("Browser", family or "unknown"),
-             ("Network", network or "unknown"), _WASNT_ME_DONE, _WASNT_ME_APP]
+             ("Network", network or "unknown"), _WASNT_ME_DONE, _WASNT_ME_APP,
+             *_made_lately(db, user.id, now)]
     return [_notice(row, user.email, WASNT_ME, facts), *_alert_admins(db, user, WASNT_ME_ADMIN, facts)]
+
+
+def _made_lately(db: Session, user_id: str, now: datetime) -> list[tuple[str, str]]:
+    """What the account's sign-ins of the last MADE_SINCE made that gives
+    someone a way in and still stands (N3765): accounts invited, service
+    tokens and organisations, then roles changed, then secrets made new - the
+    newest first of each, LINES_MAX at most and how many more; [] when there
+    is none. From the audit log, by the sign-ins' ids (its index) - so whatever
+    organisation it was in, and whatever address the account had then. What
+    was taken back since - an account removed, a token revoked - is left out.
+    Nobody can bury a line under other work (N3851): every row is read, but
+    for the edits of an account that changed no role, and an account, a token
+    or a secret has one line, its last."""
+    a, s, u, t = m.AuditLog, m.AuthSession, m.User, m.ServiceToken
+    since = now - MADE_SINCE
+    own = select(s.id).where(s.user_id == user_id, s.created_at > since - sessions.ABSOLUTE)
+    last = {}                            # of each account, token, secret: its newest row
+    for row in db.execute(select(a.action, a.tenant_id, a.detail, a.created_at).where(
+            a.session_id.in_(own), a.action.in_(_MADE), a.created_at >= since,
+            or_(a.action != "update_user", a.detail["role"].as_string().is_not(None)))
+            .order_by(a.created_at.desc()).execution_options(yield_per=500)):
+        d = row.detail or {}
+        what = d.get("id") or d.get("email") or d.get("admin_email") or d.get("field")
+        last.setdefault((row.action, row.tenant_id, what), row)
+    rows = sorted(last.values(), key=lambda row: _MADE_LATER.get(row.action, 0))
+    details = [row.detail or {} for row in rows]
+    people = set(db.execute(select(u.email).where(u.email.in_(
+        {d.get("email") or d.get("admin_email") for d in details} - {None}))).scalars()) if rows else set()
+    tokens = set(db.execute(select(t.id).where(t.id.in_({d.get("id") for d in details} - {None}),
+                                               t.revoked_at.is_(None), t.expires_at > now)).scalars())
+    made = [(f"{as_utc(row.created_at):%Y-%m-%d %H:%M} UTC", said)
+            for row, detail in zip(rows, details, strict=True)
+            if (said := _made_words(row.action, detail, people, tokens)) is not None]
+    if not made:
+        return []
+    more = [("And", f"{len(made) - LINES_MAX} more")] if len(made) > LINES_MAX else []
+    return [_MADE_FACT, *made[:LINES_MAX], *more]
+
+
+def _made_words(action: str, detail: dict, people: set[str], tokens: set[str]) -> str | None:
+    """One of _MADE's rows in words; None when it stands no more, or gave nobody anything."""
+    if action == "create_service_token":
+        if detail.get("id") not in tokens:
+            return None
+        may = ", ".join(_SCOPES.get(scope, scope) for scope in detail.get("scopes") or ())
+        return f"a service token, \"{detail.get('name')}\", that may {may}"
+    if action == "rotate_secret":
+        field = detail.get("field")
+        return f"a new {_SECRETS.get(field, field)} - its value was shown once"
+    who = detail.get("email") or detail.get("admin_email")
+    if who not in people:
+        return None
+    if action == "create_organisation":
+        return f"the organisation {detail.get('name')}, with {who} as its administrator"
+    if action == "invite_user":
+        return f"an invitation as {_ROLES.get(detail.get('role'), detail.get('role'))}: {who}"
+    role = detail.get("role")                            # update_user: [from, to] when the role changed
+    return (f"another role, {_ROLES.get(role[1], role[1])}: {who}"
+            if isinstance(role, list) and len(role) == 2 else None)
 
 
 def wasnt_me_mail_failed(db: Session, user_id: str, app: m.SessionApp, *, session_id: str,
@@ -695,11 +779,25 @@ def bad_code(db: Session, user, *, family: str | None, network: str | None) -> N
            network=network, now=now, notify_after=now + DELAY)
 
 
+def turned_away(db: Session, user, why: str, *, family: str | None, network: str | None) -> None:
+    """The portal's one-call sign-in had the right password and was refused
+    before its code was looked at (`why`: the refusal's code - _TURNED_AWAY).
+    That answer says the password was right, so the owner hears of it as of
+    any sign-in that stops there: DELAY later, and on the "To review" list,
+    unless a completed sign-in follows (still_news) - never in silence
+    (N3763). It has no session: no sign-in was started."""
+    now = _now()
+    _event(db, user.id, m.SessionApp.portal_admin, K.unfinished, session_id=None, family=family,
+           network=network, now=now, detail={"step": why}, notify_after=now + DELAY)
+
+
 def still_news(db: Session, row: m.SignInEvent) -> bool:
     """Is a delayed event that came due still worth telling? Not when the
     code was typed on that network after all (N19), nor when the sign-in was
     completed, told at once already (tries used up), or ended by the owner -
-    nor when a completed sign-in of that app followed: it was the owner. The
+    nor when a completed sign-in of that app followed: it was the owner. One
+    turned away at the portal's admin pages may never complete there: a
+    completed sign-in of ANY app settles it (N3763). The
     session is read only when the event has one (FX58: by a NULL id
     SQLAlchemy warns, and may raise in a later release)."""
     s, n = m.AuthSession, m.SessionNetwork
@@ -710,13 +808,15 @@ def still_news(db: Session, row: m.SignInEvent) -> bool:
         session = db.get(s, row.session_id) if row.session_id is not None else None
         return confirmed is None and not (session is not None and session.revoked_reason in
                                           (sessions.NETWORK_CODE_FAILED, sessions.REPORTED))
-    if row.kind == K.unfinished:
+    away = row.kind == K.unfinished and (row.detail or {}).get("step") in _TURNED_AWAY
+    if row.kind == K.unfinished and not away:
         sign_in = db.get(s, row.session_id) if row.session_id is not None else None
         if sign_in is None or sign_in.revoked_reason in _TOLD_OR_DONE:
             return False
-    later = db.execute(_completed(row.user_id, "").where(s.app == row.app, s.created_at > row.created_at)
-                       .limit(1)).first()
-    return later is None
+    later = _completed(row.user_id, "").where(s.created_at > row.created_at)
+    if not away:
+        later = later.where(s.app == row.app)
+    return db.execute(later.limit(1)).first() is None
 
 
 def stopped_notice(to: str, rows: list[m.SignInEvent]) -> mailer.Mail:
@@ -786,7 +886,8 @@ def _mailed_since(db: Session, user_id: str, kind: K, since: datetime, *, app=No
     """Was the person told of a `kind` event since `since` (in `app`, from
     `family` - when given)?"""
     e = m.SignInEvent
-    q = select(e.id).where(e.user_id == user_id, e.kind == kind, e.notified_at >= since)
+    q = select(e.id).where(e.user_id == user_id, e.kind == kind, e.notified_at >= since,
+                           e.notified_at <= _now() + AHEAD)
     if app is not None:
         q = q.where(e.app == app)
     if family is not ...:

@@ -91,8 +91,10 @@ def test_the_sync_holds_no_write_lock_during_an_outbound_call(client, fake_pa, m
         finally:
             db.close()
     if case in ("floor", "flag", "ticket"):
-        fake_pa.set_state(ANN, 60, campaigns=1)   # a fresh failure -> a remediation (a write)
-    if case == "clear_flag":     # came back while flagged; a policy to re-train on (a write)
+        # a fresh failure -> a remediation (a write): a click (engaged 0 -> 1), and Low -> High (N2920)
+        fake_pa.set_state(ANN, 60, campaigns=1, engaged=1)
+    if case == "clear_flag":     # came back while flagged, scored Low since; a policy to train on (a write)
+        fake_pa.recompute()
         _set(status=m.STATUS_DEPARTED, inperson_escalated=True)
         db = dbm.SessionLocal()
         try:
@@ -109,7 +111,7 @@ def test_the_sync_holds_no_write_lock_during_an_outbound_call(client, fake_pa, m
             seen.append(_other_writer())
             return SimpleNamespace(status_code=201, text="created")
         seen = []
-        monkeypatch.setattr(ticket, "httpx", SimpleNamespace(post=post))
+        monkeypatch.setattr(ticket, "_post", post)
     else:
         call, seen = _while_waiting(pa.set_inperson_flag)
         monkeypatch.setattr(pa, "set_inperson_flag", call)

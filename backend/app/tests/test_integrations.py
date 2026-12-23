@@ -143,8 +143,8 @@ def test_unmapped_and_ignored_events(client):
     assert "nobody@northwind.example" not in json.dumps(body2)
     assert "9999" not in json.dumps(body2)
 
-    # a non-scoring event (Email Sent) -> ignored
-    p2 = {"campaign_id": 1, "email": "x@y.z", "message": "Email Sent", "details": ""}
+    # an event that is none of ours (an email GoPhish could not send) -> ignored
+    p2 = {"campaign_id": 1, "email": "x@y.z", "message": "Error Sending Email", "details": ""}
     r = client.post(f"/api/v1/integrations/gophish/webhook?tenant_id={tid}", json=p2)
     assert r.status_code == 200 and r.json()["status"] == "ignored"
 
@@ -274,14 +274,14 @@ def test_gophish_sync_reconciles_and_drops_credentials(client, monkeypatch):
     assert r.status_code == 200
     out = r.json()
     assert out["campaigns_synced"] == 1
-    assert out["events_ingested"] == 3   # opened, clicked, submitted (Email Sent is ignored)
+    assert out["events_ingested"] == 4   # sent (Phase 9c, D2), opened, clicked, submitted
 
     s = base.SessionLocal()
     try:
         camp = s.query(m.Campaign).filter_by(tenant_id=tid, external_ref="501").first()
         assert camp is not None, "campaign should be auto-linked by GoPhish id"
         evs = s.query(m.InteractionEvent).filter_by(tenant_id=tid, campaign_id=camp.id).all()
-        assert len(evs) == 3
+        assert len(evs) == 4
         blob = json.dumps([e.event_metadata for e in evs])
         assert "SEKRET-PW" not in blob
         assert "password" not in blob.lower()
@@ -293,4 +293,4 @@ def test_gophish_sync_reconciles_and_drops_credentials(client, monkeypatch):
     r2 = client.post(f"/api/v1/tenants/{tid}/manage/integration/gophish/sync",
                      headers={"Authorization": f"Bearer {tok}"})
     assert r2.json()["events_ingested"] == 0
-    assert r2.json()["skipped_existing"] == 3
+    assert r2.json()["skipped_existing"] == 4

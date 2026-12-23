@@ -35,9 +35,9 @@ def test_encrypt_decrypt_round_trip():
     assert crypto.decrypt(ct) == "super-secret-value"
 
 
-def test_encrypt_is_idempotent():
+def test_encrypt_always_encrypts():
     ct = crypto.encrypt("a-value")
-    assert crypto.encrypt(ct) == ct  # already encrypted -> returned unchanged
+    assert crypto.decrypt(crypto.encrypt(ct)) == ct     # a text like any other (N3770)
 
 
 def test_decrypt_passes_through_legacy_plaintext():

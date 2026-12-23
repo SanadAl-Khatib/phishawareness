@@ -28,7 +28,7 @@ base.SessionLocal.configure(bind=base.engine)
 
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
+from app.tests.accounts import login, make_user, own_code, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -55,7 +55,8 @@ def _portal_token(client, tid, admin_tok):
     """Rotate (generate) this tenant's portal service token via the real
     admin-only endpoint, the same way an operator would from the console."""
     r = client.post(f"/api/v1/tenants/{tid}/manage/integration/rotate",
-                    headers=_A(admin_tok), json={"field": "portal_service_token"})
+                    headers=_A(admin_tok), json={"field": "portal_service_token",
+                                                   "code": own_code(_A(admin_tok))})
     assert r.status_code == 200, r.text
     return r.json()["value"]
 

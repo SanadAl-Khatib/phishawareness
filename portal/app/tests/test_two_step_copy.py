@@ -24,13 +24,15 @@ HEADER = "# A deliberate copy of backend/{path} - test_two_step_copy.py keeps th
 _BACKEND_IMPORTS = (
     "from app.accounts import sessions, totp\n"
     "from app.accounts.setup import ALPHABET, LENGTH  # recovery codes look like setup codes\n"
+    "from app.crypto import CryptoError\n"
     "from app.db import models as m\n"
-    "from app.timeutil import as_utc\n")
+    "from app.timeutil import AHEAD, as_utc\n")
 _PORTAL_IMPORTS = (
     "from app import models as m\n"
     "from app import sessions\n"
     "from app.accounts import totp\n"
-    "from app.timeutil import as_utc\n")
+    "from app.crypto import CryptoError\n"
+    "from app.timeutil import AHEAD, as_utc\n")
 # the backend's setup-code alphabet: the portal has no setup codes, so it is
 # written out here (test_the_recovery_code_alphabet_is_the_backends)
 ALPHABET_LINES = ('ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # 32 symbols: no 0/O, no 1/I\n'
@@ -55,9 +57,13 @@ COPIES = [
          + "TRIES_PER_SIGN_IN = 5 ", 1),
         ("sessions.lock_person(db, user_id)", "sessions.lock_subject(db, sessions.EMPLOYEE, user_id)", 6),
         ("first (sessions.lock_person)", "first (sessions.lock_subject)", 1),
-        ("m.UserTotp", "m.PortalUserTotp", 19),
+        ("m.UserTotp", "m.PortalUserTotp", 20),
         ("m.RecoveryCode", "m.PortalRecoveryCode", 12),
     ]),
+    # how large a request may be (the final security review, N3766): the same rule, each app's own limits
+    # (main.py _body_limit)
+    ("app/body_limit.py", "app/api/body_limit.py", []),
+    ("app/tests/asgi_cases.py", "app/tests/asgi_cases.py", []),
     ("app/tests/test_totp.py", "app/tests/test_totp.py", [
         ("otpauth://totp/PhishAwareness:", "otpauth://totp/Awareness%20Portal:", 2),
         ("issuer=PhishAwareness&", "issuer=Awareness%20Portal&", 1),
@@ -89,6 +95,18 @@ def test_the_recovery_code_alphabet_is_the_backends():
     setup = (BACKEND / "app" / "accounts" / "setup.py").read_bytes().decode("utf-8")
     for line in ALPHABET_LINES.splitlines(keepends=True):
         assert line in setup
+
+
+def test_the_mail_viewers_know_the_same_proxies():
+    """What tells that a request came through a proxy: the backend's viewer, its landing page and the
+    portal's viewer keep one rule (the final security review, po-auth-7; N3769)."""
+    def rule(path):
+        tree = ast.parse(path.read_bytes().decode("utf-8"))
+        return [ast.unparse(node) for node in tree.body
+                if (isinstance(node, ast.Assign) and node.targets[0].id == "_PROXY_HEADERS")
+                or (isinstance(node, ast.FunctionDef) and node.name == "_through_a_proxy")]
+    ours, theirs = rule(PORTAL / "app/routes_dev.py"), rule(BACKEND / "app/api/routes_dev.py")
+    assert len(theirs) == 2 and ours == theirs
 
 
 def test_the_limits_are_the_backends():

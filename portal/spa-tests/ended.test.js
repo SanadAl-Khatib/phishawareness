@@ -107,7 +107,8 @@ test("another account in this browser: Continue as that account opens its screen
 });
 
 describe("after saying why, the browser forgets that sign-in (review CR-L5)", () => {
-  test("an employee's: ?ended=1 with this page's CSRF value, not as the tab's account", async () => {
+  // (as the account the tab showed since the final security review's po-auth-4: other-account-ended.test.js)
+  test("an employee's: ?ended=1 with this page's CSRF value, as the account this tab showed", async () => {
     await start("employee", { ...employeePages(), [EMP_SESSION]: [session(), session(), ELSEWHERE],
                               [EMP_OUT]: { status: 204 } });
     await wait(MIN + 200);
@@ -115,7 +116,7 @@ describe("after saying why, the browser forgets that sign-in (review CR-L5)", ()
     const [forget] = server.sent(EMP_OUT);
     expect(forget.query.get("ended")).toBe("1");
     expect(forget.headers["X-CSRF-Token"]).toBe("csrf-emp");
-    expect(forget.headers).not.toHaveProperty("X-Portal-As");
+    expect(forget.headers["X-Portal-As"]).toBe("u1");
   });
 
   test("an administrator's too", async () => {

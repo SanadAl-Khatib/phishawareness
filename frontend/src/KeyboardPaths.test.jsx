@@ -4,6 +4,9 @@
 // alerts; a dialog in and out, the focus back where it was. Each feature's own keyboard rules have their own tests
 // (Drawer, Dialog, the palette's, the bell's, People's...): here are the paths a keyboard user walks through the
 // whole console, end to end. Only fetch and the window's width (matchMedia) are replaced.
+// Each path is one long walk of the whole app, a hundred keys and more: a second or two on a PC at rest, but past the
+// runner's own 5 s when other suites have every core (three builders saw it, chat 71). So a limit of their own (LIMIT)
+// - only the clock's: what each path must reach is asked as before.
 import React from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -12,6 +15,7 @@ import App from "./App.jsx";
 import { accountBlock, fakeServer, sections, signIn, signInSteps } from "./test/server.js";
 import { windowAt } from "./test/window.js";
 
+const LIMIT = 20_000;
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
 const M = "/api/v1/tenants/t1/manage";
@@ -58,7 +62,7 @@ async function console_(routes = {}, hash = "#/overview") {
   return { server, user: userEvent.setup() };
 }
 
-describe("the console by keyboard alone (O3)", () => {
+describe("the console by keyboard alone (O3)", { timeout: LIMIT }, () => {
   test("a sign-in from the page's first focus: the address, the password, the code - then the Overview's name",
     async () => {
       window.history.replaceState(null, "", "/#/overview");

@@ -11,6 +11,7 @@ import os
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 from datetime import timedelta  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
@@ -28,8 +29,9 @@ from app.tests.accounts import (  # noqa: E402
     login,
     login_with,
     make_user,
+    own_code,
     sent_mail,
-    taken_meanwhile,
+    slow_link_issue,
 )
 
 GOOD = "violet-harbor-ceramic-47"
@@ -52,7 +54,8 @@ def root(client):
 
 
 def _create(client, root, name="Northwind Traders", email="boss@northwind.test"):
-    return client.post(ORGS, headers=root.h, json={"name": name, "admin_email": email})
+    return client.post(ORGS, headers=root.h,
+                       json={"name": name, "admin_email": email, "code": own_code(root.h)})
 
 
 def _tenants():
@@ -128,7 +131,8 @@ def test_only_the_super_admin_manages_organisations(client, root):
     boss = make_user(tid, "org_admin", email="boss2@northwind.test")
     h = {"Authorization": f"Bearer {login(client, boss)}"}
     assert client.get(ORGS, headers=h).status_code == 403
-    assert client.post(ORGS, headers=h, json={"name": "X", "admin_email": "x@x.test"}).status_code == 403
+    assert client.post(ORGS, headers=h, json={"name": "X", "admin_email": "x@x.test",
+                                               "code": own_code(h)}).status_code == 403
     assert TestClient(app).get(ORGS).status_code == 401           # no session at all
 
 
@@ -150,8 +154,7 @@ def test_nothing_is_kept_when_sending_fails_in_an_unexpected_way(client, root, m
         raise OSError("disk full")
     with monkeypatch.context() as failing:   # only the failure ends with it - not the test's outbox (FX115)
         failing.setattr(outbox, "save", save)
-        r = TestClient(app, raise_server_exceptions=False).post(
-            ORGS, headers=root.h, json={"name": "Northwind Traders", "admin_email": "boss@northwind.test"})
+        r = _create(TestClient(app, raise_server_exceptions=False), root)
     assert r.status_code == 500 and "Nothing was created" in r.json()["detail"]
     assert _tenants() == []
     assert _create(client, root).status_code == 201
@@ -172,8 +175,7 @@ def test_a_failed_undo_is_reported_and_logged(client, root, monkeypatch):
             db.commit()
         raise OSError("disk full")
     monkeypatch.setattr(outbox, "save", save)
-    r = TestClient(app, raise_server_exceptions=False).post(
-        ORGS, headers=root.h, json={"name": "Northwind Traders", "admin_email": "boss@northwind.test"})
+    r = _create(TestClient(app, raise_server_exceptions=False), root)
     assert r.status_code == 500 and "could not be taken back" in r.json()["detail"]
     with _db() as db:
         tenant_id = db.query(m.Tenant.id).scalar()
@@ -452,13 +454,20 @@ def test_within_a_sign_in_opening_it_again_runs_no_query(client, root, monkeypat
     assert calls == [tid]
 
 
-def test_an_admin_address_taken_at_the_same_moment_is_refused_cleanly(client, root):
-    with taken_meanwhile("Boss@Northwind.test") as taken:
-        r = TestClient(app, raise_server_exceptions=False).post(
-            ORGS, headers=root.h, json={"name": "Northwind Traders",
-                                        "admin_email": "boss@northwind.test"})
-    assert taken and r.status_code == 409
-    assert _tenants() == []
+@pytest.mark.parametrize("second", [("Contoso", "Boss@Northwind.test"),
+                                    ("NORTHWIND traders", "kim@contoso.test")],
+                         ids=["the address", "the name"])
+def test_what_is_taken_at_the_same_moment_is_refused_cleanly(client, root, monkeypatch, second):
+    """Two super administrators at once: one organisation is made, the other request gets the 409."""
+    other = SimpleNamespace(h={"Authorization": f"Bearer {login(client, make_user(None, 'super_admin'))}"})
+    slow_link_issue(monkeypatch)               # the first is still writing: the second waits for it
+    asked = [(root, "Northwind Traders", "boss@northwind.test"), (other, *second)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        answers = list(pool.map(lambda one: _create(TestClient(app, raise_server_exceptions=False), *one)
+                                .status_code, asked))
+    assert sorted(answers) == [201, 409] and len(_tenants()) == 1
+    with _db() as db:
+        assert db.query(m.User).filter_by(role=m.UserRole.org_admin).count() == 1
 
 
 @pytest.mark.parametrize("again", [

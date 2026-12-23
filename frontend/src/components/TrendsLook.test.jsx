@@ -47,6 +47,15 @@ describe("the Trends page", () => {
     expect(within(moved).getByText("Lower risk")).toBeInTheDocument();
   });
 
+  // chat 77 (N3884): it said that a falling line means the population is improving - a score falls with time alone
+  test("the sentence under the chart says what a falling line is, and that time alone lowers it", async () => {
+    const { container } = trends();
+    await drawn();
+    expect(container.querySelector(".tr-note").textContent.replace(/\s+/g, " ").trim()).toBe(
+      "Bars count the people at High or Critical (right axis). The line is the decay-weighted mean HRS (left axis). A "
+      + "falling line means less risk, but the mean also falls with time alone, because older mistakes count less.");
+  });
+
   test.each([
     ["a rising mean", [40, 41.5], "+1.5 points", "worse", "Higher risk", "up 1.5 points"],
     ["a mean that holds", [40, 40], "No change", "steady", "Holding steady", "unchanged"],

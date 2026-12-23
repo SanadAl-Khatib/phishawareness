@@ -1,27 +1,32 @@
+---
+title: "A campaign through GoPhish, from the launch to the training"
+---
+%% sequence.png is this one drawn. The course of a local run with Claude is in sequence_local_run.mmd.
 sequenceDiagram
-    actor Op as Operator
-    participant GP as GoPhish
-    actor Emp as Employee
-    participant LP as Landing + beacon.js
-    participant BE as PhishAwareness API
-    participant SE as Scoring engine
-    participant UI as Console (our UI)
+    autonumber
+    actor OP as Operator<br/>in the console
+    participant BE as Backend<br/>PhishAwareness
+    participant GP as GoPhish<br/>a separate tool
+    actor EM as Employee<br/>mailbox, browser
+    participant PO as Portal<br/>a separate service
 
-    Op->>UI: Launch campaign (confirm authorized)
-    UI->>GP: launch using GoPhish-authored template and landing page
-    Note over UI,GP: console orchestrates lifecycle, never authors lures
-    GP->>Emp: Phishing simulation email
-    Emp->>GP: Opens email
-    GP-->>BE: webhook: Email Opened (HMAC-signed)
-    Emp->>LP: Clicks link, lands on page
-    LP-->>BE: beacon: dwell / field_focus (metadata only)
-    GP-->>BE: webhook: Clicked Link
-    Emp->>LP: Submits the form
-    GP-->>BE: webhook: Submitted Data
-    Note over BE: credentials dropped — stores InteractionEvent metadata only
-    Op->>UI: "Sync now" (or real-time via webhook)
-    UI->>BE: pull GoPhish results
-    BE->>GP: GET /api/campaigns (read-only)
-    Op->>UI: Recompute
-    UI->>SE: recompute HRS from events
-    SE-->>UI: HRS 61.1 (High) + compromise-depth ladder
+    Note over OP,BE: The operator has signed in with a password and a code. The session is kept on the server.
+    OP->>BE: launches: template, landing page, group and tier, and a tick that it is authorised
+    BE->>GP: reads the page and who is in the group
+    BE->>GP: creates the campaign
+    GP-->>BE: its id, and a random id for each person
+    GP->>EM: the simulated email
+    EM->>GP: opens it, follows the link, sends the form
+    GP-->>BE: webhook with a signature: sent, opened, clicked, submitted or reported
+    EM-->>BE: beacon.js on the page: time shown, a field in focus, that typing happened
+    Note over BE,EM: The platform never stores what was typed: the backend drops it from the webhook, and beacon.js never reads it. GoPhish itself keeps the fields that its landing page captures, so never tick Capture Passwords there.
+    OP->>BE: an administrator presses Sync now
+    BE->>GP: reads the results
+    GP-->>BE: the same events, for any webhook that was missed
+    OP->>BE: presses Recompute, or it runs at night
+    BE->>BE: scoring engine: depth, tier and age of each campaign give the HRS
+    BE-->>OP: dashboards, and how each score is calculated
+    PO->>BE: reads each person's score every 5 minutes, with a service token
+    PO->>EM: gives a lesson with an exam after a new failure at High or Critical
+    PO->>BE: asks for training in person after 30 days at High or Critical
+    Note over EM,PO: A ticket goes to the help desk as well, if a ticketing system is set up.

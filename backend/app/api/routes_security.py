@@ -31,6 +31,8 @@ signs out and in again with a recovery code, or asks an administrator.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -170,21 +172,24 @@ def wasnt_me(request: Request, response: Response, user: CurrentUser = Depends(g
         _audit(db, user, "wasnt_me", {"sessions_ended": ended, "devices_forgotten": forgotten,
                                       "recovery_codes_cancelled": cancelled})
     db.commit()
-    link = _send_link(db, templates.password_reset(account.email, link=links.url(token),
-                                                   expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
-                                                   set_aside=True,    # not "the password stays" (D1)
-                                                   reason="wasnt_me"),   # its opening says why (G2-F 4)
-                      user.id, app, where)
+    link = _send_link(db, lambda: templates.password_reset(
+        account.email, link=links.url(token), expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
+        set_aside=True,                  # not "the password stays" (D1)
+        reason="wasnt_me"),              # its opening says why (G2-F 4)
+        user.id, app, where)
     two_step.notify(*notices)
     clear_session_cookies(request, response)
     return {"status": "reported", "link": link}
 
 
-def _send_link(db: Session, mail: mailer.Mail, user_id: str, app: m.SessionApp, where: dict) -> str:
+def _send_link(db: Session, write: Callable[[], mailer.Mail], user_id: str, app: m.SessionApp,
+               where: dict) -> str:
     """Send the reset link now (the report is committed and stands either
-    way): "sent", or "not_sent" - logged and on the "To review" list."""
+    way): "sent", or "not_sent" - logged and on the "To review" list. The
+    email is written here too: a CONSOLE_URL that the templates refuse is
+    one more reason why it was not sent (N3842)."""
     try:
-        mailer.send(mail)
+        mailer.send(write())
         return "sent"
     except Exception as exc:     # deliberate: whatever broke, the report stands - the answer says so
         log.error("This wasn't me: the reset link was not sent (user %s) - %s: %s", user_id,

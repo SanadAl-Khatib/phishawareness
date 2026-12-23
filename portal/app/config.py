@@ -11,6 +11,7 @@ import binascii
 import os
 from pathlib import Path
 
+from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 
 
@@ -27,6 +28,16 @@ def fernet_key_bytes(value: str) -> bytes | None:
     except (ValueError, binascii.Error):
         return None
     return raw if len(raw) == 32 else None
+
+
+def is_fernet_key(value: str) -> bool:
+    """Would Fernet take it? Asked of Fernet itself, as the first secret read
+    or saved would be (crypto._fernet)."""
+    try:
+        Fernet(value.encode())
+    except ValueError:
+        return False
+    return True
 
 
 # Load portal/.env if present (scripts/make_local_secrets.py writes this
@@ -49,8 +60,9 @@ class Settings:
     # values (app/sessions.py, app/security.py) - a new key ends every session.
     # Sessions last 30 minutes idle / 8 hours at most (fixed, as in PhishAwareness).
     SECRET_KEY = os.getenv("PORTAL_SECRET_KEY", "dev-portal-secret-change-me")
-    # Encrypts secret columns at rest (Setting.pa_service_token,
-    # TicketConfig.auth_header_value) - a Fernet key, i.e. 32 url-safe
+    # Encrypts every EncryptedSecret column at rest (models.py: the service
+    # token, the ticketing header's value, the authenticator keys, the tokens
+    # of the administrators' sessions) - a Fernet key, i.e. 32 url-safe
     # base64 bytes. Generate one with:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     ENCRYPTION_KEY = os.getenv(
@@ -76,8 +88,10 @@ class Settings:
     ONBOARDING_FLOOR = float(os.getenv("PORTAL_ONBOARDING_FLOOR", "35"))
     INPERSON_AFTER_DAYS = int(os.getenv("PORTAL_INPERSON_AFTER_DAYS", "30"))
 
-    # Background auto-sync loop (0 = disabled; the launcher sets e.g. 300).
-    AUTO_SYNC_SECONDS = int(os.getenv("PORTAL_AUTO_SYNC_SECONDS", "0"))
+    # The automatic sync, every so many seconds (0 = off): how the portal hears
+    # that somebody left the organisation. Off, they keep their account until an
+    # administrator presses Sync (the final review's po-auth-5).
+    AUTO_SYNC_SECONDS = int(os.getenv("PORTAL_AUTO_SYNC_SECONDS", "300"))
     # The upkeep job (app/upkeep.py, Phase 7a): the employees' delayed sign-in
     # emails, the administrators' alerts through PhishAwareness and the 90-day
     # cleanup of sign-in records, in the app's own background thread. On unless
@@ -147,12 +161,12 @@ class Settings:
 
     # The SPA is served same-origin, so cross-origin access is OFF by default
     # ("" -> no cross-origin allowed). Set an explicit origin list, or "*", to
-    # open it up. "*" is refused in production.
+    # open it up. "*" is refused outside development (N3768).
     CORS_ORIGINS = os.getenv("PORTAL_CORS_ORIGINS", "")
     # Per-IP request cap per minute on the auth endpoints (0 = disabled;
     # set e.g. 30 in production to blunt credential brute-forcing).
     # Requests/minute: sign-in per address; lesson heartbeats + exam answers
-    # per person. Unset = 60 in production, off elsewhere; 0 disables (M14).
+    # per person. Unset = 60, off in development alone (N3768); 0 disables (M14).
     RATE_LIMIT_PER_MINUTE = (int(os.environ["PORTAL_RATE_LIMIT_PER_MINUTE"])
                              if os.getenv("PORTAL_RATE_LIMIT_PER_MINUTE") else None)
     # Internal hosts the ticketing webhook may reach (public ones always
@@ -188,7 +202,7 @@ class Settings:
     def rate_limit(self) -> int:
         if self.RATE_LIMIT_PER_MINUTE is not None:
             return self.RATE_LIMIT_PER_MINUTE
-        return 60 if self.is_production() else 0
+        return 0 if self.is_development() else 60
 
     def _published_fernet(self, value: str) -> bool:
         value = (value or "").strip()
@@ -208,6 +222,26 @@ class Settings:
             named.append("PORTAL_ENCRYPTION_OLD_KEYS")
         return named
 
+    def malformed_keys(self) -> list[str]:
+        """What is wrong with an encryption setting that holds no Fernet key
+        (N3754): with one, no secret at all can be read or saved. An old key is
+        named by its place in the list, counted between the commas; blank
+        entries are allowed. A published placeholder is named as that alone
+        (published_keys)."""
+        problems = []
+        if not is_fernet_key(self.ENCRYPTION_KEY) and not self._published_fernet(self.ENCRYPTION_KEY):
+            problems.append("PORTAL_ENCRYPTION_KEY is not a Fernet key (32 url-safe base64 bytes) - secrets "
+                            "stored already open only with the key they were saved under")
+        places = [str(place) for place, key in enumerate((self.ENCRYPTION_OLD_KEYS or "").split(","), 1)
+                  if key.strip() and not is_fernet_key(key.strip()) and not self._published_fernet(key)]
+        if len(places) == 1:
+            problems.append(f"PORTAL_ENCRYPTION_OLD_KEYS: entry {places[0]} is not a Fernet key - correct it "
+                            "or take it out")
+        elif places:
+            problems.append(f"PORTAL_ENCRYPTION_OLD_KEYS: entries {', '.join(places[:-1])} and {places[-1]} "
+                            "are not Fernet keys - correct them or take them out")
+        return problems
+
     def key_problems(self) -> list[str]:
         """Why these keys may not be used outside development (none = fine).
         Names the settings, never their values."""
@@ -217,12 +251,12 @@ class Settings:
         if ("PORTAL_SECRET_KEY" not in named
                 and len((self.SECRET_KEY or "").strip()) < self.MIN_SECRET_LENGTH):
             problems.append(f"PORTAL_SECRET_KEY is shorter than {self.MIN_SECRET_LENGTH} characters")
-        return problems
+        return problems + self.malformed_keys()
 
     def cors_list(self) -> list[str]:
         v = (self.CORS_ORIGINS or "").strip()
         if v == "*":
-            return [] if self.is_production() else ["*"]
+            return ["*"] if self.is_development() else []
         return [o.strip() for o in v.split(",") if o.strip()]
 
 

@@ -67,6 +67,61 @@ def test_the_database_is_postgres():
     assert base.engine.dialect.name == "postgresql"
 
 
+@pytest.mark.parametrize("zone", ["<+03>-3", "<-05>5"], ids=["UTC+3", "UTC-5"])
+@pytest.mark.parametrize("when", ["9999-12-31T23:59:59Z", "0001-01-01T00:00:00Z"],
+                         ids=["the last", "the first"])
+def test_an_event_at_the_edge_of_time_stops_nothing_whatever_the_databases_zone(zone, when):
+    """out-2 of the check of the fixes (N3864): stored, and then not readable on a server east (or west) of
+    UTC, whose zone a connection has by default: the scores, the trend and the campaign's edit were a 500."""
+    from sqlalchemy import text
+
+    def set_zone(words):
+        with create_engine(PG, isolation_level="AUTOCOMMIT").connect() as c:
+            c.execute(text(f'ALTER DATABASE "{make_url(PG).database}" {words}'))
+    set_zone(f"SET timezone TO '{zone}'")
+    bind = base.engine
+    try:
+        base.engine = create_engine(PG, **base.engine_options(PG))
+        base.SessionLocal.configure(bind=base.engine)
+        client = TestClient(app, raise_server_exceptions=False)
+        tid, auth = _org(client, n_employees=3, n_campaigns=1)
+        with base.SessionLocal() as s:
+            cid = s.query(m.Campaign.id).filter_by(tenant_id=tid).first()[0]
+            eid = s.query(m.Employee.id).filter_by(tenant_id=tid).first()[0]
+        api = f"/api/v1/tenants/{tid}"
+        one = {"campaign_id": cid, "employee_id": eid, "event_type": "clicked", "occurred_at": when}
+        assert client.post(f"{api}/events", headers=auth, json={"events": [one]}).status_code == 200
+        assert [r.status_code for r in (
+            client.post(f"{api}/recompute", headers=auth), client.get(f"{api}/dashboard/trend", headers=auth),
+            client.patch(f"{api}/manage/campaigns/{cid}", headers=auth, json={"scheduled_at": when}),
+            client.get(f"{api}/manage/campaigns", headers=auth))] == [200] * 4
+        with base.SessionLocal() as s:
+            assert s.query(m.InteractionEvent).filter_by(
+                tenant_id=tid, occurred_at=datetime.fromisoformat(when)).count() == 1
+    finally:
+        base.engine.dispose()
+        base.engine = bind
+        base.SessionLocal.configure(bind=bind)
+        set_zone("RESET timezone")
+
+
+def test_the_addresses_own_options_stand_beside_ours_on_postgres(monkeypatch):
+    """calls-1 of the check of batch K (N3981): the schema that DATABASE_URL names is the application's, and
+    the settings that are ours stay ours whatever the address says of them."""
+    from sqlalchemy import text
+    monkeypatch.setattr(settings, "DB_STATEMENT_TIMEOUT_MS", 15000)
+    url = make_url(PG).update_query_dict({
+        "options": "-c search_path=phish -c timezone=<+03>-3 -c statement_timeout=1"})
+    url = url.render_as_string(hide_password=False)
+    eng = create_engine(url, **base.engine_options(url))
+    try:
+        with eng.connect() as c:
+            assert [c.execute(text(f"SHOW {name}")).scalar() for name in (
+                "search_path", "timezone", "statement_timeout")] == ["phish", "GMT", "15s"]
+    finally:
+        eng.dispose()
+
+
 def test_timestamps_round_trip_as_the_same_instant_in_utc():
     """M8 on timestamptz: an offset time comes back as the same instant, UTC."""
     with base.SessionLocal() as s:
@@ -109,12 +164,52 @@ def test_the_summarys_breached_people_are_counted_by_postgres():
     every_case_at_once(TestClient(app))
 
 
+def test_what_a_reported_account_made_is_read_from_the_audit_logs_json():
+    """N3851: Postgres picks the edits that changed a role out of the rows' JSON, a row with no detail too."""
+    from app.accounts import sessions, sign_in_watch
+    with base.SessionLocal() as s:
+        tid = s.query(m.Tenant.id).first().id
+        person, helper = make_user(tid, "org_admin"), make_user(tid, "operator")
+        _, session = sessions.issue(s, person["id"], m.SessionApp.console)
+        for action, detail in [("invite_user", {"email": helper["email"], "role": "operator"}),
+                               ("update_user", {"id": helper["id"], "email": helper["email"],
+                                                "role": ["dept_viewer", "operator"]}),
+                               *[("update_user", {"id": helper["id"], "email": helper["email"],
+                                                  "department_scope": [None, "Sales"]})] * 3,
+                               ("update_user", None), ("rotate_secret", {"field": "ingest_token"})]:
+            s.add(m.AuditLog(tenant_id=tid, actor=person["email"], action=action, detail=detail,
+                             session_id=session.id))
+        s.flush()
+        [_, *made] = sign_in_watch._made_lately(s, person["id"], sessions._now())
+        s.rollback()
+    assert [said.split(":")[0].split(" - ")[0] for _, said in made] == [
+        "an invitation as operator", "another role, operator", "a new beacon ingest token"]
+
+
 def test_a_department_viewers_campaigns_are_chosen_by_postgres():
     """N1139: the campaigns a department viewer is served - those that reached their people, by a target or by
     an event - are chosen by Postgres (two IN subqueries over the visible people) as on SQLite. On a client of
     its own, as the test above."""
     from app.tests.test_department_viewer_campaigns import every_case_at_once
     every_case_at_once(TestClient(app))
+
+
+def test_an_event_of_a_kind_this_version_does_not_know_is_left_out_on_postgres(monkeypatch):
+    """The MLE review's M3 (N3005, N3010): a row of a kind no EventType names - a VARCHAR on Postgres too, no
+    check - stored with SQL, is left out wherever the events are read, as on SQLite: the scoring read and what
+    Recompute, the nightly step and the floor write store, the funnel and the alerts' mark, the panel,
+    Manage's counts, a department viewer's campaigns, the trends, the GoPhish sync; said once. On a client of
+    its own, as the tests above."""
+    from app.tests.test_event_kind_it_does_not_know import every_case_at_once
+    every_case_at_once(TestClient(app), monkeypatch)
+
+
+def test_the_newer_reads_scores_stay_on_postgres():
+    """The read-moment rule (N3080 - the second review's S1 and T3): every order of two writers' reads and
+    stores through the real routes, a store made during each route's read, and the look and the store as one
+    step under the organisation's row lock (FOR NO KEY UPDATE) - on Postgres, as on SQLite."""
+    from app.tests.test_scores_read_moment import every_case_at_once
+    every_case_at_once()
 
 
 # --- N1404: Campaign alerts' "seen", per account, on the server ---------------------------------------------
@@ -547,6 +642,12 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.the_new_device_downgrade_drops_only_what_it_added,
     cases.the_list_indexes_downgrade_drops_only_them,
     cases.the_portal_reads_downgrade_drops_only_them,
+    cases.the_count_of_campaigns_engaged_starts_unknown_and_its_downgrade_drops_only_it,
+    cases.the_ai_provider_tables_and_their_downgrade_drop_only_them,          # Phase 9c, S1
+    cases.the_local_runs_tables_their_keys_and_their_cascades,                # Phase 9c, S2
+    cases.the_local_runs_downgrade_forgets_their_rids_and_drops_only_its_tables,
+    cases.a_new_provider_row_starts_with_sonnet_and_a_saved_one_keeps_its_model,      # Phase 9c, F-a
+    cases.the_secrets_are_encrypted_at_the_upgrade_and_given_back_at_the_downgrade,       # N3770
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a
@@ -967,6 +1068,45 @@ def test_simultaneous_forgot_requests_are_counted_one_after_another(dev_mail, mo
     with base.SessionLocal() as db:
         assert db.query(m.AccountLink).filter_by(
             user_id=person["id"], created_by="self-service").count() == routes_account.FORGOT_PER_HOUR
+
+
+def test_two_administrators_who_invite_one_address_at_once_on_postgres(client, dev_mail, monkeypatch):
+    """The lock of an invitation is on the person who asks, so another administrator's account can be written
+    between this one's look and its own: the database refuses it, a 409, and the code it used is given back
+    with the rest (design call N3902). On SQLite the write lock stands in between: test_invites.py."""
+    from app.tests.accounts import headers_for, invited_at_once
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Invited at once")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    boss, root = headers_for(client, tid), headers_for(client, None, "super_admin")
+    answers = invited_at_once(tid, [(boss, f"ann@{tid[:8]}.test"), (root, f"Ann@{tid[:8]}.test")],
+                              monkeypatch)
+    assert sorted(status for status, _ in answers) == [201, 409]
+    [(headers, code)] = [(who, code) for who, (status, code) in zip((boss, root), answers, strict=True)
+                         if status == 409]
+    r = client.post(f"/api/v1/tenants/{tid}/manage/users", headers=headers,
+                    json={"email": f"bea@{tid[:8]}.test", "role": "operator", "code": code})
+    assert r.status_code == 201, r.text
+
+
+def test_a_wrong_code_counts_on_postgres_when_its_row_is_refused(client, dev_mail, monkeypatch):
+    """A statement Postgres refuses ends the whole transaction, or no more than the savepoint it is in: the
+    refused try's own row must not take the counted miss with it (design call N3907)."""
+    from app.api import two_step
+    from app.tests.accounts import headers_for
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="No row for the miss")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    boss, real = headers_for(client, tid), two_step.record
+    monkeypatch.setattr(two_step, "record",                      # too long for its column
+                        lambda db, user, action, **detail: real(db, user, action * 20, **detail))
+    answers = [client.post(f"/api/v1/tenants/{tid}/manage/service-tokens", headers=boss, json={
+        "name": "nightly", "scopes": ["events:write"], "code": "not a code"}).status_code for _ in range(10)]
+    assert answers == [403] * 9 + [429]
 
 
 # --- Phase 5d: re-keying stored secrets on Postgres ---------------------------
@@ -1772,3 +1912,618 @@ def test_the_query_that_finds_a_kept_nul_finds_it_and_nothing_else():
     finally:
         with base.engine.begin() as c:
             c.execute(text("DELETE FROM audit_log WHERE action = :action"), {"action": action})
+
+
+# --- Phase 9c, K6 (K-f): the caps' reservation at the edge, two at once (5.5's race; SR-03, SR-08) ---------
+def test_the_ai_providers_key_decrypts_only_in_its_one_read_on_postgres():
+    """N3327 (K-h3 - the eighth adversarial check's kh2-2), on Postgres - where the ORM's INSERT returns the
+    server's defaults: the save's writes of the key (a first INSERT, an assignment) and the removal's UPDATE
+    never decrypt it; client.key_for_call reads it inside its one read (models.ai_key_read); any other load -
+    an entity with undefer("*"), a Core select of the table - raises models.AIKeyRefused; the column is the
+    migration's TEXT. The install's row is put back as it was, raw."""
+    from sqlalchemy import delete, select, text, update
+    from sqlalchemy.orm import undefer
+
+    from app.ai import client
+    from app.tests.ai_provider_cases import made_up_key
+
+    p, row_id, key = m.AIProvider, m.AI_PROVIDER_ROW, made_up_key()
+    raw = text("SELECT * FROM ai_provider WHERE id = :id")                # what is stored, no type's reading
+    with base.SessionLocal() as s:
+        before = s.execute(raw, {"id": row_id}).mappings().first()
+        s.execute(delete(p).where(p.id == row_id))
+        s.commit()
+    try:
+        with base.SessionLocal() as s:
+            s.add(m.AIProvider(id=row_id, api_key=key))                  # the first save
+            s.commit()
+            row = s.get(p, row_id)
+            row.api_key, row.model = key, "claude-sonnet-5-5"             # a new key: an assignment
+            s.commit()
+            assert s.execute(text("SELECT data_type FROM information_schema.columns WHERE table_name = "
+                                  "'ai_provider' AND column_name = 'api_key'")).scalar() == "text"
+        with base.SessionLocal() as s:
+            assert client.key_for_call(s) == key
+        with base.SessionLocal() as s, pytest.raises(m.AIKeyRefused):
+            s.scalars(select(p).options(undefer("*"))).one()
+        with base.SessionLocal() as s, pytest.raises(m.AIKeyRefused):
+            s.execute(select(p.__table__)).one()
+        with base.SessionLocal() as s:
+            s.execute(update(p).where(p.id == row_id).values(api_key=None))          # the removal
+            s.commit()
+            assert s.execute(raw, {"id": row_id}).mappings().one()["api_key"] is None
+    finally:
+        with base.SessionLocal() as s:
+            s.execute(delete(p).where(p.id == row_id))
+            if before is not None:
+                names = list(before.keys())
+                s.execute(text(f"INSERT INTO ai_provider ({', '.join(names)}) "
+                               f"VALUES ({', '.join(':' + name for name in names)})"), dict(before))
+            s.commit()
+
+
+@pytest.mark.parametrize("case", ["drafts", "dollars", "run", "calls"])
+def test_reservations_at_the_edge_at_once_one_is_refused_on_postgres(monkeypatch, case):
+    """Claude's calls reserved at the same moment in sessions of their own (app/ai/caps.Caps.reserve), each
+    case at its edge - one place left under the daily draft cap, room for one worst case under the daily
+    dollar cap, two drafts of one run, three calls for the install's two slots: one is refused, the counts and
+    the slots are the winners' alone. On Postgres the second transaction waits for the first's row lock and
+    reads the row again (READ COMMITTED) - never a count taken twice."""
+    import threading
+    import uuid
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import date
+
+    from sqlalchemy import delete, select, text, update
+
+    from app.ai import caps, cost, prompt
+
+    p, d, row_id = m.AIProvider, m.AIDay, m.AI_PROVIDER_ROW
+    day, when = date(2032, 5, 6), datetime(2032, 5, 6, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(caps, "_now", lambda: when)
+    built = prompt.Prompt(system="s" * 1_000, user="u" * 1_000, schema={}, events_used=(), tier=2,
+                          vector="credential_harvest")
+    worst = cost.worst_case(built.size, max_tokens=8_000, attempts=2, fallback=True).call
+    with base.SessionLocal() as s:
+        before = s.execute(select(p.daily_draft_cap, p.daily_cost_cap_cents, p.call_slot_a_at,
+                                  p.call_slot_b_at).where(p.id == row_id)).first()
+        if before is None:
+            s.add(m.AIProvider(id=row_id))
+            s.flush()
+        s.execute(update(p).where(p.id == row_id).values(daily_draft_cap=50, daily_cost_cap_cents=500,
+                                                         call_slot_a_at=None, call_slot_b_at=None))
+        s.execute(delete(d).where(d.day == day))                   # the scratch database outlives a run
+        tenant = m.Tenant(name=f"K6 race {uuid.uuid4().hex[:8]}")
+        s.add(tenant)
+        s.flush()
+        campaign = m.Campaign(tenant_id=tenant.id, name="K6 race", tier=2,
+                              attack_vector=m.AttackVector.credential_harvest)
+        s.add(campaign)
+        s.flush()
+        s.add(m.SimRun(campaign_id=campaign.id, tenant_id=tenant.id, created_by="k6@race.test"))
+        if case == "drafts":
+            s.add(m.AIDay(day=day, drafts=49))
+        elif case == "dollars":
+            s.add(m.AIDay(day=day, cost_micro_usd=500 * 10_000 - worst))
+        s.commit()
+        tid, run = tenant.id, campaign.id
+    makers = {"drafts": [caps.Caps] * 2, "dollars": [caps.Caps] * 2,
+              "run": [lambda: caps.Caps(run_id=run)] * 2, "calls": [caps.Caps] * 3}[case]
+    barrier = threading.Barrier(len(makers))
+
+    def one(make):
+        reservation = make()
+        with base.SessionLocal() as db:
+            barrier.wait(10)
+            try:
+                reservation.reserve(db, built)
+                return "reserved"
+            except caps.Refused as refused:
+                return refused.kind
+    try:
+        with ThreadPoolExecutor(max_workers=len(makers)) as pool:
+            got = sorted(f.result(60) for f in [pool.submit(one, make) for make in makers])
+        with base.SessionLocal() as s:
+            counts = tuple(s.execute(select(d.drafts, d.cost_micro_usd, d.reserved_micro_usd)
+                                     .where(d.day == day)).one())
+            held = sum(slot is not None for slot in s.execute(select(p.call_slot_a_at, p.call_slot_b_at)
+                                                              .where(p.id == row_id)).one())
+    finally:
+        with base.SessionLocal() as s:
+            s.execute(delete(d).where(d.day == day))
+            s.execute(text("DELETE FROM campaigns WHERE id = :c"), {"c": run})      # its sim_runs row with it
+            s.execute(text("DELETE FROM tenants WHERE id = :t"), {"t": tid})
+            if before is None:
+                s.execute(delete(p).where(p.id == row_id))
+            else:
+                s.execute(update(p).where(p.id == row_id).values(
+                    daily_draft_cap=before[0], daily_cost_cap_cents=before[1], call_slot_a_at=before[2],
+                    call_slot_b_at=before[3]))
+            s.commit()
+    assert (got, counts, held) == {
+        "drafts": (["drafts_cap", "reserved"], (50, 0, worst), 1),
+        # the one refused sees the other in flight, holding the room (K-f-5, N3373)
+        "dollars": (["cost_in_flight", "reserved"], (1, 500 * 10_000 - worst, worst), 1),
+        "run": (["reserved", "run_busy"], (1, 0, worst), 1),
+        "calls": (["calls_busy", "reserved", "reserved"], (2, 0, 2 * worst), 2),
+    }[case]
+
+
+# --- Phase 9c, R-d: two landing requests of one person at once store one event (R-c-1; audit M4; TR-01) -----
+from app.tests import landing_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", landing_race_cases.CASES, ids=lambda case: case.__name__)
+def test_two_landing_requests_of_one_person_at_once_record_once_on_postgres(case):
+    """The second adversarial check's R-c-1: two opens of a local run's link, two sends of its form, two
+    beacon posts of a flag or of the same stay, each past every look-up before either asks what is stored -
+    one event and one audit row. recipients.hold_target's UPDATE takes the person's target row lock (FOR NO
+    KEY UPDATE's strength) before the read that decides: the second request waits for the first's commit, and
+    READ COMMITTED's next statement sees its row (landing_race_cases)."""
+    case()
+
+
+def test_a_request_that_stores_nothing_waits_for_no_lock_on_postgres():
+    """The fifth adversarial check's rd-2 on Postgres (R-d2): another transaction holds the person's target
+    row - as a sync's or an import's write of it would; here hold_target's own no-op UPDATE - while the
+    requests come. The app's sessions wait for a lock at most a second (lock_timeout), so a request that waits
+    gives up at once: each request that stores nothing answers at once - before R-d2 each waited for the row
+    and answered 500 (landing_race_cases; design call N3440)."""
+    from contextlib import contextmanager
+
+    from sqlalchemy import update
+
+    @contextmanager
+    def held(tenant_id, campaign_id):
+        options = base.engine_options(PG)
+        args = dict(options["connect_args"])
+        args["options"] = f"{args.get('options', '')} -c lock_timeout=1000".strip()
+        short = create_engine(PG, **{**options, "connect_args": args})
+        own, bind = base.engine, base.SessionLocal.kw.get("bind")
+        holder = own.connect()
+        tx = holder.begin()
+        t = m.CampaignTarget
+        holder.execute(update(t).where(t.campaign_id == campaign_id).values(effective_tier=t.effective_tier))
+        base.engine = short
+        base.SessionLocal.configure(bind=short)
+        try:
+            yield
+        finally:
+            base.SessionLocal.configure(bind=bind)
+            base.engine = own
+            tx.rollback()
+            holder.close()
+            short.dispose()
+
+    landing_race_cases.nothing_to_store_waits_for_no_lock(held)
+
+
+# --- Phase 9c, R-f: a local run's deletes cascade on Postgres; the merge never meets a message (R7) --------
+from app.tests import local_run_delete_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", local_run_delete_cases.CASES, ids=lambda case: case.__name__)
+def test_a_local_runs_deletes_cascade_on_postgres(case):
+    """Decisions 43 (1) and 44 (1): Manage's delete of a run takes its row, drafts and messages in the same
+    step; a draft kept from it stays, its link to the source emptied; the roster's delete of a person removes
+    their messages in every run - by the migrated schema's cascades (local_run_delete_cases)."""
+    case()
+
+
+def test_a_9c_database_on_postgres_has_the_index_and_the_merge_never_runs(monkeypatch):
+    """N3126 (TR-03, BD-12): the migrated database holds one person per email, so ensure_roster_integrity
+    does nothing - the duplicate merge, which knows no sim_messages, is never reached."""
+    from sqlalchemy import inspect
+
+    from app.db import maintenance
+
+    def reached(*_args, **_kw):
+        raise AssertionError("the duplicate merge ran on a 9c database")
+    monkeypatch.setattr(maintenance, "merge_duplicate_employees", reached)
+    monkeypatch.setattr(maintenance, "normalise_employee_emails", reached)
+    assert "sim_messages" in inspect(base.engine).get_table_names()
+    assert maintenance.employee_email_is_unique(inspect(base.engine))
+    assert maintenance.ensure_roster_integrity(base.engine) == []
+
+
+def test_claudes_day_counts_go_after_90_days_on_postgres():
+    """R7 (decision 44 (1)): the daily cleanup deletes ai_days rows before the UTC date 90 days back - on a
+    clock of 2001, so no other test's rows are old enough to go with them."""
+    from datetime import date
+
+    from sqlalchemy import delete, select
+
+    from app.accounts import upkeep
+    days = (date(2000, 12, 30), date(2000, 12, 31), date(2001, 1, 1), date(2001, 3, 31))
+    with base.SessionLocal() as s:
+        s.execute(delete(m.AIDay).where(m.AIDay.day.in_(days)))
+        s.add_all(m.AIDay(day=d, drafts=1, cost_micro_usd=10, reserved_micro_usd=20) for d in days)
+        s.commit()
+    try:
+        assert upkeep.cleanup(datetime(2001, 4, 1, 0, 30, tzinfo=timezone.utc))["ai_days"] == 2
+        with base.SessionLocal() as s:
+            left = sorted(s.scalars(select(m.AIDay.day).where(m.AIDay.day.in_(days))))
+        assert left == [date(2001, 1, 1), date(2001, 3, 31)]
+    finally:
+        with base.SessionLocal() as s:              # its rows put back (the database is shared)
+            s.execute(delete(m.AIDay).where(m.AIDay.day.in_(days)))
+            s.commit()
+
+
+# --- Phase 9c, R-e: a run's draft and its approval at once with another request of it (R2; N3128, N3465) ---
+from app.tests import local_run_draft_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", local_run_draft_race_cases.CASES, ids=lambda case: case.__name__)
+def test_a_runs_draft_or_approval_and_another_request_at_once_on_postgres(case):
+    """Two approvals of one draft at once approve it once (the run's row held: the second waits for the
+    first's commit, then READ COMMITTED's next statement reads the draft approved); two Claude drafts of one
+    run at once write one (the caps' run slot, a conditional UPDATE under the row's lock); a draft landing
+    after the run's send is not kept (its store holds the run's row and finds it sent) -
+    local_run_draft_race_cases."""
+    case()
+
+
+# --- Phase 9c, R-g: the demo inbox's Open and Report at once on Postgres (R8; TR-01, SR-10) ----------------
+from app.tests import local_run_inbox_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", local_run_inbox_race_cases.CASES, ids=lambda case: case.__name__)
+def test_two_requests_for_one_message_at_once_record_once_on_postgres(case):
+    """Two Opens or two Reports of one message at once store one event and one audit row: the second waits
+    for the first's commit at the person's target row (recipients.hold_target), then READ COMMITTED's next
+    statement reads what it stored - local_run_inbox_race_cases."""
+    case()
+
+
+def test_an_open_recorded_already_waits_for_no_row_on_postgres():
+    """The rd-2 rule for the inbox: while another transaction holds the person's target row, an Open recorded
+    already answers at once; a first Report waits for the row and gives up (the app's lock_timeout, 1 s here
+    alone)."""
+    from contextlib import contextmanager
+
+    from sqlalchemy import create_engine, update
+
+    @contextmanager
+    def held(tenant_id, run_id):
+        options = base.engine_options(PG)
+        args = dict(options["connect_args"])
+        args["options"] = f"{args.get('options', '')} -c lock_timeout=1000".strip()
+        short = create_engine(PG, **{**options, "connect_args": args})
+        own, bind = base.engine, base.SessionLocal.kw.get("bind")
+        holder = own.connect()
+        tx = holder.begin()
+        t = m.CampaignTarget
+        holder.execute(update(t).where(t.campaign_id == run_id).values(effective_tier=t.effective_tier))
+        base.engine = short
+        base.SessionLocal.configure(bind=short)
+        try:
+            yield
+        finally:
+            base.SessionLocal.configure(bind=bind)
+            base.engine = own
+            tx.rollback()
+            holder.close()
+            short.dispose()
+
+    local_run_inbox_race_cases.a_repeat_waits_for_no_lock(held)
+
+
+# --- Phase 9c, D-b: one GoPhish event told twice at once is stored once (rd-4; audit M4) --------------------
+from app.tests import gophish_date_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", gophish_date_cases.CASES, ids=lambda case: case.__name__)
+def test_a_sync_dates_campaigns_by_their_launch_on_postgres(case):
+    """The final security review, be-data-4 (N3774, N3776) - test_gophish_campaign_dates.py on SQLite."""
+    case()
+
+
+from app.tests import gophish_set_up_anew_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", gophish_set_up_anew_cases.CASES, ids=lambda case: case.__name__)
+def test_a_gophish_set_up_anew_on_postgres(case):
+    """The check of batch K, people-1 and people-2 (N3960) - test_gophish_set_up_anew.py on SQLite."""
+    case()
+
+
+from app.tests import directory_order_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", directory_order_cases.CASES, ids=lambda case: case.__name__)
+def test_the_order_of_the_directorys_list_on_postgres(case):
+    """out-3 of the check of the fixes (N3865); SQLite: test_directory_sync_holds_the_lock_briefly.py."""
+    case()
+
+
+from app.tests import removed_person_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", removed_person_cases.CASES, ids=lambda case: case.__name__)
+def test_a_removed_person_and_the_sync_on_postgres(case):
+    """The check of the review's fixes, people-1 (N3860); SQLite: test_a_removed_person_stays_removed.py."""
+    case()
+
+
+from app.tests import length_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", length_cases.CASES, ids=lambda case: case.__name__)
+def test_a_text_longer_than_its_column_on_postgres(case):
+    """The final security review, be-data-7 (N3779) - test_texts_longer_than_their_column.py on SQLite."""
+    case()
+
+
+from app.tests import relink_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", relink_race_cases.CASES, ids=lambda case: case.__name__)
+def test_a_link_moved_at_the_same_moment_on_postgres(case):
+    """The final security review, py-7 (N3783) - test_relink_races.py on SQLite."""
+    case()
+
+
+from app.tests import gophish_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", gophish_race_cases.CASES, ids=lambda case: case.__name__)
+def test_one_gophish_event_told_twice_is_stored_once_on_postgres(case):
+    """Two deliveries of one event, or a delivery and the sync of the same timeline, at the same moment: the
+    recipient's target row held (recipients.hold_target; the sync's campaign's targets FOR NO KEY UPDATE)
+    before the question that decides - the second waits for the first's commit, and READ COMMITTED's next
+    statement reads its row (gophish_race_cases)."""
+    case()
+
+
+from app.tests import manage_figures_cases as figures_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", figures_cases.CASES, ids=lambda case: case.__name__)
+def test_manages_campaign_figures_on_postgres(client, case):
+    """Phase 9c, D3: a campaign's sends apart from its events and a person's dwell counted once, as Postgres
+    counts them."""
+    case()
+
+
+from app.tests import campaign_delete_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", campaign_delete_race_cases.CASES + campaign_delete_race_cases.POSTGRES_CASES,
+                         ids=lambda case: case.__name__)
+def test_a_campaigns_delete_and_another_write_of_it_at_once_on_postgres(client, case):
+    """Phase 9c, D-b: Manage's delete holds every row it takes before its first DELETE - the organisation's,
+    the run's, the targets', then the campaign's, which it never waits for while it holds another - so it
+    never deadlocks with the run's send, halt or complete, and no event is stored between its statements."""
+    case()
+
+
+# --- Phase 9c, F-a: the roster writers' lock, by the organisation's id alone (N3539) -----------------------
+from app.tests import roster_lock_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", roster_lock_cases.CASES, ids=lambda case: case.__name__)
+def test_a_roster_writer_waits_for_anothers_commit_on_postgres(case):
+    """On an organisation whose six secrets this server cannot read: a directory sync waits at the lock for a
+    manual add, or for another sync, and reads the roster after its commit - roster_lock_cases."""
+    case()
+
+
+def test_the_roster_lock_holds_the_row_and_lets_the_organisations_inserts_go_on_postgres():
+    """The lock is the organisation's row FOR NO KEY UPDATE (review DB2): another writer that asks for it is
+    kept out (NOWAIT: 55P03), an insert that checks a foreign key to the row - an audit row - goes in while it
+    is held, and it is let go with its transaction. Taken on an organisation whose secrets cannot be read."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from app.tenancy import lock_roster
+    tid = roster_lock_cases.an_organisation()
+    ask = text("SELECT id FROM tenants WHERE id = :id FOR NO KEY UPDATE NOWAIT")
+    with base.SessionLocal() as held, base.SessionLocal() as other:
+        lock_roster(held, tid)
+        with pytest.raises(OperationalError) as refused:
+            other.execute(ask, {"id": tid})
+        assert refused.value.orig.pgcode == "55P03"
+        other.rollback()
+        other.execute(text("SET LOCAL lock_timeout = '1000ms'"))
+        other.add(m.AuditLog(tenant_id=tid, actor="f-a", action="f-a_probe"))
+        other.commit()
+        held.commit()
+        assert other.execute(ask, {"id": tid}).scalar_one() == tid
+
+
+# --- Phase 9c, F-b: a run ended while a request that records for it waits (W1 = tr-1; N3575) ---------------
+from app.tests import local_run_end_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("what, how", local_run_end_race_cases.CASES)
+def test_a_run_ended_while_a_request_waited_records_nothing_on_postgres(what, how):
+    """The click, the form, the beacon's events, an Open and a Report: the end committed while each waits for
+    the person's target row - READ COMMITTED's next statement, landing_events under the hold, reads the run
+    ended - local_run_end_race_cases."""
+    local_run_end_race_cases.a_run_ended_while_a_request_waited_records_nothing(what, how)
+
+
+@pytest.mark.parametrize("how", ["halt", "complete"])
+def test_an_event_past_its_last_question_when_the_run_ends_counts_on_postgres(how):
+    """The declared rest (W2; no sim_runs lock - N3510): the end holds the run's rows alone, so it does not
+    wait for an Open that has asked its last question - the Open is stored a moment after it, and counts."""
+    local_run_end_race_cases.an_event_past_its_last_question_counts(how)
+
+
+# --- Phase 9c, F-c: an events batch or a recompute whose campaign or person is deleted meanwhile ------------
+from app.tests import deleted_meanwhile_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", deleted_meanwhile_race_cases.CASES, ids=lambda case: case.__name__)
+def test_a_store_and_a_delete_at_once_on_postgres(client, case):
+    """The event of a campaign, or of a person, gone when it is stored is counted as rejected, its scores are
+    left out, and everything else is stored - never a foreign key's 500 (deleted_meanwhile_race_cases)."""
+    case()
+
+
+# --- Phase 9c, G-a: the reads narrowed to a run or a person (N3661) ----------------------------------------
+def test_the_reads_narrowed_to_a_run_or_a_person_answer_on_postgres():
+    """SQLite is sent the organisation of these reads behind a unary + (db/narrowed.py); Postgres, which has
+    none of a text, the plain condition: each answers, with the figures of a click - CD 15 at Tier 2, r
+    19.5."""
+    from app.tests import local_runs as lr
+    client = TestClient(app)
+    tid = lr.organisation()
+    ann = lr.person(tid, "Ann Lee")
+    auth, _ = lr.signed_in(tid, "operator")
+    run_id = lr.sent_run(client, tid, auth, [ann])["id"]
+    with base.SessionLocal() as s:
+        s.add(m.InteractionEvent(tenant_id=tid, campaign_id=run_id, employee_id=ann,
+                                 event_type=m.EventType.clicked))
+        s.commit()
+
+    def get(path):
+        r = client.get(f"/api/v1/tenants/{tid}{path}", headers=auth)
+        assert r.status_code == 200, (path, r.text)
+        return r.json()
+
+    assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=auth).status_code == 200
+    assert [p["compromise_depth"] for p in get(f"/sim/runs/{run_id}/trace")["people"]] == [15]
+    assert [(p["cd"], p["r"]) for p in get(f"/sim/runs/{run_id}/explanation")["people"]] == [(15, 19.5)]
+    assert [p["employee_id"] for p in get(f"/sim/runs/{run_id}")["people"]] == [ann]
+    assert [(r["id"], r["people"]) for r in get("/sim/runs")] == [(run_id, 1)]
+    assert [c["r"] for c in get(f"/dashboard/employees/{ann}/explanation")["campaigns"]] == [19.5]
+    assert [c["campaign_risk_severity"] for c in get(f"/dashboard/employees/{ann}")["campaigns"]] == [19.5]
+
+
+# --- Phase 9c, G-a: a local run is a department viewer's from its send (N3646) -----------------------------
+from app.tests import local_run_department_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("how", ["halt", "complete"])
+def test_a_run_is_a_departments_from_its_send_on_postgres(how):
+    """Chosen by Postgres as by SQLite (local_run_department_cases). On a client of its own."""
+    local_run_department_cases.a_run_is_a_departments_from_its_send(TestClient(app), how)
+
+
+def test_a_run_never_sent_is_no_departments_on_postgres():
+    local_run_department_cases.a_run_never_sent_is_no_departments_whatever_its_status_says(TestClient(app))
+
+
+# --- Phase 9c, F-d: the roster's delete of a person as something of theirs is written ---------------------
+from app.tests import person_delete_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", person_delete_race_cases.CASES + person_delete_race_cases.POSTGRES_CASES,
+                         ids=lambda case: case.__name__)
+def test_a_persons_delete_and_another_write_of_theirs_at_once_on_postgres(client, case):
+    """The delete holds every row it takes before its first DELETE - the organisation's, the person's
+    targets', then the person's, which it never waits for while it holds another: no event is stored between
+    its statements, and it deadlocks with none of its writers (person_delete_race_cases)."""
+    case()
+
+
+# --- Phase 9c, H-b: a person's stays never grow into a row each (N3690) ------------------------------------
+from app.tests import beacon_stay_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", beacon_stay_cases.CASES, ids=lambda case: case.__name__)
+def test_a_persons_stays_on_postgres(client, case):
+    """Two rows at most, a longer stay raising the longest - which Postgres, that sorts a NULL first, must
+    find as SQLite does - and every reader answering as before (beacon_stay_cases)."""
+    case()
+
+
+# --- Phase 9c, H-b: a local run that ended before its 7 days is no campaign anybody ignored (N3691) --------
+from app.scoring.service import load_tenant_inputs as _scoring_inputs  # noqa: E402
+
+
+@pytest.mark.parametrize("how", ["halt", "complete"])
+def test_a_run_that_ended_early_is_ignored_by_nobody_on_postgres(client, how):
+    """Its end, a timestamptz of either column, against its send's 7 days - the whole organisation's load and
+    one person's alike (test_ignored_campaigns.py has the rule's cases)."""
+    run = campaign_delete_race_cases.Run(sent=True)
+    later = datetime.now(timezone.utc) + timedelta(days=30)
+
+    def ignored():
+        with base.SessionLocal() as s:
+            loads = [_scoring_inputs(s, run.tid, people) for people in (None, run.people[:1])]
+            return [[i.counts for i in load.explain(run.people[0], later).ignored] for load in loads]
+    assert ignored() == [[True], [True]]
+    assert run.ask(how)[0] == 200
+    assert ignored() == [[], []]
+
+
+# --- Phase 9c, H-b: what GoPhish launched stays on record (N3694) ------------------------------------------
+from app.tests import launch_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", launch_race_cases.CASES, ids=lambda case: case.__name__)
+def test_a_launch_and_another_write_at_once_on_postgres(client, case):
+    """A person deleted between the launch's read of the roster and its INSERT failed the foreign key after
+    GoPhish had launched: the launch holds the organisation's row, as the sync does (launch_race_cases)."""
+    case()
+
+
+# --- Phase 9c, I-b: Manage's deletes take their own organisation's rows and no other's (N3725, N3726) ------
+from app.tests import delete_own_rows_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", delete_own_rows_cases.CASES, ids=lambda case: case.__name__)
+def test_a_delete_takes_its_own_organisations_rows_alone_on_postgres(client, case):
+    """Everything of the person or of the campaign, and nothing else (delete_own_rows_cases)."""
+    case()
+
+
+@pytest.mark.parametrize("case, table", delete_own_rows_cases.NAMED, ids=delete_own_rows_cases.IDS)
+def test_a_delete_never_takes_another_organisations_row_on_postgres(client, case, table):
+    """A row of another organisation's that names the person or the campaign: the foreign key keeps what it
+    refers to, and nothing goes."""
+    case(table)
+
+
+# --- a higher role needs the administrator's own code, judged on the role under the account's row (N4000) ---
+from app.tests import raise_role_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", raise_role_cases.CASES, ids=lambda case: case.__name__)
+def test_two_administrators_change_one_role_at_the_same_moment_on_postgres(dev_mail, case):
+    """The second waits for the account's row, then reads the role the first one left (raise_role_cases)."""
+    case()
+
+
+# --- the final security review, batch A: an organisation whose six secrets are under a lost key (N3750) -----
+from app.tests import lost_key_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", lost_key_cases.CASES, ids=lambda case: case.__name__)
+def test_an_organisation_whose_secrets_are_under_a_lost_key_on_postgres(dev_mail, case):
+    """A load of its row names none of the six, a read of one loads that one alone; every route that needs
+    none answers as for a healthy organisation, and one that does says so (lost_key_cases)."""
+    case()
+
+
+# --- chat 77, the check of batch K -------------------------------------------------------------------------
+from app.tests import address_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("form", address_race_cases.FORMS)
+@pytest.mark.parametrize("case", address_race_cases.CASES, ids=lambda case: case.__name__)
+def test_two_addresses_saved_at_once_on_postgres(client, case, form):
+    """calls-3 (N3983); SQLite: test_two_addresses_saved_at_once.py."""
+    case(form)
+
+
+@pytest.mark.parametrize("n", address_race_cases.SENT)
+def test_a_save_after_the_commit_sends_no_secret_elsewhere_on_postgres(client, n):
+    """N4040; SQLite: test_two_addresses_saved_at_once.py."""
+    address_race_cases.a_save_after_the_commit_sends_no_secret_elsewhere(n)
+
+
+def test_two_entra_saves_at_once_leave_no_mixture_on_postgres(client):
+    address_race_cases.two_entra_saves_at_once_leave_no_mixture()
+
+
+from app.tests import launch_group_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", launch_group_cases.CASES, ids=lambda case: case.__name__)
+def test_a_launch_to_a_group_on_postgres(client, case):
+    """people-5 (N3980); SQLite: test_a_launch_to_a_group.py."""
+    case()

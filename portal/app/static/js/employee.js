@@ -569,7 +569,7 @@ const Emp = (() => {
     // does not say the sign-in is over gives it up then (leftLate - item 7, N1607's rest)
     if(proof && !run.out){ leftProofs.add(proof); giveUp(proof); }
     else run.left=proof || run.asking || null;
-    run.link=true; drop();
+    run.link=true; drop(); forgetPages();
     App.linkTakesOver();
     App.state.mode='employee'; App.setChrome();
     App.say('Checking your link...');    // "Try again" too (re-review A5)
@@ -706,11 +706,17 @@ const Emp = (() => {
   // still on its way is not taken; nor a Security page action on its way
   // (FX13): End and Forget work at once after the next sign-in, and the old
   // answer does nothing to its page
-  function forget(){ prefill=''; linkToken=null; drop(); shown=null; ts=idleTs(); tsAsked+=1; sec=null; secAsked+=1;
-                     secBusy=false; secRun+=1; pageRun+=1; forgetFrom=null; }
+  function forget(){ prefill=''; linkToken=null; drop(); pageRun+=1; forgetPages(); }
+  // ... and what its pages were drawn from: the person's training, risk and
+  // policies (Emp.render('training') typed in the browser's developer tools
+  // drew them after a sign-out, the server not asked: the final security
+  // review, screens-4). A link's page forgets these too: it is not that
+  // person's, and its "Save my password" signs them out
+  function forgetPages(){ shown=null; ts=idleTs(); tsAsked+=1; sec=null; secAsked+=1; secBusy=false; secRun+=1;
+                          forgetFrom=null; cache=nobodys(); readUnder=null; lessonTitle=''; }
 
-
-  let cache={me:null,assignments:[],policies:[]};
+  const nobodys=()=>({me:null,assignments:[],policies:[]});
+  let cache=nobodys();
   // cacheOld(): a change answered once its page was left (a policy acknowledged, a lesson's answers - F1 point 2b)
   // made what the pages draw from out of date: the next page chosen reads the dashboard again before it is drawn.
   // Counted (R3-F1): a read that began before such an answer does not make the data current again.
@@ -1623,6 +1629,18 @@ const Emp = (() => {
   }
 
 
+  // An uploaded policy's document: its download - or, not on the server, that (the server refuses an agreement to it
+  // then too: nobody agrees to what they cannot open - the final security review, po-app-7)
+  function documentHtml(p){
+    if(!p.file_name) return '';
+    if(p.file_available===false) return `<p class="small">This document cannot be opened${p.acknowledged?'':', so it cannot be agreed to yet'} - tell your administrator.</p>`;
+    return `<div style="margin-bottom:10px"><button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.downloadPolicy" data-args='["${p.id}"]' aria-describedby="epol-${App.esc(p.id)}">Download the document</button></div>`;
+  }
+  function agreeHtml(p){
+    if(p.acknowledged) return `<div class="small muted">Acknowledged ${App.when(p.acknowledged_at)}</div>`;
+    if(p.file_name && p.file_available===false) return '';
+    return `<button type="button" class="primary" data-n="${NONCE}" data-act="Emp.ackPolicy" data-args='["${p.id}"]' aria-describedby="epol-${App.esc(p.id)}">I have read and agree</button>`;
+  }
   function renderPolicies(){
     const body=document.getElementById('empbody');
     const pols=cache.policies;
@@ -1633,13 +1651,21 @@ const Emp = (() => {
         <div>${p.acknowledged?'<span class="badge Low">Acknowledged</span>':'<span class="badge High">Action needed</span>'}</div>
       </div>
       <div class="lesson" data-label="epol-${App.esc(p.id)}">${p.body_html||''}${p.file_name?`<p class="muted small">Document: ${App.esc(p.file_name)}</p>`:''}</div>
-      ${p.acknowledged?`<div class="small muted">Acknowledged ${App.when(p.acknowledged_at)}</div>`
-        :`<button type="button" class="primary" data-n="${NONCE}" data-act="Emp.ackPolicy" data-args='["${p.id}"]' aria-describedby="epol-${App.esc(p.id)}">I have read and agree</button>`}
+      ${documentHtml(p)}${agreeHtml(p)}
     </div>`).join('');
     // each policy's own content under its name's h2, from h3 on (Y1, N1010; RP8's note)
     for(const box of body.querySelectorAll('.lesson')) App.shiftHeadings(box, 3);
     App.wideStops(body);                       // each box a Tab stop while what it holds is wider (RP8b)
   }
+
+  // Its answer comes through `api`, as every other: after a sign-out it lands nowhere - nothing is saved
+  async function downloadPolicy(pid){
+    const {file_name:name}=cache.policies.find((p)=>p.id===pid), here=onPage();
+    let file; try{ file=await api('/api/portal/policies/'+pid+'/file',{file:true}); }
+    catch(e){ App.failNamed(e, here, NOT_DOWNLOADED); return; }
+    App.saveFile(name, file);
+  }
+  const NOT_DOWNLOADED='Not downloaded: ';
 
   // a refusal that comes once the Policies page was left names the change (F1 point 10b, N648)
   const NOT_ACKNOWLEDGED='Not acknowledged: ', ACKNOWLEDGED='Policy acknowledged.';
@@ -1712,7 +1738,7 @@ const Emp = (() => {
            signIn, unfinished, givenUpAtLoad, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
            downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
            secReload, secEnd, secForget, askForget, closeForget, doForget, askWasntMe, closeWasntMe, doWasntMe,
-           dashboard, retry, back, render, openModule, submitExam, ackPolicy, showHistory };
+           dashboard, retry, back, render, openModule, submitExam, downloadPolicy, ackPolicy, showHistory };
 })();
 
 

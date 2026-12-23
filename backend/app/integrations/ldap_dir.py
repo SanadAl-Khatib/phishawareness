@@ -14,7 +14,7 @@ from typing import NamedTuple
 from app.config import settings
 from app.db import models as m
 from app.integrations import entra, outbound
-from app.integrations.directory_sync import upsert_roster_from_directory
+from app.integrations.directory_sync import no_longer_used, upsert_roster_from_directory
 from app.integrations.entra import _seniority  # shared title -> seniority rule
 from app.tenancy import own_or_server
 
@@ -36,6 +36,8 @@ _FIELDS = (("uri", "ldap_uri", "LDAP_URI", "URI"),
            ("bind_dn", "ldap_bind_dn", "LDAP_BIND_DN", "bind DN"),
            ("bind_password", "ldap_bind_password", "LDAP_BIND_PASSWORD", "bind password"),
            ("base_dn", "ldap_base_dn", "LDAP_BASE_DN", "base DN"))
+SECRETS = ("ldap_bind_password",)       # what outbound.before_call reads for this connection
+_READ_S = 10            # to connect, and for each read of an answer (all of them together: outbound.ANSWER_S)
 
 
 class LdapConn(NamedTuple):
@@ -46,18 +48,19 @@ class LdapConn(NamedTuple):
     user_filter: str
     source: str | None      # "tenant", "server" or None (no usable connection)
     problem: str | None
+    unreadable: bool = False        # its secret is set, and this server cannot read it (N3751)
 
 
 def connection(tenant) -> LdapConn:
     """The LDAP connection this tenant may use: its own settings, all of
     them, or - on a single-tenant install only - the server's (N3, see
     app.tenancy). Never raises."""
-    values, source, problem = own_or_server(tenant, _FIELDS, "LDAP")
+    c = own_or_server(tenant, _FIELDS, "LDAP")
     # A filter is not a secret: the tenant's own applies to either connection.
     flt = (getattr(tenant, "ldap_user_filter", None)
-           or (settings.LDAP_USER_FILTER if source == "server" else None)
+           or (settings.LDAP_USER_FILTER if c.source == "server" else None)
            or DEFAULT_USER_FILTER)
-    return LdapConn(**values, user_filter=flt, source=source, problem=problem)
+    return LdapConn(**c.values, user_filter=flt, source=c.source, problem=c.problem, unreadable=c.unreadable)
 
 
 def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
@@ -75,12 +78,20 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
               else not outbound.is_loopback(outbound.host_of(uri)))
     tls = ldap3.Tls(validate=ssl.CERT_REQUIRED if verify else ssl.CERT_NONE,
                     ca_certs_file=settings.LDAP_CA_FILE or None)
+    conn = None
     try:
         server = ldap3.Server(uri, use_ssl=use_ssl, tls=tls, get_info=ldap3.NONE,
-                              connect_timeout=10)
+                              connect_timeout=_READ_S)
         conn = ldap3.Connection(server, user=bind_dn, password=bind_pw,
-                                auto_bind=True, auto_referrals=False)
+                                auto_bind=ldap3.AUTO_BIND_NONE, auto_referrals=False)
+        # connected first, then bound: every answer from the bind to the last page is read under one deadline
+        # and one size (N3772)
+        conn.open()
+        conn.socket = outbound.BoundedSocket(conn.socket, outbound.deadline(_READ_S))
+        if not conn.bind():
+            raise LdapError(conn.last_error or "the bind was refused")
     except Exception as e:
+        _end(conn)
         raise LdapError(f"cannot bind to LDAP ({e})") from e
     out = []
     try:
@@ -109,10 +120,16 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
     except Exception as e:
         raise LdapError(f"LDAP search failed ({e})") from e
     finally:
-        try:
+        _end(conn)
+
+
+def _end(conn) -> None:
+    """The connection ended now, a refused one too - not when Python's collector next runs (N3869)."""
+    try:
+        if conn is not None:
             conn.unbind()
-        except Exception:
-            pass
+    except Exception:
+        pass
 
 
 def fetch_users(tenant, limit=None):
@@ -123,7 +140,11 @@ def fetch_users(tenant, limit=None):
         outbound.check_url(c.uri, tenant)      # saved before the allowlist existed (H8)
     except outbound.HostNotAllowed as e:
         raise LdapError(str(e)) from e
-    return _entries(c.uri, c.bind_dn, c.bind_password, c.base_dn, c.user_filter, limit=limit)
+    try:
+        with outbound.a_place():
+            return _entries(c.uri, c.bind_dn, c.bind_password, c.base_dn, c.user_filter, limit=limit)
+    except outbound.TooManyCalls as e:
+        raise LdapError(str(e)) from e
 
 
 def _map(e: dict) -> dict:
@@ -182,7 +203,7 @@ def sync_users(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise LdapError("tenant not found")
-    users = fetch_users(tenant)
+    caller = outbound.before_call(db, tenant, *SECRETS, *entra.SECRETS)
+    takeover = no_longer_used(entra.connection(caller))
     return upsert_roster_from_directory(
-        db, tenant_id, users, _map, "ldap-sync", "sync_ldap", "ldap",
-        takeover=entra.connection(tenant).problem is not None)
+        db, tenant_id, fetch_users(caller), _map, "ldap-sync", "sync_ldap", "ldap", takeover=takeover)

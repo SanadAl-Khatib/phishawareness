@@ -284,6 +284,38 @@ def test_ten_wrong_codes_in_fifteen_minutes_lock_checking_for_fifteen(db, user):
     assert mfa.check(db, user["id"], _code(secret, after), now=after) == mfa.BY_APP
 
 
+def test_a_lock_made_while_the_clock_was_ahead_ends_when_it_is_right_again(db, user):
+    """Chat 76 (N3880; py-5 of the check of the fixes), as in the backend: a month ahead every code of the app
+    is wrong. Ten tries locked the person until next month, and every later wrong code locked again."""
+    secret, _ = _set_up(db, user)
+    ahead = T + timedelta(days=30)
+    for n in range(10):
+        refusal = _miss(db, user, secret, ahead + n * SEC)
+    assert type(refusal) is mfa.Locked
+    assert type(_miss(db, user, secret, T + MIN)) is mfa.WrongCode              # the clock is right again
+    row = _row(db, user)
+    assert (row.locked_until, row.lock_level, row.failed_count, row.failed_day_count) == (None, 0, 1, 1)
+    assert mfa.check(db, user["id"], _code(secret, T + 2 * MIN), now=T + 2 * MIN) == mfa.BY_APP
+
+
+def test_nor_does_it_lock_anybody_when_that_day_comes(db, user):
+    """Nobody signs in meanwhile: a day before its end the old lock would look like one made now."""
+    secret, _ = _set_up(db, user)
+    for n in range(10):
+        refusal = _miss(db, user, secret, T + timedelta(days=30) + n * SEC)
+    at = refusal.until - timedelta(hours=1)
+    assert mfa.check(db, user["id"], _code(secret, at), now=at) == mfa.BY_APP
+
+
+def test_the_longest_true_lock_still_stands(db, user):
+    secret, _ = _set_up(db, user)
+    row = _row(db, user)
+    row.locked_until, row.lock_level = T + mfa.LOCK_FOR[-1], 4                  # made this very moment
+    db.commit()
+    assert type(_miss(db, user, secret, T)) is mfa.Locked
+    assert (_row(db, user).lock_level, _row(db, user).failed_count) == (4, 0)
+
+
 def test_wrong_codes_older_than_fifteen_minutes_are_forgotten(db, user):
     secret, _ = _set_up(db, user)
     start = T + 5 * MIN

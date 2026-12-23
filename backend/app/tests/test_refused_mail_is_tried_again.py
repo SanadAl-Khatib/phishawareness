@@ -270,7 +270,7 @@ def test_the_organisation_is_free_while_the_mail_server_is_asked(roster, clock, 
     _org(roster)
     outcomes = []
     relay.refuses = lambda to: False
-    lock = f"UPDATE tenants SET name = name WHERE id = '{roster}'"         # what _lock_organisation takes
+    lock = f"UPDATE tenants SET name = name WHERE id = '{roster}'"         # what lock_roster takes
     relay.meanwhile = _another_writer(fresh_db, lock, outcomes)
     assert _alert(roster).json() == {"status": "sent", "admins": 2}
     assert mailer.wait_until_sent() and outcomes == ["free", "free"]

@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
 import { fakeServer, signIn } from "../test/server.js";
+import { noExplanation } from "../test/explanation.js";  // Phase 9c (C4): the drawer's explanation read
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
@@ -28,7 +29,8 @@ async function console_(hash) {
   fakeServer({ ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
     (p) => [`GET ${D}/${p}`, NOT_HERE])), [`GET ${D}/employees`]: { body: ROWS },
     "GET /api/v1/tenants/t1/manage/campaigns": { body: [] },
-    [`GET ${D}/employees/e2`]: NOT_HERE, [`GET ${D}/employees/e2/trend`]: NOT_HERE });
+    [`GET ${D}/employees/e2`]: NOT_HERE, [`GET ${D}/employees/e2/trend`]: NOT_HERE,
+    ...noExplanation("t1", "e2") });
   render(<App />);
   await screen.findByRole("banner");
   return userEvent.setup();

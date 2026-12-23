@@ -25,6 +25,13 @@ already set in the environment wins over it):
   once every stored secret opens with the new key alone. A run that stopped
   half-way is finished by the next one. An app that is running (its port
   answers) is not re-keyed.
+- One run at a time: a second one (the launcher started twice, or beside
+  setup) waits for the first one's end, says so, and then reads the files
+  afresh. Two at once could leave the database under a key that the other run
+  had overwritten in .env - every stored secret lost. The lock is the
+  operating system's, on an empty file beside backend/.env: it goes with the
+  process that has it, however that ends. A run that cannot have it changes
+  nothing.
 - Only this Windows account, SYSTEM and the Administrators can read the
   files (chmod 600 elsewhere); if that cannot be set, a warning says so.
 - Back the .env files up WITH the databases: without them the stored
@@ -52,6 +59,10 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 from dotenv import dotenv_values
+
+sys.path.append(str(Path(__file__).resolve().parent))      # beside this file, wherever it is run from
+
+import demo_lock  # noqa: E402  - the operating system's lock on a byte of a file; standard library only
 
 ROOT = Path(__file__).resolve().parents[2]
 _SYSTEM32 = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32"
@@ -291,6 +302,7 @@ def _answering(port: int) -> bool:
 MIN_SECRET_LENGTH = 32     # as both apps' configs (RFC 7518: 32 bytes for an HS256 key)
 ROTATE_TIMEOUT_S = 600     # a database another program holds would make SQLite wait for ever
 NOT_COMPACTED = 75         # the rotation scripts' exit status: moved and checked, not compacted
+LOCK_WAIT_S = 2 * ROTATE_TIMEOUT_S + 60     # another run may be moving both databases
 
 
 def _reencrypt(app: App, values: dict[str, str | None]) -> str:
@@ -399,8 +411,34 @@ def ensure(app: App) -> bool:
     return True
 
 
+def _my_turn(lock: int) -> bool:
+    """Is this the only run now? Another one's end is waited for, and that is said."""
+    if demo_lock.take(lock, 0):
+        return True
+    print("another run is making this install's keys (a second start, or setup) - waiting for its end ...",
+          flush=True)
+    if demo_lock.take(lock, 0, LOCK_WAIT_S):
+        return True
+    print(f"The other run did not end within {LOCK_WAIT_S} s. Nothing was changed here. Close the other "
+          "PhishAwareness windows, then run this again.")
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     argparse.ArgumentParser(description=_DESCRIPTION).parse_args(argv)
+    beside = APPS[0].env_file
+    try:
+        lock = os.open(beside.with_name(f"{beside.name}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:
+        print(f"This run could not make sure that it is the only one ({e}). Nothing was changed.")
+        return 1
+    try:
+        return _ensure_all() if _my_turn(lock) else 1
+    finally:
+        os.close(lock)          # lets go of the lock, as the process's end does
+
+
+def _ensure_all() -> int:
     ok = True
     for app in APPS:
         try:

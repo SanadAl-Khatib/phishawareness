@@ -191,12 +191,15 @@ def _old_schema_db_with_duplicates(tmp_path, monkeypatch):
                 {"i": emp_id, "t": tenant.id, "n": name, "e": email, "d": dept,
                  "j": title, "c": created.strftime("%Y-%m-%d %H:%M:%S.%f")})
         oldest, newer = "emp-oldest", "emp-newer"
-        s.add_all([
-            m.InteractionEvent(tenant_id=tenant.id, campaign_id=camp.id,
-                               employee_id=newer, event_type=m.EventType.clicked),
-            m.EmployeeScoreRow(tenant_id=tenant.id, employee_id=newer, hrs=15.0,
-                               hrs_band="Low", susceptibility_index=21.0, org_risk=15.0),
-        ])
+        s.add(m.InteractionEvent(tenant_id=tenant.id, campaign_id=camp.id,
+                                 employee_id=newer, event_type=m.EventType.clicked))
+        # a cached score as the older schema holds it (no campaigns_engaged yet -
+        # Phase 9b, N2926)
+        s.execute(text(
+            "INSERT INTO employee_scores (id, tenant_id, employee_id, hrs, hrs_band, "
+            "susceptibility_index, org_risk, campaigns_scored, computed_at) "
+            "VALUES ('score-newer', :t, :e, 15.0, 'Low', 21.0, 15.0, 1, :c)"),
+            {"t": tenant.id, "e": newer, "c": t0.strftime("%Y-%m-%d %H:%M:%S.%f")})
         # campaign_targets as the older schema holds them (no gophish_rid yet)
         for n, emp_id in enumerate((oldest, newer)):
             s.execute(text(
@@ -219,7 +222,10 @@ def _assert_merged_into_oldest(eng, ids):
         targets = s.execute(text("SELECT employee_id FROM campaign_targets "
                                  "WHERE tenant_id = :t"), {"t": ids["tenant"]}).scalars().all()
         assert targets == [ids["oldest"]]
-        assert s.query(m.EmployeeScoreRow).filter_by(employee_id=ids["newer"]).count() == 0
+        # read as stored: create_all adds no column to the startup-without-Alembic
+        # database's employee_scores, today's EmployeeScoreRow has more (N2926)
+        assert s.execute(text("SELECT COUNT(*) FROM employee_scores WHERE employee_id = :e"),
+                         {"e": ids["newer"]}).scalar() == 0
         # read as stored: the startup-without-Alembic database keeps its old
         # audit_log (create_all adds no column), today's AuditLog model has more
         merged = s.execute(text("SELECT detail FROM audit_log WHERE tenant_id = :t AND "
@@ -276,20 +282,24 @@ def _roster_trace(monkeypatch):
 
     from sqlalchemy import event
     from sqlalchemy.orm import Query
+    from sqlalchemy.sql.selectable import GenerativeSelect
     trace = []
-    real = Query.with_for_update
 
-    def spy(self, *a, **k):
-        if any(getattr(d.get("entity"), "__tablename__", None) == "tenants"
-               for d in self.column_descriptions):
-            try:
-                asyncio.get_running_loop()
-                on_loop = True
-            except RuntimeError:
-                on_loop = False
-            trace.append(("lock", k, on_loop))
-        return real(self, *a, **k)
-    monkeypatch.setattr(Query, "with_for_update", spy)
+    def watched(real):
+        def spy(self, *a, **k):
+            if any(getattr(d.get("entity"), "__tablename__", None) == "tenants"
+                   for d in self.column_descriptions):
+                try:
+                    asyncio.get_running_loop()
+                    on_loop = True
+                except RuntimeError:
+                    on_loop = False
+                trace.append(("lock", k, on_loop))
+            return real(self, *a, **k)
+        return spy
+    # either way of asking: the row's query, or a select of its id (the lock's own since F-a, N3539)
+    monkeypatch.setattr(Query, "with_for_update", watched(Query.with_for_update))
+    monkeypatch.setattr(GenerativeSelect, "with_for_update", watched(GenerativeSelect.with_for_update))
 
     def sql(_conn, _cur, statement, *_a, **_k):
         s = " ".join(statement.split()).upper()
@@ -486,7 +496,7 @@ def test_gophish_sync_holds_no_transaction_during_the_gophish_call(client, monke
         s.query(m.Tenant).filter_by(id=tid).one()           # as the request's session has
         monkeypatch.setattr(gophish_sync, "_get",
                             lambda url, key, path, verify: seen.append(
-                                (url, s.in_transaction())) or [])
+                                (url, s.in_transaction())) or {"total": 0, "campaigns": []})
         gophish_sync.sync_tenant(s, tid)
     assert seen == [("https://gp.example", False)]
 
@@ -503,6 +513,6 @@ def test_gophish_sync_works_with_a_session_that_expires_on_commit(client, monkey
         t.gophish_base_url, t.gophish_api_key = "https://gp.example", "tenant-key"
         s.commit()
     monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "gp.example")
-    monkeypatch.setattr(gophish_sync, "_get", lambda url, key, path, verify: [])
+    monkeypatch.setattr(gophish_sync, "_get", lambda url, key, path, verify: {"total": 0, "campaigns": []})
     with Session(base.engine) as s:                       # expire_on_commit=True
         assert gophish_sync.sync_tenant(s, tid)["campaigns_synced"] == 0

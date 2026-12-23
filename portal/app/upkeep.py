@@ -95,7 +95,7 @@ from app.countries import refresh as country_data
 from app.crypto import CryptoError
 from app.db import SessionLocal
 from app.mail import mailer
-from app.timeutil import as_utc
+from app.timeutil import AHEAD, as_utc
 
 log = logging.getLogger(__name__)
 
@@ -140,7 +140,7 @@ def _failed(what: str, now: datetime, message: str, *args, error: Exception | No
     another (a database error, without its text - review SF3)."""
     with _log_lock:
         seen = _failures.get(what)
-        if seen is not None and now - seen[0] < FAILURE_LOG_EVERY:
+        if seen is not None and now - seen[0] < FAILURE_LOG_EVERY and seen[0] <= now + AHEAD:
             seen[1] += 1
             return
         left_out = seen[1] if seen is not None else 0
@@ -317,7 +317,7 @@ def _claim(now: datetime) -> tuple[pa.PAConn | None, list, int]:
         if not due:
             return None, [], 0
         try:
-            conn = pa.resolve_conn(db)
+            conn = pa.resolve_conn(db, strict=True)
         except CryptoError:
             return None, [], len(due)
         if not (conn.token and conn.tenant_id):
@@ -378,7 +378,7 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
     now = now or _now()
     try:
         with SessionLocal() as db:
-            conn = pa.resolve_conn(db)
+            conn = pa.resolve_conn(db, strict=True)
     except CryptoError:
         conn = None
     try:
@@ -497,7 +497,7 @@ def summarise(now: datetime) -> int:
     once a day. How many entries were told."""
     with SessionLocal() as db:
         try:
-            conn = pa.resolve_conn(db)
+            conn = pa.resolve_conn(db, strict=True)
         except CryptoError:
             conn = None
         no_data, missed, no_service = _summary_lines(db, now)
@@ -604,7 +604,8 @@ def _deliver_to(user_id: str, ids: list[str], now: datetime) -> int:
     with SessionLocal() as db:
         last = db.execute(select(func.max(e.notified_at)).where(
             e.user_id == user_id, e.kind.in_(sign_in_watch.DELAYED_KINDS),
-            e.notified_at > now - sign_in_watch.DELAYED_EVERY)).scalar()
+            e.notified_at > now - sign_in_watch.DELAYED_EVERY,
+            e.notified_at <= max(now, _now()) + AHEAD)).scalar()    # none of a clock that was ahead (N3784)
         if last is not None:                 # told lately: these wait, and go with the next email
             db.execute(update(e).where(e.id.in_(ids), e.notify_after.is_not(None), e.notified_at.is_(None))
                        .values(notify_after=as_utc(last) + sign_in_watch.DELAYED_EVERY)
@@ -775,8 +776,21 @@ class Job:
     def _summary_due(self) -> datetime:
         return self.started + FIRST_SUMMARY if self.summarised is None else self.summarised + SUMMARY_EVERY
 
+    def _clock_put_back(self, now: datetime) -> None:
+        """A time this job remembers that lies in the future was kept while the
+        server's clock was ahead: it is forgotten (N3784, the backend's rule) -
+        else its daily steps wait until the clock is there again. A job started
+        then starts now."""
+        if self.started > now + AHEAD:
+            self.started = now
+        if self.cleaned is not None and self.cleaned > now + AHEAD:
+            self.cleaned = None
+        if self.summarised is not None and self.summarised > now + AHEAD:
+            self.summarised = None
+
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
+        self._clock_put_back(now)
         _step("the wrong passwords' write", "the wrong passwords noted wait for the next run - the database "
               "was busy (%s)", wrong_passwords.write, now)
         _step("the delayed sign-in emails", "the delayed sign-in emails wait for the next run - the database "

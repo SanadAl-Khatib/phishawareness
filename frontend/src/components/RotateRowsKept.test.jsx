@@ -3,12 +3,14 @@
 // rotation whose answer could not be read (the new secret made, the old one in GoPhish dead - the row says so), rotating
 // the beacon token took that line away, and the webhook row showed "configured" and Rotate with nothing else while
 // GoPhish still signed with the dead secret. A second failure in another row replaced the first row's line too. Now
-// each row keeps its own line until it is tried again; the alert line at the top still starts clean for each action.
-// Only fetch and the browser's "are you sure?" are replaced.
+// each row keeps its own line until it has a new value; the alert line at the top still starts clean for each action.
+// Changed on purpose (N3923, the gate of 23 December 2026): a refusal makes nothing, and the dialog that asks for the
+// code says it - so a row's line is never taken away, or replaced, by a try that was refused. Only fetch is replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
+import { answerSecret } from "../test/ownCode.js";
 import { fakeServer } from "../test/server.js";
 import Integration from "./Integration.jsx";
 
@@ -31,7 +33,6 @@ const lineOf = (label) => rowOf(label).querySelector(".int-failed");
 // the rotation's answers in turn: an answer of the fake server, or PAGE - a 200 that is no JSON, after the server
 // made the value
 function integration(rotations) {
-  vi.stubGlobal("confirm", () => true);
   fakeServer({ [`GET ${M}/integration`]: { body: INTEGRATION }, [`GET ${M}/integration/status`]: NEVER,
     [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
     [`GET ${M}/service-tokens`]: NEVER, [`GET ${M}/integration/gophish/campaigns`]: NEVER,
@@ -53,9 +54,10 @@ function integration(rotations) {
 async function rotate(user, label) {
   // named for its secret (N1823)
   await user.click(within(await waitFor(() => rowOf(label))).getByRole("button", { name: `Rotate ${label}` }));
+  return answerSecret(user, label);
 }
 
-describe("each secret's row keeps its own failure until that row is tried again (R56-5)", () => {
+describe("each secret's row keeps its own failure until that row has a new value (R56-5)", () => {
   test("the webhook secret made but unread, then the beacon token rotated: the webhook row still says it", async () => {
     const user = integration([PAGE, VALUE("ingest_token", "tok-new")]);
     await rotate(user, WEBHOOK);
@@ -67,18 +69,28 @@ describe("each secret's row keeps its own failure until that row is tried again 
   });
 
   test("a second failure in another row: each row says its own", async () => {
-    const user = integration([PAGE, BUSY]);
+    const user = integration([PAGE, PAGE]);
     await rotate(user, WEBHOOK);
     await waitFor(() => expect(lineOf(WEBHOOK)).toHaveTextContent(ROTATED));
     await rotate(user, BEACON);
-    await waitFor(() => expect(lineOf(BEACON)).toHaveTextContent("The server is busy."));
+    await waitFor(() => expect(lineOf(BEACON)).toHaveTextContent(ROTATED));
+    expect(lineOf(WEBHOOK)).toHaveTextContent(ROTATED);
+  });
+
+  test("the row tried again and refused: the dialog says it, and the row still says what happened before", async () => {
+    const user = integration([PAGE, BUSY]);
+    await rotate(user, WEBHOOK);
+    await waitFor(() => expect(lineOf(WEBHOOK)).toHaveTextContent(ROTATED));
+    const dialog = await rotate(user, WEBHOOK);
+    await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("The server is busy."));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(lineOf(WEBHOOK)).toHaveTextContent(ROTATED);
   });
 
   test("the row tried again starts clean: its line goes with an answer that is read", async () => {
-    const user = integration([BUSY, VALUE("webhook_secret", "whsec-new")]);
+    const user = integration([PAGE, VALUE("webhook_secret", "whsec-new")]);
     await rotate(user, WEBHOOK);
-    await waitFor(() => expect(lineOf(WEBHOOK)).toHaveTextContent("The server is busy."));
+    await waitFor(() => expect(lineOf(WEBHOOK)).toHaveTextContent(ROTATED));
     await rotate(user, WEBHOOK);
     await waitFor(() => expect(within(rowOf(WEBHOOK)).getByText("whsec-new")).toBeInTheDocument());
     expect(lineOf(WEBHOOK)).toBeNull();

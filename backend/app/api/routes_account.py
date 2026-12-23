@@ -37,7 +37,7 @@ from app.db import models as m
 from app.db.base import NulInText, get_db
 from app.logging_config import get_logger
 from app.mail import mailer, templates
-from app.timeutil import as_utc
+from app.timeutil import AHEAD, as_utc
 
 log = get_logger(__name__)
 
@@ -214,7 +214,8 @@ def _send_reset_link(db: Session, email: str) -> None:
     recent = db.query(func.count(m.AccountLink.id)).filter(
         m.AccountLink.user_id == user.id, m.AccountLink.purpose == m.LinkPurpose.reset,
         m.AccountLink.created_by == SELF_SERVICE,
-        m.AccountLink.created_at > now - timedelta(hours=1)).scalar()
+        m.AccountLink.created_at > now - timedelta(hours=1),
+        m.AccountLink.created_at <= now + AHEAD).scalar()     # not of a clock that was ahead (N3784)
     if recent >= FORGOT_PER_HOUR:
         log.info("forgot password: account %s already had %d reset emails this hour",
                  user.id, recent)

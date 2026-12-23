@@ -129,10 +129,13 @@ def _kind(kind: str) -> str:
 def _ran_out(row: m.PortalSession, now: datetime) -> str | None:
     """EXPIRED / IDLE_OUT when the session's time is up at `now`, else None.
     An unfinished sign-in is never touched - its own end (PENDING_FOR,
-    ENROL_FOR) is its only limit, not IDLE (G57)."""
+    ENROL_FOR) is its only limit, not IDLE (G57). A last request IDLE or more
+    ahead of `now` was made while the clock was ahead: that session is over
+    too, or it would run until the clock is there again (N3850). A clock put
+    back by less signs out nobody who is at work."""
     if now >= as_utc(row.expires_at):
         return EXPIRED
-    if row.stage not in UNFINISHED and now >= as_utc(row.last_seen_at) + IDLE:
+    if row.stage not in UNFINISHED and abs(now - as_utc(row.last_seen_at)) >= IDLE:
         return IDLE_OUT
     return None
 

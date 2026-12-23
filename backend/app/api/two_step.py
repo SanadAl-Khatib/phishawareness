@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.accounts import mfa, sign_in_watch
+from app.accounts import mfa, sessions, sign_in_watch
 from app.api import audit_context
 from app.api.security import StepRefused
 from app.db import base
@@ -23,6 +23,8 @@ log = get_logger(__name__)
 
 WRONG_CODE = "That code is not right. Type the code your authenticator app shows now."
 LOCKED = "Too many wrong codes for this account - codes are not checked again for a while."
+UNREADABLE = ("Your two-step sign-in cannot be read on this server - ask an administrator to reset it. "
+              "One of your recovery codes still signs you in.")
 
 
 def locked(refused: mfa.Locked, notices=()) -> StepRefused:
@@ -30,6 +32,19 @@ def locked(refused: mfa.Locked, notices=()) -> StepRefused:
     wait = max(1, int((refused.until - mfa._now()).total_seconds()))
     return StepRefused(429, LOCKED, "locked", headers={"Retry-After": str(wait)}, notices=notices,
                        until=refused.until.isoformat())
+
+
+def unreadable(refused: mfa.Unreadable) -> StepRefused:
+    """403: the account's authenticator key was saved under an encryption key
+    this server does not have, so its codes cannot be checked (N3760) - a
+    lost backend/.env, or a database brought to another machine. No try is
+    counted, and a sign-in goes on: a recovery code still completes it. The log
+    names the account and the setting, never a value."""
+    log.error("the authenticator key of account %s cannot be read (%s): its codes cannot be checked - list "
+              "the old key in ENCRYPTION_OLD_KEYS, or reset its two-step sign-in (Manage -> Users; the super "
+              "administrator's: python -m app.admin_recovery --reset-two-step)", refused.user_id,
+              refused.why)
+    return StepRefused(403, UNREADABLE, "two_step_unreadable")
 
 
 SIGN_IN_WAIT_MS = 5000          # a sign-in, a sign-out, a two-step change: at most this for the write lock
@@ -65,6 +80,18 @@ def record(db: Session, user, action: str, *, ip: str | None = None,
                       ip=ip, user_agent=user_agent[:audit_context.UA_MAX] if user_agent else None))
 
 
+def record_miss(db: Session, user, action: str, **detail) -> None:
+    """record() for a wrong code, which this transaction has just counted: a
+    row the database does not take must not undo the count, or codes could be
+    tried without end (N3907). So the row has a savepoint of its own, and when
+    it fails the server's log says what the record lacks."""
+    try:
+        with db.begin_nested():
+            record(db, user, action, **detail)
+    except Exception:       # deliberate: whatever broke, the miss stays counted
+        log.exception("%s: not written to the audit log, for account %s", action, user.id)
+
+
 def note_lock(db: Session, user, refused: mfa.Refused, at: str, *, family: str | None = None,
               network: str | None = None, **where) -> list[mailer.Mail]:
     """The wrong code that LOCKED an account's code checks goes on the record
@@ -74,7 +101,7 @@ def note_lock(db: Session, user, refused: mfa.Refused, at: str, *, family: str |
     6b's G5), for the caller to send once it has committed."""
     if not (isinstance(refused, mfa.Locked) and refused.just_now):
         return []
-    record(db, user, "two_step_locked", at=at, until=refused.until.isoformat(), **where)
+    record_miss(db, user, "two_step_locked", at=at, until=refused.until.isoformat(), **where)
     return sign_in_watch.code_locked(db, user, at=at, until=refused.until, family=family,
                                      network=network)
 
@@ -99,8 +126,44 @@ def step_up(db: Session, user, code, at: str, *, recovery: bool = False,
                             **about)                     # whom and where, as the refusals (review S3)
         return locked(refused, notices), None
     except mfa.Refused:
-        record(db, user, "step_up_refused", at=at, **about)
+        record_miss(db, user, "step_up_refused", at=at, **about)
         return StepRefused(403, WRONG_CODE, "wrong_code"), None
+
+
+@contextmanager
+def own_code(db: Session, user):
+    """A step-up in front of what outlasts the session it was asked for in -
+    an invitation, a service token, a new secret: a session alone, left open
+    or stolen, makes none (the user's word, 23 December 2026). Yields the
+    question: ask(code, at, **about), as step_up's.
+
+        with own_code(db, user) as ask:
+            ...                       # what else can refuse the request: the code is not looked at
+            ask(body.code, "at")      # refused: nothing below runs
+            ...                       # the writes
+        ...                           # committed: now an email may go
+
+    Under the person's own row (a second click waits for the first) and with
+    a short wait for it: busy is a 503. A refused code is committed as
+    counted, then raised. Whatever else the block raises is rolled back with
+    the request, and the code's use with it: it is still good."""
+    refusal = None
+
+    def ask(code, at: str, **about) -> None:
+        nonlocal refusal
+        refusal, _ = step_up(db, user, code, at, **about)
+        if refusal is not None:
+            raise refusal
+    try:
+        with short_wait(db):
+            sessions.lock_person(db, user.id)
+            yield ask
+    except StepRefused:
+        if refusal is None:
+            raise
+    db.commit()                                  # a counted miss stays counted
+    if refusal is not None:
+        raise refuse(refusal)
 
 
 def reset_notice(to: str, by: str) -> mailer.Mail:

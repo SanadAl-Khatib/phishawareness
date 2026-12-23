@@ -10,7 +10,7 @@ import re
 import sqlite3
 
 from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.config import settings
@@ -132,7 +132,8 @@ def _refuse_nul(conn, cursor, statement, parameters, context, executemany):
 
 def engine_options(url: str) -> dict:
     """create_engine() keyword arguments for this database URL. Postgres gets
-    a bounded pool and a statement time limit (audit L6). Outside development
+    a bounded pool and a statement time limit (audit L6), beside what the
+    address says itself (?options=...). Outside development
     a failed statement's error (and so the log) never shows its bound values -
     email addresses among them (review SF-L6)."""
     hide = not settings.is_development()
@@ -142,8 +143,18 @@ def engine_options(url: str) -> dict:
         return {"connect_args": {"check_same_thread": False, "timeout": 30},
                 "pool_pre_ping": True, "future": True, "hide_parameters": hide}
     connect_args = {}
-    if settings.DB_STATEMENT_TIMEOUT_MS > 0 and url.startswith("postgresql"):
-        connect_args["options"] = f"-c statement_timeout={settings.DB_STATEMENT_TIMEOUT_MS}"
+    if url.startswith("postgresql"):
+        # what is given here replaces the address's own options - a search_path, say, without which its tables
+        # are not found (N3981). They go first: of two values for one setting Postgres takes the last, ours
+        options = [*make_url(url).normalized_query.get("options", ())]
+        # A time comes back in the connection's zone, by default the server's, and the driver cannot read the
+        # last hours of year 9999, or the first of year 1, in every zone: one such event stopped its
+        # organisation's scores (N3864). GMT by that name, which is built in: "UTC" needs the server to have
+        # its zone files
+        options.append("-c timezone=GMT")
+        if settings.DB_STATEMENT_TIMEOUT_MS > 0:
+            options.append(f"-c statement_timeout={settings.DB_STATEMENT_TIMEOUT_MS}")
+        connect_args["options"] = " ".join(options)
     return {"connect_args": connect_args, "pool_size": settings.DB_POOL_SIZE,
             "max_overflow": settings.DB_MAX_OVERFLOW, "pool_pre_ping": True, "future": True,
             "hide_parameters": hide}

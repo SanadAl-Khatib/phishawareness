@@ -11,7 +11,7 @@ os.environ["DATABASE_URL"] = "sqlite://"
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -102,11 +102,14 @@ def test_a_failed_recompute_leaves_the_previous_scores_in_place(client):
     assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=h).status_code == 200
     before = _score_counts(tid)
     with Session(base.engine) as s:
+        read_at = m._now()                           # its read moment (N3080): after the Recompute's
         emp_scores, camp_scores = score_tenant_from_db(s, tid)
-        emp_id, cs = camp_scores[0]
-        cs.campaign_id = "no-such-campaign"          # the insert breaks mid-way
+        _, cs = camp_scores[-1]
+        # the insert breaks mid-way (a NOT NULL column with nothing in it). Changed on purpose (Phase 9c, F-c;
+        # N3587): it was a campaign not there - its scores are left out now, and nothing breaks
+        cs.compromise_depth = None
         with pytest.raises(IntegrityError):
-            persist_scores(s, tid, emp_scores, camp_scores)
+            persist_scores(s, tid, emp_scores, camp_scores, read_at=read_at)
         assert s.query(m.Tenant).filter_by(id=tid).count() == 1    # session still usable
     assert _score_counts(tid) == before
 
@@ -213,9 +216,36 @@ def test_postgres_engines_get_pool_and_statement_limits(monkeypatch):
     monkeypatch.setattr(settings, "DB_STATEMENT_TIMEOUT_MS", 15000)
     kw = base.engine_options("postgresql+psycopg2://u:p@db/x")
     assert kw["pool_size"] == 7 and kw["max_overflow"] == 3
-    assert kw["connect_args"] == {"options": "-c statement_timeout=15000"}
+    assert kw["connect_args"] == {"options": "-c timezone=GMT -c statement_timeout=15000"}
+    monkeypatch.setattr(settings, "DB_STATEMENT_TIMEOUT_MS", 0)         # no limit; the zone all the same
+    assert base.engine_options("postgresql+psycopg2://u:p@db/x")["connect_args"] == {
+        "options": "-c timezone=GMT"}
     assert base.engine_options("sqlite:///x.db")["connect_args"] == {"check_same_thread": False,
                                                                "timeout": 30}
+
+
+@pytest.mark.parametrize("ms, ours", [(0, "-c timezone=GMT"),
+                                      (15000, "-c timezone=GMT -c statement_timeout=15000")])
+@pytest.mark.parametrize("query, own", [("options=-csearch_path%3Dphish", "-csearch_path=phish"),
+                                        ("options=-c%20a%3D1&options=-c%20b%3D2", "-c a=1 -c b=2")])
+def test_the_addresses_own_options_are_sent_beside_ours(monkeypatch, ms, ours, query, own):
+    """calls-1 of the check of batch K (N3981): what we give the driver replaces the options of DATABASE_URL.
+    An install whose tables are in a schema of its own (search_path) looked for them in the default one, and
+    its migrations made new empty ones there. Ours come last: of two values for one setting, Postgres takes
+    the last."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "DB_STATEMENT_TIMEOUT_MS", ms)
+    given = {}
+
+    def driver(dialect, record, args, params):
+        given.update(params)
+        raise InterruptedError
+    url = f"postgresql+psycopg2://u:p@db/x?{query}"
+    eng = create_engine(url, **base.engine_options(url))
+    event.listen(eng, "do_connect", driver)
+    with pytest.raises(InterruptedError):
+        eng.connect()
+    assert given["options"] == f"{own} {ours}"
 
 
 
@@ -224,15 +254,24 @@ def test_recompute_locks_the_tenant_without_blocking_its_writers(client, monkeyp
     # FOR UPDATE on the tenant row would block every insert that checks a
     # foreign key to it (webhooks, beacons, syncs) and could deadlock with
     # directory sync on Postgres; FOR NO KEY UPDATE only serialises writers
-    # of the tenant row itself.
+    # of the tenant row itself. Since F1 the row is locked by its id alone - a
+    # select of the id, not a query of the whole row: both kinds are watched,
+    # during the recompute's own request.
     from sqlalchemy.orm import Query
+    from sqlalchemy.sql.selectable import GenerativeSelect
     seen = []
-    real = Query.with_for_update
-    monkeypatch.setattr(Query, "with_for_update",
-                        lambda self, **kw: seen.append(kw) or real(self, **kw))
+
+    def watched(real):
+        def lock(self, **kw):
+            seen.append(({d.get("entity") for d in self.column_descriptions}, kw))
+            return real(self, **kw)
+        return lock
     tid, h = _org(client, seed=14)
+    monkeypatch.setattr(Query, "with_for_update", watched(Query.with_for_update))
+    monkeypatch.setattr(GenerativeSelect, "with_for_update", watched(GenerativeSelect.with_for_update))
     assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=h).status_code == 200
-    assert seen and all(kw.get("key_share") is True for kw in seen)
+    assert any(m.Tenant in entities for entities, _ in seen), seen
+    assert all(kw.get("key_share") is True for _, kw in seen), seen
 
 
 def test_startup_ddl_on_postgres_gets_its_own_time_limits():

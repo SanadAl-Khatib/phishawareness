@@ -1,0 +1,32 @@
+---
+title: "A local run with a draft by Claude, from the key to the score"
+---
+%% sequence_local_run.png is this one drawn. A campaign through GoPhish is in sequence.mmd.
+sequenceDiagram
+    autonumber
+    actor SA as Super admin<br/>in the console
+    actor MA as Operator or<br/>administrator<br/>in the console
+    participant LP as Landing page<br/>on 127.0.0.1
+    participant BE as Backend<br/>PhishAwareness
+    participant CL as Claude API<br/>Anthropic
+
+    SA->>BE: saves the Claude key, the limits and the organisations allowed, and confirms with a new code
+    MA->>BE: makes a run: 1 to 10 people, a tier, and a sign-in page or only a link
+    Note over SA,BE: The organisation must be allowed and have a company profile. Every person must be active, with a made-up address such as one ending in .example.
+    MA->>BE: asks for a draft
+    BE->>CL: the organisation's name, industry, language and events, the department, the tier, and whether the page has a sign-in form
+    Note over BE,CL: No person's record is sent to Claude.
+    CL-->>BE: the draft as JSON
+    BE->>BE: checks it: links, addresses, phone numbers and HTML are taken out
+    BE-->>MA: the draft as one person will receive it
+    Note over MA,BE: A draft that fails the check cannot be approved. A simulated one, marked as such, is offered instead.
+    MA->>BE: approves this draft
+    MA->>BE: sends the run, with a tick that the exercise is authorised
+    BE->>BE: puts each person's message in the demo inbox. No real email is sent.
+    MA->>BE: opens or reports a message for a person
+    MA->>LP: follows the link in the message
+    LP-->>BE: clicked, time shown, a field in focus, typing, form sent
+    Note over LP,BE: Only that it happened is stored, never what was typed.
+    BE-->>MA: live trace, and how each score is calculated, before the run and now
+    MA->>BE: completes the run, then presses Recompute
+    BE-->>MA: the new scores in People and the Overview

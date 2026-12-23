@@ -3,11 +3,12 @@
 // with Copy and "copy now; not shown again", and in the landing-page snippet; after a first "Generate" the row kept
 // "not set". Now an unread rotation takes the value shown before away - from its row and from the snippet - and the
 // page reads the server again: the row says what the server holds ("configured", Rotate). A rotation refused (nothing
-// made) keeps what is shown. Only fetch and the browser's "are you sure?" are replaced.
+// made) keeps what is shown. Only fetch is replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
+import { answerSecret } from "../test/ownCode.js";
 import { fakeServer } from "../test/server.js";
 import Integration from "./Integration.jsx";
 
@@ -32,7 +33,6 @@ const snippet = () => screen.getByText("Landing-page snippet").closest(".int-sni
 
 // the rotation's answers in turn: an answer the fake server gives, or PAGE - a 200 that is no JSON (a proxy's page)
 function integration(reads, rotations) {
-  vi.stubGlobal("confirm", () => true);
   const server = fakeServer({ [READ]: reads, [`GET ${M}/integration/status`]: NEVER,
     [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
     [`GET ${M}/service-tokens`]: NEVER, [`GET ${M}/integration/gophish/campaigns`]: NEVER,
@@ -59,9 +59,11 @@ describe("an unread rotation takes the value shown before away (R-4)", () => {
                                            [VALUE("tok-first-1"), PAGE]);
       await user.click(within(await screen.findByText("Beacon ingest token").then((t) => t.closest(".int-row")))
         .getByRole("button", { name: "Generate Beacon ingest token" }));
+      await answerSecret(user, "Beacon ingest token");
       await waitFor(() => expect(within(row()).getByText("tok-first-1")).toBeInTheDocument());
       expect(snippet()).toHaveTextContent('token: "tok-first-1"');
       await user.click(within(row()).getByRole("button", { name: "Rotate Beacon ingest token" }));
+      await answerSecret(user, "Beacon ingest token");
       await waitFor(() => expect(said()).toContain(ROTATED));
       expect(within(row()).queryByText("tok-first-1")).toBeNull();
       expect(within(row()).queryByText(/copy now/)).toBeNull();
@@ -76,6 +78,7 @@ describe("an unread rotation takes the value shown before away (R-4)", () => {
     const { user } = integration([{ body: INTEGRATION(false) }, { body: INTEGRATION(true) }], [PAGE]);
     await user.click(within(await screen.findByText("Beacon ingest token").then((t) => t.closest(".int-row")))
       .getByRole("button", { name: "Generate Beacon ingest token" }));
+    await answerSecret(user, "Beacon ingest token");
     await waitFor(() => expect(said()).toContain(FIRST));                     // changed on purpose (I1): no old value
     await waitFor(() => expect(row().querySelector(".int-status")).toHaveTextContent(/^. configured$/));
     expect(within(row()).getByRole("button", { name: "Rotate Beacon ingest token" })).toBeInTheDocument();
@@ -86,8 +89,10 @@ describe("an unread rotation takes the value shown before away (R-4)", () => {
                                  [VALUE("tok-first-1"), { status: 503, body: { detail: "The server is busy." } }]);
     await user.click(within(await screen.findByText("Beacon ingest token").then((t) => t.closest(".int-row")))
       .getByRole("button", { name: "Generate Beacon ingest token" }));
+    await answerSecret(user, "Beacon ingest token");
     await waitFor(() => expect(within(row()).getByText("tok-first-1")).toBeInTheDocument());
     await user.click(within(row()).getByRole("button", { name: "Rotate Beacon ingest token" }));
+    await answerSecret(user, "Beacon ingest token");
     await waitFor(() => expect(said()).toContain("The server is busy."));
     expect(within(row()).getByText("tok-first-1")).toBeInTheDocument();
     expect(snippet()).toHaveTextContent('token: "tok-first-1"');

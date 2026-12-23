@@ -60,23 +60,29 @@ def looks_encrypted(value: str | None) -> bool:
 
 
 def encrypt(value: str | None) -> str | None:
-    """Encrypt a plaintext secret for storage. None/empty pass through
-    unchanged (nothing to protect). Idempotent: a value that already looks
-    encrypted is returned as-is, so re-saving an unchanged secret (or
-    re-running the backfill migration) never double-wraps it."""
+    """Encrypt a secret for storage - always: also a text that is itself one
+    of our own tokens. Such a one was stored as given, so whoever held a copy
+    of the database could save another organisation's encrypted secret as
+    their own and have the server open it (the final security review,
+    critic-1; N3770). None/empty pass through unchanged (nothing to
+    protect)."""
     if not value:
         return value
-    f = _fernet()
-    if looks_encrypted(value):
-        # Only a real token passes through: anyone can type a value that
-        # starts like one, and storing it as-is broke reading it - and
-        # re-keying every tenant (review of H16).
+    return _fernet().encrypt(value.encode()).decode()
+
+
+def encrypt_stored(raw: str | None) -> str | None:
+    """A value read from its column as it is stored, encrypted unless it is
+    already: for a migration, which may meet both - never for a value a
+    request brings (N3770). Only a real token passes through: a text that
+    merely starts like one is encrypted as any other (review of H16)."""
+    if looks_encrypted(raw):
         try:
-            f.decrypt(value.encode())
-            return value
+            _fernet().decrypt(raw.encode())
+            return raw
         except InvalidToken:
             pass
-    return f.encrypt(value.encode()).decode()
+    return encrypt(raw)
 
 
 def decrypt(value: str | None) -> str | None:

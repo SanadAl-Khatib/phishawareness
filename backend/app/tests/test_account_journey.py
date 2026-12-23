@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.accounts import setup  # noqa: E402
 from app.mail import mailer  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import link_token, login_with, sent_mail  # noqa: E402
+from app.tests.accounts import link_token, login_with, own_code, sent_mail  # noqa: E402
 
 _CODE = re.compile(r"\b([2-9A-HJ-NP-Z]{4}(?:-[2-9A-HJ-NP-Z]{4}){3})\b")
 
@@ -50,14 +50,16 @@ def test_a_new_install_from_the_setup_code_to_a_password_reset(fresh_db, dev_mai
 
     # 2. an organisation and its administrator
     org = call("post", "/api/v1/organisations", headers=root,
-               json={"name": "Northwind Traders", "admin_email": "boss@northwind.test"})
+               json={"name": "Northwind Traders", "admin_email": "boss@northwind.test",
+                     "code": own_code(root)})
     tokens.append(accept("boss@northwind.test", "violet-harbor-ceramic-47"))
     boss = {"Authorization": "Bearer " + login_with(client, "boss@northwind.test",
                                                     "violet-harbor-ceramic-47")}
 
     # 3. the administrator invites an operator, who accepts
     users = f"/api/v1/tenants/{org['id']}/manage/users"
-    call("post", users, headers=boss, json={"email": "op@northwind.test", "role": "operator"})
+    call("post", users, headers=boss, json={"email": "op@northwind.test", "role": "operator",
+                                             "code": own_code(boss)})
     tokens.append(accept("op@northwind.test", "maple-syrup-on-tuesdays"))
     assert login_with(client, "op@northwind.test", "maple-syrup-on-tuesdays")
 

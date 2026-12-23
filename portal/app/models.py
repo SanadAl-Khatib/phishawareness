@@ -85,6 +85,12 @@ class PortalUser(Base):
     last_hrs: Mapped[float] = mapped_column(Float, default=0.0)
     last_band: Mapped[str] = mapped_column(String(20), default="Low")
     last_campaigns_scored: Mapped[int] = mapped_column(Integer, default=0)
+    # ... and of them, those PhishAwareness says the person ENGAGED with - clicked or deeper: a rise
+    # while High / Critical is a fresh failure (Phase 9b, N2920). NULL: not known - an account from
+    # before it (db._patch_schema), a PhishAwareness that sends none (an older one), or the null it sends
+    # since its F2 fix (N2926) for a person whose stored scores are from before its first recompute after
+    # its upgrade; remediation.sync_user then goes by the scored campaigns for that sync (N2921)
+    last_campaigns_engaged: Mapped[int | None] = mapped_column(Integer, nullable=True)
     elevated_since: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     inperson_escalated: Mapped[bool] = mapped_column(Boolean, default=False)
     # set while an in-person escalation is waiting to be retried (M2)
@@ -581,7 +587,8 @@ class TicketConfig(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     webhook_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     auth_header_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    auth_header_value: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    # deferred, as pa_service_token below: read only where a ticket is sent or Ticketing is shown
+    auth_header_value: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     system_label: Mapped[str] = mapped_column(String(80), default="Jira")
     updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
@@ -611,7 +618,10 @@ class Setting(Base):
     # /portal signal surface - replaces a stored human operator email+
     # password, which granted this automation the full operator/admin JWT
     # blast radius. Write-only, encrypted at rest like every secret here.
-    pa_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    # deferred: read only where it is used (pa_client.resolve_conn) - the start
+    # and every other load of the row go on when this server cannot decrypt it
+    # (another PORTAL_ENCRYPTION_KEY), so it can be typed again in Settings
+    pa_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     onboarding_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
     inperson_after_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)

@@ -9,10 +9,23 @@ venv/
 *.db.*
 # dev outbox: account email saved instead of sent (holds live links)
 mail_outbox/
+# the judges' demo (Phase 9c, Start-Demo.bat): its database, the copies taken of it and its outbox
+# hold the user's password hash, two-step secret and Claude key - nothing of it is ever committed
+/demo/
 # the registries' country data, downloaded or imported (Phase 7b)
 country_data/
+# the portal's uploaded policy files (routes_admin.py _POLICY_DIR, under the portal's folder)
+portal/data/
 .pytest_cache/
+# the key files, and every copy a person keeps beside one (.env.bak, .env.old, .env.production)
 .env
+.env.*
+!.env.example
+# the locks of the running API and portal, and of the console's install: empty files
+# (backend/scripts/api_start.py, run_portal.bat, run_web.bat)
+.api.lock
+.portal.lock
+.npm-ci.lock
 
 # Node / frontend
 node_modules/

@@ -14,11 +14,6 @@ import { forgetViews } from "./peopleView.js";
 
 const BASE = import.meta.env.VITE_API_BASE || "";
 
-// Development servers save account email in a dev outbox instead of sending
-// it (backend `outbox: true`); its viewer lives on the backend itself (the
-// Vite proxy deliberately does not forward it - it is for a local browser).
-export const DEV_OUTBOX_URL = `${BASE || "http://localhost:8000"}/dev/outbox`;
-
 function readCookie(name) {
   const m = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
   return m ? decodeURIComponent(m[1]) : null;
@@ -664,7 +659,8 @@ export async function getTwoStep() {
 }
 // A step-up's request: its body carries a code - never sent again after a
 // pause (N125; the new app's code too: by then it may be past its time).
-const withCode = (code) => ({ ...post({ code }), oneTimeCode: true });
+// `body`: what the change is, where it is more than its address.
+const withCode = (code, body = {}) => ({ ...post({ ...body, code }), oneTimeCode: true });
 // Ten new recovery codes (the earlier ones stop working) - `code`: the authenticator's. An answer that cannot be read -
 // no JSON, or no codes in it - is a change made all the same (C-4's way, N1565): the server replaced the codes before
 // it answered, so it is said as made - never "try again" as for a read (UNREAD_CHANGE).
@@ -963,8 +959,9 @@ export const forgotPassword = (email) => req("/api/v1/account/forgot", free(post
 // Checked for what the picker and the Organisations view draw (Phase 8, O4b - O4's rule; organisationsShaped, with
 // the management lists below): another shape is a failed read (backend schemas.py OrganisationOut).
 export const listOrganisations = async () => asShaped(await req("/api/v1/organisations"), organisationsShaped);
-export const createOrganisation = (name, admin_email) =>
-  req("/api/v1/organisations", post({ name, admin_email }));
+// (`code`: the ADMINISTRATOR's own authenticator's - a step-up; so below, for an invitation, a service token, a secret)
+export const createOrganisation = (name, admin_email, code) =>
+  req("/api/v1/organisations", withCode(code, { name, admin_email }));
 // "Load sample data": development servers only (anywhere else a plain 404)
 export const seedSample = (n_employees = 60, n_campaigns = 8) =>
   req("/api/v1/seed/synthetic", post({ n_employees, n_campaigns }));
@@ -1139,8 +1136,8 @@ const mg = (tid) => `/api/v1/tenants/${tid}/manage`;
 // shape is a failed read - the list's own error line and "Try again" - never a list that cannot be drawn.
 const listOf = (shaped) => (list) => Array.isArray(list) && list.every((x) => aRecord(x) && shaped(x));
 const manageCampaignsShaped = listOf((c) => ["id", "name", "attack_vector", "status"].every((k) => aText(c[k]))
-  && aNumber(c.tier) && noneOr(c.targets, aNumber) && noneOr(c.events, aNumber)
-  && noneOr(c.notice, aText) && noneOr(c.external_ref, aText));
+  && aNumber(c.tier) && noneOr(c.targets, aNumber) && noneOr(c.events, aNumber) && noneOr(c.sent, aNumber)
+  && noneOr(c.local_run, aBool) && noneOr(c.notice, aText) && noneOr(c.external_ref, aText));
 const rosterShaped = listOf((e) => ["id", "full_name", "email", "department"].every((k) => aText(e[k]))
   && noneOr(e.job_title, aText) && noneOr(e.seniority_level, aText) && noneOr(e.active, aBool));
 const usersShaped = listOf((u) => ["id", "email", "role"].every((k) => aText(u[k])) && noneOr(u.status, aText)
@@ -1182,13 +1179,14 @@ export async function importRoster(tid, file) {
 
 // --- management: users (invitations - nobody is ever given a password) ---
 export const listUsers = async (tid) => asShaped(await req(`${mg(tid)}/users`), usersShaped);
-export const inviteUser = (tid, body) => req(`${mg(tid)}/users`, post(body));
+export const inviteUser = (tid, body, code) => req(`${mg(tid)}/users`, withCode(code, body));
 export const resendInvite = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}/resend-invite`, { method: "POST" });
 export const sendResetLink = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}/reset-password`, { method: "POST" });
-export const updateUser = (tid, uid, body) =>
-  req(`${mg(tid)}/users/${uid}`, { method: "PATCH", body: JSON.stringify(body) });
+// `code`: the ADMINISTRATOR's own authenticator's, for a role that ranks higher (a step-up); any other change has none
+export const updateUser = (tid, uid, body, code) =>
+  req(`${mg(tid)}/users/${uid}`, { ...(code === undefined ? post(body) : withCode(code, body)), method: "PATCH" });
 export const deleteUser = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}`, { method: "DELETE" });
 // someone's lost two-step sign-in - `code`: the ADMINISTRATOR's own authenticator's (a step-up)
@@ -1199,11 +1197,14 @@ export const resetTwoStep = (tid, uid, code) =>
 // the token itself is in makeServiceToken's answer and nowhere else) ---
 const st = (tid) => `${mg(tid)}/service-tokens`;
 export const listServiceTokens = async (tid) => asShaped(await req(st(tid)), tokensShaped);
-export const makeServiceToken = (tid, body) => req(st(tid), post(body));
+export const makeServiceToken = (tid, body, code) => req(st(tid), withCode(code, body));
 export const revokeServiceToken = (tid, id) => req(`${st(tid)}/${id}`, { method: "DELETE" });
 
 // --- CSV export (auth'd download via blob) ---
-export async function downloadEmployeesCsv(tid) {
+// `still`: are the account and the organisation it was asked for still on show? Asked once the file is here: with
+// another on show it is not saved, for neither its name nor its content says whose people it lists (the final
+// security review, screens-3)
+export async function downloadEmployeesCsv(tid, still = () => true) {
   let res;
   try {
     res = await call(`${mg(tid)}/export/employees.csv`, {});
@@ -1211,7 +1212,8 @@ export async function downloadEmployeesCsv(tid) {
     if (e.status === 401) return;          // signed out already - nothing to report
     throw e;
   }
-  saveFile("risk_scores.csv", await res.blob());   // its address let go after a minute, never at once (F4)
+  const file = await res.blob();
+  if (still()) saveFile("risk_scores.csv", file);   // its address let go after a minute, never at once (F4)
 }
 
 // --- management: integration (webhook + beacon config, secret rotation) ---
@@ -1221,8 +1223,8 @@ const integrationShaped = (c) => aRecord(c) && ["tenant_id", "webhook_url", "bea
 export const getIntegration = async (tid) => asShaped(await req(`${mg(tid)}/integration`), integrationShaped);
 // `first`: no value was there before - its row said "not set", its button Generate - so its words speak of no old
 // value and of nothing rotated (I1, N1712); the row says "configured" by then, its button Rotate (Integration.jsx)
-export const rotateSecret = async (tid, field, { first = false } = {}) => change(`${mg(tid)}/integration/rotate`,
-  { method: "POST", body: JSON.stringify({ field }) }, (r) => aRecord(r) && aText(r.value),
+export const rotateSecret = async (tid, field, code, { first = false } = {}) => change(
+  `${mg(tid)}/integration/rotate`, withCode(code, { field }), (r) => aRecord(r) && aText(r.value),
   first ? "A value was made, but the server's answer could not be read, so it cannot be shown. Rotate it to get one "
     + "you can copy."
     : "A new value was made, but the server's answer could not be read, so it cannot be shown - the old value no longer "
@@ -1249,10 +1251,14 @@ export const updateSettings = async (tid, body) => change(`${mg(tid)}/settings`,
 // type - else it is not the setting (a proxy's page, an older or broken server) and is never drawn as
 // one: a page that would go blank, or a setting that is not.
 const textOrNone = (v) => v === null || typeof v === "string";
-const aTime = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
-// a day as the server writes one (YYYY-MM-DD) - a real one
-const aDay = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && aTime(`${v}T00:00:00Z`)
+const parses = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+// a day as the server writes one (YYYY-MM-DD) - a real one: Date rolls an impossible day on ("2026-02-31" is 3 March),
+// so it must come back as itself
+const aDay = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && parses(`${v}T00:00:00Z`)
   && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
+// a time as the server writes one (ISO 8601, the day first) - of a day that exists: another would be drawn as the day
+// it rolls on to (Phase 9c, F-a, N3538)
+const aTime = (v) => parses(v) && aDay(v.slice(0, 10));
 const anObject = (v) => v !== null && typeof v === "object";
 function settingShaped(b) {
   if (!anObject(b) || !anObject(b.your_address) || !anObject(b.data) || !anObject(b.lookup)) return false;
@@ -1314,18 +1320,20 @@ const gophishCampaignsShaped = listOf((c) => noneOr(c.id, aNumber) && texts(c, [
     && ["opened", "clicked", "submitted"].every((k) => noneOr(st[k], aNumber))));
 export const getGoPhishStatus = async (tid) =>
   asShaped(await req(`${mg(tid)}/integration/gophish/status`), gophishShaped);
+const CONNECTION_UNREAD = "Saved, but the server's answer could not be read - reload the page to see the connection.";
 export const setGoPhishConfig = async (tid, body) => change(`${mg(tid)}/integration/gophish/config`,
-  { method: "POST", body: JSON.stringify(body) }, gophishShaped,
-  "Saved, but the server's answer could not be read - reload the page to see the connection.");
+  { method: "POST", body: JSON.stringify(body) }, gophishShaped, CONNECTION_UNREAD);
 export const listGoPhishCampaigns = async (tid) =>
   asShaped(await req(`${mg(tid)}/integration/gophish/campaigns`), gophishCampaignsShaped);
 // The sync's answer (GoPhishSyncResult) - what its line draws: the campaigns synced, the events ingested and those
 // already known, each a whole number, 0 or more; and the recipients left out of their campaign and the campaigns not
-// synced because GoPhish sent a text holding a NUL character, which no database is given (N1816, S11's `3e6fd37`) - an
-// older server leaves those two out. A sync is a change: an answer it cannot read is said as made (C-4, N1131).
+// synced because GoPhish sent a text holding a NUL character, which no database is given (N1816, S11's `3e6fd37`), or
+// did not give the campaign (N3966) - an older server leaves those two out. A sync is a change: an answer it cannot read is said as made (C-4, N1131).
 const gophishSyncShaped = (r) => aRecord(r)
   && ["campaigns_synced", "events_ingested", "skipped_existing"].every((k) => aCount(r[k]))
-  && ["recipients_not_synced", "campaigns_not_synced"].every((k) => noneOr(r[k], aCount));
+  && ["recipients_not_synced", "campaigns_not_synced", "campaigns_redated", "campaigns_date_kept",
+    "campaigns_unlinked", "recipients_removed"]
+    .every((k) => noneOr(r[k], aCount));
 export const syncGoPhish = (tid) => change(`${mg(tid)}/integration/gophish/sync`, { method: "POST" },
   gophishSyncShaped,
   "Synced, but the server's answer could not be read - sync again to see what was synced and what was not.");
@@ -1339,8 +1347,11 @@ const entraShaped = (s) => directoryShaped(s) && texts(s, ["entra_tenant_id"])
   && bools(s, ["client_id_set", "client_secret_set"]);
 const previewShaped = (p) => aRecord(p) && listOf((u) => ["full_name", "email", "department", "job_title"]
   .every((k) => aText(u[k])) && texts(u, ["seniority_level"]))(p.users);
-export const setEntraConfig = (tid, body) =>
-  req(`${mg(tid)}/integration/entra/config`, { method: "POST", body: JSON.stringify(body) });
+// A directory's save is a change too (F-c, TS-2). Nothing of its answer is drawn - the panel reads the status after it,
+// held to its own shape - so whatever JSON it is will do
+const anyAnswer = () => true;
+export const setEntraConfig = (tid, body) => change(`${mg(tid)}/integration/entra/config`,
+  { method: "POST", body: JSON.stringify(body) }, anyAnswer, CONNECTION_UNREAD);
 export const getEntraStatus = async (tid) => asShaped(await req(`${mg(tid)}/integration/entra/status`), entraShaped);
 export const previewEntra = async (tid) => asShaped(await req(`${mg(tid)}/integration/entra/preview`), previewShaped);
 // The directory sync's answer (upsert_roster_from_directory, Entra's and on-prem AD's) - what its line draws: the people
@@ -1376,11 +1387,17 @@ export const gpDelete = (tid, id) =>
 
 
 // --- management: on-prem AD (LDAP) directory sync ---
-export const setLdapConfig = (tid, body) =>
-  req(`${mg(tid)}/integration/ldap/config`, { method: "POST", body: JSON.stringify(body) });
+export const setLdapConfig = (tid, body) => change(`${mg(tid)}/integration/ldap/config`,
+  { method: "POST", body: JSON.stringify(body) }, anyAnswer, CONNECTION_UNREAD);
 const ldapShaped = (s) => directoryShaped(s)
   && texts(s, ["ldap_uri", "ldap_base_dn", "ldap_bind_dn", "ldap_user_filter"]) && bools(s, ["bind_password_set"]);
 export const getLdapStatus = async (tid) => asShaped(await req(`${mg(tid)}/integration/ldap/status`), ldapShaped);
 export const previewLdap = async (tid) => asShaped(await req(`${mg(tid)}/integration/ldap/preview`), previewShaped);
 export const syncLdap = (tid) => change(`${mg(tid)}/integration/ldap/sync`, { method: "POST" },
   directorySyncShaped, IMPORT_UNREAD);
+
+// What the area modules of Phase 9c (aiApi.js, simApi.js, explainApi.js) build their calls from (S4 - TR-12): the one
+// request function, a JSON POST, a save whose answer may not be read (UNREAD_CHANGE) and a coded save, an answer held
+// to its shape - and the shape checks, so each new answer is checked as the console's own are.
+export { req, post, change, asShaped, withCode, aText, aNumber, aRecord, aBool, aCount, aDay, aTime, noneOr, listOf,
+  numbers, texts, bools, textOrNull };

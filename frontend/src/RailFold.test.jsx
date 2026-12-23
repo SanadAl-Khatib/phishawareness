@@ -100,7 +100,7 @@ describe("the fold button", () => {
     await console_();
     expect(folded()).toBe(true);
     expect(within(sections()).getAllByRole("link").map((b) => b.textContent))
-      .toEqual(["Overview", "People", "Trends", "Manage", "To review"]);
+      .toEqual(["Overview", "People", "Trends", "How this score is calculated", "Simulations", "Manage", "To review"]);
     expect(within(accountBlock()).getByRole("link", { name: "Account" })).toBeInTheDocument();
     expect(within(accountBlock()).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(within(accountBlock()).getByRole("switch", { name: "Dark mode" })).toBeInTheDocument();

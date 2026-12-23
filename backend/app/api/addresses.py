@@ -33,10 +33,11 @@ def account_address(raw) -> str:
 
 def add_account(db: Session, user: m.User) -> None:
     """db.add + flush; an address taken meanwhile is a 409 (everything the
-    caller had not committed is rolled back)."""
+    caller had not committed goes: the failed flush has undone it, and the
+    request's session closes. No rollback() here: it would give the
+    connection back while two_step.short_wait has its own wait set on it)."""
     db.add(user)
     try:
         db.flush()
     except IntegrityError:
-        db.rollback()
         raise HTTPException(409, TAKEN) from None

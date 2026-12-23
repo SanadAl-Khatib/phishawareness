@@ -4,9 +4,11 @@ organisation, so a production install had no way in.
 
 * list: every organisation with its active accounts, pending invitations and
   active people;
-* create {name, admin_email}: the organisation and the invitation of its first
-  organisation administrator, as one unit - saved, then the invitation is
-  emailed; if it cannot be sent, both are taken back (nothing half-made).
+* create {name, admin_email, code}: the organisation and the invitation of its
+  first organisation administrator, as one unit - saved, then the invitation
+  is emailed; if it cannot be sent, both are taken back (nothing half-made).
+  `code`: the super administrator's own authenticator's, as every invitation
+  needs one.
 No rename or delete here: removing an organisation destroys its history.
 """
 from __future__ import annotations
@@ -19,8 +21,9 @@ from sqlalchemy.orm import Session
 
 from app.accounts import links
 from app.api import schemas as s
+from app.api import two_step
 from app.api.addresses import account_address, add_account
-from app.api.mail_errors import send_or_undo
+from app.api.mail_errors import require_mail, send_or_undo, written
 from app.api.manage.common import _audit
 from app.api.security import CurrentUser, require_roles
 from app.db import models as m
@@ -62,32 +65,40 @@ def list_organisations(db: Session = Depends(get_db), user: CurrentUser = Depend
 
 
 @router.post("", response_model=s.OrganisationCreated, status_code=201,
-             responses=s.refusals(401, 403, 409, 500, 502, 503))
+             responses=s.own_code_refusals(409, 500, 502))
 def create_organisation(body: s.OrganisationCreate, db: Session = Depends(get_db),
                         user: CurrentUser = Depends(_SUPER_ADMIN)):
+    """Make an organisation and invite its first administrator. `code`: the
+    code YOUR authenticator shows now (a wrong one counts on your account);
+    refused for anything else, it is not used."""
     try:
         email = account_address(body.admin_email)
     except mailer.InvalidMail:
         raise HTTPException(422, "Enter a valid email address for the administrator.") from None
     key = _name_key(body.name)
-    if any(_name_key(name) == key for (name,) in db.query(m.Tenant.name)):
-        raise HTTPException(409, "An organisation with that name already exists.")
-    if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
-        raise HTTPException(409, "That address already has an account.")
-    tenant = m.Tenant(name=body.name)
-    db.add(tenant)
-    db.flush()
-    admin = m.User(tenant_id=tenant.id, email=email, role=m.UserRole.org_admin,
-                   status=m.UserStatus.invited)
-    add_account(db, admin)               # taken meanwhile: 409 (the organisation goes too)
-    token, _link = links.issue(db, admin, m.LinkPurpose.invite, created_by=user.email)
     detail = {"name": body.name, "admin_email": email}
-    _audit(db, tenant.id, user.email, "create_organisation", detail)
-    # the mail and the undo need nothing from the database after the commit
-    tenant_id, admin_id = tenant.id, admin.id
-    mail = templates.invite(email, org_name=body.name, role="org_admin", link=links.url(token),
-                            expires_hours=links.TTL_HOURS[m.LinkPurpose.invite])
-    db.commit()                          # saved first: no transaction while mail is sent
+    said = {"what": "The administrator's invitation", "undone": "Nothing was created."}
+    require_mail(**said)
+    with two_step.own_code(db, user) as ask:
+        if any(_name_key(name) == key for (name,) in db.query(m.Tenant.name)):
+            raise HTTPException(409, "An organisation with that name already exists.")
+        if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
+            raise HTTPException(409, "That address already has an account.")
+        ask(body.code, "create_organisation", **detail)
+        tenant = m.Tenant(name=body.name)
+        db.add(tenant)
+        db.flush()
+        admin = m.User(tenant_id=tenant.id, email=email, role=m.UserRole.org_admin,
+                       status=m.UserStatus.invited)
+        add_account(db, admin)           # taken meanwhile: 409 (the organisation goes too)
+        token, _link = links.issue(db, admin, m.LinkPurpose.invite, created_by=user.email)
+        _audit(db, tenant.id, user.email, "create_organisation", detail)
+        # the mail and the undo need nothing from the database after the commit
+        tenant_id, admin_id = tenant.id, admin.id
+        mail = written(lambda: templates.invite(
+            email, org_name=body.name, role="org_admin", link=links.url(token),
+            expires_hours=links.TTL_HOURS[m.LinkPurpose.invite]), **said)
+    # committed (own_code): saved first, no transaction while mail is sent
 
     def undo(db: Session) -> bool:       # never once its administrator has set up
         gone = (db.query(m.User)
@@ -100,7 +111,5 @@ def create_organisation(body: s.OrganisationCreate, db: Session = Depends(get_db
         db.query(m.Tenant).filter_by(id=tenant_id).delete(synchronize_session=False)
         _audit(db, None, user.email, "organisation_mail_failed", detail)
         return True
-    where = send_or_undo(db, mail, undo, what="The administrator's invitation",
-                         undone="Nothing was created.",
-                         ref=f"organisation {tenant_id}, account {admin_id}")
+    where = send_or_undo(db, mail, undo, **said, ref=f"organisation {tenant_id}, account {admin_id}")
     return {**_out(db.get(m.Tenant, tenant_id), _counts(db)), "outbox": where != "smtp"}

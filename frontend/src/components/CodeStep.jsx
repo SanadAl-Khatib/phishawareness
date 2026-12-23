@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { cancelSignIn, sendCode } from "../api.js";
-import { focusIsStill } from "../hooks.js";
+import { focusIsStill, useTypedSecret } from "../hooks.js";
 import { finishBy, refusalText, signInOver } from "../twoStep.js";
 import AuthCard from "./AuthCard.jsx";
 
@@ -10,28 +10,31 @@ import AuthCard from "./AuthCard.jsx";
 // answered (api.js login: {email, expires_at}). `onSignedIn(profile,
 // {recoveryCodesLeft})`; `onStartAgain(why)`: this sign-in is over - the
 // password comes first again; `onCancel()`: another account is to sign in.
+// What is typed is in the field alone, never in the page's HTML: a recovery
+// code typed and not sent stays good (Phase 9c, F-c; N3536).
 export default function CodeStep({ step, onSignedIn, onStartAgain, onCancel }) {
   const [recovery, setRecovery] = useState(false);
-  const [code, setCode] = useState("");
+  const code = useTypedSecret();
+  const [typed, setTyped] = useState(false);     // whether there is one to send, and no more of it
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const field = useRef(null);
   // once the other kind of code was chosen, the focus goes to the field (not
   // when the screen opens: its heading has it then - AuthCard)
   const switched = useRef(false);
   useEffect(() => {
-    if (switched.current) field.current?.focus();
-  }, [recovery]);
+    if (switched.current) code.focus();
+  }, [recovery, code]);
 
   async function submit(e) {
     e.preventDefault();
-    if (busy || leaving || !code.trim()) return;
+    const sent = code.read();
+    if (busy || leaving || !sent.trim()) return;
     const from = document.activeElement;
     setErr("");
     setBusy(true);
     try {
-      const { profile, recoveryCodesLeft } = await sendCode(code);
+      const { profile, recoveryCodesLeft } = await sendCode(sent);
       onSignedIn(profile, { recoveryCodesLeft });
     } catch (ex) {
       const over = signInOver(ex);
@@ -42,8 +45,11 @@ export default function CodeStep({ step, onSignedIn, onStartAgain, onCancel }) {
       setErr(refusalText(ex, { recovery }));
       // each code works once: the next try is the app's next code (a recovery
       // code stays, to be corrected)
-      if (ex.code === "wrong_code" && !recovery) setCode("");
-      if (focusIsStill(from)) field.current?.focus();
+      if (ex.code === "wrong_code" && !recovery) {
+        code.empty();
+        setTyped(false);
+      }
+      if (focusIsStill(from)) code.focus();
     } finally {
       setBusy(false);
     }
@@ -53,7 +59,8 @@ export default function CodeStep({ step, onSignedIn, onStartAgain, onCancel }) {
     if (busy || leaving) return;
     switched.current = true;
     setRecovery(!recovery);
-    setCode("");
+    code.empty();
+    setTyped(false);
     setErr("");
   }
 
@@ -79,12 +86,11 @@ export default function CodeStep({ step, onSignedIn, onStartAgain, onCancel }) {
           <label htmlFor="signin-code">{recovery ? "Recovery code" : "Code from your authenticator app"}</label>
           <input
             id="signin-code"
-            ref={field}
+            ref={code.ref}
             required
             className="input mono"
             maxLength={64}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(e) => setTyped(!!e.target.value.trim())}
             {...(recovery
               ? { autoComplete: "off", autoCapitalize: "characters", spellCheck: false }
               : { autoComplete: "one-time-code", inputMode: "numeric" })}
@@ -98,7 +104,7 @@ export default function CodeStep({ step, onSignedIn, onStartAgain, onCancel }) {
           {/* until when: with the field, where it is read out - not the card's last line (review FX6) */}
           <div id="signin-code-deadline" className="field-hint">{finishBy(step)}</div>
         </div>
-        <button className="primary-btn" disabled={!code.trim()} aria-disabled={waiting}>
+        <button className="primary-btn" disabled={!typed} aria-disabled={waiting}>
           {busy ? <><span className="spinner" />Checking...</> : "Sign in"}
         </button>
         {/* read with the field too: the focus goes back to it after a refusal */}

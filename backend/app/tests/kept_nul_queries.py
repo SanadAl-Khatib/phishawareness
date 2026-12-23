@@ -1,5 +1,5 @@
 """The queries SECURITY.md gives for finding a text that was stored with a NUL character (0x00)
-before the guard (its Validation bullet: N1816, N2021), read from the document as written - so a
+before the guard (its part "Input validation": N1816, N2021), read from the document as written - so a
 test runs what a reader would copy - and run on the engine each is for (Phase 8, review S56c-3):
 on SQLite by test_kept_nul_queries.py, on Postgres by test_postgres.py.
 
@@ -27,11 +27,11 @@ JSON_ROWS = {
 
 
 def documented() -> dict:
-    """The three queries of the Validation bullet: SQLite's for a text column and for a json
+    """The three queries of the part "Input validation": SQLite's for a text column and for a json
     column, and Postgres's for a json column - each with <table> and <column> to fill in."""
-    text = " ".join(SECURITY.read_text(encoding="utf-8").split())        # a bullet's lines joined
+    text = " ".join(SECURITY.read_text(encoding="utf-8").split())        # its lines joined
     start = text.index("never reaches either app's database")
-    found = re.findall(r"`(SELECT [^`]+)`", text[start:text.index("- **", start)])
+    found = re.findall(r"`(SELECT [^`]+)`", text[start:text.index(" ### ", start)])
     assert len(found) == 3, found
     postgres = next(q for q in found if "::text" in q)
     sqlite_text = next(q for q in found if "x'00'" in q)

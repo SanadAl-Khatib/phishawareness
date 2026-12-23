@@ -57,10 +57,20 @@ class _Response:
 
 class _Provider:
     """The lookup service: `country` for every address asked (None: its own "no
-    country"); each request recorded; `gate`, when set, holds a request until opened."""
+    country"); each request recorded; `gate`, when set, holds a request until opened - `closed()` is
+    told."""
 
-    def __init__(self):
-        self.country, self.requests, self.gate = "FR", [], None
+    def __init__(self, closed=lambda: None):
+        self.country, self.requests, self._gate, self._closed = "FR", [], None, closed
+
+    @property
+    def gate(self):
+        return self._gate
+
+    @gate.setter
+    def gate(self, gate):
+        self._gate = gate
+        self._closed()
 
     def open(self, req, timeout=None):
         first = req.full_url.rsplit("/", 1)[1]
@@ -87,12 +97,16 @@ def _settle(seconds=10):
 
 @pytest.fixture
 def provider(monkeypatch):
-    fake = _Provider()
+    """The fake service. Block waits for its answer as long as it takes - 30 s at most, far past any answer of
+    the fake's: the wait ends on the answer, so a loaded PC's slow worker changes nothing (Phase 9c, F-d; with
+    the 0.5 s it was, a test that needs the answer in time failed there - FX61's flake). Once the gate is
+    closed no answer comes in time: it is waited for half a second."""
+    fake = _Provider(closed=lambda: monkeypatch.setattr(routes_employee, "LOOKUP_WAIT_S", 0.5))
     monkeypatch.setattr(lookup, "_OPENER", fake)
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "test-lookup-token")
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP_DAILY_MAX", 10000)
-    monkeypatch.setattr(routes_employee, "LOOKUP_WAIT_S", 0.5, raising=False)
+    monkeypatch.setattr(routes_employee, "LOOKUP_WAIT_S", 30)
     lookup.clear()
     yield fake
     if fake.gate is not None:

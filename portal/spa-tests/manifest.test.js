@@ -64,7 +64,7 @@ test("index.html links the manifest, and the icon a phone's home screen takes wi
 // joined. Changed on purpose (the security review's S56b-4): it went on "so without its server - stopped, or out of
 // reach - neither the page nor the installed app shows anything of the portal" - more than the code proves (the
 // browser may still show a page from its history); the caching it does set is held in guide-page.test.js
-const NO_OFFLINE = "**There is no offline mode:** the portal has no service worker.";
+const NO_OFFLINE = "There is no offline mode: the portal has no service worker.";
 test("the page registers no service worker, and the portal's guide says there is no offline mode", () => {
   const js = join(STATIC, "js");
   const scripts = [INDEX, file("/app.js").toString("utf-8"),

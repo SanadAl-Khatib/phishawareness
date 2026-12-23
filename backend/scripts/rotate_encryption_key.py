@@ -8,6 +8,10 @@ Re-encrypt every stored secret under the current ENCRYPTION_KEY (audit H16).
     3. From backend/:  python scripts/rotate_encryption_key.py --backup
     4. Remove ENCRYPTION_OLD_KEYS and restart.
 
+It re-encrypts the one database DATABASE_URL names. The demo's (Start-Demo.bat) is
+another, under the same key: its files are named at the end, by their names alone -
+none is opened -, and backend/.env.example says what to do for them before step 4.
+
 All or nothing: the secrets are re-encrypted and then every one is checked
 with ENCRYPTION_KEY ALONE, in one transaction - if any does not open (or
 opens with none of the configured keys), nothing is changed.
@@ -29,6 +33,7 @@ the old encrypted values may still be in its free space until a run does.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,6 +57,10 @@ engine = create_engine(settings.DATABASE_URL,
 # again later"); not 3, which a Windows C runtime abort() may exit with (final review L1)
 NOT_COMPACTED = 75
 CHECKPOINT_WAIT_MS = 5000   # a reader keeping the -wal seldom lets go within seconds (final review)
+REPO = Path(__file__).resolve().parents[2]
+# the demo's databases: its own, the kept copy, the copies set aside and SQLite's files beside each
+# (demo_seed.py and demo_kept.py name them)
+DEMO_FILES = "phishawareness-demo*.db*"
 
 
 # not __doc__: python -OO strips docstrings
@@ -104,11 +113,29 @@ def _compact() -> None:
         raise _StillRead("another program is reading the database")
 
 
+def _name_the_demos(path: Path | None) -> list[str]:
+    """Say which files of the demo this run left as they were (SEC-4, N3697), and return their names: every
+    database in the demo folder - <repo>/demo, or DEMO_DIR, as Start-Demo.bat takes it - but the one at
+    `path`, this run's own. By their names alone: they hold the user's password hash, two-step secret and
+    Claude key, and none is opened - so whether one was re-encrypted by an earlier run is not known here."""
+    folder = Path(os.environ.get("DEMO_DIR", "").strip() or REPO / "demo")
+    own = path is not None and path.resolve().parent == folder.resolve()
+    ours = {path.name + side for side in ("", "-wal", "-shm", "-journal")} if own else set()
+    left = sorted(p.name for p in folder.glob(DEMO_FILES) if p.name not in ours)
+    if left:
+        print(f"the demo's {'other ' if own else ''}files hold secrets too, and this run left them as they "
+              "were - under the previous key, unless you have re-encrypted them since: " + ", ".join(left)
+              + f" (in {folder}; told by their names, none was opened). Before you remove the previous key, "
+              "do for them what backend/.env.example says beside ENCRYPTION_OLD_KEYS")
+    return left
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     path = sqlite_file(engine)
     if path is not None and not path.exists():
         print(f"no database yet at {path} - nothing to re-encrypt")
+        _name_the_demos(path)
         return 0
     backup = None
     if args.backup:
@@ -146,8 +173,10 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as e:
             print(f"every stored secret opens with the new key, but the copy {backup.name} could "
                   f"not be removed ({e}) - delete it by hand: it holds them under the old key")
+    demos = _name_the_demos(path)
     if path is not None:
-        older = sorted(p.name for p in path.parent.glob(f"{path.name}.*bak*") if p != backup)
+        older = sorted(p.name for p in path.parent.glob(f"{path.name}.*bak*")
+                       if p != backup and p.name not in demos)
         if older:
             print("older copies beside the database may still hold its secrets under a previous "
                   "key - delete them once you no longer need them: " + ", ".join(older))

@@ -69,27 +69,40 @@ function severityClass(depth) {
   return "sev-crit";
 }
 
+// Reported without engaging: the engine puts one reason - these words in it - in the place of every step's (engine.py,
+// the protective report), so what the person did first, opening it, is not known here, only that no step counts
+const NO_STEP_COUNTS = "without engaging with it";
+export const reportedWithoutEngaging = (reasons = []) => reasons.some((r) => r.toLowerCase().includes(NO_STEP_COUNTS));
+
 export function DepthLadder({ vector, reasons = [], depth = 0 }) {
   const keys = VECTOR_RUNGS[vector] || VECTOR_RUNGS.mixed;
   const text = reasons.join(" ").toLowerCase();
   const sev = severityClass(depth);
   // Reached rungs are derived from the reason trail directly. A protective
-  // (pre-click) report has no stage keywords, so it lights nothing; an
-  // after-click report still shows the stages the person actually reached.
+  // (pre-click) report has no stage keywords, so it lights nothing - and says
+  // "not counted", never "not reached": the explanation under it may list the
+  // opened email (Phase 9c, F-c; R11-1). An after-click report still shows the
+  // stages the person actually reached.
   // A list of the stages, each one "reached" or "not reached" in words for a screen reader - the eye has the fill
   // and the bold (RA12). role="list": Safari's VoiceOver drops the list of an unstyled <ol>.
+  const uncounted = reportedWithoutEngaging(reasons);
   return (
-    <ol className="ladder" role="list" aria-label="Stages">
-      {keys.map((k) => {
-        const reached = text.includes(RUNGS[k].match);
-        return (
-          <li key={k} className={`rung ${reached ? "reached " + sev : ""}`}>
-            {RUNGS[k].short}
-            <span className="sr-only">{reached ? ", reached" : ", not reached"}</span>
-          </li>
-        );
-      })}
-    </ol>
+    <>
+      <ol className="ladder" role="list" aria-label="Stages">
+        {keys.map((k) => {
+          const reached = text.includes(RUNGS[k].match);
+          return (
+            <li key={k} className={`rung ${reached ? "reached " + sev : ""}`}>
+              {RUNGS[k].short}
+              <span className="sr-only">{uncounted ? ", not counted" : reached ? ", reached" : ", not reached"}</span>
+            </li>
+          );
+        })}
+      </ol>
+      {uncounted && (
+        <div className="ladder-caption faint">Not counted: reported without engaging, so no step counts.</div>
+      )}
+    </>
   );
 }
 

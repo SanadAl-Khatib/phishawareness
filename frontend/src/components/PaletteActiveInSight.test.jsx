@@ -41,7 +41,8 @@ async function openPalette() {
   await screen.findByRole("banner");
   const user = userEvent.setup();
   await user.keyboard("{Control>}k{/Control}");
-  await waitFor(() => expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(12));
+  // Go to: the administrator's seven views and Account (Phase 9c's two among them, S4), then the six people
+  await waitFor(() => expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(14));
   return user;
 }
 const active = () => field().getAttribute("aria-activedescendant");
@@ -54,7 +55,7 @@ describe("the palette's active option is always in sight (A-3)", () => {
       await user.keyboard("{ArrowDown}");
       expect(lastAsked()).toEqual({ id: active(), how: { block: "nearest" } });
     }
-    expect(screen.getByRole("option", { name: /Di Test/ }).id).toBe(active());     // the tenth: past the box's foot
+    expect(screen.getByRole("option", { name: /Bo Test/ }).id).toBe(active());     // the tenth: past the box's foot
   });
 
   test("Up from the first goes round to the last - brought into view", async () => {

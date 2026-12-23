@@ -148,7 +148,7 @@ def _fake_ldap3(monkeypatch, last_result):
     class Connection:
         def __init__(self, server, **kw):
             made["connection"] = kw
-            self.result = {"result": 0}
+            self.result, self.socket = {"result": 0}, None
             self.extend = types.SimpleNamespace(
                 standard=types.SimpleNamespace(paged_search=self._search))
 
@@ -156,11 +156,17 @@ def _fake_ldap3(monkeypatch, last_result):
             yield {"type": "searchResEntry", "attributes": {"mail": ["a@corp.local"]}}
             self.result = last_result          # what the server said about the next page
 
+        def open(self):
+            pass
+
+        def bind(self):
+            return True
+
         def unbind(self):
             pass
 
     monkeypatch.setitem(sys.modules, "ldap3", types.SimpleNamespace(
-        Tls=Tls, Server=Server, Connection=Connection, NONE="NONE"))
+        Tls=Tls, Server=Server, Connection=Connection, NONE="NONE", AUTO_BIND_NONE="NONE"))
     return made, ssl
 
 

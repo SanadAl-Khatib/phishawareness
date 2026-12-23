@@ -25,7 +25,7 @@ from app.api.security import served_department
 from app.db import models as m
 from app.main import app
 from app.tests import campaign_alerts_seen_cases as cases
-from app.tests.accounts import make_user, seed_headers, sign_in
+from app.tests.accounts import make_user, own_code, seed_headers, sign_in
 from app.tests.test_department_viewer_campaigns import _campaign
 
 SEEN = "/api/v1/tenants/{tid}/dashboard/campaigns/seen"
@@ -320,7 +320,8 @@ def test_the_seen_rows_go_when_what_the_account_is_served_changes(client, change
     for a, as_read in ((auth, served_department(role, department)), (other_auth, "Finance")):
         assert cases.mark(client, tid, a, {spring: 1}, as_read).status_code == 200
     _, boss, _ = cases.signed_in(None, "super_admin")      # may change any account, an administrator's too
-    r = client.patch(f"/api/v1/tenants/{tid}/manage/users/{who['id']}", headers=boss, json=body)
+    r = client.patch(f"/api/v1/tenants/{tid}/manage/users/{who['id']}", headers=boss,
+                     json={**body, "code": own_code(boss)})                # for the two higher roles
     assert r.status_code == 200, r.text
     left = cases.stored(tid)
     assert ((who["id"], spring) in left) is kept

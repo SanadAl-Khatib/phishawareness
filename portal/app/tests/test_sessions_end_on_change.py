@@ -15,7 +15,7 @@ from app.accounts import links, signup
 from app.config import settings
 from app.mail import mailer
 from app.main import app
-from app.tests.accounts import make_employee, sign_in
+from app.tests.accounts import choose_password, make_employee, password_step, sign_in
 from app.tests.conftest import auth
 
 pytestmark = pytest.mark.usefixtures("file_db")
@@ -94,7 +94,8 @@ def test_leaving_the_organisation_signs_the_employee_out(client, fake_pa):
         db.close()
     assert _code(ann) == (401, "removed")
     assert _code(bob) == (200, None)
-    # back on the roster: the account opens again - with a new sign-in
+    # back on the roster: the account opens again - for whoever reads the mailbox now, not for the old
+    # password: the staff record may have gone to somebody new (the final review's po-app-2)
     fake_pa.emps["ann@acme.test"]["active"] = True
     db = dbm.SessionLocal()
     try:
@@ -102,4 +103,6 @@ def test_leaving_the_organisation_signs_the_employee_out(client, fake_pa):
     finally:
         db.close()
     assert _code(ann) == (401, "removed")
-    assert _code(sign_in(TestClient(app), "ann@acme.test")["session"]) == (200, None)
+    assert password_step(TestClient(app), "ann@acme.test").status_code == 401
+    choose_password(TestClient(app), "ann@acme.test", NEW)
+    assert _code(sign_in(TestClient(app), "ann@acme.test", NEW)["session"]) == (200, None)

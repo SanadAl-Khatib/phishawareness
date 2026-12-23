@@ -34,8 +34,10 @@ from app.api.security import (
 )
 from app.db import models as m
 from app.db.base import get_db
+from app.db.narrowed import of_tenant
 from app.scoring import constants as C
 from app.scoring.engine import band_for
+from app.scoring.service import scored_as
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/dashboard", tags=["dashboard"])
 
@@ -78,8 +80,9 @@ def summary(tenant_id: str, db: Session = Depends(get_db),
                 .scalar())
     # the campaigns this viewer is served, as `campaigns` lists them (N1139)
     n_campaigns = db.query(m.Campaign).filter(*visible_campaign_filter(tenant_id, user)).count()
-    # when the scores this answer counts were computed (N1007): the newest of the same rows as `scored`,
-    # so a department viewer is told their own department's; none counted, None
+    # when the events of the scores this answer counts were read (N1007; each store stamps its rows with its
+    # read's moment, N3080): the newest of the same rows as `scored`, so a department viewer is told their
+    # own department's; none counted, None
     newest = max((r.computed_at for r in scores), default=None)
 
     return {
@@ -136,10 +139,12 @@ def visible_figures(db: Session, tenant_id: str, user: CurrentUser,
     such an event in it: the campaigns read's figures, and the figure a mark
     of Campaign alerts is held to - one count, one place (N1503). Counted in
     the database, one query however many campaigns and events there are
-    (audit M7); `campaign_ids`: only those campaigns."""
+    (audit M7); `campaign_ids`: only those campaigns. Only the kinds this
+    version knows (M3, N3010): another kind's row counts nowhere."""
     ev = m.InteractionEvent
     query = (db.query(ev.campaign_id, ev.event_type, func.count(distinct(ev.employee_id)))
-             .filter(ev.tenant_id == tenant_id, ev.employee_id.in_(visible_employee_ids(tenant_id, user))))
+             .filter(ev.tenant_id == tenant_id, m.known_event_kinds(),
+                     ev.employee_id.in_(visible_employee_ids(tenant_id, user))))
     if campaign_ids is not None:
         query = query.filter(ev.campaign_id.in_(campaign_ids))
     people = defaultdict(dict)
@@ -351,16 +356,21 @@ def employee_detail(tenant_id: str, employee_id: str,
 
     head = db.query(m.EmployeeScoreRow).filter_by(
         tenant_id=tenant_id, employee_id=employee_id).first()
-    camps = db.query(m.CampaignScoreRow).filter_by(
-        tenant_id=tenant_id, employee_id=employee_id).all()
+    # this person's rows: the organisation a condition alone, never what SQLite searches by (N3661)
+    cs, t = m.CampaignScoreRow, m.CampaignTarget
+    camps = db.query(cs).filter(of_tenant(cs.tenant_id, tenant_id), cs.employee_id == employee_id).all()
     campaigns = {c.id: c for c in db.query(m.Campaign).filter_by(tenant_id=tenant_id).all()}
+    targets = {row.campaign_id: row for row in db.query(t).filter(of_tenant(t.tenant_id, tenant_id),
+                                                                  t.employee_id == employee_id)}
 
     def cv(c):
         camp = campaigns.get(c.campaign_id)
-        vec = (camp.attack_vector.value if camp and hasattr(camp.attack_vector, "value")
-               else (camp.attack_vector if camp else ""))
+        # the tier and the vector the person is scored on - the effective tier, the concrete vector - by the
+        # service's own rule (Phase 9c, C3: 9b served the campaign's, so a Tier 3 for someone with no manager
+        # on file showed T3 weighed x1.3, and a synthetic "mixed" campaign showed "mixed")
+        tier, vec = scored_as(camp, targets.get(c.campaign_id), e) if camp else (None, "")
         return {"campaign_id": c.campaign_id, "campaign_name": camp.name if camp else "",
-                "tier": camp.tier if camp else None, "vector": vec,
+                "tier": tier, "vector": vec,
                 "compromise_depth": c.compromise_depth,
                 "campaign_risk_severity": c.campaign_risk_severity,
                 "campaign_risk_susceptibility": c.campaign_risk_susceptibility,
@@ -388,7 +398,7 @@ def employee_detail(tenant_id: str, employee_id: str,
 # --- Trends: HRS over time -----------------------------------------------
 # The engine is deterministic and takes an `as_of`, so a trend is just the
 # same scoring evaluated at several past dates, each counting only the events
-# that had happened by then (N4). Decay (90-day half-life) means older
+# that had happened by then (N4). Decay (180-day half-life) means older
 # failures weigh less at each point, which is exactly the "improvement lowers
 # the score" behaviour we want to show - no historical snapshot table
 # required. The people are today's active roster, with today's baseline

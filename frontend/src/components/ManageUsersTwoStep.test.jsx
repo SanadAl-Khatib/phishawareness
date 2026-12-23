@@ -100,7 +100,7 @@ describe("resetting someone's two-step sign-in", () => {
     expect(field).toHaveAttribute("inputmode", "numeric");
     expect(field).toHaveAttribute("maxlength", "64");
     expect(field).toHaveAccessibleDescription(
-      /^It proves that it is you doing this\. A recovery code does not work here\.\s*$/);
+      /^It proves that it is you doing this\. Each code works once: .* wait for the next one\. A recovery code does not work here\.\s*$/);
     expect(within(dialog).getByRole("alert")).toBeEmptyDOMElement();          // there before any refusal
     expect(within(dialog).getAllByRole("button").map((b) => b.textContent))
       .toEqual(["Reset two-step sign-in", "Cancel"]);
@@ -152,7 +152,7 @@ describe("resetting someone's two-step sign-in", () => {
     await user.click(send(dialog));
     await waitFor(() => expect(within(dialog).getByRole("alert").textContent)
       .toBe(`${LOCKED} Try again after ${checkedAgain(until)}.`));
-    expect(field).toHaveValue("000000");
+    expect(field).toHaveValue("");              // no code outlives a lock (N3949)
   });
 
   test("any other refusal is said in the dialog too, and the code stays", async () => {

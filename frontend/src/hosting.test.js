@@ -21,10 +21,10 @@ test("the document names the host's content security policy, word for word", () 
 
 // X8: the notes under the policy are as many as the sentence before them says ("Two notes:" had three)
 test("the policy's notes are as many as it says", () => {
-  const found = doc.match(/(\w+) notes:\n((?: {2}- .*\n(?: {4}.*\n)*)+)/);
+  const found = doc.match(/(\w+) notes:\n\n((?:- .*\n(?: {2}.*\n)*)+)/);
   expect(found).not.toBeNull();
   const said = { Two: 2, Three: 3, Four: 4, Five: 5 }[found[1]];
-  expect(found[2].split("\n").filter((line) => line.startsWith("  - "))).toHaveLength(said);
+  expect(found[2].split("\n").filter((line) => line.startsWith("- "))).toHaveLength(said);
 });
 
 // N1123: with the API on another origin, the tab's account header (N1005) makes every signed-in request a preflighted
@@ -32,7 +32,7 @@ test("the policy's notes are as many as it says", () => {
 // allows every header: backend/app/main.py)
 test("the document says the account header is preflighted on another origin, and must be let through", () => {
   const serving = doc.slice(doc.indexOf("## Serving the console"), doc.indexOf("\n## ", doc.indexOf("## Serving the console") + 1));
-  const note = serving.split("\n  - ").find((n) => n.startsWith("`connect-src 'self'`"));
+  const note = serving.split("\n- ").find((n) => n.startsWith("`connect-src 'self'`"));
   expect(note).toBeTruthy();
   for (const words of ["preflighted", "`OPTIONS`", "`X-Console-As`", "`CORS_ORIGINS`"]) expect(note).toContain(words);
   const main = readFileSync(join(root, "..", "backend", "app", "main.py"), "utf-8");

@@ -105,6 +105,18 @@ def test_the_account_is_made_from_the_roster_and_linked_to_it(client, fake_pa):
     assert kinds == {m.REASON_ONBOARDING}
 
 
+def test_a_new_account_starts_with_its_campaign_counts_known(client, fake_pa):
+    """Phase 9b (N2921): the activation keeps the roster record's counts - the
+    campaigns scored (3) and, of them, those engaged with (2) - so the new
+    account's first sync compares with a known count, never by the old rule."""
+    person = on_roster(fake_pa, "ann@acme.test")
+    person.update(campaigns_scored=3, campaigns_engaged=2, scored=True)
+    token = _issue("ann@acme.test")
+    assert client.post(COMPLETE, json={"token": token, "password": NEW}).status_code == 200
+    user = _user("ann@acme.test")
+    assert (user.last_campaigns_scored, user.last_campaigns_engaged) == (3, 2)
+
+
 def test_using_a_link_ends_the_addresses_other_links(client, fake_pa):
     on_roster(fake_pa, "ann@acme.test")
     first, second = _issue("ann@acme.test"), _issue("ann@acme.test")
@@ -302,17 +314,20 @@ def test_a_huge_password_is_refused_without_echoing_it(client):
 def test_confirming_leaves_the_score_to_the_sync(client, fake_pa):
     """Review CR M1: confirmation copied the whole roster snapshot, so the
     next sync saw no new campaign and assigned no remediation for a failure
-    scored in between."""
+    scored in between. Phase 9b (N2920): a fresh failure is a new campaign
+    ENGAGED with - 2 kept, PhishAwareness says 3 (a click), the band High
+    both times: only the rise of that count makes it one, and confirmation
+    leaves both counts as they were (3 scored, 2 engaged)."""
     from app import remediation as rem
     uid = make_employee(fake_pa, "old@acme.test")
-    _set(uid, confirmed_at=None, pa_employee_id=None, last_campaigns_scored=3,
+    _set(uid, confirmed_at=None, pa_employee_id=None, last_campaigns_scored=3, last_campaigns_engaged=2,
          last_band="High", onboarded_at=datetime.now(timezone.utc), status=m.STATUS_ACTIVE)
-    fake_pa.set_state("old@acme.test", hrs=70, band="High", campaigns=4)   # a fresh failure
+    fake_pa.set_state("old@acme.test", hrs=70, band="High", campaigns=4, engaged=3)   # a fresh failure
     token = _issue("old@acme.test", m.LINK_CONFIRM, user_id=uid)
     assert client.post(COMPLETE, json={"token": token, "password": NEW}).status_code == 200
     user = _user("old@acme.test")
     assert user.pa_employee_id == "pa-old@acme.test"          # M1: linked
-    assert user.last_campaigns_scored == 3                     # the sync's to compare
+    assert (user.last_campaigns_scored, user.last_campaigns_engaged) == (3, 2)   # the sync's to compare
     db = dbm.SessionLocal()
     try:
         res = rem.sync_user(db, db.get(m.PortalUser, uid))

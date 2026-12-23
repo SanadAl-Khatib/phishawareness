@@ -9,7 +9,8 @@ recovery code used up, a "used to sign in" notice mailed and a session
 started, and only then did the portal refuse. Now such an account is refused
 right after its password, with the reason the portal says in its own words
 (403 `not_for_the_portal` + `why`): no code is checked, counted or spent, no
-session is started, nothing is mailed. The reason tells a password holder no
+session is started, nothing is mailed at once (the owner hears of the right
+password later: test_verify_is_never_silent.py). The reason tells a password holder no
 more than the portal told after the code - and the console's password step
 already confirms a right password.
 """

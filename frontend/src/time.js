@@ -12,6 +12,8 @@ function shown(iso, options) {
 // `hour12: false` alone gives "24:05" in some engines. A time alone is the time of a date and time.
 const CLOCK = { timeStyle: "short", hourCycle: "h23" };
 export const localTime = (iso) => shown(iso, CLOCK);
+// ... to the second: what a person does with an email comes seconds apart (Phase 9c, R10-c - the live trace)
+export const localClock = (iso) => shown(iso, { ...CLOCK, timeStyle: "medium" });
 export const localDate = (iso) => shown(iso, { dateStyle: "medium" });
 export const localDateTime = (iso) => shown(iso, { dateStyle: "medium", ...CLOCK });
 

@@ -14,10 +14,12 @@ import re
 from datetime import date, datetime
 
 import httpx
+from sqlalchemy import Text, type_coerce
 
 from app import models as m
 from app.accounts import devices
 from app.config import settings
+from app.crypto import CryptoError, decrypt
 from app.logging_config import one_line
 from app.timeutil import as_utc
 
@@ -31,16 +33,20 @@ class PAError(Exception):
     "network" (no answer), "http" (an error status: `status`, the server's
     "detail" and - when it gave one - its "code", which names a refusal for a
     machine) or "answer" (a 2xx answer that is not what was asked for).
-    Without a kind: "http" when there is a status, else "network"."""
+    Without a kind: "http" when there is a status, else "network".
+    `sent`, for a "network" failure: the request had gone out whole when it
+    failed - a read timed out, the connection was cut before the answer -
+    so PhishAwareness may have done what was asked (may_have_been_done)."""
 
     KINDS = ("not_configured", "network", "http", "answer")
 
     def __init__(self, message: str, *, status: int | None = None, detail=None,
-                 kind: str | None = None, code=None):
+                 kind: str | None = None, code=None, sent: bool = False):
         super().__init__(message)
         self.status = status
         self.detail = detail
         self.code = code
+        self.sent = sent
         self.kind = kind or ("http" if status is not None else "network")
         if self.kind not in self.KINDS:
             raise ValueError(f"unknown PAError kind {kind!r}")
@@ -52,7 +58,7 @@ def describe(exc: PAError) -> str:
     (the detail is the server's text). Never the address that was asked about:
     it travels as a query parameter, which no message contains."""
     if exc.kind == "not_configured":
-        text = "not configured: no service token or tenant id"
+        text = f"not configured: {exc.detail or 'no service token or tenant id'}"
     elif exc.kind == "network":
         text = f"no answer: {exc.detail or exc}"
     elif exc.kind == "answer":
@@ -62,10 +68,42 @@ def describe(exc: PAError) -> str:
     return one_line(text)
 
 
+def failure_text(exc: Exception) -> str:
+    """What stopped a call before its answer, for a message, a log line or
+    the ticket log: its name and - for a failure of the network or of the
+    answer only - its text. A request that could not be built is named by
+    its kind alone: h11's refusal names the whole header value - the service
+    token, the ticketing header - with the character it refuses written as an
+    escape, so no search for the secret finds it there (the final review's
+    po-app-4); an address or a body may hold one too."""
+    kind = type(exc).__name__
+    if isinstance(exc, (httpx.LocalProtocolError, UnicodeError)):
+        return f"{kind}: a header's name or value holds a character that cannot be sent - type it again"
+    return f"{kind}: {exc}" if isinstance(exc, httpx.HTTPError) else kind
+
+
 def not_on_roster(exc: PAError) -> bool:
     """PhishAwareness answered that the address is on no roster record - not
     a missing tenant or token (also 404s), not an outage."""
     return exc.status == 404 and exc.detail == "employee not found"
+
+
+def may_have_been_done(exc: PAError) -> bool:
+    """May PhishAwareness have done what the failed call asked? Yes when the
+    request reached it whole and no usable answer came back: it went out and
+    the answer was lost (a "network" failure, `sent`), a server failed with a
+    5xx - PhishAwareness's own after it acted (its floor write stores the
+    floor before it recomputes: a failure there answers 500), or a gateway's
+    in front of it while it worked on or after it broke off -, or a 2xx came
+    that is not its answer (kind "answer": from PhishAwareness, it was done).
+    No when nothing reached it - not configured, no connection, a request
+    cut short - or it refused before acting (a 4xx: the token, the record,
+    the value). The Python review's S2."""
+    if exc.kind == "network":
+        return exc.sent
+    if exc.kind == "http":
+        return exc.status is not None and exc.status >= 500
+    return exc.kind == "answer"
 
 
 class PAUnavailable(PAError):
@@ -91,6 +129,17 @@ class PANotForThePortal(PAError):
     def __init__(self, why: str):
         super().__init__("this account cannot sign in to this portal", status=403)
         self.why = why
+
+
+class PATwoStepUnreadable(PAError):
+    """PhishAwareness knows the account and its password, but cannot read its
+    authenticator's key (N3760): no code was checked, none counted, no
+    session started. `detail`: its sentence, passed on as it came; None when
+    it gave none."""
+
+    def __init__(self, detail: str | None):
+        super().__init__("the account's two-step sign-in cannot be read", status=403, detail=detail,
+                         code="two_step_unreadable")
 
 
 class PANeedsApproval(PAError):
@@ -119,38 +168,61 @@ class PASessionEnded(PAError):
         self.where = where
 
 
+# an administrator reads it (Test connection, a sync's log line): what is wrong, and both ways out
+TOKEN_UNREADABLE = ("the stored service token cannot be read (PORTAL_ENCRYPTION_KEY may have changed "
+                    "since it was saved) - type it again in Settings, or put the old key back")
+
+
 class PAConn:
-    def __init__(self, base_url, tenant_id, token, verify_tls=True):
+    """`unreadable`: a service token is stored and this server cannot decrypt
+    it (another PORTAL_ENCRYPTION_KEY) - the connection has none, and says why
+    (_req): it is not "none set" (the final review's po-auth-3)."""
+
+    def __init__(self, base_url, tenant_id, token, verify_tls=True, *, unreadable=False):
         self.base_url = (base_url or "").rstrip("/")
         self.tenant_id = tenant_id or ""
-        self.token = token or ""
+        self.token = "" if unreadable else token or ""
         self.verify_tls = verify_tls
+        self.unreadable = unreadable
 
     @property
     def portal_base(self) -> str:
         return f"/api/v1/tenants/{self.tenant_id}/portal"
 
 
-def _setting(db):
-    return db.query(m.Setting).filter_by(id="singleton").first()
-
-
-def connection(base_url, tenant_id, token) -> PAConn:
+def connection(base_url, tenant_id, token, *, unreadable: bool = False) -> PAConn:
     """The PA connection these stored values make: each one unset falls back
-    to its config.py boot value."""
+    to its config.py boot value - but a stored token that is `unreadable`
+    never to PA_SERVICE_TOKEN: another token would be used without a word."""
     base = base_url or settings.PA_BASE_URL
     tid = tenant_id or settings.PA_TENANT_ID
     token = token or settings.PA_SERVICE_TOKEN
     # a secret mounted from a file usually ends with a newline (re-review RR2)
-    return PAConn(base, (tid or "").strip(), (token or "").strip(), settings.PA_VERIFY_TLS)
+    return PAConn(base, (tid or "").strip(), (token or "").strip(), settings.PA_VERIFY_TLS,
+                  unreadable=unreadable)
 
 
-def resolve_conn(db) -> PAConn:
-    """Effective PA connection: DB Setting overrides config.py boot values."""
-    s = _setting(db)
+def resolve_conn(db, *, strict: bool = False) -> PAConn:
+    """Effective PA connection: DB Setting overrides config.py boot values.
+    A stored service token this server cannot decrypt makes one without a
+    token, marked `unreadable`: an administrator's sign-in, each check of
+    their session and Settings need no token, and they are how a new one is
+    typed. `strict`: raises the CryptoError instead - the upkeep job, whose
+    log lines say so in words of their own. The address and the token are
+    read in ONE statement: by two, a save that ended between them sent the
+    new address's token to the address before it (N4040)."""
+    c = m.Setting
+    s = db.query(c.pa_base_url, c.pa_tenant_id, type_coerce(c.pa_service_token, Text).label("stored")) \
+        .filter(c.id == "singleton").first()
     if s is None:
         return connection(None, None, None)
-    return connection(s.pa_base_url, s.pa_tenant_id, s.pa_service_token)
+    try:
+        token = decrypt(s.stored)            # decrypted here, nowhere else
+    except CryptoError:
+        if strict:
+            raise
+        return connection(s.pa_base_url, s.pa_tenant_id, None, unreadable=True)
+    return connection(s.pa_base_url, s.pa_tenant_id, token)
 
 
 def forwarded_client(service: PAConn | None, client_ip: str | None,
@@ -205,6 +277,7 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
     probe. Raises PAError for a rejected sign-in (whichever of the three was
     wrong), PASetUpFirst when the account has no two-step sign-in yet,
     PANeedsApproval when Block stopped it (Phase 7b - all three were right),
+    PATwoStepUnreadable when its authenticator's key cannot be read there,
     PAUnavailable otherwise."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/verify"
     try:
@@ -212,8 +285,9 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
                        headers=forwarded_client(service, client_ip, user_agent, device),
                        timeout=10.0, verify=verify_tls)
     except (httpx.HTTPError, httpx.InvalidURL) as e:
-        log.warning("admin login: PhishAwareness unreachable at %s: %s", url, e)
-        raise PAUnavailable("PhishAwareness is unavailable") from e
+        # its headers carry the service token: its name only when it could not be built (failure_text)
+        log.warning("admin login: PhishAwareness unreachable at %s: %s", url, failure_text(e))
+        raise PAUnavailable("PhishAwareness is unavailable") from None
     if r.status_code == 403 and _says(r, "set_up_first"):
         raise PASetUpFirst("two-step sign-in is not set up")
     if r.status_code == 403 and _says(r, "not_for_the_portal") \
@@ -221,9 +295,9 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
         raise PANotForThePortal(r.json()["why"])
     if r.status_code == 403 and _says(r, "needs_approval"):
         stopped = r.json()
-        detail = stopped.get("detail")
-        raise PANeedsApproval(detail if isinstance(detail, str) and detail.strip() else None,
-                              recovery_used=stopped.get("recovery_used") is True)
+        raise PANeedsApproval(_sentence(stopped), recovery_used=stopped.get("recovery_used") is True)
+    if r.status_code == 403 and _says(r, "two_step_unreadable"):
+        raise PATwoStepUnreadable(_sentence(r.json()))
     if r.status_code in (400, 401, 403, 422):
         raise PAError("incorrect email, password or code")
     if r.status_code != 200:
@@ -249,6 +323,12 @@ def _says(r, code: str) -> bool:
     except ValueError:
         return False
     return isinstance(body, dict) and body.get("code") == code
+
+
+def _sentence(body: dict) -> str | None:
+    """A refusal's own sentence; None when it holds no words."""
+    detail = body.get("detail")
+    return detail if isinstance(detail, str) and detail.strip() else None
 
 
 def _filled(value) -> bool:
@@ -527,7 +607,27 @@ def portal_step_up(base_url: str, token: str, code: str, employee: str | None,
         raise PAUnavailable("PhishAwareness is unavailable", status=r.status_code)
 
 
-def _req(conn: PAConn, method: str, path: str, **kw):
+# httpx's failures before a request went out whole - no connection made, a
+# request it could not send, a write cut short: PhishAwareness never had it
+# all (it reads a request whole before its route runs), so it did nothing
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError,
+             httpx.UnsupportedProtocol, httpx.LocalProtocolError, httpx.WriteError,
+             httpx.WriteTimeout)
+
+
+def went_out(e: Exception) -> bool:
+    """Had the request gone out whole when `e` stopped the call? An httpx
+    failure after it was written - a read timed out, the connection was cut
+    before the answer, the answer could not be read: yes. One before
+    (_NOT_SENT), or a failure that is not httpx's own (the request was never
+    made - a URL or a value it refused): no."""
+    return isinstance(e, httpx.HTTPError) and not isinstance(e, _NOT_SENT)
+
+
+def _req(conn: PAConn, method: str, path: str, *, timeout: float = 15.0, **kw):
+    if conn.unreadable:
+        raise PAError(f"PhishAwareness connection: {TOKEN_UNREADABLE}", kind="not_configured",
+                      detail=TOKEN_UNREADABLE)
     if not (conn.token and conn.tenant_id):
         raise PAError("PhishAwareness connection is not configured "
                       "(missing service token or tenant id)", kind="not_configured")
@@ -536,14 +636,15 @@ def _req(conn: PAConn, method: str, path: str, **kw):
     headers["X-Portal-Token"] = conn.token
     try:
         r = httpx.request(method, url, headers=headers,
-                          timeout=15.0, verify=conn.verify_tls, **kw)
+                          timeout=timeout, verify=conn.verify_tls, **kw)
     except Exception as e:
         # the service token never reaches a message, a log line or a chained
-        # traceback: h11 names an invalid header value (re-review RR2)
-        text = f"{type(e).__name__}: {e}"
+        # traceback (re-review RR2, failure_text) - nor one that a peer echoed
+        text = failure_text(e)
         for secret in {conn.token, conn.token.strip()} - {""}:
             text = text.replace(secret, "[service token]")
-        raise PAError(f"{method} {path}: {text}", kind="network", detail=text) from None
+        raise PAError(f"{method} {path}: {text}", kind="network", detail=text,
+                      sent=went_out(e)) from None
     if r.status_code >= 400:
         try:
             body = r.json()
@@ -581,15 +682,40 @@ def _record(answer, what: str) -> dict:
 
 
 # --- typed helpers over the PhishAwareness /portal endpoints -------------
+LIST_TIMEOUT = 60.0          # the whole roster in one answer: about 8 s for 12,000 people
+
+
 def list_signals(db) -> list[dict]:
-    conn = resolve_conn(db)
-    return _req(conn, "GET", f"{conn.portal_base}/employees")
+    """Every ACTIVE person of the roster. Each names their record and their
+    address, or the answer is none (PAError): the sync closes the accounts of
+    people who are not in it."""
+    conn = _conn(db)
+    answer = _req(conn, "GET", f"{conn.portal_base}/employees", timeout=LIST_TIMEOUT)
+    if not (isinstance(answer, list) and all(
+            isinstance(one, dict) and _filled(one.get("employee_id")) and _filled(one.get("email"))
+            for one in answer)):
+        raise PAError("GET employees: PhishAwareness did not answer with the staff list", status=200,
+                      detail="employees: not the staff list", kind="answer")
+    return answer
+
+
+def same_address(a: str, b: str) -> bool:
+    """One address, as both apps keep them: without its case and the spaces around it."""
+    return a.strip().lower() == b.strip().lower()
 
 
 def get_by_email(db, email: str) -> dict:
+    """The record of `email`. An answer that names another address is none (a
+    proxy that handed out somebody else's): the sync closes an account, or
+    gives it to another person, by what this says."""
     conn = _conn(db)
-    return _record(_req(conn, "GET", f"{conn.portal_base}/employees/by-email",
-                        params={"email": email}), "by-email")
+    record = _record(_req(conn, "GET", f"{conn.portal_base}/employees/by-email",
+                          params={"email": email}), "by-email")
+    named = record.get("email")
+    if isinstance(named, str) and not same_address(named, email):
+        raise PAError("by-email: PhishAwareness answered about another address", status=200,
+                      detail="by-email: an answer about another address", kind="answer")
+    return record
 
 
 def set_risk_floor(db, pa_employee_id: str, value) -> dict:

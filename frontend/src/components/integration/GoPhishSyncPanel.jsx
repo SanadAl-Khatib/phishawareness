@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   UNREAD_CHANGE, getGoPhishStatus, setGoPhishConfig, listGoPhishCampaigns, syncGoPhish, gpComplete, gpDelete,
 } from "../../api.js";
-import { focusIsStill, useLatest } from "../../hooks.js";
+import { STORED_SECRET, focusIsStill, useLatest, useTypedSecret } from "../../hooks.js";
 import { Icon } from "../icons.jsx";
 import ScrollBox from "../ScrollBox.jsx";
 import { notSyncedSaid } from "./util.jsx";
+
+// the other reason why a campaign is not synced: its answer too large, or refused (N3966)
+const GIVEN_NONE = ", or GoPhish could not give the campaign";
 
 export default function GoPhishSyncPanel({ tenantId, role }) {
   const ids = useId();            // each label tied to its field (O1)
@@ -16,7 +19,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   // The field shows the URL in use, which may be the server-wide one; only a
   // URL the admin typed is saved as this organisation's own.
   const [urlEdited, setUrlEdited] = useState(false);
-  const [apiKey, setApiKey] = useState("");
+  const apiKey = useTypedSecret();        // in its field alone, never in the page's HTML (N3536)
   const [verifyTls, setVerifyTls] = useState(null); // null = inherit server default
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
@@ -48,10 +51,15 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
     setBusy("save"); setErr(""); setMsg("");
     try {
       const body = { verify_tls: verifyTls };
+      const key = apiKey.read();
+      // a key goes with the address it was typed for: somebody else may have saved another one meanwhile (N3986).
+      // With no address of the organisation's own - none is shown, or the server's, which must not become the
+      // organisation's - it goes with "none of its own" (N4044)
       if (urlEdited) body.base_url = baseUrl;
-      if (apiKey) body.api_key = apiKey;
+      else if (key && st) body.base_url = st.source === "server" || !st.base_url ? "" : baseUrl;
+      if (key) body.api_key = key;
       const s = await setGoPhishConfig(tenantId, body);
-      setSt(s); setApiKey(""); setUrlEdited(false); setVerifyTls(s.verify_tls_override ?? null);
+      setSt(s); apiKey.empty(); setUrlEdited(false); setVerifyTls(s.verify_tls_override ?? null);
       setMsg(s.reachable
         ? `Connected - ${s.campaign_count} campaign(s) visible.`
         : (s.error || "Saved, but GoPhish isn't reachable."));
@@ -59,7 +67,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
       // saved, its answer unread (C-4, N1131): said where "Saved" is, with what to do to see the connection - the key
       // typed is saved, and not held on screen
       if (e.code === UNREAD_CHANGE) {
-        setApiKey(""); setUrlEdited(false);
+        apiKey.empty(); setUrlEdited(false);
         setMsg(e.message);
       } else setErr(e.message);
     } finally { setBusy(""); }
@@ -83,7 +91,9 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   // What a sync did - and what it could not (N1816): a recipient left out of its campaign, or a campaign not synced,
   // because GoPhish sent a text of theirs that holds a NUL character. Said in the line that says the sync's result,
   // which stays - how many of each, why, and where to look; nothing new when none was left (or an older server says
-  // nothing of it).
+  // nothing of it). Campaigns whose date it corrected are said the same way: the next Recompute moves scores (N3856);
+  // so are those that kept theirs (N3862), and the people it did not bring back (N3860) - both N3883 -, and the
+  // campaigns whose number is another one's in a GoPhish that was set up anew (N3960).
   const doSync = async () => {
     if (busy) return;
     setBusy("sync"); setErr(""); setMsg("");
@@ -92,8 +102,16 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
         const r = await syncGoPhish(tenantId);
         const synced = `Synced ${r.campaigns_synced} campaign(s): ${r.events_ingested} new event(s) ingested, ${r.skipped_existing} already known.`;
         const left = notSyncedSaid([[r.recipients_not_synced, "recipient(s)"], [r.campaigns_not_synced, "campaign(s)"]],
-                                   "GoPhish");
-        setMsg(left ? `${synced} ${left}` : synced);
+                                   "GoPhish", r.campaigns_not_synced > 0 ? GIVEN_NONE : "");
+        const redated = r.campaigns_redated > 0
+          && `${r.campaigns_redated} campaign(s) now have the date of their launch in GoPhish - recompute to bring the scores up to date.`;
+        const moved = r.campaigns_unlinked > 0
+          && `${r.campaigns_unlinked} campaign(s) lost their GoPhish number: in GoPhish it belongs to another campaign now, which has a record of its own here. The server log says which.`;
+        const kept = r.campaigns_date_kept > 0
+          && `${r.campaigns_date_kept} campaign(s) kept their date, because they have results from before GoPhish launched the campaign of their number. That is right for one that had another number before. If GoPhish was set up anew, docs/GoPhish_Integration.md, section 4, says what to do. The server log says which.`;
+        const removed = r.recipients_removed > 0
+          && `${r.recipients_removed} recipient(s) left out: they were removed from the roster.`;
+        setMsg([synced, redated, moved, kept, removed, left].filter(Boolean).join(" "));
       } catch (e) {
         // made, its answer unread (C-4, N1131): said as made where the result is said - and, as after any sync, the
         // campaigns are read again
@@ -166,7 +184,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
             <label className="int-label" htmlFor={`${ids}-1`}>GoPhish admin URL</label>
             <input id={`${ids}-1`} className="input" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); setUrlEdited(true); }} placeholder="https://127.0.0.1:3333" />
             <label className="int-label" htmlFor={`${ids}-2`}>API key {st && st.api_key_set && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input id={`${ids}-2`} className="input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
+            <input id={`${ids}-2`} className="input" ref={apiKey.ref} {...STORED_SECRET}
                    placeholder={st && st.api_key_set ? "-------- (unchanged)" : "paste GoPhish API key"} />
             <label className="int-label" htmlFor={`${ids}-3`}>TLS certificate verification</label>
             <select id={`${ids}-3`} className="input" value={verifyTls === null ? "" : String(verifyTls)}

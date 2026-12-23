@@ -30,6 +30,12 @@ how many wrong codes are allowed (Phase 6b; decision "2FA"; Phase 6 Gate 1 Q6).
   burst of guesses gets LOCK_AFTER checks and not one more. The caller
   COMMITS a refusal before answering it - a counted miss must never be
   rolled back with the request.
+* An authenticator's key this server cannot read (saved under an encryption
+  key it no longer has) is still one: the account is set up, a reset removes
+  it, and a recovery code signs in - they are hashes. Only its own codes
+  cannot be checked (Unreadable). So the two keys are left out of the row's
+  load, each read only where it is wanted. A key that WAITS and cannot be
+  read is no longer waiting: the next ask makes a new one.
 
 The code arithmetic is app/accounts/totp.py's.
 """
@@ -40,12 +46,13 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, case, delete, func, literal, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app import models as m
 from app import sessions
 from app.accounts import totp
-from app.timeutil import as_utc
+from app.crypto import CryptoError
+from app.timeutil import AHEAD, as_utc
 
 # recovery codes look like the backend's setup codes
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # 32 symbols: no 0/O, no 1/I
@@ -103,6 +110,18 @@ class Locked(Refused):
         self.just_now = just_now
 
 
+class Unreadable(Exception):
+    """The account's authenticator key cannot be read on this server, so its
+    code was not checked - no Refused: nothing was counted, there is nothing
+    to commit. main.py answers it, wherever a code is asked for. `why`: the
+    CryptoError's own words (they name a setting, never a value)."""
+
+    def __init__(self, user_id: str, why: str):
+        super().__init__(why)
+        self.user_id = user_id
+        self.why = why
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -115,22 +134,21 @@ def _clocks(now: datetime | None) -> tuple[datetime, float | None]:
 
 def _row(db: Session, user_id: str) -> m.PortalUserTotp | None:
     return db.execute(select(m.PortalUserTotp).where(m.PortalUserTotp.user_id == user_id)
+                      .options(defer(m.PortalUserTotp.secret), defer(m.PortalUserTotp.pending_secret))
                       .execution_options(populate_existing=True)).scalar_one_or_none()
-
-
-def _confirmed(row: m.PortalUserTotp | None) -> bool:
-    return row is not None and bool(row.secret)       # `secret` is set by confirm() only
 
 
 def is_set_up(db: Session, user_id: str) -> bool:
     """Does the account have a confirmed authenticator? The ONE definition
     of "set up" - lists ask set_up_ids (review C4)."""
-    return _confirmed(_row(db, user_id))
+    return user_id in set_up_ids(db, [user_id])
 
 
 def set_up_ids(db: Session, user_ids) -> set[str]:
     """Which of these accounts have a confirmed authenticator (is_set_up, for
-    a list in one query)."""
+    a list in one query). `secret` is set by confirm() only - and the column
+    is asked, never the key: whether this server can read it is another
+    question (N3760)."""
     return set(db.execute(select(m.PortalUserTotp.user_id).where(
         m.PortalUserTotp.user_id.in_(list(user_ids)), m.PortalUserTotp.secret.isnot(None))).scalars())
 
@@ -143,9 +161,14 @@ def _expired(row: m.PortalUserTotp, when: datetime) -> bool:
 
 
 def _waiting(row: m.PortalUserTotp | None, session_id: str, when: datetime) -> bool:
-    """Does a secret wait for the sign-in (or session) `session_id`?"""
-    return (row is not None and bool(row.pending_secret) and row.pending_session_id == session_id
-            and not _expired(row, when))
+    """Does a secret wait for the sign-in (or session) `session_id`? One
+    this server cannot read waits for nobody."""
+    if row is None or row.pending_session_id != session_id or _expired(row, when):
+        return False
+    try:
+        return bool(row.pending_secret)
+    except CryptoError:
+        return False
 
 
 def _drop_waiting(row: m.PortalUserTotp) -> None:
@@ -167,7 +190,7 @@ def begin(db: Session, user_id: str, session_id: str, *, replace: bool = False,
     sessions.lock_subject(db, sessions.EMPLOYEE, user_id)
     when = _clocks(now)[0]
     row = _row(db, user_id)
-    if _confirmed(row) and not replace:
+    if not replace and is_set_up(db, user_id):
         raise AlreadySetUp()
     if row is None:
         row = m.PortalUserTotp(user_id=user_id)
@@ -194,7 +217,7 @@ def cancel(db: Session, user_id: str, session_id: str) -> None:
     stays."""
     sessions.lock_subject(db, sessions.EMPLOYEE, user_id)
     row = _row(db, user_id)
-    if row is not None and row.pending_secret and row.pending_session_id == session_id:
+    if row is not None and row.pending_session_id == session_id:    # (set and cleared with the secret)
         _drop_waiting(row)
         db.flush()
 
@@ -213,9 +236,9 @@ def confirm(db: Session, user_id: str, session_id: str, typed, *, replace: bool 
     sessions.lock_subject(db, sessions.EMPLOYEE, user_id)
     when, at = _clocks(now)
     row = _row(db, user_id)
-    if _confirmed(row) and not replace:
+    if not replace and is_set_up(db, user_id):
         raise AlreadySetUp()
-    if row is not None and row.pending_secret and _expired(row, when):
+    if row is not None and row.pending_session_id is not None and _expired(row, when):
         _drop_waiting(row)                  # its time is up: it is nobody's to confirm
         db.flush()
     if not _waiting(row, session_id, when):
@@ -245,22 +268,48 @@ def check(db: Session, user_id: str, typed, *, recovery: bool = True,
     was looked at) or WrongCode (counted; Locked when this one made the
     count full). The caller commits either way. `recovery=False`: only the
     authenticator's code counts - a recovery code is for getting in, and
-    one typed here is wrong and stays unused."""
+    one typed here is wrong and stays unused. Unreadable: the key does not
+    open here and what was typed is no recovery code - nothing is counted."""
     sessions.lock_subject(db, sessions.EMPLOYEE, user_id)
     when, at = _clocks(now)
     row = _row(db, user_id)
-    if not _confirmed(row):
+    if row is None or not is_set_up(db, user_id):
         raise NotSetUp()
+    if _forget_what_is_ahead(row, when):
+        db.flush()
     if row.locked_until is not None and as_utc(row.locked_until) > when:
         raise Locked(as_utc(row.locked_until))
-    step = totp.matching_step(row.secret, typed, now=at)
+    code = recovery_code(typed) if recovery else None
+    try:
+        step = totp.matching_step(row.secret, typed, now=at)
+    except CryptoError as unreadable:
+        if code is None:
+            raise Unreadable(user_id, str(unreadable)) from None
+        step = None
     if step is not None and _use_step(db, row.id, step):
         return BY_APP
-    code = recovery_code(typed) if recovery else None
     if code is not None and _use_recovery_code(db, user_id, code, when):
         return BY_RECOVERY_CODE
     until = _count_miss(db, row.id, when)
     raise Locked(until, just_now=True) if until is not None else WrongCode()
+
+
+def _forget_what_is_ahead(row, when: datetime) -> bool:
+    """A count that begins later than now was written while this server's clock was ahead - when every code of
+    the app is wrong (N3880) -, and so was the lock it led to, or one that ends later than the longest made
+    now. They end with that clock: the lock would hold on its day, and until then each wrong code lock again.
+    True when there was one."""
+    def later(at, than) -> bool:
+        return at is not None and as_utc(at) > than + AHEAD
+    quick, daily = later(row.failed_since, when), later(row.failed_day_since, when)
+    lock = row.locked_until is not None and (quick or later(row.locked_until, when + LOCK_FOR[-1]))
+    if lock:
+        row.locked_until, row.lock_level = None, 0
+    if quick:
+        row.failed_count, row.failed_since = 0, None
+    if daily:
+        row.failed_day_count, row.failed_day_since = 0, None
+    return lock or quick or daily
 
 
 def _use_step(db: Session, row_id: str, step: int) -> bool:

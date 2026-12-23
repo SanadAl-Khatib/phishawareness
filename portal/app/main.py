@@ -24,11 +24,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import upkeep
-from app.accounts import passwords, signup
+from app import two_step, upkeep
+from app.accounts import mfa, passwords, signup
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
 from app.accounts.signup import wait_until_done as wait_for_sign_ups
+from app.body_limit import MB, SMALL, BodyLimitMiddleware, Limit
 from app.config import settings
 from app.countries import refresh as country_data
 from app.crypto import ensure_secrets_encrypted
@@ -39,11 +40,18 @@ from app.mail.mailer import log_configuration as log_mail_configuration
 from app.mail.mailer import wait_until_sent as wait_for_queued_mail
 from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware, crashed
 from app.routes_account import router as account_router
+from app.routes_admin import _MAX_POLICY_BYTES
 from app.routes_admin import router as admin_router
 from app.routes_dev import router as dev_router
 from app.routes_employee import router as employee_router
 from app.routes_security import router as security_router
-from app.security import OtherAccount, SessionEnded, StepRefused, clear_pending_cookies
+from app.security import (
+    OtherAccount,
+    SessionEnded,
+    StepRefused,
+    clear_pending_cookies,
+    may_send_a_file,
+)
 from app.seed import ensure_seed
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -99,26 +107,42 @@ async def _auto_sync_loop() -> None:
 
 
 def log_key_configuration() -> None:
-    """In development the published keys are allowed - and said loudly at
-    every start, naming the settings (never their values)."""
+    """In development the published keys are allowed, and one that is no key
+    at all is not refused - both said loudly at every start, naming the
+    settings (never their values)."""
     problems = settings.key_problems()
     if problems:
-        named = " ".join(problems)
+        malformed = settings.malformed_keys()
+        named = " ".join(problem for problem in problems if problem not in malformed)
         risks = [risk for risk, by in (
             ("anyone who can reach the portal can forge an admin sign-in", "PORTAL_SECRET_KEY"),
             ("the secrets in a copied database can be read", "PORTAL_ENCRYPTION_")) if by in named]
+        risks += ["no secret can be read or saved"] if malformed else []
         log.warning("%s: %s. Allowed only because PORTAL_ENV is development - any other value "
                     "refuses to start. Give this install its own keys: run "
                     "backend/scripts/make_local_secrets.py (Start-PhishAwareness.bat runs it).",
                     "; ".join(problems), " and ".join(risks))
 
 
+def log_sync_configuration() -> None:
+    """One line, at every start, when the background sync is off: nothing else tells the portal that
+    somebody left (N3855). It says it and changes nothing - a 0 copied from an old example file and one that
+    is meant look the same."""
+    seconds = settings.AUTO_SYNC_SECONDS
+    if not seconds or seconds < 0:
+        log.warning("The background sync is OFF (PORTAL_AUTO_SYNC_SECONDS=%s, in portal/.env or the "
+                    "environment): people who left keep their portal account, and nobody gets training, an "
+                    "in-person mark or a ticket after a new failure, until an administrator presses "
+                    "\"Run sync & escalation now\". 300 is the usual value.", seconds)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
-    log_key_configuration()   # published keys: refused outside development (below), loud here
+    log_key_configuration()   # published or malformed keys: refused outside development (below), loud here
     log_mail_configuration()      # where account email goes; warns if production can't send
     log_password_configuration()  # which breach checks run; warns about a typo
+    log_sync_configuration()
     # the leaked-password list (~1 s to load) off the event loop, so the
     # first employee who sets a password does not wait for it
     threading.Thread(target=preload_password_list, name="password-list", daemon=True).start()
@@ -156,8 +180,8 @@ async def lifespan(app: FastAPI):
 
 # Fail fast: outside development (any PORTAL_ENV - or ENV - not on its
 # allow-list, staging and typos too, not only production) never start on a
-# key published with PhishAwareness or a short PORTAL_SECRET_KEY (audit N8).
-# The values are never shown.
+# key published with PhishAwareness, a short PORTAL_SECRET_KEY (audit N8) or an
+# encryption key that is none (N3754). The values are never shown.
 if not settings.is_development() and settings.key_problems():
     raise RuntimeError(
         f"{'PORTAL_ENV' if os.getenv('PORTAL_ENV') is not None else 'ENV'}="
@@ -241,16 +265,38 @@ async def _step_refused(request, exc: StepRefused):
     return response
 
 
+@app.exception_handler(mfa.Unreadable)
+async def _two_step_unreadable(request, exc: mfa.Unreadable):
+    """A code was typed, and the account's authenticator key cannot be read
+    here (N3760): wherever a code is asked for, the step's refusal with the
+    way back - never a 500. Nothing was checked, counted or ended."""
+    return await _step_refused(request, two_step.unreadable(exc))
+
+
 @app.exception_handler(OtherAccount)
 async def _other_account(request, exc: OtherAccount):
     return JSONResponse(status_code=exc.status_code,
                         content={"detail": exc.detail, "code": "other_account"})
 
 
+# How large a request may be (app/body_limit.py): 1 MB, but for a policy's file - the route's own limit and
+# 1 MB for the lines round it, and only from an administrator who is signed in. The route says the same words.
+_POLICY_UPLOAD = "/api/portal/admin/policies/upload"
+
+
+def _body_limit(scope) -> Limit:
+    if scope["method"] == "POST" and scope["path"] == _POLICY_UPLOAD:
+        return Limit(_MAX_POLICY_BYTES + MB, f"file too large (max {_MAX_POLICY_BYTES // MB} MB)",
+                     may_send_a_file)
+    return SMALL
+
+
 # Middleware order: Starlette makes the LAST one added the OUTERMOST. So a request passes the security
-# headers -> CORS -> the rate limit -> the app, and every answer - the limiter's 429 and the answers CORS
-# makes itself included - gets the security headers on its way out (Phase 8, RS4: the limiter and CORS
-# were outside them; the backend's order since its review FA-L6). Preflights never reach the limiter.
+# headers -> CORS -> the rate limit -> the body limit -> the app, and every answer - the limiter's 429
+# and the answers CORS makes itself included - gets the security headers on its way out (Phase 8, RS4: the
+# limiter and CORS were outside them; the backend's order since its review FA-L6). Preflights never reach
+# the limiter.
+app.add_middleware(BodyLimitMiddleware, limit_of=_body_limit)      # innermost: a refused body is still a try
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware, allow_origins=settings.cors_list(),

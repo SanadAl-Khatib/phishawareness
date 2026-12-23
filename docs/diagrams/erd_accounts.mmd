@@ -1,0 +1,161 @@
+---
+title: "The backend's database, 2 of 3: console accounts, sign-in and the audit log"
+---
+%% One of the five pictures of the two databases; erd_accounts.png is this one drawn. A line "table: ..." says what the table is for.
+%% Not every column stands here. backend/app/tests/test_data_model_pictures.py checks the tables, the columns shown, their types and keys,
+%% the word encrypted and the links. It does not find a column that is left out, and it does not read the other notes or what a table is for.
+%% A link is named by the column that holds it. A box without columns is a table of another picture.
+erDiagram
+    %% auth_sessions: a sign-in, kept on the server
+    auth_sessions {
+      uuid id PK
+      uuid user_id FK
+      enum app "console or portal"
+      enum stage
+      string token_hash
+      string ip_prefix
+      datetime last_seen_at
+      datetime expires_at
+      datetime revoked_at
+    }
+    %% session_networks: a new network of a running session
+    session_networks {
+      uuid id PK
+      uuid session_id FK
+      string ip_prefix
+      datetime confirmed_at
+      int misses "wrong codes"
+    }
+    %% devices: a browser a person signed in with
+    devices {
+      uuid id PK
+      uuid user_id FK
+      enum app
+      string cookie_hash
+      string ua_family "the browser"
+      datetime last_seen_at
+      datetime trusted_until
+    }
+    %% account_links: a link sent by email, good once
+    account_links {
+      uuid id PK
+      uuid user_id FK
+      enum purpose
+      string token_hash
+      datetime expires_at
+      datetime used_at
+    }
+    %% setup_codes: the code that makes a super administrator
+    setup_codes {
+      string id PK "always one row"
+      enum purpose
+      string code_hash
+      datetime expires_at
+      int failed_attempts
+    }
+    %% users: a console account
+    users {
+      uuid id PK
+      uuid tenant_id FK "empty: super admin"
+      string email
+      string password_hash
+      enum role
+      string department_scope
+      enum status
+    }
+    %% audit_log: who did what, and when
+    audit_log {
+      uuid id PK
+      uuid tenant_id FK "may be empty"
+      string actor
+      string action
+      json detail
+      datetime created_at
+      string session_id "no foreign key"
+      string ip
+    }
+    %% service_tokens: what a script signs in with
+    service_tokens {
+      uuid id PK
+      uuid tenant_id FK
+      string name
+      string token_hash
+      json scopes
+      datetime expires_at
+      datetime revoked_at
+    }
+    %% sign_in_countries: an organisation's trusted countries
+    sign_in_countries {
+      uuid tenant_id PK, FK
+      enum mode "off, alert, block"
+      json countries
+      string time_zone
+      bool second_source "ask IPinfo Lite"
+    }
+    %% network_countries: what IPinfo Lite said of a network, used for a day
+    network_countries {
+      string network PK
+      string country
+      datetime answered_at
+    }
+    %% user_totp: a person's authenticator app
+    user_totp {
+      uuid id PK
+      uuid user_id FK
+      string secret "encrypted"
+      string pending_secret "encrypted"
+      datetime confirmed_at
+      bigint last_used_step
+      int failed_count
+      datetime locked_until
+    }
+    %% recovery_codes: one of ten codes, good once
+    recovery_codes {
+      uuid id PK
+      uuid user_id FK
+      string code_hash
+      datetime used_at
+    }
+    %% sign_in_events: something to tell about a sign-in
+    sign_in_events {
+      uuid id PK
+      uuid user_id FK
+      enum app
+      enum kind
+      string session_id "no foreign key"
+      string ip_prefix
+      datetime notified_at
+      datetime listed_at
+      datetime reviewed_at
+    }
+    %% sign_in_allowances: "Allow until": sign-in from outside the trusted countries
+    sign_in_allowances {
+      uuid id PK
+      uuid user_id FK
+      uuid event_id FK "may be empty"
+      enum scope
+      json countries
+      datetime until
+      string granted_by
+    }
+    %% country_lookup_days: questions to IPinfo Lite in a day
+    country_lookup_days {
+      date day PK
+      int asked
+      int not_asked
+    }
+    tenants["tenants (in erd)"]
+
+    tenants |o--o{ users : "tenant_id"
+    tenants |o--o{ audit_log : "tenant_id"
+    tenants ||--o{ service_tokens : "tenant_id"
+    tenants ||--o| sign_in_countries : "tenant_id"
+    users ||--o{ auth_sessions : "user_id"
+    users ||--o{ devices : "user_id"
+    users ||--o{ account_links : "user_id"
+    users ||--o| user_totp : "user_id"
+    users ||--o{ recovery_codes : "user_id"
+    users ||--o{ sign_in_events : "user_id"
+    users ||--o{ sign_in_allowances : "user_id"
+    auth_sessions ||--o{ session_networks : "session_id"
+    sign_in_events |o--o{ sign_in_allowances : "event_id"

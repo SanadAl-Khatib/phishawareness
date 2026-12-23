@@ -28,7 +28,8 @@ const answer = (extra = {}) => ({ body: { synced: 3, changed: 1, not_on_roster: 
                                                     passedOver("bob@acme.test"),
                                                     { email: "cat@acme.test", actions: ["departed"] }],
                                           ...extra } });
-const SAID = `Synced 3 employees, 1 change(s) - 1 could not be synced. ${WHY}`;
+// (that Cat's account was closed is said too since chat 75: sync-says-who-left.test.js)
+const SAID = `Synced 3 employees, 1 change(s) - 1 account closed; 1 could not be synced. ${WHY}`;
 let server;
 
 beforeEach(() => vi.useFakeTimers());
@@ -123,7 +124,7 @@ describe("nothing new when none was passed over", () => {
   // the house reads a count in an answer as a whole number (admin.js's `left`, `sessions_ended`): any other is none
   test.each([["a text", "1"], ["a fraction", 1.5], ["below 0", -1], ["null", null], ["true", true]])(
     "a count the page cannot read (%s) is no count: nothing new", async (_, n) => {
-      await admin({ [SYNC]: answer({ changed: 0, not_synced: n }) });
+      await admin({ [SYNC]: answer({ changed: 0, not_synced: n, results: [passedOver("bob@acme.test")] }) });
       await runSync();
       asBefore();
     });

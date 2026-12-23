@@ -34,12 +34,13 @@ from app.accounts import sessions
 from app.accounts import trusted_countries as tc
 from app.api import schemas as s
 from app.api import two_step
-from app.api.manage.common import _ADMIN, _audit
+from app.api.manage.common import _ADMIN, _audit, _secrets_set
 from app.api.security import CurrentUser, StepRefused, client_ip, enforce_tenant
 from app.countries import lookup, refresh, standing
 from app.db import models as m
 from app.db.base import get_db, give_back
 from app.mail import templates
+from app.tenancy import lock_roster
 
 router = APIRouter()
 
@@ -111,6 +112,7 @@ def _out(db: Session, tenant: m.Tenant, setting: tc.Setting, network: str | None
     has_data, day, is_old = refresh.data_state(_now())      # one read of the table (FX62)
     state = lookup.state(now=_now(), db=db)
     service = state.provider is not None
+    [portal_token] = _secrets_set(db, tenant_id, m.Tenant.portal_service_token)     # never decrypted (N3752)
     return s.SignInCountriesOut(
         tenant_id=tenant_id, mode=setting.mode,
         countries=[s.CountryOut(code=c, name=countries.name_of(c)) for c in setting.countries],
@@ -125,7 +127,7 @@ def _out(db: Session, tenant: m.Tenant, setting: tc.Setting, network: str | None
         lookup=s.LookupStateOut(provider=lookup.NAME, credit=state.credit, credit_url=state.credit_url,
                                 service=service, last_answer=state.last_answer,
                                 not_asked_yesterday=state.not_asked_yesterday),
-        portal_token=bool(tenant.portal_service_token), portal_read_at=setting.portal_read_at)
+        portal_token=portal_token, portal_read_at=setting.portal_read_at)
 
 
 def _told(db: Session, tenant_id: str, saver_id: str) -> list[str]:
@@ -190,9 +192,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     mails, changed = [], False
     with two_step.short_wait(db):                          # a busy database: 503, nothing done
         sessions.lock_person(db, user.id)                  # the saver's row first (sessions' order),
-        # then the org's - FOR NO KEY UPDATE, as lock_roster (review DB2): an insert that checks a foreign key
-        # to it (an audit row, a new person) does not wait for the save (the database review's D6, N447)
-        db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True))
+        lock_roster(db, tenant_id)                         # then the org's (the database review's D6, N447)
         refusal, _ = two_step.step_up(db, user, body.code, AT, organisation=tenant_id)
         if refusal is None:
             old = tc.stored(db, tenant_id)

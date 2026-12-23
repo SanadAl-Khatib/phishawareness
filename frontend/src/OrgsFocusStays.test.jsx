@@ -9,6 +9,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import App from "./App.jsx";
+import { typeOwnCode } from "./test/ownCode.js";
 import { fakeServer, sections, signIn } from "./test/server.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
@@ -44,6 +45,7 @@ describe("the Organisations view chosen and staying: its buttons keep the focus 
     await user.click(screen.getByRole("button", { name: "+ New organisation" }));
     await user.type(screen.getByLabelText("Name"), "Initech");
     await user.type(screen.getByLabelText("First administrator's email"), "boss@initech.test");
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Create and invite" }));
     await screen.findByText(/Initech created/);
     await waitFor(() => expect(server.sent(LISTED)).toHaveLength(2));

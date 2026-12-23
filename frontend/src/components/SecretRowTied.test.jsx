@@ -5,11 +5,12 @@
 // described, while it is shown, by its row's failure - as the console's other repeated buttons are tied to their row
 // (Organisations' Open). Changed on purpose (the manager's call N1823): the secret's label was its description too; the
 // button is NAMED for its secret now ("Rotate Webhook signing secret" - SecretRowNamed.test.jsx), so the label is no
-// longer its description - never read twice. Only fetch and the browser's "are you sure?" are replaced.
+// longer its description - never read twice. Only fetch is replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
+import { answerSecret } from "../test/ownCode.js";
 import { fakeServer } from "../test/server.js";
 import Integration from "./Integration.jsx";
 
@@ -29,7 +30,6 @@ const buttonOf = (label) => within(rowOf(label)).getByRole("button", { name: /^(
 
 // the first rotation's answer is a 200 that is no JSON, after the server made the value; the next ones answer a value
 function integration() {
-  vi.stubGlobal("confirm", () => true);
   fakeServer({ [`GET ${M}/integration`]: { body: INTEGRATION }, [`GET ${M}/integration/status`]: NEVER,
     [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
     [`GET ${M}/service-tokens`]: NEVER, [`GET ${M}/integration/gophish/campaigns`]: NEVER,
@@ -66,9 +66,11 @@ describe("each secret's Rotate button is tied to its secret and to its row's fai
     const user = integration();
     await user.click(within(await waitFor(() => rowOf(WEBHOOK)))
       .getByRole("button", { name: "Rotate Webhook signing secret" }));
+    await answerSecret(user, WEBHOOK);
     await waitFor(() => expect(rowOf(WEBHOOK).querySelector(".int-failed")).toHaveTextContent(ROTATED));
     expect(buttonOf(WEBHOOK)).toHaveAccessibleDescription(ROTATED);              // changed on purpose (N1823)
     await user.click(within(rowOf(BEACON)).getByRole("button", { name: "Rotate Beacon ingest token" }));
+    await answerSecret(user, BEACON);
     await screen.findByText("tok-new");                // the alert at the top starts clean for it (R56-5)
     expect(buttonOf(WEBHOOK)).toHaveAccessibleDescription(ROTATED);
     expect(buttonOf(BEACON)).not.toHaveAccessibleDescription();

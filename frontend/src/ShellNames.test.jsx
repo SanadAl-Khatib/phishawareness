@@ -17,7 +17,7 @@ test("one navigation named Pages holds the tabs; one group named Your account ho
   await screen.findByRole("banner");
   expect(screen.getAllByRole("navigation").map((nav) => nav.getAttribute("aria-label"))).toEqual(["Pages"]);
   expect(within(sections()).getAllByRole("link").map((b) => b.textContent))
-    .toEqual(["Overview", "People", "Trends", "Manage", "To review"]);
+    .toEqual(["Overview", "People", "Trends", "How this score is calculated", "Simulations", "Manage", "To review"]);
   expect(screen.getAllByRole("group", { name: "Your account" })).toHaveLength(1);
   const block = accountBlock();
   expect(within(block).getByText("ana@example.test")).toBeInTheDocument();
@@ -33,6 +33,6 @@ test("a department viewer's role line names the department, in the same group", 
   render(<App />);
   await screen.findByRole("banner");
   expect(within(sections()).getAllByRole("link").map((b) => b.textContent))
-    .toEqual(["Overview", "People", "Trends"]);
+    .toEqual(["Overview", "People", "Trends", "How this score is calculated"]);
   expect(within(accountBlock()).getByText("dept viewer - Finance")).toBeInTheDocument();
 });

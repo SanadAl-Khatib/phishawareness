@@ -1,6 +1,6 @@
 import process from "node:process";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { localDate, localDateTime, localTime } from "./time.js";
+import { localClock, localDate, localDateTime, localTime } from "./time.js";
 
 // Phase 8, N1138 (the user, 30 Nov): the console writes every time of day in 24 hours, as the portal does ("04:03",
 // never "3:52 AM"); just after midnight is "00:05", never "24:05" or "12:05 AM". The time is still written in the
@@ -32,6 +32,18 @@ describe("every time of day in 24 hours (N1138)", () => {
       expect(shown).toBe(new Intl.DateTimeFormat(undefined, { timeStyle: "short", hourCycle: "h23", timeZone: "UTC" })
         .format(new Date(at)));
       for (const half of DAY_HALVES) expect(shown).not.toContain(half);
+    });
+
+  // to the second: a local run's signals come seconds apart (Phase 9c, R10-c)
+  test.each([["just after midnight", "2026-11-30T00:05:09Z"], ["afternoon", "2026-11-30T16:30:41Z"]])(
+    "a time to the second, %s: the language's own, in 24 hours", (_, at) => {
+      const shown = localClock(at);
+      expect(shown).toBe(new Intl.DateTimeFormat(undefined, { timeStyle: "medium", hourCycle: "h23", timeZone: "UTC" })
+        .format(new Date(at)));
+      expect(shown).toContain(digits(Number(at.slice(17, 19))));
+      expect(shown).toContain(digits(Number(at.slice(11, 13))));
+      for (const half of DAY_HALVES) expect(shown).not.toContain(half);
+      expect(localClock(null)).toBe("");
     });
 
   test.each([["just after midnight", MIDNIGHT], ["afternoon", AFTERNOON]])(

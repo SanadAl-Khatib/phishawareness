@@ -37,7 +37,7 @@ describe("where Security is, as the console is laid out now (S14, N1507)", () =>
 
   test("the administrators' guide says it - the sentence, and the Security page's place", () => {
     expect(flat(guide)).toContain(`says where it is: "${WHERE}"`);
-    expect(flat(guide)).toContain("**The Security page** (Account, in the side menu - every role)");
+    expect(flat(guide)).toContain("### The Security page Every role has it: **Account**, in the side menu.");
   });
 
   test("\"top right\" is nowhere in the console's code or its guide", () => {

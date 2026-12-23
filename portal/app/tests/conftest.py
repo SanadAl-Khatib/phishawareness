@@ -15,6 +15,8 @@ os.environ["PORTAL_DATABASE_URL"] = "sqlite://"
 os.environ.setdefault("PORTAL_SECRET_KEY", "test-only-portal-jwt-key-0123456789abcdef")
 # tests never call Have I Been Pwned; the tests of that check fake its opener
 os.environ["PORTAL_PASSWORD_BREACH_CHECK"] = "local"
+# nor does the automatic sync (on by default): tests call run_auto_sync or rem.sync_all
+os.environ["PORTAL_AUTO_SYNC_SECONDS"] = "0"
 # the upkeep job's thread never runs on its own in a test: tests call run_once
 os.environ["PORTAL_UPKEEP"] = "0"
 # nor the registries' file (Phase 7b): test_country_refresh.py fakes its server;
@@ -49,6 +51,18 @@ def _band(h: float) -> str:
             else "High" if h < 75 else "Critical")
 
 
+def _never_more_engaged(record: dict) -> None:
+    """Refuse a record with more campaigns engaged with than scored: since PhishAwareness's F2 fix (N2926)
+    both are counted at the same recompute, the engaged among the scored, so it never serves one - a test
+    that sets it models nothing real (the review's P6 = M6). Only whole counts are compared: a test of what
+    the portal makes of no count (a text, a fraction, a yes) sets those on purpose."""
+    scored, engaged = record.get("campaigns_scored"), record.get("campaigns_engaged")
+    if type(scored) is int and type(engaged) is int and engaged > scored:
+        raise AssertionError(f"PhishAwareness never serves {engaged} campaigns engaged with of {scored} "
+                             "scored: both are counted at the same recompute, the engaged among the scored "
+                             "(F2, N2926)")
+
+
 class FakePA:
     """In-memory stand-in for the PhishAwareness /portal API - and for its
     portal admin sign-in (/auth/verify, /auth/portal-session[/logout])."""
@@ -81,6 +95,9 @@ class FakePA:
         # what the portal told of an "Allow until" wider than its entry (7b, N213, N374): each call's
         # words, the session's token with them; an exception the next ones get
         self.allowed_told, self.allowed_refusal = [], None
+        # email -> what PhishAwareness's next recompute will store for them: events it holds and has not
+        # scored yet (not_recomputed_yet - N3001)
+        self.unscored: dict[str, dict] = {}
 
     def _told(self, email) -> dict:
         """What the answers say of the account's latest "This wasn't me" (N129) - with
@@ -93,20 +110,38 @@ class FakePA:
         return {"reported_at": self.reported[email], "now": now, **self.told_as}
 
     def _new(self, email, full_name, department, job_title):
-        return {"employee_id": "pa-" + email, "email": email,
+        # campaigns_engaged: of them, those engaged with - clicked or deeper (Phase 9b, N2920); a test of
+        # an older PhishAwareness takes the field away
+        # scored: PhishAwareness stores a score for every active person at a recompute, and drops the one of
+        # somebody who left (recompute); a new person has none yet (the final review's py-1)
+        return {"employee_id": "pa-" + email, "email": email, "scored": False,
                 "full_name": full_name, "department": department,
                 "job_title": job_title, "hrs": 0.0, "hrs_band": "Low",
-                "campaigns_scored": 0, "susceptibility_index": 0.0,
+                "campaigns_scored": 0, "campaigns_engaged": 0, "susceptibility_index": 0.0,
                 "org_risk": 0.0, "risk_floor": None,
                 "needs_inperson_awareness": False, "inperson_reason": None,
                 "inperson_since": None, "active": True,
                 "organisation": "Acme Corporation"}      # as PhishAwareness sends it (RF15)
 
+    @staticmethod
+    def _served(e) -> dict:
+        """A record as an answer carries it - never one with more campaigns engaged with than scored. Without
+        a stored score: 0 / Low, nothing scored (backend app/api/routes_portal.py _signal)."""
+        _never_more_engaged(e)
+        return dict(e) if e.get("scored", True) else {
+            **e, "hrs": 0.0, "hrs_band": "Low", "campaigns_scored": 0, "campaigns_engaged": 0}
+
+    def recompute(self):
+        """PhishAwareness's recompute (the nightly step, a floor's write): a score stored for every active
+        person - of the events it holds - and none for the others."""
+        for e in self.emps.values():
+            e["scored"] = e["active"]
+
     def get_by_email(self, db, email):
         e = self.emps.get(email)
         if not e:       # what PhishAwareness answers for an address on no roster record
             raise pa.PAError("GET by-email -> 404", status=404, detail="employee not found")
-        return dict(e)
+        return self._served(e)
 
     def _by_id(self, pid):
         for e in self.emps.values():
@@ -115,21 +150,28 @@ class FakePA:
         raise pa.PAError("no employee " + pid)
 
     def set_risk_floor(self, db, pid, value):
+        """The floor write: PhishAwareness saves the floor and recomputes the WHOLE organisation first -
+        what not_recomputed_yet set is stored now and in the answer (N3001) - then holds a score below the
+        floor at it, to the HRS's one decimal, with its band (scoring/service.py)."""
         e = self._by_id(pid)
+        self.recompute()
+        if e["email"] in self.unscored:
+            self.set_state(e["email"], **self.unscored.pop(e["email"]))
         e["risk_floor"] = value
         if value and e["hrs"] < value:
-            e["hrs"] = float(value)
-            e["hrs_band"] = _band(float(value))
-        return dict(e)
+            e["hrs"] = round(float(value), 1)
+            e["hrs_band"] = _band(e["hrs"])
+        return self._served(e)
 
     def set_inperson_flag(self, db, pid, on, reason=None):
         e = self._by_id(pid)
         e["needs_inperson_awareness"] = bool(on)
         e["inperson_reason"] = reason
-        return dict(e)
+        return self._served(e)
 
     def list_signals(self, db):
-        return [dict(e) for e in self.emps.values()]
+        """The roster's list: active people only (M6)."""
+        return [self._served(e) for e in self.emps.values() if e["active"]]
 
     def test_connection(self, db):
         return {"ok": True, "employees": len(self.emps)}
@@ -205,12 +247,26 @@ class FakePA:
         self.ended[token] = (why or "signed_out", None)
 
     # test-only mutation
-    def set_state(self, email, hrs, band=None, campaigns=None):
+    def set_state(self, email, hrs, band=None, campaigns=None, engaged=None):
+        """What PhishAwareness says of them now: the score and band; `campaigns` scored - on any event, a
+        report or an open too; `engaged` - of those, the campaigns with a click or deeper: a test that
+        models a phishing failure raises it (Phase 9b, N2920 - a scored one alone is no failure). Never more
+        engaged than scored: refused at once, nothing changed (P6 = M6)."""
         e = self.emps[email]
-        e["hrs"] = float(hrs)
-        e["hrs_band"] = band or _band(float(hrs))
+        new = {"hrs": float(hrs), "hrs_band": band or _band(float(hrs)), "scored": True}
         if campaigns is not None:
-            e["campaigns_scored"] = campaigns
+            new["campaigns_scored"] = campaigns
+        if engaged is not None:
+            new["campaigns_engaged"] = engaged
+        _never_more_engaged({**e, **new})
+        e.update(new)
+
+    def not_recomputed_yet(self, email, hrs, band=None, campaigns=None, engaged=None):
+        """Events PhishAwareness holds for them and has not scored yet: what its next recompute will store
+        (as set_state takes it). Since its F2 fix (N2926) its answers serve the scores the last recompute
+        stored, so get_by_email does not show these; the floor write recomputes first, so its answer does
+        (N3001, the review's P5)."""
+        self.unscored[email] = {"hrs": hrs, "band": band, "campaigns": campaigns, "engaged": engaged}
 
 
 @pytest.fixture(autouse=True)

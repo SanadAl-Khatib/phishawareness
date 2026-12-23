@@ -2,12 +2,16 @@
 // made with an answer that cannot be read ("... Rotate again to get one you can copy.") - was said only in the alert
 // line at the top of the Integration tab, out of sight of the Rotate button pressed further down. A refusal must be
 // SEEN where the person looks, and the focus stays where it is (the manager's call): its words are shown in the
-// secret's own row too, under its button, until that row is tried again; the alert at the top says them once, as before
-// (the row's line is no live region). Only fetch and the browser's "are you sure?" are replaced.
+// secret's own row too, under its button, until that row has a new value; the alert at the top says them once, as before
+// (the row's line is no live region). Changed on purpose (N3923, the gate of 23 December 2026): Rotate opens a dialog
+// that asks for a code, so a refusal is seen there, beside the button pressed, and the row and the alert at the top say
+// nothing of it - nothing was made. A value made with an answer that cannot be read is said as before. Only fetch is
+// replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
+import { answerSecret } from "../test/ownCode.js";
 import { fakeServer } from "../test/server.js";
 import Integration from "./Integration.jsx";
 
@@ -28,7 +32,6 @@ const alerts = () => screen.getAllByRole("alert").map((r) => r.textContent).join
 // the rotation's answers in turn: an answer of the fake server, or PAGE - a 200 that is no JSON, after the server
 // made the value
 function integration(rotations) {
-  vi.stubGlobal("confirm", () => true);
   fakeServer({ [`GET ${M}/integration`]: { body: INTEGRATION }, [`GET ${M}/integration/status`]: NEVER,
     [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
     [`GET ${M}/service-tokens`]: NEVER, [`GET ${M}/integration/gophish/campaigns`]: NEVER,
@@ -51,7 +54,7 @@ async function rotateWebhook(user) {
   const button = within(await waitFor(() => rowOf("Webhook signing secret")))
     .getByRole("button", { name: "Rotate Webhook signing secret" });               // named for its secret (N1823)
   await user.click(button);
-  return button;
+  return { button, dialog: await answerSecret(user, "Webhook signing secret") };
 }
 
 describe("a rotation's failure is seen where its button is (A-1, the console)", () => {
@@ -59,44 +62,43 @@ describe("a rotation's failure is seen where its button is (A-1, the console)", 
     const user = integration([PAGE]);
     await rotateWebhook(user);
     await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText(ROTATED)).toBeInTheDocument());
-    expect(alerts()).toContain(ROTATED);
+    await waitFor(() => expect(alerts()).toContain(ROTATED));       // a moment later: once the dialog has gone (N3925)
     const line = within(rowOf("Webhook signing secret")).getByText(ROTATED);
     expect(line).not.toHaveAttribute("role");
     expect(line.closest("[aria-live], [role='alert'], [role='status']")).toBeNull();
   });
 
-  test("refused: its words in its own row too", async () => {
-    const user = integration([BUSY]);
-    await rotateWebhook(user);
-    await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText("The server is busy."))
-      .toBeInTheDocument());
-  });
+  test("refused: its words in the dialog, beside the button pressed - once: no row says them, nor the page's alert",
+    async () => {
+      const user = integration([BUSY]);
+      const { dialog } = await rotateWebhook(user);
+      await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("The server is busy."));
+      expect(screen.getAllByText("The server is busy.")).toHaveLength(1);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByText("The server is busy.")).toBeNull();
+    });
 
-  test("the focus stays on the button pressed", async () => {
-    const user = integration([BUSY]);
-    const button = await rotateWebhook(user);
-    await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText("The server is busy."))
-      .toBeInTheDocument());
+  test("the focus is back on the button pressed", async () => {
+    const user = integration([PAGE]);
+    const { button } = await rotateWebhook(user);
+    await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText(ROTATED)).toBeInTheDocument());
     expect(button).toHaveFocus();
   });
 
   test("only that row says it: the other secrets' rows say nothing", async () => {
-    const user = integration([BUSY]);
+    const user = integration([PAGE]);
     await rotateWebhook(user);
-    await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText("The server is busy."))
-      .toBeInTheDocument());
-    expect(within(rowOf("Beacon ingest token")).queryByText("The server is busy.")).toBeNull();
-    expect(within(rowOf("Portal service token")).queryByText("The server is busy.")).toBeNull();
+    await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText(ROTATED)).toBeInTheDocument());
+    expect(within(rowOf("Beacon ingest token")).queryByText(ROTATED)).toBeNull();
+    expect(within(rowOf("Portal service token")).queryByText(ROTATED)).toBeNull();
   });
 
   test("tried again: the row's line goes - a rotation that is read shows its value, and no failure", async () => {
-    const user = integration([BUSY, VALUE("whsec-new-1")]);
+    const user = integration([PAGE, VALUE("whsec-new-1")]);
     await rotateWebhook(user);
-    await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText("The server is busy."))
-      .toBeInTheDocument());
-    await user.click(within(rowOf("Webhook signing secret"))
-      .getByRole("button", { name: "Rotate Webhook signing secret" }));
+    await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText(ROTATED)).toBeInTheDocument());
+    await rotateWebhook(user);
     await waitFor(() => expect(within(rowOf("Webhook signing secret")).getByText("whsec-new-1")).toBeInTheDocument());
-    expect(within(rowOf("Webhook signing secret")).queryByText("The server is busy.")).toBeNull();
+    expect(within(rowOf("Webhook signing secret")).queryByText(ROTATED)).toBeNull();
   });
 });

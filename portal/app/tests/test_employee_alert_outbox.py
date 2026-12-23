@@ -258,11 +258,11 @@ def _meanwhile(monkeypatch, **values):
     due and its claim (resolve_conn runs between the two)."""
     real = upkeep.pa.resolve_conn
 
-    def resolve(db):
+    def resolve(db, **kw):
         with dbm.SessionLocal() as other:
             other.execute(update(m.PortalSignInEvent).values(**values))
             other.commit()
-        return real(db)
+        return real(db, **kw)
     monkeypatch.setattr(upkeep.pa, "resolve_conn", resolve)
 
 

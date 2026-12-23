@@ -14,10 +14,20 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
+from datetime import datetime
+from typing import NamedTuple
 
 from app.config import settings
 from app.integrations import outbound
-from app.integrations.gophish_sync import GoPhishError, connection, resolve_conn
+from app.integrations.gophish_sync import (
+    UNREADABLE,
+    GoPhishError,
+    ask,
+    connection,
+    launched_at,
+    read_json,
+    resolve_conn,
+)
 from app.tenancy import is_only_tenant
 
 
@@ -25,7 +35,7 @@ def _gophish_message(e: urllib.error.HTTPError) -> str | None:
     """GoPhish's own error text ({"message": ...}) - never the raw body,
     which from a host that isn't GoPhish could be anything (audit H8)."""
     try:
-        msg = json.loads(e.read().decode()).get("message")
+        msg = json.loads(outbound.read_error(e).decode()).get("message")
     except Exception:
         return None
     return msg[:200] if isinstance(msg, str) and msg else None
@@ -39,17 +49,8 @@ def _request(base, key, method, path, body=None, verify=True):
         base + path, data=data, method=method,
         headers={"Authorization": "Bearer " + key,
                  "Content-Type": "application/json"})
-    try:
-        with outbound.open_url(req, timeout=25, verify=verify) as r:
-            raw = r.read().decode()
-            return json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as e:
-        raise GoPhishError(f"GoPhish API error {e.code}: {_gophish_message(e) or e.reason}",
-                           status=e.code) from e
-    except urllib.error.URLError as e:
-        raise GoPhishError(f"cannot reach GoPhish ({e.reason})") from e
-    except (ValueError, TimeoutError) as e:
-        raise GoPhishError(str(e)) from e
+    answer = ask(req, 25, verify, words=lambda refused: _gophish_message(refused) or refused.reason)
+    return read_json(answer) if answer else {}
 
 
 # --- pickers (read-only): content the operator authored in GoPhish --------
@@ -147,7 +148,11 @@ def create_campaign(tenant, spec: dict):
         body["launch_date"] = spec["launch_date"]
     if spec.get("send_by_date"):
         body["send_by_date"] = spec["send_by_date"]
-    return _request(base, key, "POST", "/api/campaigns/", body, v)
+    launched = _request(base, key, "POST", "/api/campaigns/", body, v)
+    # taken, by whatever answered so: GoPhish itself always gives the campaign its number
+    if not isinstance(launched, dict) or not launched.get("id"):
+        raise GoPhishError(UNREADABLE, may_have_arrived=True)
+    return launched
 
 
 def complete_campaign(tenant, campaign_id):
@@ -160,9 +165,15 @@ def delete_campaign(tenant, campaign_id):
     return _request(base, key, "DELETE", f"/api/campaigns/{campaign_id}", None, v)
 
 
-def link_problem(tenant, gophish_id: str) -> tuple[int, str] | None:
-    """Why this tenant may not link a local campaign to GoPhish campaign
-    `gophish_id`, as (HTTP status, reason) - or None when it may.
+class LinkCheck(NamedTuple):
+    problem: tuple[int, str] | None = None      # why it may not be linked: (HTTP status, reason)
+    launched: datetime | None = None            # when GoPhish launched it, when GoPhish was asked
+
+
+def link_check(tenant, gophish_id: str) -> LinkCheck:
+    """Whether this tenant may link a local campaign to GoPhish campaign
+    `gophish_id`, and when that one was launched - what the local one is
+    dated by (N3774).
 
     GoPhish's webhooks are global: on a GoPhish server shared by several
     organisations each receives every campaign's events, and a link is what
@@ -173,16 +184,16 @@ def link_problem(tenant, gophish_id: str) -> tuple[int, str] | None:
     there are other organisations (C4 follow-up)."""
     conn = connection(tenant)
     if conn.problem:
-        if settings.is_production() and not is_only_tenant(tenant):
-            return 409, conn.problem
-        return None
+        if not settings.is_development() and not is_only_tenant(tenant):
+            return LinkCheck((409, conn.problem))
+        return LinkCheck()
     if not (gophish_id.isascii() and gophish_id.isdigit()):
-        return 422, "A GoPhish campaign id is a number."
+        return LinkCheck((422, "A GoPhish campaign id is a number."))
     try:
-        _request(conn.base_url, conn.api_key, "GET", f"/api/campaigns/{gophish_id}/summary",
-                 None, conn.verify_tls)
+        summary = _request(conn.base_url, conn.api_key, "GET", f"/api/campaigns/{gophish_id}/summary",
+                           None, conn.verify_tls)
     except GoPhishError as e:
         if e.status == 404:
-            return 422, f"GoPhish campaign #{gophish_id} is not in this organisation's GoPhish."
+            return LinkCheck((422, f"GoPhish campaign #{gophish_id} is not in this organisation's GoPhish."))
         raise
-    return None
+    return LinkCheck(launched=launched_at(summary) if isinstance(summary, dict) else None)

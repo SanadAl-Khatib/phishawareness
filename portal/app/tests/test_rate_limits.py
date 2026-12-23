@@ -32,6 +32,18 @@ def test_rate_limiting_is_on_by_default_in_production(monkeypatch):
     assert settings.rate_limit() == 5
 
 
+@pytest.mark.parametrize(("env", "limit"), [
+    ("production", 60), ("staging", 60), ("qa", 60), ("prodution", 60), ("", 60),
+    ("development", 0), ("dev", 0), ("local", 0), ("test", 0)])
+def test_only_a_named_development_environment_has_no_limit(client, monkeypatch, env, limit):
+    """PORTAL_ENV=staging, or a mistyped production, had none (the final security review, critic-5; N3768)."""
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", None)
+    monkeypatch.setattr(settings, "ENV", env)
+    assert settings.rate_limit() == limit
+    codes = [client.post("/api/portal/auth/login", json={"email": 1}).status_code for _ in range(61)]
+    assert codes == [422] * 60 + [429 if limit else 422]
+
+
 def _employee(client, fake_pa, email):
     tok = employee(client, fake_pa, email)["session"]
     aid = client.get("/api/portal/assignments", headers=auth(tok)).json()[0]["id"]

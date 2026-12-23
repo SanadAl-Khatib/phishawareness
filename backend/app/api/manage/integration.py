@@ -6,13 +6,15 @@ from __future__ import annotations
 import secrets as _secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import case, func
+from fastapi import APIRouter, Depends
+from sqlalchemy import case, func, update
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
-from app.api.manage.common import _ADMIN, _MANAGE, _audit
+from app.api import two_step
+from app.api.manage.common import _ADMIN, _MANAGE, _audit, _require_tenant, _secrets_set
 from app.api.security import CurrentUser, enforce_tenant
+from app.api.sim_guards import not_a_local_run
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
@@ -28,17 +30,17 @@ router = APIRouter()
 def _integration_config(db, tenant_id: str,
                         new_secret: str | None = None,
                         new_token: str | None = None) -> s.IntegrationConfigOut:
-    t = db.query(m.Tenant).filter_by(id=tenant_id).first()
-    if t is None:
-        raise HTTPException(404, "tenant not found")
+    t = m.Tenant
+    webhook_set, ingest_set, portal_set = _secrets_set(
+        db, tenant_id, t.webhook_secret, t.ingest_token, t.portal_service_token)
     base = settings.PUBLIC_BASE_URL.rstrip("/")
     return s.IntegrationConfigOut(
         tenant_id=tenant_id,
         webhook_url=f"{base}/api/v1/integrations/gophish/webhook?tenant_id={tenant_id}",
         beacon_url=f"{base}/api/v1/integrations/beacon/events?tenant_id={tenant_id}",
-        webhook_secret_set=bool(t.webhook_secret),
-        ingest_token_set=bool(t.ingest_token),
-        portal_service_token_set=bool(t.portal_service_token),
+        webhook_secret_set=webhook_set,
+        ingest_token_set=ingest_set,
+        portal_service_token_set=portal_set,
         webhook_secret=new_secret,
         ingest_token=new_token,
     )
@@ -53,23 +55,31 @@ def get_integration(tenant_id: str, db: Session = Depends(get_db),
     return _integration_config(db, tenant_id)
 
 
-@router.post("/integration/rotate", response_model=s.SecretRotateResult)
+@router.post("/integration/rotate", response_model=s.SecretRotateResult,
+             responses=s.own_code_refusals(404))
 def rotate_integration_secret(tenant_id: str, body: s.SecretRotateRequest,
                               db: Session = Depends(get_db),
                               user: CurrentUser = Depends(_ADMIN)):
     """Generate a new webhook secret, beacon ingest token, or portal service
     token. The value is returned once here and stored write-only; it cannot
     be read back later. Admins only (rotating invalidates the old value
-    immediately)."""
+    immediately). `code`: the code YOUR authenticator shows now (a wrong one
+    counts on your account).
+
+    The organisation is checked by its id and the value written by its id
+    (N3050): the column's type encrypts it as it is bound, and nothing of
+    the row is loaded or decrypted - so a secret this server cannot read
+    (another ENCRYPTION_KEY) can be replaced here, and the rest of the row
+    is left as it is."""
     enforce_tenant(user, tenant_id)
-    t = db.query(m.Tenant).filter_by(id=tenant_id).first()
-    if t is None:
-        raise HTTPException(404, "tenant not found")
+    _require_tenant(db, tenant_id)
     field = body.field  # already validated by SecretRotateRequest
     value = _secrets.token_urlsafe(32)
-    setattr(t, field, value)
-    _audit(db, tenant_id, user.email, "rotate_secret", {"field": field})
-    db.commit()
+    with two_step.own_code(db, user) as ask:                     # it commits
+        ask(body.code, "rotate_secret", organisation=tenant_id, field=field)
+        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values({field: value})
+                   .execution_options(synchronize_session=False))
+        _audit(db, tenant_id, user.email, "rotate_secret", {"field": field})
     return s.SecretRotateResult(tenant_id=tenant_id, field=field, value=value)
 
 
@@ -83,21 +93,20 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
     """Live inbound-event health by source (gophish / beacon). Operators and
     admins."""
     enforce_tenant(user, tenant_id)
-    t = db.query(m.Tenant).filter_by(id=tenant_id).first()
-    if t is None:
-        raise HTTPException(404, "tenant not found")
+    webhook_set, ingest_set = _secrets_set(db, tenant_id, m.Tenant.webhook_secret, m.Tenant.ingest_token)
 
     from datetime import timedelta
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=24)
 
     # Counted in the database - one row per (source, event type) - instead
-    # of loading every event the tenant ever received (audit M7).
+    # of loading every event the tenant ever received (audit M7); only the
+    # kinds this version knows (M3, N3010): another kind's row counts nowhere.
     ev = m.InteractionEvent
     source = ev.event_metadata["source"].as_string()
     rows = (db.query(source, ev.event_type, func.count(), func.max(ev.occurred_at),
                      func.sum(case((ev.occurred_at >= cutoff, 1), else_=0)))
-            .filter(ev.tenant_id == tenant_id)
+            .filter(ev.tenant_id == tenant_id, m.known_event_kinds())
             .group_by(source, ev.event_type))
 
     buckets: dict[str, dict] = {}
@@ -116,10 +125,12 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
                 overall_last = last
 
     # Always surface the two integration sources, even at zero, so the UI can
-    # render a "no traffic yet" state instead of an empty list. Anything else
-    # (seeded/synthetic events, which carry no integration source) is folded
-    # into a single "other" count - the panel is about live integration
-    # connectivity, not the demo data.
+    # render a "no traffic yet" state instead of an empty list. Every event
+    # received counts, row by row, GoPhish's sends among them (Phase 9c, D2);
+    # anything else (the events API's and imported events, seeded/synthetic
+    # ones, and a local run's own sends, landing page and inbox) came from
+    # neither and is folded into a single "other" count - the panel is about
+    # these two connections.
     sources = []
     for src in ("gophish", "beacon"):
         b = buckets.get(src, {"total": 0, "h24": 0, "last": None, "types": {}})
@@ -129,7 +140,8 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
     other_events = sum(b["total"] for src, b in buckets.items()
                        if src not in ("gophish", "beacon"))
 
-    total_campaigns = db.query(m.Campaign).filter_by(tenant_id=tenant_id).count()
+    # a local run is never linked to GoPhish: not one of the campaigns that could be (N3609)
+    total_campaigns = db.query(m.Campaign).filter_by(tenant_id=tenant_id).filter(not_a_local_run()).count()
     linked = db.query(m.Campaign).filter(
         m.Campaign.tenant_id == tenant_id,
         m.Campaign.external_ref.isnot(None),
@@ -138,8 +150,8 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
 
     return s.IntegrationStatusOut(
         tenant_id=tenant_id,
-        webhook_secret_set=bool(t.webhook_secret),
-        ingest_token_set=bool(t.ingest_token),
+        webhook_secret_set=webhook_set,
+        ingest_token_set=ingest_set,
         linked_campaigns=linked,
         total_campaigns=total_campaigns,
         sources=sources,

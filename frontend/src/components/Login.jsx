@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { login } from "../api.js";
-import { useLatest } from "../hooks.js";
+import { useLatest, useTypedSecret } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
 
 // Sign-in, first step: the password. A right one signs nobody in - it goes on
@@ -17,7 +17,8 @@ import AuthCard from "./AuthCard.jsx";
 // anew with its notice, so each one is told.
 export default function Login({ onStep, initialEmail = "", notice = "", noticeKind = "ok", onForgot }) {
   const [email, setEmail] = useState(initialEmail);
-  const [password, setPassword] = useState("");
+  const password = useTypedSecret();             // in its field alone, never in the page's HTML (N3536)
+  const [typed, setTyped] = useState(false);     // ... and here only whether one is typed
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -32,7 +33,7 @@ export default function Login({ onStep, initialEmail = "", notice = "", noticeKi
     setErr("");
     setBusy(true);
     try {
-      const step = await login(email, password);
+      const step = await login(email, password.read());
       if (current()) onStep(step);
     } catch (ex) {
       setErr(ex.message);
@@ -65,12 +66,12 @@ export default function Login({ onStep, initialEmail = "", notice = "", noticeKi
             required
             className="input"
             type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            ref={password.ref}
+            onChange={(e) => setTyped(e.target.value !== "")}
             autoComplete="current-password"
           />
         </div>
-        <button className="primary-btn" disabled={!email || !password} aria-disabled={busy || undefined}>
+        <button className="primary-btn" disabled={!email || !typed} aria-disabled={busy || undefined}>
           {busy ? <><span className="spinner" />Signing in...</> : "Sign in"}
         </button>
         <div className="err" role="alert">{err}</div>

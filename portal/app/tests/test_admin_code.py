@@ -130,7 +130,8 @@ def test_never_admitted_is_told_apart_with_its_reason(monkeypatch, why):
     (401, {"code": "not_for_the_portal", "why": "role"}),
     (403, ValueError("not JSON")), (403, ["set_up_first"]), (401, {"code": "set_up_first"}),
     (401, {"detail": "Stopped.", "code": "needs_approval"}), (422, {"code": "needs_approval"}),
-    (403, ["needs_approval"])])
+    (403, ["needs_approval"]),
+    (401, {"code": "two_step_unreadable"}), (403, ["two_step_unreadable"])])
 def test_every_other_refusal_is_the_one_refusal(monkeypatch, status_code, body):
     _answering(monkeypatch, status_code, body)
     with pytest.raises(pa.PAError) as refused:
@@ -173,6 +174,46 @@ def test_block_without_a_sentence_is_said_in_the_portals_own_words(client, monke
                                                "code": "needs_approval"})
     assert routes_employee.NEEDS_APPROVAL == STOPPED                  # the same words in both apps
     assert _sessions() == 0 and "set-cookie" not in r.headers
+
+
+# --- an authenticator key PhishAwareness cannot read (N3760) ------------------------------
+# PhishAwareness's own sentence (api/two_step.py UNREADABLE)
+UNREADABLE = ("Your two-step sign-in cannot be read on this server - ask an administrator to reset it. "
+              "One of your recovery codes still signs you in.")
+
+
+@pytest.mark.parametrize("said", [UNREADABLE, "Unreadable - in PhishAwareness's own words, as they come."])
+def test_an_unreadable_authenticator_is_said_in_phishawareness_words(client, monkeypatch, said):
+    """The password was right and no code was checked: "incorrect email, password or code" sent the
+    administrator round in circles, and typing them again could not help."""
+    sent = _answering(monkeypatch, 403, {"detail": said, "code": "two_step_unreadable"})
+    r = client.post(LOGIN, json={**WHO, "code": "123456"})
+    assert sent["url"].endswith("/api/v1/auth/verify")               # the real call was made
+    assert (r.status_code, r.json()) == (403, {"detail": said, "code": "two_step_unreadable"})
+    assert _sessions() == 0 and "set-cookie" not in r.headers
+
+
+@pytest.mark.parametrize("detail", [{}, {"detail": ""}, {"detail": "  "}, {"detail": ["a", "list"]},
+                                    {"detail": None}])
+def test_an_unreadable_authenticator_without_a_sentence_is_said_in_the_portals_words(client, monkeypatch,
+                                                                                     detail):
+    """... which are the same ones: an employee hears them for their own (two_step.UNREADABLE)."""
+    _answering(monkeypatch, 403, {**detail, "code": "two_step_unreadable"})
+    r = client.post(LOGIN, json={**WHO, "code": "123456"})
+    assert (r.status_code, r.json()) == (403, {"detail": UNREADABLE, "code": "two_step_unreadable"})
+
+
+def test_an_unreadable_authenticator_tells_no_more_than_phishawareness_says(client, monkeypatch, caplog):
+    """Whatever else stands in that answer stays here; nothing is counted or ended, and the log names neither
+    the account nor what was typed."""
+    ended = []
+    monkeypatch.setattr(pa, "portal_logout", lambda *a, **k: ended.append(a))
+    _answering(monkeypatch, 403, {"detail": UNREADABLE, "code": "two_step_unreadable", "why": "role",
+                                  "tries_left": 3, "until": "2027-01-01T00:00:00+00:00"})
+    r = client.post(LOGIN, json={"email": WHO["email"], "password": "Kettle-Harbor-93", "code": "654321"})
+    assert r.json() == {"detail": UNREADABLE, "code": "two_step_unreadable"}
+    assert ended == [] and _sessions() == 0
+    assert not any(typed in caplog.text for typed in (WHO["email"], "Kettle-Harbor-93", "654321"))
 
 
 def test_block_is_told_apart_with_its_sentence(monkeypatch):

@@ -5,23 +5,38 @@ from __future__ import annotations
 
 import csv
 import io
+from array import array
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
+from sqlalchemy import insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
-from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant
+from app.api.manage.common import (
+    _ANY,
+    _MANAGE,
+    _audit,
+    _require_tenant,
+    hold_for_delete,
+    written_or_gone,
+)
 from app.api.schemas import _FORBIDDEN_KEYS
 from app.api.security import CurrentUser, dept_filter_for, enforce_tenant
+from app.api.uploads import column_names, csv_lines, csv_rows
 from app.db import models as m
-from app.db.base import NulInText, _holds_nul, get_db
+from app.db.base import _holds_nul, get_db
+from app.db.narrowed import of_tenant
+from app.integrations import removed
 from app.tenancy import lock_roster
 
 router = APIRouter()
+
+# the columns of a roster CSV
+_ROSTER_COLUMNS = ("full_name", "email", "department", "job_title", "manager_email", "seniority_level")
 
 # a roster file holding a NUL character - the FILE's, refused whole, its row named (review C56b-3, N2014)
 NUL_IN_ROW = ("Row {row} of the file holds a NUL character (0x00), which cannot be imported - nothing was "
@@ -29,6 +44,16 @@ NUL_IN_ROW = ("Row {row} of the file holds a NUL character (0x00), which cannot 
 NUL_IN_HEADER = ("Row 1 of the file, its column names, holds a NUL character (0x00) - a file saved as UTF-16 "
                  "has one after every letter. Save the file as CSV UTF-8 and import it again; nothing was "
                  "imported.")
+
+# what one file may hold (be-data-5 and the annex's row D17; design call N3777): its rows, and how many of
+# them may be refused before it is no roster. Phase 9b measured 12,000 people as a large organisation
+MAX_ROWS = 50_000
+MAX_REFUSED = 1_000
+ERRORS_SAID = 50
+TOO_MANY_ROWS = ("The file holds more than {most:,} rows, so nothing was imported. Split it into smaller "
+                 "files and import them one after the other.")
+NO_ROSTER = ("More than {most:,} rows of the file cannot be imported, so nothing was imported: this does not "
+             "look like a roster file. The first of them - {first}")
 
 
 # ============================================================
@@ -92,6 +117,9 @@ def update_employee(tenant_id: str, employee_id: str, body: s.EmployeeUpdate,
         lock_roster(db, tenant_id)        # only an address change can clash
         if db.query(m.Employee).filter_by(tenant_id=tenant_id, email=body.email).first():
             raise HTTPException(409, f"email {body.email} already in use")
+        before = db.query(m.Employee.email).filter_by(id=employee_id).scalar()      # as it is under the lock
+        if before:                  # else deleted meanwhile: their 404 below
+            removed.address_changed(db, tenant_id, user.email, employee_id, before)
         e.email = body.email
     for attr in ("full_name", "department", "job_title", "manager_email",
                  "office_location", "primary_tools"):
@@ -104,31 +132,41 @@ def update_employee(tenant_id: str, employee_id: str, body: s.EmployeeUpdate,
         e.active = body.active
         e.deactivated_at = None if body.active else datetime.now(timezone.utc)
     _audit(db, tenant_id, user.email, "update_employee", {"id": employee_id})
-    try:
-        db.commit()
+    try:                     # the person deleted meanwhile: their 404 (Phase 9c, H-b)
+        written_or_gone(db, select(m.Employee.id).where(m.Employee.id == employee_id), "employee not found")
     except IntegrityError:   # lost a race with a concurrent change to the same email
         db.rollback()
         raise HTTPException(409, f"email {body.email} already in use") from None
+    # the answer is read before the commit, while the person's row is held: a delete waits for it
     db.refresh(e)
-    return _emp_out(e)
+    out = _emp_out(e)
+    db.commit()
+    return out
 
 
 @router.delete("/employees/{employee_id}")
 def delete_employee(tenant_id: str, employee_id: str,
                     db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
     enforce_tenant(user, tenant_id)
-    # a sync adding this person's targets or scores meanwhile would fail on the
-    # foreign key - or deadlock with this delete
-    lock_roster(db, tenant_id)
-    e = db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).first()
-    if not e:
-        raise HTTPException(404, "employee not found")
-    db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
-    db.query(m.CampaignTarget).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
-    db.query(m.CampaignScoreRow).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
-    db.query(m.EmployeeScoreRow).filter_by(tenant_id=tenant_id, employee_id=employee_id).delete()
-    db.delete(e)
-    _audit(db, tenant_id, user.email, "delete_employee", {"id": employee_id})
+    # Every row it takes, held before its first DELETE (Phase 9c, F-d; common.hold_for_delete): the
+    # organisation's - a sync adding this person's targets or scores meanwhile would fail on the foreign key,
+    # or deadlock with this delete -, their targets, then theirs. No event of theirs is stored from there on.
+    t = m.CampaignTarget
+    person = select(m.Employee.id).where(m.Employee.tenant_id == tenant_id, m.Employee.id == employee_id)
+    # Searched by the person, never by the organisation (N3725): SQLite walked all of its targets, events and
+    # scores for one person's, and every other writer waits until this commits.
+    hold_for_delete(db, tenant_id, person, select(t.id).where(of_tenant(t.tenant_id, tenant_id),
+                                                              t.employee_id == employee_id),
+                    "employee not found")
+    marks = removed.marks_of(db, tenant_id, employee_id)    # by which a GoPhish sync knows them (N3860)
+    # their local runs' messages go with their targets, by the database's cascade (Phase 9c, R7; decision 44)
+    for of in (m.InteractionEvent, t, m.CampaignScoreRow, m.EmployeeScoreRow):
+        db.query(of).filter(of_tenant(of.tenant_id, tenant_id),
+                            of.employee_id == employee_id).delete(synchronize_session=False)
+    # a statement, not the ORM's delete of the object: that one took every event left that names the person,
+    # another organisation's too (N3726)
+    db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).delete(synchronize_session=False)
+    _audit(db, tenant_id, user.email, "delete_employee", {"id": employee_id, "removed": marks})
     db.commit()
     return {"deleted": employee_id}
 
@@ -139,7 +177,9 @@ async def import_roster(tenant_id: str, file: UploadFile = File(...),
     """Bulk-load employees from CSV. Columns:
     full_name,email,department,job_title[,manager_email,seniority_level]
     Existing employees (matched by email) are updated; new ones are created.
-    Credential-like columns are rejected."""
+    A column named exactly like a credential (password, pin, otp, token...)
+    refuses the file; any other the import does not know, `user_password` too,
+    is left out."""
     enforce_tenant(user, tenant_id)
     from app.api.uploads import read_upload_capped
     raw = (await read_upload_capped(file)).decode("utf-8-sig", errors="replace")
@@ -148,14 +188,21 @@ async def import_roster(tenant_id: str, file: UploadFile = File(...),
     return await run_in_threadpool(_import_rows, db, tenant_id, raw, user)
 
 
-def _first_nul(reader) -> int | None:
+def _first_nul(raw: str, filled: array | None = None) -> int | None:
     """The row of the file - its column names are row 1 - where the first NUL
-    character (0x00) is, or None: read through before anything is applied."""
-    if _holds_nul(reader.fieldnames or []):
-        return 1
-    for number, row in enumerate(reader, start=2):
+    character (0x00) is, or None: read through before anything is applied, in
+    every cell there is - one that a second column of its name hides too (N3736).
+    A file of more than MAX_ROWS rows is refused here, before it is read on. A row
+    of empty cells is none, as an empty line is none: a spreadsheet saves some
+    below its list (N3870). `filled` gets the numbers of the others."""
+    filled = array("L") if filled is None else filled
+    for number, row in enumerate(csv_lines(raw), start=1):
         if _holds_nul(row):
             return number
+        if any(cell.strip() for cell in row):
+            filled.append(number)
+        if len(filled) > MAX_ROWS + 1:      # row 1 is the column names
+            raise HTTPException(422, TOO_MANY_ROWS.format(most=MAX_ROWS))
     return None
 
 
@@ -166,12 +213,11 @@ def _import_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.ImportRes
     # imported (review C56b-3, N2014). Found in the file, not at the statement:
     # a known person's row is written only at a later row's flush, or at the end.
     # A file saved as UTF-16 has one after every letter - its column names say so.
-    row = _first_nul(csv.DictReader(io.StringIO(raw)))
+    filled = array("L")
+    row = _first_nul(raw, filled)
     if row is not None:
         raise HTTPException(422, NUL_IN_HEADER if row == 1 else NUL_IN_ROW.format(row=row))
-    lock_roster(db, tenant_id)
-    reader = csv.DictReader(io.StringIO(raw))
-    headers = {h.strip().lower() for h in (reader.fieldnames or [])}
+    headers = set(column_names(raw))
     bad = headers & _FORBIDDEN_KEYS
     if bad:
         raise HTTPException(400, f"credential-like columns not accepted: {sorted(bad)}")
@@ -179,64 +225,85 @@ def _import_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.ImportRes
     if not required <= headers:
         raise HTTPException(400, f"CSV missing required columns: {sorted(required - headers)}")
 
-    created = updated = skipped = 0
-    errors: list[str] = []
-    for i, row in enumerate(reader, start=2):
+    people, skipped, errors = _checked(raw, filled)
+    # Only now, with every row checked, the organisation's lock - on SQLite the
+    # whole database's write lock: nobody of any organisation signs in while it
+    # is held (be-data-5; N3778)
+    lock_roster(db, tenant_id)
+    created, updated = _write_people(db, tenant_id, people)
+    _audit(db, tenant_id, user.email, "import_roster",
+           {"created": created, "updated": updated, "skipped": skipped})
+    db.commit()
+    return s.ImportResult(created=created, updated=updated, skipped=skipped, errors=errors)
+
+
+def _checked(raw: str, filled: array) -> tuple[list[dict], int, list[str]]:
+    """The file's rows as the people they name - those of the numbers `filled`, the others hold nothing in any
+    column (_first_nul); how many were refused; what is wrong with the first ERRORS_SAID of those. Above
+    MAX_REFUSED the file is refused whole."""
+    people: list[dict] = []
+    skipped, errors = 0, []
+    numbers = (n for n in filled if n > 1)          # in the file's order; row 1 is the column names
+    wanted = next(numbers, None)
+    for i, row in enumerate(csv_rows(raw, _ROSTER_COLUMNS), start=2):
+        if i != wanted:
+            continue
+        wanted = next(numbers, None)
+        # Validate through the same EmployeeCreate schema the manual
+        # add-employee endpoint uses, so a CSV row is held to exactly
+        # the same length caps and seniority enum as a hand-typed one -
+        # this used to be a hand-rolled subset of those checks (presence
+        # only, no max_length) that could silently truncate at the DB
+        # column limit instead of reporting a clear per-row error.
         try:
-            # Validate through the same EmployeeCreate schema the manual
-            # add-employee endpoint uses, so a CSV row is held to exactly
-            # the same length caps and seniority enum as a hand-typed one -
-            # this used to be a hand-rolled subset of those checks (presence
-            # only, no max_length) that could silently truncate at the DB
-            # column limit instead of reporting a clear per-row error.
-            try:
-                data = s.EmployeeCreate(
-                    full_name=(row.get("full_name") or "").strip(),
-                    email=(row.get("email") or "").strip(),
-                    department=(row.get("department") or "").strip(),
-                    job_title=(row.get("job_title") or "").strip(),
-                    manager_email=(row.get("manager_email") or "").strip() or None,
-                    seniority_level=(row.get("seniority_level") or "").strip() or None,
-                )
-            except ValidationError as ve:
-                skipped += 1
+            data = s.EmployeeCreate(
+                full_name=(row.get("full_name") or "").strip(),
+                email=(row.get("email") or "").strip(),
+                department=(row.get("department") or "").strip(),
+                job_title=(row.get("job_title") or "").strip(),
+                manager_email=(row.get("manager_email") or "").strip() or None,
+                seniority_level=(row.get("seniority_level") or "").strip() or None,
+            )
+        except ValidationError as ve:
+            skipped += 1
+            if len(errors) < ERRORS_SAID:
                 detail = "; ".join(
                     f"{'.'.join(str(p) for p in e['loc']) or 'value'}: {e['msg']}"
                     for e in ve.errors())
                 errors.append(f"row {i}: {detail}")
-                continue
+            if skipped > MAX_REFUSED:
+                raise HTTPException(422, NO_ROSTER.format(most=MAX_REFUSED, first=errors[0])) from None
+            continue
+        people.append({"full_name": data.full_name, "email": data.email, "department": data.department,
+                       "job_title": data.job_title, "manager_email": data.manager_email,
+                       "seniority_level": m.SeniorityLevel(data.seniority_level)
+                       if data.seniority_level else None})
+    return people, skipped, errors
 
-            existing = db.query(m.Employee).filter_by(
-                tenant_id=tenant_id, email=data.email).first()
-            if existing:
-                existing.full_name = data.full_name
-                existing.department = data.department
-                existing.job_title = data.job_title
-                existing.manager_email = data.manager_email
-                if data.seniority_level:
-                    existing.seniority_level = m.SeniorityLevel(data.seniority_level)
-                updated += 1
-            else:
-                db.add(m.Employee(
-                    tenant_id=tenant_id, full_name=data.full_name, email=data.email,
-                    department=data.department, job_title=data.job_title,
-                    manager_email=data.manager_email,
-                    seniority_level=m.SeniorityLevel(data.seniority_level)
-                    if data.seniority_level else None))
-                # sessions don't autoflush: without this, a later row with the
-                # same email wouldn't see this one and would add a duplicate
-                db.flush()
-                created += 1
-        except NulInText:        # not this row's - the file's NULs were refused above (N2014)
-            raise
-        except Exception as ex:  # keep going; report the row
-            skipped += 1
-            errors.append(f"row {i}: {type(ex).__name__}")
-    _audit(db, tenant_id, user.email, "import_roster",
-           {"created": created, "updated": updated, "skipped": skipped})
-    db.commit()
-    return s.ImportResult(created=created, updated=updated, skipped=skipped,
-                          errors=errors[:50])
+
+def _write_people(db, tenant_id: str, people: list[dict]) -> tuple[int, int]:
+    """`people` on record, in the file's order, under the organisation's lock: (how many rows made somebody,
+    how many updated somebody - known, or made by an earlier row of the file). The roster is read once and
+    everything is written in two statements, not one of each a row (N3778)."""
+    e = m.Employee
+    fields = ("full_name", "department", "job_title", "manager_email", "seniority_level")
+    known = {r.email: r for r in db.query(e.id, e.email, *(getattr(e, f) for f in fields))
+             .filter(e.tenant_id == tenant_id)}
+    wanted: dict[str, dict] = {}
+    for person in people:
+        before = wanted.get(person["email"]) or known.get(person["email"])
+        if person["seniority_level"] is None and before is not None:      # not said: as it is
+            level = before["seniority_level"] if isinstance(before, dict) else before.seniority_level
+            person = {**person, "seniority_level": level}
+        wanted[person["email"]] = person
+    new = [{"tenant_id": tenant_id, **person} for email, person in wanted.items() if email not in known]
+    changed = [{"id": known[email].id, **{f: person[f] for f in fields}} for email, person in wanted.items()
+               if email in known and any(person[f] != getattr(known[email], f) for f in fields)]
+    if new:
+        db.execute(insert(e), new)
+    if changed:
+        db.execute(update(e), changed)
+    return len(new), len(people) - len(new)
 
 
 # ============================================================

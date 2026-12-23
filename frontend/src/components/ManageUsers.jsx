@@ -1,18 +1,26 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  DEV_OUTBOX_URL, deleteUser, inviteUser, listUsers, resendInvite, sendResetLink, updateUser,
+  deleteUser, inviteUser, listUsers, resendInvite, sendResetLink, updateUser,
 } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
+import { refusalText } from "../twoStep.js";
+import CodeDialog from "./CodeDialog.jsx";
+import OwnCode, { useOwnCode } from "./OwnCode.jsx";
 import ResetTwoStep from "./ResetTwoStep.jsx";
 import ScrollBox from "./ScrollBox.jsx";
 
 // The console accounts of one organisation. People are INVITED: the emailed
 // link lets them choose their own password - nobody is ever given one
-// (Phase 5b). Organisation administrators are the super administrator's to
-// manage (audit N7); nobody acts on their own account here. The table also
-// says who has set two-step sign-in up (Phase 6b) - and an administrator can
-// reset a lost one, behind a code of their own authenticator (ResetTwoStep).
+// (Phase 5b). An invitation needs a code of the administrator's own
+// authenticator (OwnCode); one sent again needs none: a code confirmed its
+// address. A role that ranks higher than the account's present one needs a
+// code too (CodeDialog); any other Save needs none. Organisation
+// administrators are the super administrator's to manage (audit N7); nobody
+// acts on their own account here. The table also says who has set two-step
+// sign-in up (Phase 6b) - and an administrator can reset a lost one, behind
+// a code of their own authenticator (ResetTwoStep).
 const ROLE_NAMES = { org_admin: "Organisation admin", operator: "Operator", dept_viewer: "Department viewer" };
+const RANKS = ["dept_viewer", "operator", "org_admin"];        // lowest first, as the server ranks them
 const STATUS_NAMES = { invited: "Invited", active: "Active", disabled: "Disabled" };
 const blank = { email: "", role: "operator", department_scope: "" };
 
@@ -24,9 +32,11 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
   const [sent, setSent] = useState(null);           // {text, outbox} - the last email that went out
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
+  const own = useOwnCode();
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState("");       // "<action>:<user id>" in progress
   const [editing, setEditing] = useState(null);     // {id, role, department_scope}
+  const [raising, setRaising] = useState(null);     // the row in edit whose new, higher role waits for the code
   const [resetting, setResetting] = useState(null); // the row whose two-step sign-in is being reset
   const latest = useLatest();
   const heading = useRef(null);       // "Try again": the focus stays on the panel
@@ -64,16 +74,19 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
     e.preventDefault();
     if (busy) return;
     const from = document.activeElement;
-    setBusy(true); setErr(""); setSent(null);
+    setBusy(true); setErr(""); setSent(null); own.sending();
     try {
       const body = { email: form.email, role: form.role };
       if (form.role === "dept_viewer") body.department_scope = form.department_scope;
-      const res = await inviteUser(tenantId, body);
+      const res = await inviteUser(tenantId, body, own.read());
       setSent({ text: `Invitation sent to ${res.email}.`, outbox: res.outbox });
-      setForm(blank); setShowForm(false);
+      setForm(blank); setShowForm(false); own.drop();
       if (focusIsStill(from)) toggle.current?.focus();
       load();
-    } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
+    } catch (ex) {
+      setErr(refusalText(ex));
+      own.refused(ex, from);
+    } finally { setBusy(false); }
   }
 
   // One row action at a time; its answer (or refusal) goes to the banners.
@@ -131,15 +144,42 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
       if (focusIsStill(from)) message.current?.focus();
     });
   }
-  const save = () => act(`edit:${editing.id}`, async () => {
-    const from = document.activeElement;
-    // a department only for a viewer; any other role clears it (never a stale one)
-    const department_scope = editing.role === "dept_viewer" ? editing.department_scope : "";
-    await updateUser(tenantId, editing.id, { role: editing.role, department_scope });
-    if (focusIsStill(from)) focusNext.current = `edit:${editing.id}`;
-    setEditing(null);
-    await load();
-  });
+  // what Save sends: a department only for a viewer; any other role clears it (never a stale one)
+  const change = () => ({ role: editing.role,
+                          department_scope: editing.role === "dept_viewer" ? editing.department_scope : "" });
+  function save(u) {
+    if (rowBusy) return;
+    if (RANKS.indexOf(editing.role) > RANKS.indexOf(u.role)) {
+      setErr(""); setSent(null);
+      setRaising(u);
+      return;
+    }
+    act(`edit:${u.id}`, async () => {
+      const from = document.activeElement;
+      try {
+        await updateUser(tenantId, u.id, change());
+      } catch (ex) {
+        // a raise after all: the row was older than the account. Read again, the next Save asks for the code
+        if (ex.status === 422) await load();
+        throw ex;
+      }
+      if (focusIsStill(from)) focusNext.current = `edit:${u.id}`;
+      setEditing(null);
+      await load();
+    });
+  }
+  async function raise(code) {
+    const { id, email } = raising;
+    const to = change();
+    await updateUser(tenantId, id, to, code);       // refused: the dialog says it
+    setRaising(null);            // the dialog goes: the focus is back on the row's Save ...
+    act(`edit:${id}`, async () => {
+      await load();              // ... which goes only then: the focus never passes over the top of the page
+      if (focusIsStill(targets.current[`save:${id}`])) focusNext.current = `edit:${id}`;
+      setEditing(null);
+      setSent({ text: `The role of ${email} is now ${ROLE_NAMES[to.role]}.` });
+    });
+  }
 
   const needsDept = form.role === "dept_viewer" && !form.department_scope.trim();
   return (
@@ -148,7 +188,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
         <h2 ref={heading} tabIndex={-1} id={headId}>Console users</h2>
         <div className="section-actions">
           <button className="btn btn-xs" ref={toggle} aria-expanded={showForm} aria-controls="invite-form"
-                  onClick={() => setShowForm((v) => !v)}>
+                  onClick={() => { setShowForm((v) => !v); own.drop(); }}>
             {showForm ? "Cancel" : "+ Invite user"}
           </button>
         </div>
@@ -172,9 +212,11 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
                 <span id="invite-dept-hint" className="faint" style={{ fontSize: 11 }}>
                   A department viewer sees only this department.</span></div>
             )}
+            <OwnCode id="invite-code" own={own} errId="users-err" />
           </div>
           <div className="form-actions">
-            <button className="btn btn-primary" disabled={!form.email || needsDept} aria-disabled={busy || undefined}>
+            <button className="btn btn-primary" disabled={!form.email || needsDept || !own.typed}
+                    aria-disabled={busy || undefined}>
               {busy ? "Sending..." : "Send invitation"}
             </button>
             <span className="faint" style={{ fontSize: 12 }}>
@@ -188,11 +230,10 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
       <div role="status" ref={message} tabIndex={-1} className={sent ? "banner banner-ok" : undefined}>
         {sent?.text}
         {sent?.outbox && (
-          <> Development server: it is in the{" "}
-            <a href={DEV_OUTBOX_URL} target="_blank" rel="noopener noreferrer">dev outbox</a>, not sent.</>
+          <> Development server: the email was saved as a file, not sent. The server console names the file.</>
         )}
       </div>
-      <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
+      <div role="alert" id="users-err" className={err ? "banner banner-error" : undefined}>{err}</div>
 
       {/* the table scrolls in a named box the keyboard reaches (T1) */}
       <ScrollBox className="panel-body" style={{ padding: 0 }} labelledBy={headId}>
@@ -258,7 +299,8 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
                         !self && <span className="faint" style={{ fontSize: 11 }}>Managed by the super administrator</span>
                       ) : edit ? (
                         <>
-                          <button key="save" className="btn btn-xs btn-primary" onClick={save} {...rowBtn}
+                          <button key="save" className="btn btn-xs btn-primary" {...rowBtn}
+                                  ref={target(`save:${u.id}`)} onClick={() => save(u)}
                                   disabled={edit.role === "dept_viewer" && !edit.department_scope.trim()}>
                             {rowBusy === `edit:${u.id}` ? "Saving..." : "Save"}</button>
                           <button key="cancel" className="btn btn-xs" {...rowBtn} onClick={() => stopEditing(u.id)}>
@@ -292,6 +334,13 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
           </table>
         )}
       </ScrollBox>
+      {raising && (
+        <CodeDialog key={raising.id} title={`Raise the role of ${raising.email}?`} submit="Raise role"
+                    busyWith="Raising..." work={raise} onCancel={() => setRaising(null)}>
+          <strong>{raising.email}</strong> goes from {ROLE_NAMES[raising.role]} to {ROLE_NAMES[editing.role]}
+          {raising.status === "active" && ", is signed out everywhere and signs in again with the new role"}.
+        </CodeDialog>
+      )}
       {resetting && (
         <ResetTwoStep key={resetting.id} tenantId={tenantId} user={resetting} onDone={resetDone}
                       onCancel={() => setResetting(null)} />

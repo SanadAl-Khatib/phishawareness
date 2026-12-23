@@ -17,6 +17,8 @@ from app.api.security import hash_password, verify_password
 from app.db import legacy_schema
 from app.db.migrate import alembic_config
 
+BEFORE_SECRETS = "f6a7b8c9d0e1"
+SECRETS_ENCRYPTED = "a7b8c9d0e1f2"
 ACCOUNTS = "c5d6e7f8a9b0"
 ADDRESSES = "d6e7f8a9b0c1"
 SESSIONS = "e7f8a9b0c1d2"
@@ -28,6 +30,11 @@ NEW_DEVICES = "d2e3f4a5b6c7"
 LIST_INDEXES = "e3f4a5b6c7d8"
 COUNTRY_LOOKUP_DAYS = "a5b6c7d8e9f0"
 PORTAL_READS = "b6c7d8e9f0a1"
+CAMPAIGN_ALERTS_SEEN = "c7d8e9f0a1b2"
+SCORES_ENGAGED = "d8e9f0a1b2c3"
+AI_PROVIDER = "e9f0a1b2c3d4"          # Phase 9c, S1: the AI provider's three tables
+LOCAL_RUNS = "f0a1b2c3d4e5"           # Phase 9c, S2: the local runs' three tables
+NEW_MODEL_DEFAULT = "a2b3c4d5e6f7"    # Phase 9c, F-a: a new AI provider row starts with Claude Sonnet 5.5
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -707,3 +714,393 @@ def the_portal_reads_downgrade_drops_only_them(eng):
     with eng.connect() as c:
         assert c.execute(text("SELECT portal_read_at FROM sign_in_countries")).scalar() is None
         assert "ix_sign_in_allowances_user_id" in _index_names(c, "sign_in_allowances")
+
+
+# --- Phase 9b's fix pass (the manager's N2926) -----------------------------------------------------
+def the_count_of_campaigns_engaged_starts_unknown_and_its_downgrade_drops_only_it(eng):
+    """Phase 9b's fix pass (N2926 - the manager's F2): employee_scores.campaigns_engaged - of the person's
+    scored campaigns, those engaged with, stored with the scores at each recompute. NULL - not known - in
+    every row the upgrade finds: the portal's sync then goes by campaigns_scored until the organisation's
+    next recompute (N2921). downgrade(): the column goes; every stored score stays, and so does the one
+    row a person (its unique index) - and it upgrades again, the count unknown."""
+    _upgrade(eng, CAMPAIGN_ALERTS_SEEN)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _insert(c, "employees", {"id": "e1", "tenant_id": "t1", "full_name": "Ann", "email": "ann@acme.test",
+                                 "department": "Finance", "job_title": "Clerk", "created_at": _NOW})
+        _insert(c, "employee_scores", {"id": "s1", "tenant_id": "t1", "employee_id": "e1", "hrs": 60.0,
+                                       "hrs_band": "High", "susceptibility_index": 40.0, "org_risk": 60.0,
+                                       "campaigns_scored": 3, "summary": "kept", "computed_at": _NOW})
+    _upgrade(eng, SCORES_ENGAGED)
+    with eng.connect() as c:
+        found = c.execute(text("SELECT campaigns_scored, campaigns_engaged FROM employee_scores")).one()
+        assert tuple(found) == (3, None)
+    with eng.begin() as c:
+        c.execute(text("UPDATE employee_scores SET campaigns_engaged = 2"))
+    _downgrade(eng, CAMPAIGN_ALERTS_SEEN)
+    with eng.connect() as c:
+        assert "campaigns_engaged" not in _columns(c, "employee_scores")
+        kept = c.execute(text("SELECT id, employee_id, hrs, hrs_band, campaigns_scored, summary "
+                              "FROM employee_scores")).one()
+        assert tuple(kept) == ("s1", "e1", 60.0, "High", 3, "kept")
+        assert "uq_employee_scores_tenant_employee" in _index_names(c, "employee_scores")
+    _upgrade(eng, SCORES_ENGAGED)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT campaigns_engaged FROM employee_scores")).scalar() is None
+        assert "uq_employee_scores_tenant_employee" in _index_names(c, "employee_scores")
+
+
+# --- Phase 9c, S1: the AI provider (PLAN_PHASE9C_BUILD.md section 3, migration 1) ---------------------
+def _foreign_keys(c, table):
+    return sorted((tuple(k["constrained_columns"]), k["referred_table"], tuple(k["referred_columns"]),
+                   k["options"].get("ondelete")) for k in inspect(c).get_foreign_keys(table))
+
+
+def _counts(c, *tables):
+    return [c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in tables]
+
+
+def _under_another_key(value: str) -> str:
+    """`value` encrypted under a key this server does not hold - as a test's key or an older install's
+    leaves it."""
+    from cryptography.fernet import Fernet
+    return Fernet(Fernet.generate_key()).encrypt(value.encode()).decode()
+
+
+AI_TABLES = ("ai_provider", "ai_provider_tenants", "ai_days")
+
+
+def the_ai_provider_tables_and_their_downgrade_drop_only_them(eng):
+    """Phase 9c, S1 (section 3; SR-12, BD-25): ai_provider - one row for the whole install, whose id is always
+    "install" (a second first save meets the primary key), with the model and the three caps as its defaults;
+    ai_provider_tenants - one tick an organisation, of an organisation that exists, gone with it; ai_days -
+    one row a (UTC) day, its counts starting at 0. downgrade(): the three tables go - without decrypting the
+    key, stored here under a key this server does not hold (a decrypting downgrade stopped the cycle on rows
+    saved under a test key)
+    - and every organisation, account, campaign and stored score stays; it upgrades again, empty."""
+    from datetime import date
+
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, SCORES_ENGAGED)
+    with eng.begin() as c:
+        _add_tenant(c)                                                    # t1
+        _insert(c, "tenants", {"id": "t2", "name": "Beta", "created_at": _NOW})
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _insert(c, "campaigns", {"id": "c1", "tenant_id": "t1", "name": "Spring", "tier": 2,
+                                 "status": "running",
+                                 "attack_vector": "credential_harvest", "created_at": _NOW})
+        _insert(c, "employees", {"id": "e1", "tenant_id": "t1", "full_name": "Ann", "email": "ann@acme.test",
+                                 "department": "Finance", "job_title": "Clerk", "created_at": _NOW})
+        _insert(c, "employee_scores", {"id": "s1", "tenant_id": "t1", "employee_id": "e1", "hrs": 60.0,
+                                       "hrs_band": "High", "susceptibility_index": 40.0, "org_risk": 60.0,
+                                       "campaigns_scored": 3, "campaigns_engaged": 2, "computed_at": _NOW})
+    _upgrade(eng, AI_PROVIDER)
+    with eng.connect() as c:
+        assert set(AI_TABLES) <= set(inspect(c).get_table_names())
+        assert [inspect(c).get_pk_constraint(t)["constrained_columns"] for t in AI_TABLES] == [
+            ["id"], ["tenant_id"], ["day"]]
+        assert _foreign_keys(c, "ai_provider") == [] and _foreign_keys(c, "ai_days") == []
+        assert _foreign_keys(c, "ai_provider_tenants") == [(("tenant_id",), "tenants", ("id",), "CASCADE")]
+    key = _under_another_key("sk-ant-api03-" + "k" * 90)
+    with eng.begin() as c:
+        _insert(c, "ai_provider", {"id": "install", "api_key": key, "updated_at": _NOW})
+        for tenant in ("t1", "t2"):
+            _insert(c, "ai_provider_tenants", {"tenant_id": tenant, "ticked_at": _NOW,
+                                               "ticked_by": "root@acme.test"})
+        _insert(c, "ai_days", {"day": date(2026, 12, 19)})
+    with eng.connect() as c:
+        row = c.execute(text("SELECT provider, model, per_run_cap, daily_draft_cap, daily_cost_cap_cents, "
+                             "api_key, key_set_at, last_test_at, call_slot_a_at, call_slot_b_at "
+                             "FROM ai_provider")).one()
+        assert tuple(row) == ("anthropic", "claude-opus-5-5", 10, 50, 500, key, None, None, None, None)
+        day = c.execute(text("SELECT drafts, cost_micro_usd, reserved_micro_usd FROM ai_days")).one()
+        assert tuple(day) == (0, 0, 0)
+    tick = {"ticked_at": _NOW, "ticked_by": "x"}
+    for table, cols in (("ai_provider", {"id": "install", "updated_at": _NOW}),      # one row, the install's
+                        ("ai_provider_tenants", {"tenant_id": "t1", **tick}),          # one tick a tenant
+                        ("ai_provider_tenants", {"tenant_id": "gone", **tick}),        # of a real one
+                        ("ai_days", {"day": date(2026, 12, 19)})):                           # one row a day
+        with pytest.raises(IntegrityError), eng.begin() as c:
+            _insert(c, table, cols)
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM tenants WHERE id = 't2'"))             # its tick goes with it
+    with eng.connect() as c:
+        assert c.execute(text("SELECT tenant_id FROM ai_provider_tenants")).scalars().all() == ["t1"]
+    _downgrade(eng, SCORES_ENGAGED)
+    with eng.connect() as c:
+        assert not set(AI_TABLES) & set(inspect(c).get_table_names())
+        assert _counts(c, "tenants", "users", "campaigns", "employees") == [1, 1, 1, 1]
+        kept = c.execute(text("SELECT id, hrs, campaigns_scored, campaigns_engaged "
+                              "FROM employee_scores")).one()
+        assert tuple(kept) == ("s1", 60.0, 3, 2)
+    _upgrade(eng, AI_PROVIDER)
+    with eng.connect() as c:
+        assert _counts(c, *AI_TABLES) == [0, 0, 0]
+
+
+# --- Phase 9c, S2: the local runs (PLAN_PHASE9C_BUILD.md section 3, migration 2) ---------------------
+RUN_TABLES = ("sim_runs", "ai_drafts", "sim_messages")
+# BD-22: an index on each key a cascade or a read searches by - never one repeating a composite's first column
+# (the one message a person and run covers sim_messages.campaign_id); the same names in the models
+RUN_INDEXES = {
+    "sim_runs": {"ix_sim_runs_tenant_id"},
+    "ai_drafts": {"ix_ai_drafts_campaign_id", "ix_ai_drafts_tenant_id", "ix_ai_drafts_kept_from_id"},
+    "sim_messages": {"uq_sim_messages_campaign_employee", "ix_sim_messages_target_id",
+                     "ix_sim_messages_employee_id", "ix_sim_messages_draft_id"},
+}
+_BODY = '{"greeting": "Hello Ann", "paragraphs": ["Please check."], "button_label": "Open", "sign_off": "IT"}'
+
+
+def _add_person(c, eid):
+    _insert(c, "employees", {"id": eid, "tenant_id": "t1", "full_name": eid.title(),
+                             "email": f"{eid}@acme.test",
+                             "department": "Finance", "job_title": "Clerk", "created_at": _NOW})
+
+
+def _add_campaign(c, cid, **extra):
+    _insert(c, "campaigns", {"id": cid, "tenant_id": "t1", "name": cid, "tier": 2, "status": "running",
+                             "attack_vector": "credential_harvest", "created_at": _NOW, **extra})
+
+
+def _add_target(c, target, cid, eid, rid):
+    _insert(c, "campaign_targets", {"id": target, "tenant_id": "t1", "campaign_id": cid, "employee_id": eid,
+                                    "assigned_vector": "credential_harvest", "effective_tier": 2,
+                                    "gophish_rid": rid})
+
+
+def _add_run(c, cid):
+    _insert(c, "sim_runs", {"campaign_id": cid, "tenant_id": "t1", "created_at": _NOW,
+                            "created_by": "op@acme.test"})
+
+
+def _add_draft(c, did, cid, **extra):
+    _insert(c, "ai_drafts", {"id": did, "tenant_id": "t1", "campaign_id": cid, "kind": "main", "tier": 2,
+                             "vector": "credential_harvest", "provider": "anthropic", "status": "approved",
+                             "events_used": "[]", "created_at": _NOW, "created_by": "op@acme.test", **extra})
+
+
+def _add_message(c, mid, cid, target, eid, draft=None):
+    _insert(c, "sim_messages", {"id": mid, "tenant_id": "t1", "campaign_id": cid, "target_id": target,
+                                "employee_id": eid, "draft_id": draft, "sender_name": "IT Service Desk",
+                                "sender_address": "it@acme.example", "subject": "Your mailbox", "body": _BODY,
+                                "sent_at": _NOW})
+
+
+def _a_local_run(c):
+    """t1 with three people; "run" - a local run (its sim_runs row), two of them its targets with our rids,
+    its approved draft d1 and a draft d2 kept from it, a message each; "gophish" - a GoPhish campaign whose
+    target holds GoPhish's rid; an event of each."""
+    _add_tenant(c)
+    for eid in ("ann", "bob", "cy"):
+        _add_person(c, eid)
+    _add_campaign(c, "run")
+    _add_campaign(c, "gophish", external_ref="7")
+    _add_target(c, "t-ann", "run", "ann", "r" * 22)
+    _add_target(c, "t-bob", "run", "bob", "s" * 22)
+    _add_target(c, "t-gp", "gophish", "ann", "gophish-rid-1")
+    for eid, cid in (("ann", "run"), ("ann", "gophish")):
+        _insert(c, "interaction_events", {"id": f"ev-{cid}", "tenant_id": "t1", "campaign_id": cid,
+                                          "employee_id": eid, "event_type": "clicked", "occurred_at": _NOW})
+    _add_run(c, "run")
+    _add_draft(c, "d1", "run")
+    _add_draft(c, "d2", "run", status="ready", kept_from_id="d1", kept_from_at=_NOW)
+    _add_message(c, "m-ann", "run", "t-ann", "ann", draft="d1")
+    _add_message(c, "m-bob", "run", "t-bob", "bob", draft="d2")
+
+
+def _ids(c, table, key="id"):
+    return sorted(c.execute(text(f"SELECT {key} FROM {table}")).scalars())
+
+
+def the_local_runs_tables_their_keys_and_their_cascades(eng):
+    """Phase 9c, S2 (section 3; BD-22): sim_runs - one row a campaign (its key), gone with it; ai_drafts - a
+    run's drafts, gone with their campaign, a kept copy's kept_from_id emptied when the draft it was kept from
+    goes; sim_messages - one a person and run, gone with its campaign, its target or its person, its draft_id
+    emptied when its draft goes. Every key's ON DELETE rule and every index by name; the organisation keys
+    plain (their rows go with their campaign first)."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, LOCAL_RUNS)
+    with eng.begin() as c:
+        _a_local_run(c)
+    with eng.connect() as c:
+        assert [inspect(c).get_pk_constraint(t)["constrained_columns"] for t in RUN_TABLES] == [
+            ["campaign_id"], ["id"], ["id"]]
+        assert _foreign_keys(c, "sim_runs") == [(("campaign_id",), "campaigns", ("id",), "CASCADE"),
+                                                (("tenant_id",), "tenants", ("id",), None)]
+        assert _foreign_keys(c, "ai_drafts") == [(("campaign_id",), "campaigns", ("id",), "CASCADE"),
+                                                 (("kept_from_id",), "ai_drafts", ("id",), "SET NULL"),
+                                                 (("tenant_id",), "tenants", ("id",), None)]
+        assert _foreign_keys(c, "sim_messages") == [(("campaign_id",), "campaigns", ("id",), "CASCADE"),
+                                                    (("draft_id",), "ai_drafts", ("id",), "SET NULL"),
+                                                    (("employee_id",), "employees", ("id",), "CASCADE"),
+                                                    (("target_id",), "campaign_targets", ("id",), "CASCADE"),
+                                                    (("tenant_id",), "tenants", ("id",), None)]
+        for table, names in RUN_INDEXES.items():
+            assert _index_names(c, table) == names, table
+        unique = {ix["name"]: (ix["column_names"], bool(ix["unique"])) for ix in inspect(c).get_indexes(
+            "sim_messages")}
+        assert unique["uq_sim_messages_campaign_employee"] == (["campaign_id", "employee_id"], True)
+    for refused in (lambda c: _add_run(c, "run"),                                    # one row a campaign
+                    lambda c: _add_message(c, "m-again", "run", "t-ann", "ann"),     # one message a person
+                    lambda c: _add_run(c, "no-such-campaign")):
+        with pytest.raises(IntegrityError), eng.begin() as c:
+            refused(c)
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM ai_drafts WHERE id = 'd1'"))   # SET NULL: its copy and message stay
+    with eng.connect() as c:
+        assert c.execute(text("SELECT kept_from_id, kept_from_at IS NOT NULL FROM ai_drafts")).one() == (
+            None, True)
+        assert dict(c.execute(text("SELECT id, draft_id FROM sim_messages")).all()) == {
+            "m-ann": None, "m-bob": "d2"}
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM campaign_targets WHERE id = 't-bob'"))   # its message goes with it
+    with eng.connect() as c:
+        assert _ids(c, "sim_messages") == ["m-ann"]
+    with eng.begin() as c:
+        _add_message(c, "m-cy", "run", "t-ann", "cy")      # a person whose only row is a message
+        c.execute(text("DELETE FROM employees WHERE id = 'cy'"))
+    with eng.connect() as c:
+        assert _ids(c, "sim_messages") == ["m-ann"]
+    with eng.begin() as c:                       # Manage's delete: the events, the targets, the campaign
+        for table in ("interaction_events", "campaign_targets"):
+            c.execute(text(f"DELETE FROM {table} WHERE campaign_id = 'run'"))
+        c.execute(text("DELETE FROM campaigns WHERE id = 'run'"))
+    with eng.connect() as c:
+        assert _counts(c, *RUN_TABLES) == [0, 0, 0]
+        assert _ids(c, "campaigns") == ["gophish"]
+        rids = c.execute(text("SELECT gophish_rid FROM campaign_targets")).scalars().all()
+        assert rids == ["gophish-rid-1"]
+
+
+def the_local_runs_downgrade_forgets_their_rids_and_drops_only_its_tables(eng):
+    """Phase 9c, S2 (SR-17): downgrade() first sets campaign_targets.gophish_rid to NULL for the targets of
+    every local run (forget_rids's rule) - 9b's beacon records for any rid it knows, whatever the campaign's
+    status, so an old run's links would record again - then drops the three tables and their indexes. The
+    runs' campaigns, targets and events stay, every other column of their targets as it was; a GoPhish
+    campaign's rids stay; the AI provider's tables (migration 1) stay. It upgrades again, empty."""
+    from datetime import date
+    _upgrade(eng, AI_PROVIDER)
+    with eng.begin() as c:
+        _insert(c, "ai_provider", {"id": "install", "updated_at": _NOW})
+        _insert(c, "ai_days", {"day": date(2026, 12, 19), "drafts": 3})
+    _upgrade(eng, LOCAL_RUNS)
+    with eng.begin() as c:
+        _a_local_run(c)
+        _insert(c, "ai_provider_tenants", {"tenant_id": "t1", "ticked_at": _NOW,
+                                           "ticked_by": "root@acme.test"})
+    targets = "SELECT id, tenant_id, campaign_id, employee_id, assigned_vector, effective_tier, " \
+              "gophish_rid " \
+              "FROM campaign_targets ORDER BY id"
+    with eng.connect() as c:
+        before = [tuple(r) for r in c.execute(text(targets))]
+    _downgrade(eng, AI_PROVIDER)
+    with eng.connect() as c:
+        assert not set(RUN_TABLES) & set(inspect(c).get_table_names())
+        after = [tuple(r) for r in c.execute(text(targets))]
+        assert after == [row[:-1] + ((None,) if row[2] == "run" else row[-1:]) for row in before]
+        assert [r[-1] for r in after] == [None, None, "gophish-rid-1"]          # t-ann, t-bob, t-gp
+        assert _counts(c, "tenants", "employees", "campaigns", "interaction_events") == [1, 3, 2, 2]
+        assert _counts(c, *AI_TABLES) == [1, 1, 1]
+    _upgrade(eng, LOCAL_RUNS)
+    with eng.connect() as c:
+        assert _counts(c, *RUN_TABLES) == [0, 0, 0]
+        for table, names in RUN_INDEXES.items():
+            assert _index_names(c, table) == names, table
+
+
+# --- Phase 9c, F-a: a new install's draft model (the user's answer of 20 Dec 2026) -------------------
+def a_new_provider_row_starts_with_sonnet_and_a_saved_one_keeps_its_model(eng):
+    """Phase 9c, F-a (design call N3535): the user chose Claude Sonnet 5.5 as a new install's model. The
+    revision changes the column's default and no row: a provider saved before it keeps its model - the old
+    default too, which the super administrator may have left on purpose - and every other value as stored: the
+    key's bytes (under a key this server does not hold: never decrypted), the caps, who and when, the last
+    Test, a slot in use; the ticks and the day counts stay. A row made after it without a model starts with
+    claude-sonnet-5-5; the model stays required. downgrade(): the old default again, and again no row
+    changes - one made meanwhile keeps claude-sonnet-5-5, which the version before offers too."""
+    from datetime import date
+
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    new_row = {"id": "install", "updated_at": _NOW}
+    whole = {name: f"SELECT * FROM {name}" for name in AI_TABLES}
+
+    def stored():
+        with eng.connect() as c:
+            return {name: [dict(r) for r in c.execute(text(sql)).mappings()] for name, sql in whole.items()}
+
+    def started_with():
+        with eng.begin() as c:
+            c.execute(text("DELETE FROM ai_provider"))
+            _insert(c, "ai_provider", new_row)
+        [row] = stored()["ai_provider"]
+        return row["model"]
+    _upgrade(eng, LOCAL_RUNS)
+    key = _under_another_key("sk-ant-api03-" + "k" * 90)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _insert(c, "ai_provider", {
+            **new_row, "api_key": key, "key_set_at": _NOW, "key_set_by": "root@acme.test", "per_run_cap": 4,
+            "daily_draft_cap": 20, "daily_cost_cap_cents": 250, "updated_by": "root@acme.test",
+            "last_test_at": _NOW, "last_test_ok": True, "last_test_ms": 812,
+            "last_test_model": "claude-opus-5-5", "last_test_detail": "ok", "call_slot_b_at": _NOW})
+        _insert(c, "ai_provider_tenants", {"tenant_id": "t1", "ticked_at": _NOW,
+                                           "ticked_by": "root@acme.test"})
+        _insert(c, "ai_days", {"day": date(2026, 12, 20), "drafts": 3, "cost_micro_usd": 7_000})
+    before = stored()
+    [row] = before["ai_provider"]
+    assert (row["model"], row["api_key"]) == ("claude-opus-5-5", key)
+    _upgrade(eng, NEW_MODEL_DEFAULT)
+    assert stored() == before
+    with pytest.raises(IntegrityError), eng.begin() as c:              # one row still: the install's
+        _insert(c, "ai_provider", new_row)
+    assert started_with() == "claude-sonnet-5-5"
+    with pytest.raises(IntegrityError), eng.begin() as c:              # and a model still required
+        c.execute(text("UPDATE ai_provider SET model = NULL"))
+    kept = stored()
+    _downgrade(eng, LOCAL_RUNS)
+    assert stored() == kept
+    assert started_with() == "claude-opus-5-5"
+    _upgrade(eng, NEW_MODEL_DEFAULT)
+    assert [r["model"] for r in stored()["ai_provider"]] == ["claude-opus-5-5"]
+
+
+# --- the final security review, critic-1: the first secret columns, there and back -------------------------
+def the_secrets_are_encrypted_at_the_upgrade_and_given_back_at_the_downgrade(eng):
+    """The migration that encrypts the first secret columns, on a database of before them: each text is
+    encrypted - one that only begins like an encrypted value too -, and the downgrade gives each back. A
+    secret whose text is itself one of this server's encrypted values (someone saved the copy of another
+    organisation's, N3770) stays encrypted through the downgrade: given back, the next upgrade would take it
+    for one encrypted already, and the server would open the other organisation's secret for it."""
+    from app import crypto
+    plain = {"webhook_secret": "hook-1", "ingest_token": "gAAAAAthis-is-not-a-token",
+             "gophish_api_key": "key-1", "entra_client_secret": "entra-1", "ldap_bind_password": "ldap-1"}
+
+    def held(c):
+        return dict(c.execute(text(f"SELECT {', '.join(plain)} FROM tenants WHERE id = 't1'"))
+                    .mappings().one())
+
+    def read(row):
+        return {k: crypto.decrypt(v) for k, v in row.items()}
+    _upgrade(eng, BEFORE_SECRETS)
+    with eng.begin() as c:
+        _insert(c, "tenants", {"id": "t1", "name": "Acme", "created_at": _NOW, **plain})
+    _upgrade(eng, SECRETS_ENCRYPTED)
+    with eng.begin() as c:
+        first = held(c)
+        assert all(crypto.looks_encrypted(first[k]) and first[k] != v for k, v in plain.items())
+        assert read(first) == plain
+        copied = first["entra_client_secret"]                      # saved by someone as their LDAP password
+        c.execute(text("UPDATE tenants SET ldap_bind_password = :v WHERE id = 't1'"),
+                  {"v": crypto.encrypt(copied)})
+        assert read(held(c)) == {**plain, "ldap_bind_password": copied}
+    _downgrade(eng, BEFORE_SECRETS)
+    with eng.connect() as c:
+        back = held(c)
+        assert {k: v for k, v in back.items() if k != "ldap_bind_password"} == {
+            k: v for k, v in plain.items() if k != "ldap_bind_password"}
+        assert back["ldap_bind_password"] != copied
+    _upgrade(eng, SECRETS_ENCRYPTED)
+    with eng.connect() as c:
+        assert read(held(c)) == {**plain, "ldap_bind_password": copied}         # never "entra-1"

@@ -37,10 +37,53 @@ def _safe_href(v: str | None) -> str | None:
     return None
 
 
+# the longest text a policy or a lesson may have - a longer one is refused (routes_admin.py)
+MAX_HTML = 100_000
+
+
+class UnreadableMarkup(ValueError):
+    """The text opens far more tags and comments than it ends."""
+
+    def __init__(self):
+        super().__init__('This text cannot be read as HTML: too many of its tags start with "<" and '
+                         'never end with ">". Correct them and try again.')
+
+
+# How far the parser may look in vain, in all, in characters: a tag or comment that never ends is searched
+# to the end of the text, then taken as words, and the next "<" is searched the same way - 100,000 characters
+# of "<a <a <a" took minutes (annex row D16). Ten times the longest text: one with a few stray "<" comes out
+# as it always did, and more of them is no text somebody wrote.
+_IN_VAIN_MOST = 10 * MAX_HTML
+
+
 class _Sanitizer(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.out: list[str] = []
+        self._in_vain = 0
+
+    # Each construct's own reader answers where it ends, or below 0: not in this text.
+    def _ends(self, start: int, end: int) -> int:
+        if end < 0:
+            self._in_vain += len(self.rawdata) - start
+            if self._in_vain > _IN_VAIN_MOST:
+                raise UnreadableMarkup
+        return end
+
+    def parse_starttag(self, i):
+        return self._ends(i, super().parse_starttag(i))
+
+    def parse_endtag(self, i):
+        return self._ends(i, super().parse_endtag(i))
+
+    def parse_comment(self, i, report=1):
+        return self._ends(i, super().parse_comment(i, report))
+
+    def parse_pi(self, i):
+        return self._ends(i, super().parse_pi(i))
+
+    def parse_html_declaration(self, i):
+        return self._ends(i, super().parse_html_declaration(i))
 
     def handle_starttag(self, tag, attrs):
         if tag not in _ALLOWED:
@@ -74,13 +117,17 @@ class _Sanitizer(HTMLParser):
         self.out.append(escape(data))
 
 
-def sanitize_html(html: str, max_len: int = 100_000) -> str:
+def sanitize_html(html: str, max_len: int = MAX_HTML) -> str:
+    """`html` with the tags of the allowlist alone, its words escaped. Raises
+    UnreadableMarkup rather than read a text of unended tags for minutes."""
     if not html:
         return ""
     p = _Sanitizer()
     try:
         p.feed(html[:max_len])
         p.close()
+    except UnreadableMarkup:
+        raise
     except Exception:
         return escape(html[:max_len])
     return "".join(p.out)

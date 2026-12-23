@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
+import { typeOwnCode } from "../test/ownCode.js";
 import { announced, deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
 
 const ORGS = "/api/v1/organisations";
@@ -27,7 +28,8 @@ describe("the super admin's organisations", () => {
   test("without a chosen organisation: only the Organisations tab, and no organisation is opened", async () => {
     const { server } = asSuperAdmin();
     expect(await screen.findByRole("heading", { name: "Organisations" })).toBeInTheDocument();
-    expect(tabs()).toEqual(["Organisations", "To review"]);             // "To review" needs none (Phase 7a)
+    expect(tabs()).toEqual(["Organisations", "AI provider", "To review"]);   // "To review" needs none (Phase 7a),
+    // nor "AI provider" (Phase 9c)
     expect(screen.queryByRole("button", { name: /Export|Recompute/ })).toBeNull();
     expect(server.requests.every((r) => !r.path.includes("/tenants/"))).toBe(true);
   });
@@ -47,7 +49,8 @@ describe("the super admin's organisations", () => {
     await user.selectOptions(picker, "o2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(1));
-    expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage", "Organisations", "To review"]);
+    expect(tabs()).toEqual(["Overview", "People", "Trends", "How this score is calculated", "Simulations", "Manage",
+      "Organisations", "AI provider", "To review"]);
     expect(localStorage.getItem("phish_org")).toBe("o2");
     expect(screen.getByRole("button", { name: /Export/ })).toBeInTheDocument();
   });
@@ -221,6 +224,7 @@ describe("creating an organisation", () => {
     expect(screen.getByLabelText("First administrator's email")).toBeRequired();
     await user.type(screen.getByLabelText("Name"), "  Fabrikam ");
     await user.type(screen.getByLabelText("First administrator's email"), "boss@fabrikam.test");
+    await typeOwnCode(user);
   }
 
   test("creates it with its first admin's invitation, and refreshes the list", async () => {
@@ -229,8 +233,10 @@ describe("creating an organisation", () => {
     await openForm(user);
     await user.click(screen.getByRole("button", { name: "Create and invite" }));
     await announced("status", "Fabrikam created - invitation sent to boss@fabrikam.test.");
-    await announced("status", "dev outbox");
-    expect(server.sent(`POST ${ORGS}`)[0].json()).toEqual({ name: "Fabrikam", admin_email: "boss@fabrikam.test" });
+    await announced("status", "Development server: the email was saved as a file, not sent. The server console names the file.");
+    expect(within(screen.getByText(/Development server/)).queryByRole("link")).toBeNull();
+    expect(server.sent(`POST ${ORGS}`)[0].json())
+      .toEqual({ name: "Fabrikam", admin_email: "boss@fabrikam.test", code: "123456" });
     await waitFor(() => expect(server.sent(`GET ${ORGS}`)).toHaveLength(2));
   });
 
@@ -274,6 +280,7 @@ describe("keyboard and screen-reader users (review FX8)", () => {
     expect(screen.getByLabelText("Name")).toHaveFocus();
     await user.type(screen.getByLabelText("Name"), "Fabrikam");
     await user.type(screen.getByLabelText("First administrator's email"), "boss@fabrikam.test");
+    await typeOwnCode(user);
     await user.click(screen.getByRole("button", { name: "Create and invite" }));
     await announced("status", "Fabrikam created");
     const again = screen.getByRole("button", { name: "+ New organisation" });
@@ -345,7 +352,8 @@ describe("everyone else", () => {
     const server = fakeServer(dashboard("t1"));
     render(<App />);
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/t1/dashboard/summary")).toHaveLength(1));
-    expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage", "To review"]);
+    expect(tabs()).toEqual(["Overview", "People", "Trends", "How this score is calculated", "Simulations", "Manage",
+      "To review"]);
     expect(screen.queryByLabelText("Organisation")).toBeNull();
     expect(server.sent(`GET ${ORGS}`)).toHaveLength(0);
   });

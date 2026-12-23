@@ -12,9 +12,13 @@ Role model:
   * CSV export        : any role (a departmental viewer's export is scoped
                         to their department)
 
-Nothing here sends mail, generates lures, clones pages, or stores a
-credential - campaigns are metadata records that link to an external
-simulator (e.g. GoPhish) via `external_ref`.
+Nothing here writes or sends a simulated email, or clones a page. A campaign
+is a metadata record: it links to an external simulator (e.g. GoPhish) via
+`external_ref`, or it is a local run (Phase 9c), which api/sim_runs.py makes,
+drafts, sends and ends - this package lists it, renames it and deletes it,
+and refuses the rest (api/sim_guards.py). No page of ours
+sends what a target types, and an event's metadata with a credential's name is
+refused (api/schemas.py).
 
 Layout (one router, mounted at /api/v1/tenants/{tenant_id}/manage):
   campaigns.py        campaign records

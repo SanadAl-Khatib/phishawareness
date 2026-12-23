@@ -27,13 +27,28 @@ os.environ.setdefault("PASSWORD_BREACH_CHECK", "local")
 # No upkeep thread cleaning up behind a test's back: test_upkeep.py runs the
 # job itself, with its own clock.
 os.environ["UPKEEP"] = "0"
+# Nor its nightly recompute (Phase 9b) in the tests that run the job: its night
+# is read on the server's clock, so whether a run is due would hang on the
+# machine's zone; test_nightly_recompute.py turns it on, with zones of its own.
+os.environ["NIGHTLY_RECOMPUTE"] = "0"
 # Nor the registries' file (Phase 7b): test_country_refresh.py fakes its server;
 # the country data lives in a folder of the run's own, empty at the start.
 os.environ["COUNTRY_DOWNLOAD"] = "0"
 os.environ["COUNTRY_DATA_DIR"] = __import__("tempfile").mkdtemp(prefix="pa-country-data-")
+# Nor the demo's folder, the user's own (their password hash, two-step secret and Claude key): the scripts
+# that take it from DEMO_DIR, and are not given one, look into a folder that is not there (N3697).
+os.environ["DEMO_DIR"] = os.path.join(os.environ["COUNTRY_DATA_DIR"], "no-demo-here")
 # Nor a country lookup service (N202): off; a test that needs one sets it on the settings.
 os.environ["COUNTRY_LOOKUP"] = ""
 os.environ["COUNTRY_LOOKUP_KEY"] = ""
+# Nor Claude (Phase 9c, K2): every ANTHROPIC_* variable of the shell leaves the process (this PC's agent
+# sessions set ANTHROPIC_BASE_URL, which the SDK reads whenever no address is passed), AI_DRAFTS is off, and
+# the guard refuses any real Claude client and any request through httpx2's real transport - the same guard
+# the evaluation package installs at its import (eval/claude_guard.py). Here, before anything imports the
+# SDK (it reads ANTHROPIC_LOG at its import); the fixture below fails a test during which it refused.
+from eval import claude_guard  # noqa: E402
+
+claude_guard.install()
 
 
 # --- fixtures for the account flows (Phase 5b-1) ----------------------------
@@ -62,6 +77,45 @@ def _no_wrong_passwords_waiting():
     another's to write."""
     from app.accounts import wrong_passwords
     wrong_passwords.clear()
+
+
+@pytest.fixture(autouse=True)
+def _nothing_refused_by_the_claude_guard():
+    """A test during which the Claude guard refused a real client or a real
+    request fails - also when the code under test swallowed the refusal: a
+    BaseException, which no `except Exception` catches, but a bare `except:`
+    or a thread that dies with it can (Phase 9c, K2; eval/claude_guard.py)."""
+    start = len(claude_guard.refusals)
+    yield
+    refused = claude_guard.refusals[start:]
+    if refused:
+        pytest.fail("the Claude guard refused during this test - no real Claude client and no real request "
+                    f"in a test (Phase 9c, K2): {'; '.join(refused)}", pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _claudes_breaker_closed():
+    """Claude's breaker (app/ai/breaker.py) is the process's: the failures one test's calls counted, and a
+    breaker they opened, are not another test's (Phase 9c, K6)."""
+    from app.ai import breaker
+    breaker.reset()
+    yield
+    breaker.reset()
+
+
+@pytest.fixture(autouse=True)
+def _no_claude_call_in_flight():
+    """The caps' calls in flight (app/ai/caps.py LIVE) are the process's: a call one test reserved and never
+    settled is not in flight in another (Phase 9c, K-h1 - caps-5, N3437). Emptied only where the caps are
+    imported already: this imports nothing."""
+    import sys
+    caps = sys.modules.get("app.ai.caps")
+    if caps is not None:
+        caps.LIVE.clear()
+    yield
+    caps = sys.modules.get("app.ai.caps")
+    if caps is not None:
+        caps.LIVE.clear()
 
 
 MAIL_DRAIN_S = 30          # the teardown's wait for the mail a test queued (FX115, FX129)

@@ -11,6 +11,7 @@ import { describe, test } from "vitest";
 import App from "./App.jsx";
 import { AXE_TEST_MS, expectAccessible } from "./test/axe.js";
 import { LOGIN, fakeServer, inMinutes, sections, signIn } from "./test/server.js";
+import { NOT_EXPLAINED, noExplanation } from "./test/explanation.js";
 import { ALERT_JO } from "./test/signInCountries.jsx";
 import { windowAt } from "./test/window.js";
 
@@ -203,6 +204,7 @@ describe("axe on a person's drawer, filled", { timeout: AXE_TEST_MS }, () => {
         ] } },
       [`GET ${D}/employees/e1/trend`]: { body: { employee_id: "e1", points: [{ date: "2026-11-01", hrs: 50 },
         { date: "2026-11-08", hrs: 62 }] } },
+      ...noExplanation("t1", "e1"),
     });
     render(<App />);
     const user = userEvent.setup();
@@ -212,6 +214,9 @@ describe("axe on a person's drawer, filled", { timeout: AXE_TEST_MS }, () => {
     const drawer = await screen.findByRole("dialog", { name: "Ana Lima" });
     await within(drawer).findByRole("heading", { name: "HRS trend - last 2 weeks" });
     await within(drawer).findAllByRole("list", { name: "Stages" });
+    // 9b's parts are checked: the explanation read (Phase 9c, C4) fails here, so its new parts - Phase 10's to check
+    // (A1) - draw only their one line
+    await within(drawer).findByText(`Couldn't load how this score adds up: ${NOT_EXPLAINED}`);
     await expectAccessible(document);
   });
 });

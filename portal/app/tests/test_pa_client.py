@@ -264,7 +264,8 @@ def test_a_network_error_never_carries_the_service_token(monkeypatch):
     for text in (str(exc), str(exc.detail), pa.describe(exc)):
         assert "secret-tok" not in text, text
     assert exc.__cause__ is None and exc.__suppress_context__        # no chained original
-    assert "[service token]" in pa.describe(exc)
+    # its name alone (the final review's po-app-4): the text names the value escaped - no search finds that
+    assert "LocalProtocolError" in pa.describe(exc) and "Illegal" not in pa.describe(exc)
 
 
 def test_the_connection_settings_are_stripped(client, monkeypatch):
@@ -437,3 +438,80 @@ def test_a_sign_out_phishawareness_did_not_hear_is_reported(monkeypatch, trouble
     with pytest.raises(pa.PAUnavailable) as caught:
         pa.portal_logout(BASE, PAS)
     assert PAS not in str(caught.value)
+
+
+# --- Phase 9b, chat 65 (the Python review's S2): may PhishAwareness have done what a failed call asked? -----
+# Its floor write stores the floor before it recomputes the whole organisation (routes_portal.py: the commit,
+# then the scores), so a write whose answer is lost may be stored all the same - the portal then says so
+# (remediation: "may have been stored - the next sync looks"), never "not pushed".
+FLOOR_WRITE = "/api/v1/tenants/T-1/portal/employees/e-1/risk-floor"
+
+
+def _failed_call(monkeypatch, outcome) -> pa.PAError:
+    """The floor write through _req, PhishAwareness's network faked: `outcome` is what httpx raises, or the
+    answer it gives. The PAError it ends in."""
+    def request(method, url, headers=None, **kw):
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+    monkeypatch.setattr(httpx, "request", request)
+    with pytest.raises(pa.PAError) as caught:
+        pa._req(pa.PAConn("https://pa.example", "T-1", "tok"), "POST", FLOOR_WRITE, json={"value": 60.0})
+    return caught.value
+
+
+@pytest.mark.parametrize("failure,done", [
+    # the request went out whole and no usable answer came back: it may have been done
+    (httpx.ReadTimeout("timed out"), True),
+    (httpx.ReadError("[Errno 104] Connection reset by peer"), True),
+    (httpx.RemoteProtocolError("Server disconnected without sending a response."), True),
+    (httpx.DecodingError("Error -3 while decompressing data"), True),
+    (httpx.CloseError("connection closed"), True),
+    # nothing reached PhishAwareness whole - no connection, a request httpx could not send, a write cut short:
+    # not done (it reads the whole request before its route runs)
+    (httpx.ConnectError("[Errno 111] Connection refused"), False),
+    (httpx.ConnectTimeout("timed out"), False),
+    (httpx.PoolTimeout("timed out"), False),
+    (httpx.ProxyError("407 Proxy Authentication Required"), False),
+    (httpx.UnsupportedProtocol("Request URL has an unsupported protocol 'ftp://'."), False),
+    (httpx.LocalProtocolError("Illegal header value b'tok '"), False),
+    (httpx.WriteError("[Errno 32] Broken pipe"), False),
+    (httpx.WriteTimeout("timed out"), False),
+    (httpx.InvalidURL("Invalid non-printable ASCII character in URL"), False),       # not an httpx.HTTPError
+    (TypeError("Object of type set is not JSON serializable"), False),               # the request never built
+])
+def test_a_call_whose_answer_was_lost_may_have_been_done(monkeypatch, failure, done):
+    """A call that got no answer (kind "network") may have been done only when httpx failed after the
+    request went out whole (PAError.sent)."""
+    caught = _failed_call(monkeypatch, failure)
+    assert (caught.kind, caught.sent, pa.may_have_been_done(caught)) == ("network", done, done)
+
+
+@pytest.mark.parametrize("status,done", [
+    # a server's failure - the route's own after its commit (its 500), a gateway's while PhishAwareness works
+    # on or after it broke off (502, 504; a 503 after an upstream reset): it may have been done
+    (500, True), (502, True), (503, True), (504, True),
+    # its refusal - the token, the person, the value, too many calls - before anything was done: not done
+    (400, False), (401, False), (404, False), (422, False), (429, False),
+])
+def test_an_error_answer_may_have_been_done_only_when_the_server_failed(monkeypatch, status, done):
+    caught = _failed_call(monkeypatch, _FakeResponse(status, {"detail": "said"}))
+    assert (caught.kind, caught.status, pa.may_have_been_done(caught)) == ("http", status, done)
+
+
+def test_a_2xx_that_is_not_its_answer_may_have_been_done(monkeypatch):
+    """A 2xx that is not JSON - from PhishAwareness it did the write - and one record that is not one (the
+    floor write's own check, _record): may have been done. A call never made - no token or organisation: not
+    done."""
+    page = _FakeResponse(200, None, text="<html>login</html>")
+    page.content = b"<html>login</html>"
+    page.json = lambda: (_ for _ in ()).throw(ValueError("not JSON"))
+    caught = _failed_call(monkeypatch, page)
+    assert (caught.kind, pa.may_have_been_done(caught)) == ("answer", True)
+    monkeypatch.setattr(httpx, "request", lambda *a, **k: _FakeResponse(200, {"status": "ok"}))
+    with pytest.raises(pa.PAError) as caught:
+        pa.set_risk_floor(pa.PAConn("https://pa.example", "T-1", "tok"), "e-1", 60.0)
+    assert (caught.value.kind, pa.may_have_been_done(caught.value)) == ("answer", True)
+    with pytest.raises(pa.PAError) as caught:
+        pa._req(pa.PAConn("https://pa.example", "", ""), "POST", FLOOR_WRITE, json={"value": 60.0})
+    assert (caught.value.kind, pa.may_have_been_done(caught.value)) == ("not_configured", False)

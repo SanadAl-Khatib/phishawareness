@@ -59,10 +59,19 @@ class _Response:
 class _Provider:
     """The lookup service: `country` for every address asked (None: its own "no country" -
     lookup.NO_COUNTRY); each
-    request recorded; `gate`, when set, holds a request until it is opened."""
+    request recorded; `gate`, when set, holds a request until it is opened - `closed()` is told."""
 
-    def __init__(self):
-        self.country, self.requests, self.gate = "FR", [], None
+    def __init__(self, closed=lambda: None):
+        self.country, self.requests, self._gate, self._closed = "FR", [], None, closed
+
+    @property
+    def gate(self):
+        return self._gate
+
+    @gate.setter
+    def gate(self, gate):
+        self._gate = gate
+        self._closed()
 
     def open(self, req, timeout=None):
         first = req.full_url.rsplit("/", 1)[1]
@@ -92,12 +101,16 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def provider(monkeypatch):
-    fake = _Provider()
+    """The fake service. Block waits for its answer as long as it takes - 30 s at most, far past any answer of
+    the fake's: the wait ends on the answer, so a loaded PC's slow worker changes nothing (Phase 9c, F-d; with
+    the 0.5 s it was, a test that needs the answer in time failed there - FX61's flake). Once the gate is
+    closed no answer comes in time: it is waited for half a second."""
+    fake = _Provider(closed=lambda: monkeypatch.setattr(routes_auth, "LOOKUP_WAIT_S", 0.5))
     monkeypatch.setattr(lookup, "_OPENER", fake)
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "test-lookup-token")
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP_DAILY_MAX", 10000)
-    monkeypatch.setattr(routes_auth, "LOOKUP_WAIT_S", 0.5)
+    monkeypatch.setattr(routes_auth, "LOOKUP_WAIT_S", 30)
     lookup.clear()
     yield fake
     if fake.gate is not None:
@@ -351,7 +364,10 @@ def test_block_with_the_tick_waits_the_same_whatever_the_files_say(org, provider
     started = time.monotonic()
     assert _code(browser, first_step, org["amy"], "000000").status_code == 401
     assert time.monotonic() - started >= routes_auth.LOOKUP_WAIT_S
-    assert calls == [(net, routes_auth.LOOKUP_WAIT_S)] and provider.requests == [first]
+    assert calls == [(net, routes_auth.LOOKUP_WAIT_S)]
+    provider.gate.set()
+    _settle()                                                 # a loaded PC's worker asks later than the wait
+    assert provider.requests == [first]
 
 
 def test_an_answer_about_a_network_the_files_put_outside_never_lets_it_in(org, provider):
@@ -628,7 +644,7 @@ def test_outside_now_reads_the_files_and_the_remembered_answer(org, provider):
         assert tc.outside_now(s, org["tid"], FR_NET) is False          # no answer yet: nothing sent
     assert provider.requests == []
     provider.country = "US"
-    lookup.wait(FR, 2)
+    lookup.wait(FR, 30)                                       # it ends on the answer
     with base.SessionLocal() as s:
         assert tc.outside_now(s, org["tid"], FR_NET) is True           # the remembered answer
     _set(org["tid"], "block", second_source=False)

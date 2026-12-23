@@ -17,11 +17,14 @@ from app.main import app
 from app.tests.accounts import code_for, make_user, sign_in
 
 SPEC = app.openapi()
-RESET = next(p for p in SPEC["paths"] if p.endswith("/reset-two-step"))
+MANAGE = "/api/v1/tenants/{tenant_id}/manage"
+RESET = f"{MANAGE}/users/{{user_id}}/reset-two-step"
+OWN_CODE = [f"{MANAGE}/users", "/api/v1/organisations", f"{MANAGE}/service-tokens",
+            f"{MANAGE}/integration/rotate"]
 
 
-def _answer(path, status):
-    return SPEC["paths"][path]["post"]["responses"][str(status)]["content"]["application/json"]["schema"]
+def _answer(path, status, method="post"):
+    return SPEC["paths"][path][method]["responses"][str(status)]["content"]["application/json"]["schema"]
 
 
 def _named(schema):
@@ -32,10 +35,18 @@ def _named(schema):
     ("/api/v1/auth/login/code", 429), ("/api/v1/auth/totp/start", 429), ("/api/v1/auth/totp/confirm", 429),
     ("/api/v1/auth/two-step/recovery-codes", 403), ("/api/v1/auth/two-step/recovery-codes", 429),
     ("/api/v1/auth/two-step/replace/start", 403), ("/api/v1/auth/two-step/replace/confirm", 403),
-    (RESET, 403), (RESET, 429),
+    (RESET, 403), (RESET, 429), *[(path, status) for path in OWN_CODE for status in (403, 429)],
 ])
 def test_a_refusal_that_may_carry_no_code_is_described_as_either_shape(path, status):
     assert sorted(_named(s) for s in _answer(path, status)["anyOf"]) == ["ErrorOut", "StepRefusedOut"]
+
+
+def test_a_higher_roles_refusals_are_described_as_either_shape_too():
+    account = f"{MANAGE}/users/{{user_id}}"
+    for status in (403, 429):
+        shapes = _answer(account, status, "patch")["anyOf"]
+        assert sorted(_named(s) for s in shapes) == ["ErrorOut", "StepRefusedOut"]
+    assert _named(_answer(account, 503, "patch")) == "ErrorOut"
 
 
 @pytest.mark.parametrize("path, status", [

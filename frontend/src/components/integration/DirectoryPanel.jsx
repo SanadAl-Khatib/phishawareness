@@ -3,7 +3,7 @@ import {
   UNREAD_CHANGE, getEntraStatus, setEntraConfig, previewEntra, syncEntra, getLdapStatus, setLdapConfig, previewLdap,
   syncLdap,
 } from "../../api.js";
-import { useLatest } from "../../hooks.js";
+import { STORED_SECRET, useLatest, useTypedSecret } from "../../hooks.js";
 import ScrollBox from "../ScrollBox.jsx";
 import { notSyncedSaid } from "./util.jsx";
 
@@ -14,10 +14,10 @@ export default function DirectoryPanel({ tenantId, role }) {
   const [st, setSt] = useState(null);
   const [tenant, setTenant] = useState("");
   const [clientId, setClientId] = useState("");
-  const [secret, setSecret] = useState("");
+  const secret = useTypedSecret();        // each in its field alone, never in the page's HTML (N3536)
   const [uri, setUri] = useState("");
   const [bindDn, setBindDn] = useState("");
-  const [bindPw, setBindPw] = useState("");
+  const bindPw = useTypedSecret();
   const [baseDn, setBaseDn] = useState("");
   const [filter, setFilter] = useState("");
   const [preview, setPreview] = useState(null);
@@ -64,24 +64,32 @@ export default function DirectoryPanel({ tenantId, role }) {
         const body = {};
         if (tenant) body.tenant_id = tenant;
         if (clientId) body.client_id = clientId;
-        if (secret) body.client_secret = secret;
+        const typed = secret.read();
+        if (typed) body.client_secret = typed;
         await setEntraConfig(tenantId, body);
-        setSecret(""); setClientId("");
+        secret.empty(); setClientId("");
         const s = await getEntraStatus(tenantId); setSt(s);
         setMsg(s.ok ? "Connected to Microsoft Graph." : (s.error || "Saved, but not reachable yet."));
       } else {
         const body = {};
         if (uri) body.uri = uri;
         if (bindDn) body.bind_dn = bindDn;
-        if (bindPw) body.bind_password = bindPw;
+        const typed = bindPw.read();
+        if (typed) body.bind_password = typed;
         if (baseDn) body.base_dn = baseDn;
         if (filter) body.user_filter = filter;
         await setLdapConfig(tenantId, body);
-        setBindPw("");
+        bindPw.empty();
         const s = await getLdapStatus(tenantId); setSt(s);
         setMsg(s.ok ? "Bound to Active Directory." : (s.error || "Saved, but not reachable yet."));
       }
-    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+    } catch (e) {
+      // saved, its answer unread: said where "Saved" is, and what was typed goes as after any save (F-c, TS-2; N1131)
+      if (e.code === UNREAD_CHANGE) {
+        if (source === "entra") { secret.empty(); setClientId(""); } else bindPw.empty();
+        setMsg(e.message);
+      } else setErr(e.message);
+    } finally { setBusy(""); }
   };
 
   const doPreview = async () => {
@@ -156,7 +164,7 @@ export default function DirectoryPanel({ tenantId, role }) {
             <input id={`${ids}-2`} className="input" value={clientId} onChange={(e) => setClientId(e.target.value)}
                    placeholder={ownSet("client_id_set") ? "---- (set - blank keeps)" : "app registration client id"} />
             <label className="int-label" htmlFor={`${ids}-3`}>Client secret {ownSet("client_secret_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input id={`${ids}-3`} className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)}
+            <input id={`${ids}-3`} className="input" ref={secret.ref} {...STORED_SECRET}
                    placeholder={ownSet("client_secret_set") ? "-------- (unchanged)" : "client secret value"} />
             <div style={{ marginTop: 8 }}>
               <button className="btn-primary btn-sm" onClick={save} aria-disabled={wait}>{busy === "save" ? "Saving..." : "Save & test"}</button>
@@ -174,7 +182,7 @@ export default function DirectoryPanel({ tenantId, role }) {
             <label className="int-label" htmlFor={`${ids}-5`}>Bind DN (read-only service account)</label>
             <input id={`${ids}-5`} className="input" value={bindDn} onChange={(e) => setBindDn(e.target.value)} placeholder="svc-directory@corp.local  or  CN=svc,OU=...,DC=corp,DC=local" />
             <label className="int-label" htmlFor={`${ids}-6`}>Bind password {ownSet("bind_password_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input id={`${ids}-6`} className="input" type="password" value={bindPw} onChange={(e) => setBindPw(e.target.value)}
+            <input id={`${ids}-6`} className="input" ref={bindPw.ref} {...STORED_SECRET}
                    placeholder={ownSet("bind_password_set") ? "-------- (unchanged)" : "service account password"} />
             <label className="int-label" htmlFor={`${ids}-7`}>Search base DN</label>
             <input id={`${ids}-7`} className="input" value={baseDn} onChange={(e) => setBaseDn(e.target.value)} placeholder="DC=corp,DC=local" />

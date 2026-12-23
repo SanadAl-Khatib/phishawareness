@@ -1,57 +1,85 @@
-flowchart LR
-  EMP["Employee<br/>(target &amp; learner)"]
+---
+title: "The system and what it talks to"
+---
+%% architecture.png shows the same parts, drawn by hand in the look of the report.
+%% Grey: the backend. Light green: the portal. Darker green: the Claude prototype of December 2026. Dashed: outside the product.
+flowchart TB
+  OP["<b>Operators</b><br/>super and organisation administrators, operators, department viewers"]
+  UI["<b>Operator console</b><br/>React + Vite, in the browser; new: AI provider, Simulations, How this score is calculated"]
+  EMP["<b>Employees</b><br/>staff on the roster; also portal administrators"]
+  PAGE["<b>Portal page</b><br/>plain JavaScript, in the browser; served by the portal"]
 
-  subgraph DIR["Identity source"]
-    direction TB
-    ENTRA["Azure AD / Entra ID<br/>Microsoft Graph"]
-    LDAP["On-prem AD<br/>LDAP"]
+  subgraph BACK["PhishAwareness backend: Python 3.12, FastAPI, SQLAlchemy 2; port 8000"]
+    SIGNIN["<b>Sign-in and sessions</b><br/>password, code, session"]
+    ACC["<b>Accounts</b><br/>invitations, password rules"]
+    WATCH["<b>Sign-in watch</b><br/>alerts, To review list"]
+    COUNTRY["<b>Trusted countries</b><br/>Off, Alert or Block"]
+    ING["<b>Ingestion</b><br/>webhook, beacon, sync, CSV"]
+    SCORE["<b>Scoring engine</b><br/>depth, tier, decay, HRS"]
+    DASH["<b>Dashboards</b><br/>trends, how a score is made"]
+    MAN["<b>Management</b><br/>roster, campaigns, users"]
+    DSYNC["<b>Directory sync</b><br/>Entra ID, Active Directory"]
+    CTRL["<b>GoPhish control</b><br/>groups, launch, complete"]
+    DRAFT["<b>AI drafting</b><br/>request, limits, output check"]
+    SIM["<b>Simulations</b><br/>approval, demo inbox, trace"]
+    LAND["<b>Local landing page</b><br/>only on 127.0.0.1"]
+    PAPI["<b>Portal API</b><br/>scores, floor, flag, alerts"]
+    UPKEEP["<b>Upkeep job</b><br/>cleanup, nightly recompute"]
+    MAIL["<b>Mail, audit, encryption</b><br/>SMTP, audit log, Fernet"]
+    SHARED["Shared: role and organisation checks, security headers, rate limits"]
+  end
+  DB[("<b>Backend database</b><br/>SQLite or PostgreSQL; Alembic migrations")]
+
+  subgraph PORTAL["Awareness & Remediation Portal: a separate FastAPI service; port 8100"]
+    PACC["<b>Employee accounts</b><br/>sign-up from the staff list"]
+    TRAIN["<b>Training and exams</b><br/>timed lessons, pass mark"]
+    POL["<b>Policies</b><br/>publish, acknowledge"]
+    ESC["<b>Escalation</b><br/>new failures, in-person flag"]
+    PADM["<b>Administrator pages</b><br/>signed in by the backend"]
+    PSEC["<b>Sign-in security</b><br/>two-step, alerts, countries"]
+  end
+  PDB[("<b>Portal database</b><br/>SQLite, its own file: accounts, training, tickets")]
+
+  GP["<b>GoPhish (separate tool)</b><br/>holds the email templates, sends the simulated email, reports each event"]
+  BOX["<b>Employee mailboxes</b><br/>get the simulated email"]
+  LP["<b>Landing page in GoPhish</b><br/>beacon.js tells the stay, field focus and typing, never what was typed"]
+  CLAUDE["<b>Claude API (Anthropic)</b><br/>writes a draft email when an operator asks; called only by the backend"]
+  DIR["<b>Staff directory</b><br/>Microsoft Entra ID or Active Directory; read only"]
+  TICK["<b>Ticketing system</b><br/>in-person follow-up"]
+
+  subgraph BOTH["Used by both applications"]
+    SMTP["<b>SMTP mail server</b><br/>account and security email"]
+    HIBP["<b>Have I Been Pwned</b><br/>leaked passwords; it sees 5 characters of a hash"]
+    GEO["<b>Country data</b><br/>the registries' file; IPinfo Lite if switched on"]
   end
 
-  subgraph DEL["Delivery — GoPhish (separate tool, authorized)"]
-    direction TB
-    GP["GoPhish server<br/>authors lures + landing pages<br/>sends mail"]
-    LP["Landing page + beacon.js"]
-  end
+  OP --> UI
+  UI <-- "REST, session cookie" --> BACK
+  BACK <--> DB
+  BACK -- "REST API" --> GP
+  GP -- "webhook (signed)" --> BACK
+  GP -- "email" --> BOX
+  BOX -- "click" --> LP
+  LP -- "beacon" --> BACK
+  BACK -- "HTTPS" --> CLAUDE
+  BACK -- "read" --> DIR
+  BACK --> BOTH
+  PORTAL -- "REST with a service token: reads scores; writes the lowest score after the first training, the in-person flag and alerts. With the person's own password and code: checks an administrator's sign-in" --> BACK
+  PORTAL --> BOTH
+  PORTAL -- "webhook" --> TICK
+  PORTAL <--> PDB
+  PAGE <-- "REST, session cookie" --> PORTAL
+  EMP --> PAGE
 
-  subgraph CORE["PhishAwareness — measurement core &amp; console"]
-    direction TB
-    DSYNC["Directory sync<br/>metadata only"]
-    ROSTER[("Roster")]
-    WH["Signed webhook"]
-    BE["Landing beacon"]
-    SYNC["Read-only sync"]
-    CTRL["GoPhish control<br/>groups + launch · authz gate"]
-    ING[("InteractionEvent")]
-    SCORE["Scoring engine<br/>CD → tier → HRS"]
-    SC[("Scores")]
-    API["Dashboard + Manage API<br/>JWT · RBAC · tenant-scoped"]
-    UI["React console"]
-    PAPI["/portal signal API"]
-  end
-
-  subgraph PORTAL["Awareness &amp; Remediation Portal<br/>separate service + DB"]
-    direction TB
-    TRAIN["Training + exams<br/>non-skippable"]
-    ESC["Escalation engine"]
-  end
-
-  TICK["Org ticketing<br/>e.g. Jira webhook"]
-
-  ENTRA --> DSYNC
-  LDAP --> DSYNC
-  DSYNC --> ROSTER
-  CTRL -- "create + launch<br/>(content stays in GoPhish)" --> GP
-  EMP --> LP
-  GP -- "opened / clicked / submitted<br/>webhook" --> WH
-  SYNC -- "pull results" --> GP
-  LP -- "dwell / focus / typed" --> BE
-  WH --> ING
-  BE --> ING
-  SYNC --> ING
-  ROSTER --> SCORE
-  ING --> SCORE --> SC --> API --> UI
-  ROSTER --> API
-  TRAIN --- EMP
-  ESC -- "read HRS · write baseline + in-person mark" --> PAPI
-  PAPI --> SC
-  ESC -- "escalation ticket" --> TICK
+  classDef back fill:#f1f3f4,stroke:#42545c,color:#1a262d
+  classDef portal fill:#eef6f5,stroke:#7fb9b2,color:#1a262d
+  classDef claude fill:#d3e5e6,stroke:#0a5f67,color:#1a262d
+  classDef claudeout fill:#d3e5e6,stroke:#0a5f67,color:#1a262d,stroke-dasharray:7 5
+  classDef person fill:#ffffff,stroke:#42545c,color:#1a262d
+  classDef outside fill:#ffffff,stroke:#889598,color:#1a262d,stroke-dasharray:7 5
+  class SIGNIN,ACC,WATCH,COUNTRY,ING,SCORE,DASH,MAN,DSYNC,CTRL,PAPI,UPKEEP,MAIL,SHARED,DB back
+  class PACC,TRAIN,POL,ESC,PADM,PSEC,PDB portal
+  class DRAFT,SIM,LAND claude
+  class CLAUDE claudeout
+  class OP,UI,EMP,PAGE person
+  class GP,BOX,LP,DIR,TICK,SMTP,HIBP,GEO outside

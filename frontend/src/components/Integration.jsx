@@ -6,8 +6,9 @@ import GoPhishSyncPanel from "./integration/GoPhishSyncPanel.jsx";
 import ServiceTokensPanel from "./integration/ServiceTokensPanel.jsx";
 import StatusPanel from "./integration/StatusPanel.jsx";
 import { CopyRow } from "./integration/util.jsx";
+import CodeDialog from "./CodeDialog.jsx";
 import ScrollBox from "./ScrollBox.jsx";
-import { useLatest } from "../hooks.js";
+import { useLatest, useSaid } from "../hooks.js";
 import { SHOWN_ONCE, holdSecret } from "../away.js";
 
 // GoPhish's section: what it holds, in one line (F2)
@@ -16,13 +17,13 @@ const GOPHISH_LINE = "Your GoPhish server: its campaigns read and started from h
 // Defined at module level, not inside Integration: a component created during
 // render is a new type every render, so React would remount the row (and
 // reset its Copy button) each time the page re-renders (audit M9).
-function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, onRotate, buttonRef }) {
+function SecretRow({ label, set, revealed, failed, canRotate, onRotate, buttonRef }) {
   // the button is tied to its row (A56b-3): NAMED for its secret, its own word first as it is seen (N1823, WCAG 2.5.3 -
   // "Rotate Webhook signing secret": a screen reader's list of buttons tells the three apart), and described, while it
   // is shown, by the row's failure - three buttons were "Rotate" alone, and the failure, once the alert above was
   // emptied, was tied to nothing. The secret's name is not its description too: never read twice
   const id = useId();
-  const word = busy ? (set ? "Rotating..." : "Generating...") : set ? "Rotate" : "Generate";
+  const word = set ? "Rotate" : "Generate";
   return (
     <div className="int-row">
       <div>
@@ -36,12 +37,11 @@ function SecretRow({ label, set, revealed, failed, canRotate, busy, disabled, on
             <code>{revealed}</code>
           </CopyRow>
         )}
-        {/* a rotation of this row that failed, said where its button is (A-1) - the alert above says it once */}
+        {/* a value made here that cannot be shown, said where its button is (A-1) - the alert above says it once */}
         {failed && <div className="field-err int-failed" id={`${id}-failed`}>{failed}</div>}
       </div>
-      {/* busy: aria-disabled, never disabled - it keeps the keyboard focus (RA15); its words say what it does */}
       {canRotate && (
-        <button className="btn-primary btn-sm" aria-disabled={disabled || undefined} onClick={onRotate} ref={buttonRef}
+        <button className="btn-primary btn-sm" onClick={onRotate} ref={buttonRef}
                 aria-label={`${word} ${label}`} aria-describedby={failed ? `${id}-failed` : undefined}>
           {word}
         </button>
@@ -54,21 +54,22 @@ export default function Integration({ tenantId, role }) {
   const ids = useId();                // the GoPhish section's heading names it (F2)
   const isAdmin = role === "org_admin" || role === "super_admin";
   const [cfg, setCfg] = useState(null);
-  const [err, setErr] = useState("");
+  const [err, sayErr] = useSaid();
   const [revealed, setRevealed] = useState({}); // field -> value shown once
-  const [busy, setBusy] = useState("");
-  // field -> a rotation's failure, said in its own row too (A-1) - each row's until that row is tried again (R56-5)
+  const [asking, setAsking] = useState(null);   // {field, label, first}: the secret whose dialog is open
+  // field -> its value was made and cannot be shown, said in its own row too (A-1) - each row's until that row has a
+  // new value (R56-5)
   const [rowErr, setRowErr] = useState({});
   const buttons = useRef({});           // field -> its row's Rotate / Generate button (F58r-1)
   const latest = useLatest();
 
   const load = useCallback(() => {
-    setErr("");
+    sayErr("");
     const current = latest();
     getIntegration(tenantId)
       .then((c) => current() && setCfg(c))
-      .catch((e) => current() && setErr(e.message));
-  }, [tenantId, latest]);
+      .catch((e) => current() && sayErr(e.message));
+  }, [tenantId, latest, sayErr]);
   useEffect(() => { load(); }, [load]);
   // a value just made is shown once: a page the browser gives back from its cache never shows it again - at the
   // return it leaves its row and the snippet, and its row says so (Phase 8, G1b - away.js); the row's line describes
@@ -84,38 +85,29 @@ export default function Integration({ tenantId, role }) {
     });
   }, [revealed]);
 
-  const rotate = async (field, label) => {
-    if (busy) return;                 // one secret at a time: the others refuse while it is on its way
-    // its button said Generate: no value was there before - its words, if its answer cannot be read, speak of none (I1)
-    const first = !cfg[`${field}_set`];
-    // ... and so does its question: the value named as its row names it, no old value that stops working (I1b, N2406);
-    // a rotation of a value that is there asks as it always did
-    if (!window.confirm(first ? `Generate ${label}? Its value is shown only once.`
-      : `Rotate ${field.replace("_", " ")}? The old value stops working immediately, ` +
-        `and the new value is shown only once.`)) return;
-    setBusy(field);
-    setErr("");                       // each action starts clean: the same error again is said again
-    setRowErr((m) => ({ ...m, [field]: "" }));         // ... and its own row - another row's failure stays
-    // a value was made: the row says so at once - "configured", its button Rotate - without waiting for the re-read,
-    // so the line's "Rotate" names the button beside it, and a value made here is never "Generate"d over unsaid (I1)
-    const made = () => setCfg((c) => ({ ...c, [`${field}_set`]: true }));
+  // Rotate and Generate ask for a code of the administrator's own authenticator (CodeDialog), and say what they do:
+  // where the row says "not set" no value was there before, so the words speak of no old one (I1, I1b)
+  const ask = (field, label) => setAsking({ field, label, first: !cfg[`${field}_set`] });
+  async function make(code) {
+    const { field, first } = asking;
+    let value = null;
+    let unread = "";
     try {
-      const r = await rotateSecret(tenantId, field, { first });
-      setRevealed((m) => ({ ...m, [field]: r.value }));
-      made();
-      load();
+      value = (await rotateSecret(tenantId, field, code, { first })).value;
     } catch (e) {
-      // a new value was made but cannot be shown (C-4): the one shown before no longer works - it goes, from its row
-      // and the snippet, and the row says what the server holds (R-4); a refusal made nothing: what is shown stays
-      if (e.code === UNREAD_CHANGE) {
-        setRevealed((m) => ({ ...m, [field]: null }));
-        made();
-        load();
-      }
-      setErr(e.message);
-      setRowErr((m) => ({ ...m, [field]: e.message }));
-    } finally { setBusy(""); }
-  };
+      if (e.code !== UNREAD_CHANGE) throw e;         // refused, nothing made: the dialog says it, the rows stay as they are
+      unread = e.message;
+    }
+    // made - also when its answer could not be read (C-4): the one shown before no longer works, it goes from its row and
+    // the snippet (R-4). The row says at once what the server holds, "configured", its button Rotate, without waiting
+    // for the re-read: the line's "Rotate" names the button beside it (I1)
+    setRevealed((m) => ({ ...m, [field]: value }));
+    setRowErr((m) => ({ ...m, [field]: unread }));
+    setCfg((c) => ({ ...c, [`${field}_set`]: true }));
+    setAsking(null);
+    load();
+    sayErr(unread);            // a moment later (useSaid): the dialog has gone, and the page behind it is heard again
+  }
 
   // only a page that never loaded is replaced by the error: after a rotate the
   // new value must stay on screen even if the refresh fails
@@ -136,7 +128,7 @@ export default function Integration({ tenantId, role }) {
   const secret = (label, field, set) => (
     <SecretRow label={label} set={set} revealed={revealed[field]} canRotate={isAdmin}
                failed={rowErr[field] || ""} buttonRef={(el) => { buttons.current[field] = el; }}
-               busy={busy === field} disabled={!!busy} onRotate={() => rotate(field, label)} />
+               onRotate={() => ask(field, label)} />
   );
 
   return (
@@ -160,7 +152,7 @@ export default function Integration({ tenantId, role }) {
           <div className="panel-head"><h3>GoPhish webhook</h3></div>
           <div className="panel-body">
             <p className="faint int-intro">
-              Point your GoPhish webhook here to feed real campaign events (opened / clicked /
+              Point your GoPhish webhook here to feed real campaign events (sent / opened / clicked /
               submitted / reported) into the scoring pipeline. Set the secret below as the
               webhook's signing key.
             </p>
@@ -180,7 +172,10 @@ export default function Integration({ tenantId, role }) {
           <p className="faint int-intro">
             The beacon adds the richer signals GoPhish can't see - dwell time, credential-field
             focus, and typing-without-submitting. It sends <strong>metadata only</strong>; it never
-            reads or transmits what a person types. Host <code>beacon.js</code> (in the repo under
+            reads or transmits what a person types. The server takes them only from pages at an address
+            in <code>CORS_ORIGINS</code> (in <code>backend/.env</code>), so a landing page at another
+            address must be listed there; never list one on the console's own host or domain
+            (<code>docs/GoPhish_Integration.md</code>, section 5). Host <code>beacon.js</code> (in the repo under
             <code> instrumentation/</code>) on your landing page and add this snippet:
           </p>
           <CopyRow className="int-url" text={cfg.beacon_url} what="address" name="beacon address">
@@ -225,6 +220,14 @@ export default function Integration({ tenantId, role }) {
 
       {isAdmin && <ServiceTokensPanel tenantId={tenantId} />}
       </div>
+      {asking && (
+        <CodeDialog key={asking.field} title={`${asking.first ? "Generate" : "Rotate"} ${asking.label}?`}
+                    submit={asking.first ? "Generate" : "Rotate"} busyWith={asking.first ? "Generating..." : "Rotating..."}
+                    danger={!asking.first} work={make} onCancel={() => setAsking(null)}>
+          {asking.first ? "Its value is shown only once."
+            : "The old value stops working immediately, and the new value is shown only once."}
+        </CodeDialog>
+      )}
     </div>
   );
 }

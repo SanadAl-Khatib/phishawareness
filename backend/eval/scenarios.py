@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from app.scoring import CampaignContext, Event, score_campaign, score_employee
-from app.scoring.engine import band_for
+from app.scoring.engine import band_for, ignored_campaign
 
 NOW = datetime(2027, 1, 15, tzinfo=timezone.utc)
 
@@ -26,8 +26,8 @@ def _ctx(tier, vector, days_ago=0, cid="c"):
                            campaign_date=NOW - timedelta(days=days_ago))
 
 
-def _emp(campaign_scores, seniority="Staff"):
-    return score_employee(campaign_scores, seniority_level=seniority, as_of=NOW)
+def _emp(campaign_scores, seniority="Staff", ignored=()):
+    return score_employee(campaign_scores, seniority_level=seniority, as_of=NOW, ignored=ignored)
 
 
 @dataclass
@@ -85,11 +85,15 @@ def _s_reporting_protective():
 
 
 def _s_recency_decay():
-    # Decay reweights campaigns RELATIVE to each other (the sum(r-w)/sum(w)
-    # ratio cancels the weight for a lone campaign). So we give each persona
-    # the SAME two events - one severe failure, one click-only - and vary
-    # only WHICH is recent. The persona whose severe failure is recent must
-    # score higher.
+    # Decay reweights campaigns RELATIVE to each other: sum(r*w) / max(sumw, 1)
+    # where, here, the two weights (0.99 and 0.31 at the 180-day half-life) sum
+    # to more than 1, so the evidence floor plays no part. A lone campaign
+    # would fade instead, in absolute terms: the floor takes the total weight
+    # as at least 1, so a person's only campaign scores its risk times its
+    # weight, which halves every 180 days - this scenario does not test that.
+    # So we give each persona the SAME two events - one severe failure, one
+    # click-only - and vary only WHICH is recent. The persona whose severe
+    # failure is recent must score higher.
     severe = [Event("clicked"), Event("dwell", value=20),
               Event("field_focus"), Event("submitted")]
     mild = [Event("opened"), Event("clicked")]
@@ -127,6 +131,29 @@ def _s_org_overlay_separation():
                 f"> staff {staff.org_risk}")
 
 
+def _s_ignored_lowers_only_the_susceptibility():
+    # (d) for the Susceptibility Index (Phase 9c, D1): a campaign the person was
+    # sent and did nothing with is no part of the HRS or its count, and counts
+    # as 0 in the Susceptibility Index once IGNORED_AFTER_DAYS (7) have passed
+    # since its send - one sent two days ago is not ignored yet. The same click
+    # 30 days ago; the ignored campaign sent 2 days ago, or 10.
+    clicked = [score_campaign([Event("opened"), Event("clicked")],
+                              _ctx(1, "credential_harvest", days_ago=30, cid="a"))]
+
+    def ignored(days_ago):
+        return [ignored_campaign([Event("sent", occurred_at=NOW - timedelta(days=days_ago))],
+                                 _ctx(1, "credential_harvest", days_ago=days_ago, cid="b"))]
+
+    alone = _emp(clicked)
+    waiting, counted = _emp(clicked, ignored=ignored(2)), _emp(clicked, ignored=ignored(10))
+    ok = (alone.hrs == waiting.hrs == counted.hrs
+          and alone.campaigns_scored == waiting.campaigns_scored == counted.campaigns_scored == 1
+          and alone.susceptibility_index == waiting.susceptibility_index > counted.susceptibility_index)
+    sis = (alone.susceptibility_index, waiting.susceptibility_index, counted.susceptibility_index)
+    return ok, (f"HRS {alone.hrs}, {waiting.hrs}, {counted.hrs} and susceptibility "
+                f"{sis[0]}, {sis[1]}, {sis[2]} (no send; sent 2 days ago; 10 days ago)")
+
+
 def _s_band_boundaries():
     # Fractional points matter: scores are floats, and with closed integer
     # ranges 24.5 / 49.5 / 74.9 fell between bands (audit C3). This gate
@@ -150,6 +177,8 @@ SCENARIOS = [
     Scenario("recency decay", _s_recency_decay),
     Scenario("penetration cross-vector fairness", _s_penetration_fairness),
     Scenario("org overlay separates role", _s_org_overlay_separation),
+    Scenario("an ignored campaign lowers only the susceptibility, after 7 days",
+             _s_ignored_lowers_only_the_susceptibility),
     Scenario("band boundaries", _s_band_boundaries),
 ]
 

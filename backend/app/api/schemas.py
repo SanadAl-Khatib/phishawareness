@@ -1,26 +1,87 @@
 """
 API request/response schemas.
 
-Safety boundary: the event schema accepts only behavioural *metadata*.
-A validator actively rejects any attempt to submit a password, secret,
-or raw credential - this endpoint must never become a capture sink.
+Safety boundary: the event schema accepts only behavioural *metadata* -
+this endpoint must never become a capture sink. It has no field for a
+password, a secret or a raw credential: one sent beside an event's own
+fields is dropped, never stored, and a name in `event_metadata` that is or
+holds a credential's word is refused.
 """
 
 from __future__ import annotations
 
+import re
 import unicodedata
+from collections.abc import Iterator
 from datetime import date, datetime
-from typing import Literal, Optional, Union
+from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from app.accounts.service_tokens import SCOPES as SERVICE_TOKEN_SCOPES
 from app.db.maintenance import normalise_email
+from app.timeutil import as_utc
+
+
+def _kept_in_utc(at: datetime) -> datetime:
+    try:
+        return as_utc(at)
+    except OverflowError:
+        raise ValueError("this time falls before the year 1 or after the year 9999 in UTC") from None
+
+
+# A time that a request brings, in UTC as it is stored (N3780): one that cannot be converted, such as some
+# programs' empty date with a local offset (0001-01-01T00:00:00+03:00), is refused with its field. Its
+# conversion failed at the write otherwise, a plain 500.
+RequestTime = Annotated[datetime, AfterValidator(_kept_in_utc)]
 
 _FORBIDDEN_KEYS = {
     "password", "passwd", "pwd", "secret", "otp", "mfa_code", "token",
     "credential", "credentials", "pass", "pin", "cvv", "card",
 }
+# An event's metadata: a name in it is refused when one of its words is one of _FORBIDDEN_KEYS - its words as
+# "user_password", "login-pwd", "userPassword", "smsOTP" and "pwd2" show them, so "typing", "passed",
+# "postcard" and "prompt_tokens" are none - and when it holds one of the long ones anywhere ("userpassword").
+_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+_ANYWHERE = re.compile("password|passwd|pwd|credential|secret(?!ar)")       # not a secretary's
+# It is read this deep and this far, and refused past that: what is not read cannot be passed.
+METADATA_LEVELS = 6         # objects and lists in one another, the metadata itself the first
+METADATA_ITEMS = 200        # names and list entries, all together
+# ... and no name longer than this, as it was sent: counted before anything is made of it, for NFKC's time
+# grows with the square of a name of mixed combining marks, and nobody else is answered meanwhile (N3667).
+METADATA_NAME = 100
+METADATA_TOO_MUCH = (f"event_metadata says where an event came from: at most {METADATA_LEVELS} levels deep, "
+                     f"with at most {METADATA_ITEMS} names and list entries in all, and no name longer than "
+                     f"{METADATA_NAME} characters")
+
+
+def _credential_word(name: str) -> str | None:
+    """The word of a credential that `name` is or holds, if any: its words with a capital starting one, and
+    without ("oTp" is one word)."""
+    name = unicodedata.normalize("NFKC", name)
+    words = "_".join(["", *_WORDS.findall(name), "", *_WORDS.findall(name.lower()), ""]).lower()
+    held = [w for w in sorted(_FORBIDDEN_KEYS) if f"_{w}_" in words] or _ANYWHERE.findall(name.lower())
+    return held[0] if held else None
+
+
+def _names_in(metadata: dict) -> Iterator[str]:
+    """Every name in an event's metadata, at every depth - read a level at a time, so its depth costs no
+    stack. A ValueError past METADATA_LEVELS, METADATA_ITEMS or METADATA_NAME."""
+    level, items = [metadata], 0
+    for _ in range(METADATA_LEVELS):
+        items += sum(map(len, level))
+        if items > METADATA_ITEMS:
+            raise ValueError(METADATA_TOO_MUCH)
+        for x in level:
+            for name in map(str, x if isinstance(x, dict) else ()):
+                if len(name) > METADATA_NAME:
+                    raise ValueError(METADATA_TOO_MUCH)
+                yield name
+        level = [y for x in level for y in (x.values() if isinstance(x, dict) else x)
+                 if isinstance(y, (dict, list))]
+    if level:
+        raise ValueError(METADATA_TOO_MUCH)
+
 
 EVENT_TYPES = {
     "opened", "clicked", "dwell", "field_focus", "typed_no_submit",
@@ -33,8 +94,8 @@ class EventIn(BaseModel):
     employee_id: str
     event_type: str
     value: Optional[float] = None          # dwell seconds, etc.
-    breached: Optional[bool] = None        # only for `submitted` (HIBP result)
-    occurred_at: Optional[datetime] = None
+    breached: Optional[bool] = None        # only for `submitted`: known from a leak, its sender says
+    occurred_at: Optional[RequestTime] = None
     event_metadata: Optional[dict] = None
 
     @field_validator("event_type")
@@ -47,12 +108,13 @@ class EventIn(BaseModel):
     @field_validator("event_metadata")
     @classmethod
     def _no_credentials(cls, v: Optional[dict]) -> Optional[dict]:
-        if not v:
-            return v
-        for key in v:
-            if str(key).strip().lower() in _FORBIDDEN_KEYS:
+        """No name in it is or holds a credential's word, at any depth (the final review's CC-1: only the
+        top level's whole names were looked at). The refusal says the word - never the name or the value
+        sent. What a value says under an innocent name cannot be known."""
+        for name in _names_in(v or {}):
+            if word := _credential_word(name):
                 raise ValueError(
-                    f"credential-like field '{key}' is not accepted; this "
+                    f"credential-like field '{word}' is not accepted; this "
                     "platform never receives or stores secrets (only the "
                     "booleans `submitted` and `breached`)."
                 )
@@ -105,7 +167,7 @@ class SeedRequest(BaseModel):
 
 
 class LinkGoPhishRequest(BaseModel):
-    external_ref: str  # the GoPhish campaign_id to associate with this campaign
+    external_ref: str = Field(max_length=120)  # the GoPhish campaign_id to associate with this campaign
 
 
 class SeedResult(BaseModel):
@@ -123,7 +185,8 @@ VALID_TIERS = {1, 2, 3}
 VALID_VECTORS = {"link_only", "credential_harvest", "attachment_download", "chatbot", "mixed"}
 VALID_SENIORITY = {"Staff", "Manager", "Director", "Exec"}
 VALID_STATUS = {"draft", "scheduled", "running", "completed", "halted"}
-VALID_ROLES = {"super_admin", "org_admin", "operator", "dept_viewer"}
+ROLES_BY_RANK = ("dept_viewer", "operator", "org_admin", "super_admin")      # the lowest first
+VALID_ROLES = set(ROLES_BY_RANK)
 
 
 # ---- campaigns ----
@@ -132,8 +195,8 @@ class CampaignCreate(BaseModel):
     tier: int
     attack_vector: str
     status: str = "draft"
-    scheduled_at: Optional[datetime] = None
-    external_ref: Optional[str] = None
+    scheduled_at: Optional[RequestTime] = None
+    external_ref: Optional[str] = Field(default=None, max_length=120)
 
     @field_validator("tier")
     @classmethod
@@ -162,8 +225,8 @@ class CampaignUpdate(BaseModel):
     tier: Optional[int] = None
     attack_vector: Optional[str] = None
     status: Optional[str] = None
-    scheduled_at: Optional[datetime] = None
-    external_ref: Optional[str] = None
+    scheduled_at: Optional[RequestTime] = None
+    external_ref: Optional[str] = Field(default=None, max_length=120)
 
     @field_validator("tier")
     @classmethod
@@ -197,7 +260,11 @@ class CampaignOut(BaseModel):
     external_ref: Optional[str] = None
     created_at: Optional[datetime] = None
     targets: int = 0
-    events: int = 0
+    events: int = 0                   # all but the sends; a person's dwell rows once (N3328)
+    # how many people were sent it (Phase 9c, D3); None: no send on record of a campaign that has recipients
+    # or events - not known (N3608)
+    sent: Optional[int] = None
+    local_run: bool = False           # a local run (Simulations): its status, tier and vector are its own
     notice: Optional[str] = None      # something an admin should correct
 
 
@@ -237,10 +304,10 @@ class EmployeeCreate(BaseModel):
     email: str = Field(min_length=3, max_length=200)
     department: str = Field(min_length=1, max_length=120)
     job_title: str = Field(min_length=1, max_length=160)
-    manager_email: Optional[str] = None
+    manager_email: Optional[str] = Field(default=None, max_length=200)
     seniority_level: Optional[str] = None
-    office_location: Optional[str] = None
-    primary_tools: Optional[str] = None
+    office_location: Optional[str] = Field(default=None, max_length=160)
+    primary_tools: Optional[str] = Field(default=None, max_length=300)
 
     @field_validator("seniority_level")
     @classmethod
@@ -268,10 +335,10 @@ class EmployeeUpdate(BaseModel):
     email: Optional[str] = Field(default=None, max_length=200)
     department: Optional[str] = Field(default=None, max_length=120)
     job_title: Optional[str] = Field(default=None, max_length=160)
-    manager_email: Optional[str] = None
+    manager_email: Optional[str] = Field(default=None, max_length=200)
     seniority_level: Optional[str] = None
-    office_location: Optional[str] = None
-    primary_tools: Optional[str] = None
+    office_location: Optional[str] = Field(default=None, max_length=160)
+    primary_tools: Optional[str] = Field(default=None, max_length=300)
     active: Optional[bool] = None       # False = departed (audit M6)
 
     @field_validator("seniority_level")
@@ -312,10 +379,18 @@ class ImportResult(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
+# ---- a code typed ----
+class CodeIn(BaseModel):
+    """The authenticator app's code (six digits) - or, at the sign-in's code
+    step, one of the account's recovery codes."""
+    code: str = Field(min_length=1, max_length=64)
+
+
 # ---- users ----
-class UserInvite(BaseModel):
+class UserInvite(CodeIn):
     """An invitation: the person chooses their own password through the
-    emailed link (Phase 5b-1) - no password is ever set or shown here."""
+    emailed link (Phase 5b-1) - no password is ever set or shown here.
+    `code`: the one YOUR authenticator shows now."""
     email: str = Field(max_length=320)
     role: str
     department_scope: Optional[str] = Field(default=None, max_length=120)
@@ -329,8 +404,12 @@ class UserInvite(BaseModel):
 
 
 class UserUpdate(BaseModel):
+    """A new role, a new department, or both. `code`: the one YOUR authenticator
+    shows now, for a role that ranks above the account's present one; for
+    anything else it is not looked at."""
     role: Optional[str] = None
     department_scope: Optional[str] = Field(default=None, max_length=120)
+    code: Optional[str] = Field(default=None, min_length=1, max_length=64)
 
     @field_validator("role")
     @classmethod
@@ -355,7 +434,14 @@ class UserOut(BaseModel):
 # --- service tokens (Phase 6a-1; Gate 1 Q4) -----------------------------------
 
 
-class ServiceTokenIn(BaseModel):
+def _no_control_characters(name: str, what: str) -> None:
+    """A name that is written to the audit log with a refused code too: a character that a database or its
+    driver refuses there, a NUL or half a surrogate pair (Cs), is refused here, with its field (N3907)."""
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in name):
+        raise ValueError(f"{what} cannot contain control characters")
+
+
+class ServiceTokenIn(CodeIn):
     name: str = Field(max_length=80)
     scopes: list[str] = Field(min_length=1, max_length=len(SERVICE_TOKEN_SCOPES))
     expires_in_days: int = Field(default=365, ge=1, le=365)
@@ -366,6 +452,7 @@ class ServiceTokenIn(BaseModel):
         v = " ".join(v.split())
         if not v:
             raise ValueError("give the token a name (what uses it)")
+        _no_control_characters(v, "a token's name")
         return v
 
     @field_validator("scopes")
@@ -421,7 +508,7 @@ class IntegrationConfigOut(BaseModel):
     portal_service_token: Optional[str] = None  # present ONLY right after rotate
 
 
-class SecretRotateRequest(BaseModel):
+class SecretRotateRequest(CodeIn):
     field: str                                # "webhook_secret" | "ingest_token" | "portal_service_token"
 
     @field_validator("field")
@@ -593,6 +680,8 @@ class ScoringSettingsUpdate(BaseModel):
 
 
 # ---- integration health (Manage -> Integration) ----
+# Its counts are of the events stored, `last_event_at` the newest one's time: what is told again, or a stay
+# only made longer (recipients.record_landing_events), adds none - so the console says "last new" (N3669)
 class SourceHealth(BaseModel):
     source: str                               # "gophish" | "beacon"
     total_events: int
@@ -608,9 +697,11 @@ class IntegrationStatusOut(BaseModel):
     webhook_secret_set: bool
     ingest_token_set: bool
     linked_campaigns: int                     # campaigns with an external_ref
-    total_campaigns: int
+    total_campaigns: int                      # that could be: local runs left out (never linked)
     sources: list[SourceHealth]               # integration sources only (gophish, beacon)
-    other_events: int = 0                     # seeded/synthetic events (no integration source)
+    # events that came neither from GoPhish nor from the landing beacon: the events API's (a service token's),
+    # imported, seeded/synthetic, and a local run's own sends, landing page and inbox (Phase 9c, D3)
+    other_events: int = 0
     last_event_at: Optional[datetime] = None
 
 
@@ -622,7 +713,7 @@ class GoPhishConfigIn(BaseModel):
     verify_tls is the exception (a bool has no natural "empty" state): omit
     it to leave unchanged, send it explicitly as `null` to clear back to the
     server-wide default, or true/false to set this tenant's own override."""
-    base_url: Optional[str] = None
+    base_url: Optional[str] = Field(default=None, max_length=300)
     api_key: Optional[str] = None
     verify_tls: Optional[bool] = None
 
@@ -655,9 +746,20 @@ class GoPhishSyncResult(BaseModel):
     events_ingested: int
     skipped_existing: int
     details: list = []
-    # what GoPhish sent that holds a NUL character, which no database is given (N1816)
+    # what GoPhish sent that holds a NUL character, which no database is given (N1816), or is longer than its
+    # column (N3779) - and the campaigns GoPhish did not give (N3966); the details have each one's reason
     recipients_not_synced: int = 0
     campaigns_not_synced: int = 0
+    # campaigns whose date was corrected to GoPhish's launch: their people's scores move (N3774)
+    campaigns_redated: int = 0
+    # campaigns that kept their date: they have events from before GoPhish launched the campaign of their
+    # number (N3862); the details name them
+    campaigns_date_kept: int = 0
+    # campaigns that have lost their GoPhish number: in GoPhish, set up anew, it is another campaign's now,
+    # which has one of its own here (N3960); the details name them
+    campaigns_unlinked: int = 0
+    # people GoPhish lists who were removed from the roster: not made again, nothing of theirs counted (N3860)
+    recipients_removed: int = 0
 
 
 # --- first-run setup and recovery (Phase 5b-1) -----------------------------
@@ -707,7 +809,7 @@ class ForgotAnswer(BaseModel):
 
 
 # --- organisations (Phase 5b-1, super administrator) -------------------------
-class OrganisationCreate(BaseModel):
+class OrganisationCreate(CodeIn):
     name: str
     admin_email: str = Field(max_length=320)
 
@@ -719,8 +821,7 @@ class OrganisationCreate(BaseModel):
             raise ValueError("an organisation needs a name")
         if len(v) > 200:
             raise ValueError("an organisation name has at most 200 characters")
-        if any(unicodedata.category(c) in ("Cc", "Cf") for c in v):
-            raise ValueError("an organisation name cannot contain control characters")
+        _no_control_characters(v, "an organisation name")
         return v
 
 
@@ -823,12 +924,6 @@ class SignInStep(BaseModel):
     next: Literal["code", "set_up"]
     expires_at: datetime
     email: str
-
-
-class CodeIn(BaseModel):
-    """The authenticator app's code (six digits) - or, at the sign-in's code
-    step, one of the account's recovery codes."""
-    code: str = Field(min_length=1, max_length=64)
 
 
 class SignedInOut(ProfileOut):
@@ -984,7 +1079,7 @@ class StepRefusedOut(BaseModel):
     over, the password comes first again."""
     detail: str
     code: Literal["start_again", "wrong_code", "locked", "no_secret", "set_up_first", "not_for_the_portal",
-                  "not_this_sign_in", "wrong_step", "needs_approval"]
+                  "not_this_sign_in", "wrong_step", "needs_approval", "two_step_unreadable"]
     tries_left: Optional[int] = None         # wrong_code: tries this sign-in (or new app's key) still has
     until: Optional[datetime] = None         # locked: when codes are checked again
     why: Optional[Literal["role", "other_organisation"]] = None    # not_for_the_portal: what rules it out
@@ -1042,6 +1137,19 @@ def refusals(*codes: int) -> dict:
     SessionEndedOut for the 401 of a route that needs a session."""
     return {code: {"model": SessionEndedOut if code == 401 else ErrorOut,
                    "description": _REFUSALS[code]} for code in codes}
+
+
+def own_code_refusals(*codes: int) -> dict:
+    """refusals(*codes), and those of a route that asks for the acting
+    person's own authenticator code before it makes anything
+    (api/two_step.py own_code): no session, a refused code, a busy database."""
+    return {**refusals(401, 503, *codes),
+            403: {"model": ErrorOrStepRefused,
+                  "description": "Not allowed (`detail` only) - or the code is not right (`wrong_code`), or "
+                                 "your authenticator cannot be read on this server (`two_step_unreadable`): "
+                                 "nothing was made."},
+            429: {"model": ErrorOrStepRefused,
+                  "description": "Too many wrong codes for YOUR account (`locked`, with `until`)."}}
 
 
 # a 401 from /auth/login or /auth/verify: no session yet - the same sentence for every account

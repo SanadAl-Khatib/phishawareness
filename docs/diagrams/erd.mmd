@@ -1,159 +1,152 @@
+---
+title: "The backend's database, 1 of 3: organisations, people, campaigns and scores"
+---
+%% One of the five pictures of the two databases; erd.png is this one drawn. A line "table: ..." says what the table is for.
+%% Not every column stands here. backend/app/tests/test_data_model_pictures.py checks the tables, the columns shown, their types and keys,
+%% the word encrypted and the links. It does not find a column that is left out, and it does not read the other notes or what a table is for.
+%% A link is named by the column that holds it. A box without columns is a table of another picture.
 erDiagram
-    TENANTS ||--o{ EMPLOYEES : has
-    TENANTS ||--o{ CAMPAIGNS : runs
-    TENANTS ||--o{ USERS : "console logins"
-    TENANTS ||--o{ COMPANY_PROFILES : "brand context"
-    TENANTS ||--o{ COMPANY_EVENTS : "context hooks"
-    TENANTS ||--o{ AUDIT_LOG : records
-    CAMPAIGNS ||--o{ CAMPAIGN_TARGETS : targets
-    EMPLOYEES ||--o{ CAMPAIGN_TARGETS : "assigned in"
-    CAMPAIGNS ||--o{ INTERACTION_EVENTS : produces
-    EMPLOYEES ||--o{ INTERACTION_EVENTS : generates
-    CAMPAIGNS ||--o{ CAMPAIGN_SCORES : "scored by"
-    EMPLOYEES ||--o{ CAMPAIGN_SCORES : "per-campaign"
-    EMPLOYEES ||--o| EMPLOYEE_SCORES : "current HRS"
-    EMPLOYEES ||..o| PORTAL_USERS : "pa_employee_id (separate portal DB)"
-    PORTAL_USERS ||--o{ ASSIGNMENTS : "assigned"
-    MODULES ||--o{ ASSIGNMENTS : "of module"
-    MODULES ||--o{ EXAM_ATTEMPTS : "exam of"
-    PORTAL_USERS ||--o{ EXAM_ATTEMPTS : "sat"
-    POLICIES ||--o{ POLICY_ACKS : "acknowledged"
-    PORTAL_USERS ||--o{ TICKET_LOG : "escalated"
-
-    TENANTS {
+    %% tenants: an organisation, its connections and how it counts scores
+    tenants {
       uuid id PK
       string name
-      string webhook_secret "write-only, encrypted"
-      string ingest_token "write-only, encrypted"
-      string hrs_aggregation "avg|peak|blend"
+      string hrs_aggregation "average, worst or a blend"
       float hrs_blend_alpha
       string gophish_base_url
-      string gophish_api_key "write-only, encrypted"
-      bool gophish_verify_tls "per-tenant TLS override"
-      string entra_tenant_id "directory"
-      string ldap_url "on-prem AD"
-      string portal_service_token "write-only, encrypted"
+      string gophish_api_key "encrypted"
+      string webhook_secret "encrypted"
+      string ingest_token "encrypted"
+      string portal_service_token "encrypted"
+      string entra_tenant_id
+      string entra_client_secret "encrypted"
+      string ldap_uri
+      string ldap_bind_password "encrypted"
     }
-    EMPLOYEES {
+    %% company_profiles: the company's profile, needed for a local run
+    company_profiles {
+      uuid id PK
+      uuid tenant_id FK
+      string org_name
+      string industry
+      string locale
+      string sending_domain
+    }
+    %% company_events: news of the organisation a draft may use
+    company_events {
+      uuid id PK
+      uuid tenant_id FK
+      string title
+      text description
+      datetime event_date
+      json tags
+    }
+    %% beacon_pending: page signals that came before their person was known
+    beacon_pending {
+      uuid id PK
+      uuid tenant_id FK
+      string gophish_rid
+      json events
+      datetime received_at
+    }
+    %% campaigns: one simulation: through GoPhish, or a local run
+    campaigns {
+      uuid id PK
+      uuid tenant_id FK
+      string name
+      int tier "1 to 3"
+      enum attack_vector
+      enum status
+      string external_ref "GoPhish's id"
+      datetime created_at
+    }
+    %% campaign_alerts_seen: what an account has seen of a campaign
+    campaign_alerts_seen {
+      uuid user_id PK, FK
+      uuid campaign_id PK, FK
+      uuid tenant_id FK
+      int seen "submissions shown"
+    }
+    %% employees: a person on the staff list
+    employees {
       uuid id PK
       uuid tenant_id FK
       string full_name
       string email
       string department
       string job_title
-      enum seniority_level
-      string office_location "from directory"
-      float risk_floor "portal baseline"
-      bool needs_inperson_awareness "portal mark"
+      string manager_email
+      string directory_id
+      bool active
+      float risk_floor "set by the portal"
+      bool needs_inperson_awareness
     }
-    CAMPAIGNS {
+    %% employee_scores: a person's score, as last computed
+    employee_scores {
       uuid id PK
       uuid tenant_id FK
-      string name
-      int tier "1-3"
-      enum attack_vector
-      enum status
-      string external_ref "GoPhish id"
+      uuid employee_id FK
+      float hrs "0 to 100"
+      string hrs_band
+      float susceptibility_index
+      float org_risk
+      int campaigns_scored
+      int campaigns_engaged
+      datetime computed_at
     }
-    CAMPAIGN_TARGETS {
+    %% campaign_targets: a person in a campaign
+    campaign_targets {
       uuid id PK
+      uuid tenant_id FK
       uuid campaign_id FK
       uuid employee_id FK
       enum assigned_vector
       int effective_tier
+      string gophish_rid "random, in the link"
     }
-    INTERACTION_EVENTS {
+    %% interaction_events: one thing a person did, never what they typed
+    interaction_events {
       uuid id PK
+      uuid tenant_id FK
       uuid campaign_id FK
       uuid employee_id FK
       enum event_type
-      float value "dwell secs"
-      bool breached
+      float value "seconds of a stay"
+      bool breached "yes: password known leaked"
       datetime occurred_at
-      json event_metadata "source only"
+      json event_metadata "where from"
     }
-    CAMPAIGN_SCORES {
+    %% campaign_scores: a person's score in one campaign
+    campaign_scores {
       uuid id PK
+      uuid tenant_id FK
       uuid campaign_id FK
       uuid employee_id FK
       float compromise_depth
       float campaign_risk_severity
       float campaign_risk_susceptibility
       float penetration_ratio
+      bool reported
+      json reasons
+      datetime computed_at
     }
-    EMPLOYEE_SCORES {
-      uuid id PK
-      uuid employee_id FK
-      float hrs
-      string hrs_band
-      float susceptibility_index
-      float org_risk
-    }
-    USERS {
-      uuid id PK
-      uuid tenant_id FK "null=super"
-      string email
-      string password_hash
-      enum role
-      string department_scope
-    }
-    COMPANY_PROFILES {
-      uuid id PK
-      uuid tenant_id FK
-      string org_name
-      string industry
-      string sending_domain
-    }
-    COMPANY_EVENTS {
-      uuid id PK
-      uuid tenant_id FK
-      string title
-    }
-    AUDIT_LOG {
-      uuid id PK
-      string tenant_id
-      string actor
-      string action
-      json detail
-    }
-    PORTAL_USERS {
-      uuid id PK
-      string pa_employee_id "map to core"
-      string email
-      float cached_hrs
-      enum state
-    }
-    MODULES {
-      uuid id PK
-      string title
-      int min_dwell_secs
-      int pass_threshold
-    }
-    ASSIGNMENTS {
-      uuid id PK
-      uuid user_id FK
-      uuid module_id FK
-      enum status
-    }
-    EXAM_ATTEMPTS {
-      uuid id PK
-      uuid user_id FK
-      int score
-      bool passed
-    }
-    POLICIES {
-      uuid id PK
-      string title
-      datetime published_at
-    }
-    POLICY_ACKS {
-      uuid id PK
-      uuid policy_id FK
-      uuid user_id FK
-    }
-    TICKET_LOG {
-      uuid id PK
-      uuid user_id FK
-      string status
-      datetime sent_at
-    }
+    users["users (in erd_accounts)"]
+
+    tenants ||--o{ company_profiles : "tenant_id"
+    tenants ||--o{ company_events : "tenant_id"
+    tenants ||--o{ beacon_pending : "tenant_id"
+    tenants ||--o{ campaigns : "tenant_id"
+    tenants ||--o{ campaign_alerts_seen : "tenant_id"
+    tenants ||--o{ employees : "tenant_id"
+    tenants ||--o{ employee_scores : "tenant_id"
+    tenants ||--o{ campaign_targets : "tenant_id"
+    tenants ||--o{ interaction_events : "tenant_id"
+    tenants ||--o{ campaign_scores : "tenant_id"
+    users ||--o{ campaign_alerts_seen : "user_id"
+    campaigns ||--o{ campaign_alerts_seen : "campaign_id"
+    campaigns ||--o{ campaign_targets : "campaign_id"
+    campaigns ||--o{ interaction_events : "campaign_id"
+    campaigns ||--o{ campaign_scores : "campaign_id"
+    employees ||--o{ campaign_targets : "employee_id"
+    employees ||--o{ interaction_events : "employee_id"
+    employees ||--o{ campaign_scores : "employee_id"
+    employees ||--o| employee_scores : "employee_id"

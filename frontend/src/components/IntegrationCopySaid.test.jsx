@@ -5,11 +5,12 @@
 // in the house's words, as the console's other Copy buttons (the two-step key's, the recovery codes') and the portal's
 // do - "Copied.", or how to copy it by hand - in a status region under its own row, there from the start; the value
 // stays on screen to be selected. A new value starts with nothing said: words about the old one are never left beside
-// it. Only fetch, the browser's "are you sure?" and the clipboard are replaced.
+// it. Only fetch and the clipboard are replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
+import { makeSecret } from "../test/ownCode.js";
 import { fakeServer } from "../test/server.js";
 import Integration from "./Integration.jsx";
 
@@ -26,7 +27,6 @@ const lineUnder = (row) => row.nextElementSibling;
 const says = (row, words) => waitFor(() => expect(lineUnder(row).textContent).toBe(words));
 
 function integration() {
-  vi.stubGlobal("confirm", () => true);
   fakeServer({ [`GET ${M}/integration`]: { body: INTEGRATION }, [`GET ${M}/integration/status`]: NEVER,
     [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
     [`GET ${M}/service-tokens`]: NEVER, [`GET ${M}/integration/gophish/campaigns`]: NEVER,
@@ -37,8 +37,7 @@ function integration() {
 }
 const addressRow = async (url) => (await screen.findByText(url)).closest(".int-url");
 const snippetHead = async () => (await screen.findByText("Landing-page snippet")).closest(".int-snippet-head");
-const rotateBeacon = async (user) => user.click(within((await screen.findByText(BEACON)).closest(".int-row"))
-  .getByRole("button", { name: /^Rotate/ }));
+const rotateBeacon = (user) => makeSecret(user, BEACON);
 
 describe("the Integration tab's Copy buttons say what they did, under their own row (A56b-8, N1818)", () => {
   test("the webhook's address: Copy puts it on the clipboard and says so in the line under its row - a status "

@@ -197,6 +197,35 @@ def test_a_sessions_table_from_before_gains_the_admins_report_time(tmp_path, mon
             ("s1", None)]
 
 
+def test_a_users_table_from_before_gains_the_count_of_campaigns_engaged(tmp_path, monkeypatch):
+    """Phase 9b (N2920): an account keeps how many campaigns PhishAwareness says the person engaged
+    with - clicked or deeper - to see a fresh failure. A portal.db whose portal_users predates that
+    gains the column in place, an INTEGER, its accounts with none (NULL: not known - their first sync
+    goes by the old rule, remediation.sync_user, N2921), their other columns as they were; a second
+    start changes nothing - the count the first sync then kept (2) stays."""
+    col = m.PortalUser.__table__.c.last_campaigns_engaged
+    assert col.nullable and col.default is None and col.server_default is None   # NULL: not known
+    url = f"sqlite:///{tmp_path / 'portal.db'}"
+    old = create_engine(url, future=True)
+    dbm.Base.metadata.create_all(bind=old)
+    with old.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE portal_users DROP COLUMN last_campaigns_engaged")
+        conn.exec_driver_sql(_INSERT.format(id="u0", email="person0@acme.test"))
+    monkeypatch.setattr(dbm, "engine", old)
+    monkeypatch.setattr(cfg, "DATABASE_URL", url)
+    dbm.init_db()
+    found = {c["name"]: c for c in inspect(old).get_columns("portal_users")}
+    assert str(found["last_campaigns_engaged"]["type"]) == "INTEGER"
+    with old.begin() as conn:
+        assert conn.exec_driver_sql("SELECT id, last_campaigns_scored, last_campaigns_engaged "
+                                    "FROM portal_users").fetchall() == [("u0", 0, None)]
+        conn.exec_driver_sql("UPDATE portal_users SET last_campaigns_engaged = 2")
+    dbm.init_db()                                   # a second start changes nothing
+    with old.connect() as conn:
+        assert conn.exec_driver_sql("SELECT id, last_campaigns_engaged FROM portal_users").fetchall() == [
+            ("u0", 2)]
+
+
 def _link_indexes(engine) -> set:
     return {i["name"] for i in inspect(engine).get_indexes("portal_account_links")}
 

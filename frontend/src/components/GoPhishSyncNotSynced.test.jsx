@@ -7,7 +7,7 @@
 // at all, it is said as made - never drawn, never "try again" - and the campaigns are read again, as after any sync.
 // Only fetch is replaced.
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { fakeServer } from "../test/server.js";
@@ -29,7 +29,9 @@ const ANSWER = { campaigns_synced: 3, employees_created: 1, events_ingested: 12,
             { gophish_id: "1?", name: null, not_synced: NOT_SYNCED }],
   recipients_not_synced: 2, campaigns_not_synced: 1 };
 const SYNCED = "Synced 3 campaign(s): 12 new event(s) ingested, 4 already known.";
-const WHY = "a text of theirs in GoPhish holds a NUL character (0x00), which cannot be stored. The server log says which.";
+const WHY = "a text of theirs in GoPhish holds a NUL character (0x00) or is too long, so it cannot be stored. The server log says which.";
+// chat 77 (N3966): a campaign may also be one that GoPhish did not give; said only where campaigns were left
+const WHY_CAMPAIGN = WHY.replace("stored.", "stored, or GoPhish could not give the campaign.");
 const UNREAD = "Synced, but the server's answer could not be read - sync again to see what was synced and what was not.";
 
 // "Sync now" pressed, its answer `answer` (or a proxy's page: a 200 that is no JSON); waits until the sync is done -
@@ -59,8 +61,58 @@ describe("what the GoPhish sync could not sync is said where its result is said 
   test("recipients and campaigns: after what was synced - how many of each, why, and where to look", async () => {
     const { line, alert } = await sync(ANSWER);
     expect(screen.getByRole("table")).toBeInTheDocument();          // the sync's own read of the campaigns came
-    expect(line.textContent).toBe(`${SYNCED} Not synced: 2 recipient(s) and 1 campaign(s) - ${WHY}`);
+    expect(line.textContent).toBe(`${SYNCED} Not synced: 2 recipient(s) and 1 campaign(s) - ${WHY_CAMPAIGN}`);
     expect(alert.textContent).toBe("");
+  });
+
+  // chat 75, fable-2 of the check of the fixes (N3856): a sync that only corrected dates answered "0 new event(s)
+  // ingested", and at the next Recompute the scores of old campaigns' people went down with no word of why
+  test("campaigns that got their launch date: how many, and what is left to do", async () => {
+    const { line } = await sync({ ...ANSWER, recipients_not_synced: 0, campaigns_not_synced: 0, campaigns_redated: 2 });
+    expect(line.textContent).toBe(`${SYNCED} 2 campaign(s) now have the date of their launch in GoPhish - recompute to `
+      + "bring the scores up to date.");
+  });
+
+  test("... before what was not synced; and no word of dates when none was corrected", async () => {
+    expect((await sync({ ...ANSWER, campaigns_redated: 1 })).line.textContent).toBe(`${SYNCED} 1 campaign(s) now have the `
+      + `date of their launch in GoPhish - recompute to bring the scores up to date. Not synced: 2 recipient(s) and 1 `
+      + `campaign(s) - ${WHY_CAMPAIGN}`);
+    cleanup();
+    expect((await sync({ ...ANSWER, campaigns_redated: 0 })).line.textContent).not.toMatch(/date/);
+    cleanup();
+    expect((await sync(ANSWER)).line.textContent).not.toMatch(/date/);          // an older server: no such count
+  });
+
+  // chat 77 (N3883): the sync's answer counted both since N3860 and N3862, and the console said nothing of them. The
+  // words on the date hold for both ways to it: the number put right by hand, and a GoPhish set up anew (N3963)
+  test("campaigns that kept their date, and people who were removed: how many, why, and where to look", async () => {
+    const none = { ...ANSWER, recipients_not_synced: 0, campaigns_not_synced: 0 };
+    const kept = "1 campaign(s) kept their date, because they have results from before GoPhish launched the campaign of "
+      + "their number. That is right for one that had another number before. If GoPhish was set up anew, "
+      + "docs/GoPhish_Integration.md, section 4, says what to do. The server log says which.";
+    const removed = "3 recipient(s) left out: they were removed from the roster.";
+    expect((await sync({ ...none, campaigns_date_kept: 1 })).line.textContent).toBe(`${SYNCED} ${kept}`);
+    cleanup();
+    expect((await sync({ ...none, recipients_removed: 3 })).line.textContent).toBe(`${SYNCED} ${removed}`);
+    cleanup();
+    expect((await sync({ ...ANSWER, campaigns_redated: 2, campaigns_date_kept: 1, recipients_removed: 3 })).line.textContent)
+      .toBe(`${SYNCED} 2 campaign(s) now have the date of their launch in GoPhish - recompute to bring the scores up to `
+        + `date. ${kept} ${removed} Not synced: 2 recipient(s) and 1 campaign(s) - ${WHY_CAMPAIGN}`);
+    cleanup();
+    expect((await sync({ ...none, campaigns_date_kept: 0, recipients_removed: 0 })).line.textContent).toBe(SYNCED);
+  });
+
+  test("campaigns whose number is another one's in GoPhish now: how many, what became of it, and where to look (N3960)", async () => {
+    const none = { ...ANSWER, recipients_not_synced: 0, campaigns_not_synced: 0 };
+    const moved = "1 campaign(s) lost their GoPhish number: in GoPhish it belongs to another campaign now, which has a "
+      + "record of its own here. The server log says which.";
+    expect((await sync({ ...none, campaigns_unlinked: 1 })).line.textContent).toBe(`${SYNCED} ${moved}`);
+    cleanup();
+    expect((await sync({ ...none, campaigns_unlinked: 1, campaigns_redated: 2, recipients_removed: 3 })).line.textContent)
+      .toBe(`${SYNCED} 2 campaign(s) now have the date of their launch in GoPhish - recompute to bring the scores up to date. `
+        + `${moved} 3 recipient(s) left out: they were removed from the roster.`);
+    cleanup();
+    expect((await sync({ ...none, campaigns_unlinked: 0 })).line.textContent).toBe(SYNCED);
   });
 
   test("recipients only: no word of campaigns", async () => {
@@ -70,7 +122,7 @@ describe("what the GoPhish sync could not sync is said where its result is said 
 
   test("campaigns only: no word of recipients", async () => {
     const { line } = await sync({ ...ANSWER, recipients_not_synced: 0, campaigns_not_synced: 2 });
-    expect(line.textContent).toBe(`${SYNCED} Not synced: 2 campaign(s) - ${WHY}`);
+    expect(line.textContent).toBe(`${SYNCED} Not synced: 2 campaign(s) - ${WHY_CAMPAIGN}`);
   });
 
   test("both 0: the line as before, nothing new", async () => {
@@ -90,7 +142,7 @@ describe("what the GoPhish sync could not sync is said where its result is said 
     await user.click(screen.getByRole("button", { name: "Campaigns" }));
     await waitFor(() => expect(server.sent(CAMPAIGNS)).toHaveLength(2));
     await waitFor(() => expect(screen.getByRole("button", { name: "Campaigns" })).not.toHaveAttribute("aria-disabled"));
-    expect(line.textContent).toBe(`${SYNCED} Not synced: 2 recipient(s) and 1 campaign(s) - ${WHY}`);
+    expect(line.textContent).toBe(`${SYNCED} Not synced: 2 recipient(s) and 1 campaign(s) - ${WHY_CAMPAIGN}`);
     expect(alert.textContent).toBe("");
   });
 });
@@ -100,6 +152,9 @@ describe("the sync's answer is checked as a change's is (C-4, N1131): one it can
     ["a count of what was not synced as text", { ...ANSWER, recipients_not_synced: "2" }],
     ["a count of what was not synced below 0", { ...ANSWER, campaigns_not_synced: -1 }],
     ["a count of what was not synced not whole", { ...ANSWER, recipients_not_synced: 1.5 }],
+    ["the campaigns that kept their date as text", { ...ANSWER, campaigns_date_kept: "1" }],
+    ["the campaigns that lost their number not whole", { ...ANSWER, campaigns_unlinked: 0.5 }],
+    ["the people removed below 0", { ...ANSWER, recipients_removed: -3 }],
     ["the campaigns synced as text", { ...ANSWER, campaigns_synced: "3" }],
     ["the events ingested left out", (({ events_ingested: _e, ...rest }) => rest)(ANSWER)],
     ["the events ingested below 0", { ...ANSWER, events_ingested: -3 }],

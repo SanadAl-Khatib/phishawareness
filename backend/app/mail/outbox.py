@@ -30,9 +30,11 @@ def _folder() -> Path:
 
 
 def save(msg: EmailMessage) -> str:
-    """Keep `msg` as <id>.eml; returns the id."""
+    """Keep `msg` as <id>.eml; returns the id. Its text is written as it is, where a mail server gets it
+    quoted-printable: whoever opens the file in a text editor copies a link that works (N3840)."""
     if not settings.is_development():
         raise RuntimeError("the dev outbox is only used in development")
+    msg.set_content(msg.get_content(), cte="8bit")
     folder = _folder()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)  # live links: owner only
     mid = f"{_next_stamp(folder):{_STAMP}}Z-{secrets.token_hex(4)}"

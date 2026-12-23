@@ -14,12 +14,16 @@ from __future__ import annotations
 
 import enum
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    ColumnElement,
     Date,
     Enum,
     Float,
@@ -83,6 +87,7 @@ class EventType(str, enum.Enum):
     chatbot_turn = "chatbot_turn"
     chatbot_disclosure = "chatbot_disclosure"
     reported = "reported"
+    sent = "sent"      # who was sent a campaign (Phase 9c, D1; scoring.engine.ignored_campaign)
 
 
 class UserRole(str, enum.Enum):
@@ -126,13 +131,21 @@ class Tenant(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    # The six EncryptedSecret columns are deferred: a load of the row names none
+    # of them, and a read of one loads - and decrypts - that one alone. Loading
+    # all six with the row, one value this server cannot read (saved under an
+    # ENCRYPTION_KEY it no longer has) stopped whatever only wanted the
+    # organisation's name. In the model, not in a query: a query's defer() is
+    # undone by a rollback (N3750). Read one while the row is a session's -
+    # never first on a detached one - and only where its value is wanted:
+    # whether it is set is asked of the column (manage/common._secrets_set).
     # Self-service integration credentials (managed from the Integration tab).
     # webhook_secret: per-tenant HMAC secret for the GoPhish webhook
     #                 (falls back to the env secret, then dev-accept, if unset).
     # ingest_token:   write-only token the landing-page beacon presents to
     #                 post interaction *metadata* (never credentials).
-    webhook_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
-    ingest_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    webhook_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
+    ingest_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     # Per-tenant scoring configuration, editable from the console (Manage ->
     # Settings). NULL means "use the server default" (env HRS_AGGREGATION /
     # HRS_BLEND_ALPHA). Keeping this on the tenant lets each org tune the
@@ -147,7 +160,7 @@ class Tenant(Base):
     # single-tenant install and only against the server URL (audit C4; see
     # gophish_sync.connection).
     gophish_base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    gophish_api_key: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    gophish_api_key: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     # NULL -> inherit the server-wide GOPHISH_VERIFY_TLS default; an explicit
     # true/false lets this tenant verify (or skip) TLS on its own GoPhish
     # server independently of every other tenant sharing this deployment.
@@ -157,7 +170,7 @@ class Tenant(Base):
     # to the /portal surface - scoped to exactly that surface, unlike the
     # full operator/admin JWT this replaced. Write-only, rotatable, encrypted
     # at rest like every other secret column here.
-    portal_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    portal_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     # Microsoft Entra ID (Azure AD) directory connection (Manage -> Integration
     # -> Directory). client_secret is write-only (status shown as a boolean).
     # All or nothing; all NULL -> the server ENTRA_* values, on a single-tenant
@@ -165,13 +178,13 @@ class Tenant(Base):
     # directory user metadata into the roster; no user credentials are stored.
     entra_tenant_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     entra_client_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    entra_client_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    entra_client_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     # On-prem Active Directory over LDAP (alternative directory source).
     # bind_password is write-only. All or nothing; all NULL -> the server LDAP_*
     # values, on a single-tenant install only (N3). Reads directory metadata only.
     ldap_uri: Mapped[str | None] = mapped_column(String(200), nullable=True)
     ldap_bind_dn: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    ldap_bind_password: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    ldap_bind_password: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True, deferred=True)
     ldap_base_dn: Mapped[str | None] = mapped_column(String(300), nullable=True)
     ldap_user_filter: Mapped[str | None] = mapped_column(String(400), nullable=True)
 
@@ -291,6 +304,10 @@ class Campaign(Base):
         back_populates="campaign", cascade="all, delete-orphan")
     events: Mapped[list["InteractionEvent"]] = relationship(
         back_populates="campaign", cascade="all, delete-orphan")
+    # a local run's row (Phase 9c, S2): the database deletes it with the campaign (ON DELETE CASCADE) -
+    # passive, so the ORM never loads it to delete it, on SQLite as on Postgres
+    sim_run: Mapped["SimRun | None"] = relationship(
+        back_populates="campaign", cascade="all, delete-orphan", passive_deletes=True)
 
 
 class CampaignTarget(Base):
@@ -300,7 +317,12 @@ class CampaignTarget(Base):
     For a GoPhish campaign `gophish_rid` is GoPhish's own random per-recipient
     id: the only thing the public landing-page beacon may identify someone by
     (audit C2). Recorded from the launch result, the sync and the signed
-    webhook - see app.integrations.recipients."""
+    webhook - see app.integrations.recipients. For a local run (Phase 9c: its
+    campaign has a SimRun row) it is OUR random per-recipient id, made when
+    the run is created - secrets.token_urlsafe(16), 22 characters (decision
+    20): the `?rid=` of the run's traced link, never shown to Claude. Going
+    back to 9b, migration f0a1b2c3d4e5's downgrade empties the local runs'
+    rids first (SR-17)."""
     __tablename__ = "campaign_targets"
     __table_args__ = (
         Index("uq_campaign_targets_campaign_employee", "campaign_id", "employee_id",
@@ -340,10 +362,16 @@ class BeaconPending(Base):
 class InteractionEvent(Base):
     """One behavioural signal. Carries only metadata - never a credential.
 
-    `value`   : dwell seconds (for `dwell`); otherwise null.
-    `breached`: only meaningful on `submitted`; result of the in-browser
-                HIBP k-anonymity check. The password itself never reaches
-                the server.
+    `value`   : dwell seconds (for `dwell`); otherwise null. The landing
+                beacon keeps a person's stays in a campaign in two rows at
+                most - the first, and the first above the 10 s that score -,
+                each dated when it came and raised to the longest since
+                (recipients.record_landing_events; N3690).
+    `breached`: only meaningful on `submitted`: whether the password is
+                known from a leak, as the script that sent the event says -
+                no page of this repository makes that check, and GoPhish's
+                events, the beacon's and a local run's leave it empty. The
+                password itself never reaches the server.
     """
     __tablename__ = "interaction_events"
     # the "stored already?" lookup every ingestion path makes (audit M4)
@@ -364,6 +392,15 @@ class InteractionEvent(Base):
 
     campaign: Mapped["Campaign"] = relationship(back_populates="events")
     employee: Mapped["Employee"] = relationship(back_populates="events")
+
+
+def known_event_kinds() -> ColumnElement[bool]:
+    """The condition every read of the events goes by (the MLE review's M3; the manager's N3005): an event of
+    a kind this version does not know - a newer version's, read after going back to this one (Phase 9c plans
+    "sent", with no migration: GATE1_PHASE9B.md 4.4) - is left out as if it were not there. The column holds
+    any text (a VARCHAR, no database check, on SQLite and on Postgres), and a value no EventType member names
+    fails its read (LookupError). The deletes take every kind: a row goes with its campaign or person."""
+    return InteractionEvent.event_type.in_(list(EventType))
 
 
 # --- computed scores (cache of engine output) ---------------------------
@@ -402,6 +439,11 @@ class EmployeeScoreRow(Base):
     susceptibility_index: Mapped[float] = mapped_column(Float, nullable=False)
     org_risk: Mapped[float] = mapped_column(Float, nullable=False)
     campaigns_scored: Mapped[int] = mapped_column(Integer, default=0)
+    # Of them, those engaged with - a click or deeper (engine.CampaignScore.engaged): counted with the
+    # scores at each recompute, so the portal's sync compares counts of one moment (Phase 9b, N2926). NULL
+    # - not known - in a row stored before the column was added, until the organisation's next recompute:
+    # the portal then goes by campaigns_scored (N2921). Migration d8e9f0a1b2c3.
+    campaigns_engaged: Mapped[int | None] = mapped_column(Integer, nullable=True)
     summary: Mapped[str | None] = mapped_column(Text)
     computed_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
@@ -857,3 +899,259 @@ class AuditLog(Base):
     session_id: Mapped[str | None] = mapped_column(String(36), index=True)
     ip: Mapped[str | None] = mapped_column(String(45))
     user_agent: Mapped[str | None] = mapped_column(String(300))
+
+
+# --- the AI provider (Phase 9c, S1 - PLAN_PHASE9C_BUILD.md section 3; migration e9f0a1b2c3d4) ---------
+AI_PROVIDER_ROW = "install"                 # the one row's id, always (SR-12) - as SETUP_CODE_ROW
+# the model a new row starts with: the user's choice after the key sitting (20 Dec 2026; F-a, N3535) -
+# decision 13's was claude-opus-5-5; migration a2b3c4d5e6f7 changes the default, never a saved row
+AI_DEFAULT_MODEL = "claude-sonnet-5-5"
+
+
+# The key's one read (N3327, K-h3 - the eighth adversarial check's kh2-2; S1's column, its run-time
+# guard): the column's own type decrypts only inside `ai_key_read()`, which app.ai.client.key_for_call
+# alone opens for its `select(AIProvider.api_key)` (the scan, test_ai_one_entry_point.py, keeps it there).
+# Any other load of the column - an entity with undefer("*") or db.get(..., options=[undefer("*")]),
+# db.refresh(row, ["api_key"]), a Core select of the table or its Column, through the metadata or
+# sqlalchemy.inspect - raises AIKeyRefused before any plaintext exists, whatever the column holds. The
+# writes (an INSERT, an assignment, an UPDATE's value) and a read of what is stored (type_coerce(api_key,
+# String()), a raw SQL read - crypto's re-keying) never run the type's result processing. A context
+# variable: per thread, so a block in one request opens nothing in another; reset when the block ends, an
+# error's end too.
+_AI_KEY_READ: ContextVar[bool] = ContextVar("ai_key_read", default=False)
+
+
+class AIKeyRefused(RuntimeError):
+    """The install's Claude key decrypted outside its one read (N3327) - the code's fault, never the user's
+    (not a CryptoError: client.key_for_call reads that as a key to enter again)."""
+
+
+@contextmanager
+def ai_key_read() -> Iterator[None]:
+    """The key's one read: inside this block alone AIProvider.api_key decrypts (client.key_for_call's)."""
+    token = _AI_KEY_READ.set(True)
+    try:
+        yield
+    finally:
+        _AI_KEY_READ.reset(token)
+
+
+class AIKeySecret(EncryptedSecret):
+    """EncryptedSecret for the install's Claude key alone: decrypted only inside `ai_key_read()` (N3327) -
+    refused before crypto.decrypt is reached. The same TEXT column and the same Fernet token (no migration);
+    re-keyed with the other secrets (crypto._secret_columns finds it as an EncryptedSecret)."""
+    cache_ok = True
+
+    def process_result_value(self, value, dialect):
+        if not _AI_KEY_READ.get():
+            raise AIKeyRefused("the AI provider's key is read only by app.ai.client.key_for_call (N3327)")
+        return super().process_result_value(value, dialect)
+
+
+class AIProviderKind(str, enum.Enum):
+    """The install's AI provider (decision 13): Claude, through Anthropic's API - this version's only one."""
+    anthropic = "anthropic"
+
+
+class AIProvider(Base):
+    """The install's AI provider (Phase 9c; decisions 5-7, 12, 13, 45): ONE row for the whole install, its id
+    always AI_PROVIDER_ROW - a second first save meets the primary key instead of making a second row (SR-12).
+    Made by the super admin's first save; no row: no key, the defaults.
+
+    `api_key`: the super admin's Claude key, write-only - stored encrypted, and re-keyed with the other
+    secrets (app/crypto.py walks the models and reads each table's rows by `id`). Deferred WITH raiseload, in
+    the model (a query's defer() is undone by a rollback - TR-19): a row loaded for its status never decrypts
+    it, and reading `row.api_key` on it raises, so no status read, serialiser or audit diff can decrypt it
+    unseen (SR-12). The client factory reads it alone - `select(AIProvider.api_key)`, inside `ai_key_read()`:
+    its type, AIKeySecret, decrypts nowhere else, so a load that undoes the deferral (undefer("*"),
+    refresh(row, ["api_key"]), a select of the table) raises AIKeyRefused (N3327); the status asks only
+    whether it is set - `type_coerce(AIProvider.api_key, String())`, never decrypted. Who set it (an email,
+    as the audit log names actors) and when.
+
+    The model; the caps - people per run, drafts a (UTC) day, US cents a day (decision 7, N3106); who saved
+    the form last. The last Test: when, whether it answered, how long it took, with which model, and a status
+    word - never the key or the API's text (K7). `call_slot_a_at`, `call_slot_b_at`: the install's two Claude
+    calls in flight - each taken with its start time by a conditional UPDATE of this row, free when NULL or
+    older than 5 minutes (K6; N3128, SR-08)."""
+    __tablename__ = "ai_provider"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=AI_PROVIDER_ROW)
+    provider: Mapped[AIProviderKind] = mapped_column(
+        Enum(AIProviderKind, native_enum=False, length=20), nullable=False,
+        default=AIProviderKind.anthropic, server_default=AIProviderKind.anthropic.value)
+    model: Mapped[str] = mapped_column(String(64), nullable=False, default=AI_DEFAULT_MODEL,
+                                       server_default=AI_DEFAULT_MODEL)
+    api_key: Mapped[str | None] = mapped_column(AIKeySecret, nullable=True, deferred=True,
+                                                deferred_raiseload=True)
+    key_set_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    key_set_by: Mapped[str | None] = mapped_column(String(200))     # actor, like AuditLog.actor
+    per_run_cap: Mapped[int] = mapped_column(Integer, nullable=False, default=10, server_default=text("10"))
+    daily_draft_cap: Mapped[int] = mapped_column(Integer, nullable=False, default=50,
+                                                 server_default=text("50"))
+    daily_cost_cap_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=500,
+                                                      server_default=text("500"))
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    updated_by: Mapped[str | None] = mapped_column(String(200))     # actor, like AuditLog.actor
+    last_test_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean)
+    last_test_ms: Mapped[int | None] = mapped_column(Integer)
+    last_test_model: Mapped[str | None] = mapped_column(String(64))
+    last_test_detail: Mapped[str | None] = mapped_column(String(120))     # a status word
+    call_slot_a_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    call_slot_b_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+class AIProviderTenant(Base):
+    """An organisation the super admin allowed to draft with Claude (Phase 9c, decision 5): no row - not
+    allowed; none by default (the demo seed ticks nothing, N3115). Who ticked it (an email) and when. It goes
+    with its organisation (ON DELETE CASCADE): a tick never holds an organisation back."""
+    __tablename__ = "ai_provider_tenants"
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    ticked_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    ticked_by: Mapped[str] = mapped_column(String(200), nullable=False)     # actor, like AuditLog.actor
+
+
+class AIDay(Base):
+    """One day (UTC, as the country lookup's - N3108) of Claude's use (Phase 9c, decision 7): the drafts
+    counted - Test calls and sample drafts too (decision 45) - the settled cost, and the worst cases reserved
+    for the calls in flight, in millionths of a US dollar. The caps reserve here before each call and settle
+    after it (K6, N3107). Rows go after 90 days, with the upkeep's daily cleanup (R7)."""
+    __tablename__ = "ai_days"
+    day: Mapped[date] = mapped_column(Date(), primary_key=True)
+    drafts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    cost_micro_usd: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0,
+                                                server_default=text("0"))
+    reserved_micro_usd: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0,
+                                                    server_default=text("0"))
+
+
+# --- local runs (Phase 9c, S2 - PLAN_PHASE9C_BUILD.md section 3; migration f0a1b2c3d4e5) -----------------
+class DraftKind(str, enum.Enum):
+    """Whom of a run's people a draft is for (decision 4): `main` - the run's own tier; `tier2_fallback` - a
+    Tier 3 run's people with no manager on file, who get a Tier 2 draft (decision 4 (1), N3120)."""
+    main = "main"
+    tier2_fallback = "tier2_fallback"
+
+
+class DraftProvider(str, enum.Enum):
+    """Who wrote a draft (decision 15): Claude, or the offline simulated provider - the same answer every time
+    for a tier and vector, always labelled "Simulated - not written by Claude"."""
+    anthropic = "anthropic"
+    simulated = "simulated"
+
+
+class DraftStatus(str, enum.Enum):
+    """A draft's state (R2): `ready` - it passed the output gate and waits for its approval; `refused` -
+    Claude declined (its category kept); `failed` - an error, a stop at max_tokens or a rule of the output
+    gate (its name kept) - never approved; `approved` - for its run, its content never changes after (SR-04).
+    """
+    ready = "ready"
+    refused = "refused"
+    failed = "failed"
+    approved = "approved"
+
+
+class SimRun(Base):
+    """What marks a campaign as a local run (Phase 9c; decision 1 (1), 6 (a): a table of its own, not a column
+    of campaigns - the user's yes to N3123): one row a campaign, gone with it (ON DELETE CASCADE). The run's
+    tier, vector, name and status stay the campaign's own (draft -> running -> completed or halted); its
+    targets carry our own rid in gophish_rid (decision 20). The department of a department run; who created
+    it, sent it, halted it and completed it, and when (emails - decision 44: removing an account never fails
+    on them). `drafting_since`: the run's one draft in flight - free when NULL or older than 5 minutes (K6;
+    N3128, SR-08). The events a draft uses are kept with each draft (AIDraft.events_used - CP-24)."""
+    __tablename__ = "sim_runs"
+    __table_args__ = (
+        Index("ix_sim_runs_tenant_id", "tenant_id"),          # an organisation's runs (R1's list)
+    )
+    campaign_id: Mapped[str] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    department: Mapped[str | None] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)     # actor, like AuditLog.actor
+    sent_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    sent_by: Mapped[str | None] = mapped_column(String(200))
+    halted_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    halted_by: Mapped[str | None] = mapped_column(String(200))
+    completed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    completed_by: Mapped[str | None] = mapped_column(String(200))
+    drafting_since: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+    campaign: Mapped["Campaign"] = relationship(back_populates="sim_run")
+
+
+class AIDraft(Base):
+    """A run's draft (Phase 9c, R2): its organisation and run (gone with the run's campaign); its kind, tier
+    and vector; who wrote it (Claude or the simulated provider) and its status; the model asked and the model
+    that served; the usage per attempt (from usage.iterations) and the estimated cost in millionths of a US
+    dollar; the stop reason, a refusal's category, an error's kind, how long it took; `content` - the gated
+    fields only (K5's output gate; NULL for a draft that failed or was refused); `events_used` - the ids of
+    the organisation's events given to Claude (CP-24). `kept_from_id`/`kept_from_at` - the earlier approved
+    draft of the organisation this one is a copy of, and its date ("kept from <date>", decision 34, N3118):
+    emptied if that draft goes. Who made it and approved it, and when (emails - decision 44)."""
+    __tablename__ = "ai_drafts"
+    __table_args__ = (
+        Index("ix_ai_drafts_campaign_id", "campaign_id"),      # a run's drafts; its campaign's cascade
+        Index("ix_ai_drafts_tenant_id", "tenant_id"),          # an organisation's approved drafts (N3118)
+        Index("ix_ai_drafts_kept_from_id", "kept_from_id"),    # the copies emptied when their draft goes
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[DraftKind] = mapped_column(Enum(DraftKind, native_enum=False, length=20), nullable=False)
+    tier: Mapped[int] = mapped_column(Integer, nullable=False)
+    vector: Mapped[AttackVector] = mapped_column(Enum(AttackVector, native_enum=False, length=30),
+                                                 nullable=False)
+    provider: Mapped[DraftProvider] = mapped_column(Enum(DraftProvider, native_enum=False, length=20),
+                                                    nullable=False)
+    status: Mapped[DraftStatus] = mapped_column(Enum(DraftStatus, native_enum=False, length=20),
+                                                nullable=False)
+    model_asked: Mapped[str | None] = mapped_column(String(64))
+    model_served: Mapped[str | None] = mapped_column(String(64))
+    usage: Mapped[list | None] = mapped_column(JSON)
+    cost_micro_usd: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0,
+                                                server_default=text("0"))
+    stop_reason: Mapped[str | None] = mapped_column(String(40))
+    refusal_category: Mapped[str | None] = mapped_column(String(40))
+    error_kind: Mapped[str | None] = mapped_column(String(40))
+    elapsed_ms: Mapped[int | None] = mapped_column(Integer)
+    content: Mapped[dict | None] = mapped_column(JSON)
+    events_used: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    kept_from_id: Mapped[str | None] = mapped_column(ForeignKey("ai_drafts.id", ondelete="SET NULL"))
+    kept_from_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    approved_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    approved_by: Mapped[str | None] = mapped_column(String(200))
+
+
+class SimMessage(Base):
+    """Each person's email of a local run (Phase 9c, decision 2; R3): one a person and run. Gone with its
+    run's campaign, its target and its person (the roster's delete - no merge ever meets a message, N3126);
+    its `draft_id` emptied if its draft goes. Our frame's parts, plain text: the From line (`sender_name`,
+    `sender_address`), the subject, and `body` - {greeting, paragraphs, button_label, sign_off}. No link: the
+    link is made on read from the target's rid (R3). When it was sent."""
+    __tablename__ = "sim_messages"
+    __table_args__ = (
+        # one a person and run - and the run's messages (its campaign's cascade) by its first column
+        Index("uq_sim_messages_campaign_employee", "campaign_id", "employee_id", unique=True),
+        Index("ix_sim_messages_target_id", "target_id"),        # its target's cascade
+        Index("ix_sim_messages_employee_id", "employee_id"),    # its person's cascade (the roster's delete)
+        Index("ix_sim_messages_draft_id", "draft_id"),          # emptied when its draft goes
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False)
+    target_id: Mapped[str] = mapped_column(ForeignKey("campaign_targets.id", ondelete="CASCADE"),
+                                           nullable=False)
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), nullable=False)
+    draft_id: Mapped[str | None] = mapped_column(ForeignKey("ai_drafts.id", ondelete="SET NULL"))
+    sender_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    sender_address: Mapped[str] = mapped_column(String(200), nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[dict] = mapped_column(JSON, nullable=False)
+    sent_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+
+    target: Mapped["CampaignTarget"] = relationship()
+    employee: Mapped["Employee"] = relationship()
+    draft: Mapped["AIDraft | None"] = relationship()

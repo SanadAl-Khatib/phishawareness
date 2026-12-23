@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { DEV_OUTBOX_URL, startSetup } from "../api.js";
+import { startSetup } from "../api.js";
 import AuthCard from "./AuthCard.jsx";
 
 // First-run setup (audit N6): the one-time code printed in the server console
@@ -37,11 +37,11 @@ export default function Setup({ onSignIn }) {
           We sent a link to {started.sent_to}. Open it to choose the super administrator's
           password - it works for {hours}.
         </div>
+        {/* no link to the viewer (/dev/outbox): it is off unless switched on, and refuses a click from another page */}
         {started.outbox && (
           <div className="note">
-            This is a development server: the email was saved, not sent.{" "}
-            <a href={DEV_OUTBOX_URL} target="_blank" rel="noopener noreferrer">Open the dev outbox</a>
-            {" "}(its viewer needs DEV_OUTBOX_VIEWER=1).
+            This is a development server: the email was saved as a file, not sent. The server console names the file.
+            Open it in a text editor, copy the link and paste it into the address bar.
           </div>
         )}
         <button type="button" className="link-btn" onClick={() => setStarted(null)}>

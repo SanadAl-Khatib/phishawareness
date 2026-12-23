@@ -10,6 +10,7 @@ import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
 import { declsOf, outside } from "../test/css.js";
 import { deferred, fakeServer, sections, signIn } from "../test/server.js";
+import { noExplanation } from "../test/explanation.js";  // Phase 9c (C4): the drawer's explanation read
 
 const EMPLOYEES = "GET /api/v1/tenants/t1/dashboard/employees";
 const PERSON_READ = "GET /api/v1/tenants/t1/dashboard/employees/e1";
@@ -34,7 +35,7 @@ async function drawer(routes = {}) {
   fakeServer({
     ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
       (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, NOT_HERE])),
-    [EMPLOYEES]: { body: [ROW] }, [PERSON_READ]: { body: PERSON }, [TREND_READ]: { body: TREND }, ...routes,
+    [EMPLOYEES]: { body: [ROW] }, [PERSON_READ]: { body: PERSON }, [TREND_READ]: { body: TREND }, ...noExplanation("t1", "e1"), ...routes,
   });
   render(<App />);
   const user = userEvent.setup();
@@ -73,6 +74,37 @@ describe("(b) the ladder says, stage by stage, which stages were reached", () =>
     expect(items(harvest)).toEqual(["Open, reached", "Click, reached", "Dwell, reached", "Focus, not reached",
       "Type, not reached", "Submit, not reached"]);
     expect(items(link)).toEqual(["Open, reached", "Click, not reached"]);
+  });
+
+  // F-c (R11-1): a campaign opened, then reported without engaging - the engine's reason stands alone, and the
+  // explanation under the ladder still lists the opened email: neither the ladder nor its caption says it was not reached
+  test("a campaign reported without engaging says no step was counted, and why - its caption the depth alone", async () => {
+    const reported = { ...CAMPAIGN("c3", "Gift card", "link_only",
+      ["reported the simulation without engaging with it (protective)"]), compromise_depth: 0, penetration_ratio: 0,
+      reported: true };
+    const dialog = await drawer({ [PERSON_READ]: { body: { ...PERSON, campaigns: [...PERSON.campaigns, reported] } } });
+    const block = (name) => within(dialog).getByText(name).closest(".camp-item");
+    await within(dialog).findByText("Gift card");
+    expect(block("Gift card")).toHaveTextContent(/Open, not countedClick, not counted/);
+    expect(block("Gift card")).toHaveTextContent("Not counted: reported without engaging, so no step counts.");
+    expect(block("Gift card").textContent).not.toMatch(/reached/);
+    expect([...block("Gift card").querySelectorAll(".ladder-caption")].pop().textContent).toBe("link onlydepth 0");
+    expect(block("Parcel notice").textContent).not.toMatch(/counted/);
+    expect(block("Parcel notice").querySelector(".ladder-caption").textContent).toBe("link onlydepth 30 - reached 50%");
+  });
+
+  // the user's answer of 22 December (H-d): all there is to do on a sign-in page is 57 points of 57 - the server's share 1,
+  // no more 0.851 - and 15 + 5 + 5 + 10 = 35 of 57 its 0.614
+  test("a person who went all the way reached 100%, one who typed and did not send 61%", async () => {
+    const all = { ...CAMPAIGN("c3", "Gift card", "credential_harvest", ["submitted the fake form"]),
+      compromise_depth: 57, penetration_ratio: 1 };
+    const typed = { ...CAMPAIGN("c4", "Payslip", "credential_harvest", ["typed credentials without submitting"]),
+      compromise_depth: 35, penetration_ratio: 0.614 };
+    const dialog = await drawer({ [PERSON_READ]: { body: { ...PERSON, campaigns: [all, typed] } } });
+    const caption = (name) => within(dialog).getByText(name).closest(".camp-item").querySelector(".ladder-caption");
+    await within(dialog).findByText("Gift card");
+    expect(caption("Gift card").textContent).toBe("credential harvestdepth 57 - reached 100%");
+    expect(caption("Payslip").textContent).toBe("credential harvestdepth 35 - reached 61%");
   });
 
   test("the list looks as the ladder did: no marker, no indent, no gap above or below", () => {

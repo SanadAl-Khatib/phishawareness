@@ -219,6 +219,32 @@ const Adm = (() => {
     return [...new Set(whys)].map(w=>' '+w).join('');
   }
 
+  // What a sync did, in one line, and whether something is `left` to do (chat 75, N3835). First what it did to accounts:
+  // closed (marked as departed, or off the staff list), a new password due (someone is back, or the address is a new
+  // person's), linked to a new record. Then who needs somebody: not on the staff list, so "Synced 3" never hides a wrong
+  // organisation - and still open, with the server's own reason at the end -, with another address, no onboarding to
+  // give, PhishAwareness not to be asked, and last who the sync passed over, so that the why after it reads as its own
+  // (N1816, N1965). A count is a whole number above 0, else none: an answer the page cannot read says nothing.
+  function syncSaid(r){
+    const count=(v)=>Number.isInteger(v) && v>0 ? v : 0;
+    const say=(v, one, many=one)=>{ const n=count(v); return n ? n+' '+(n===1 ? one : many) : ''; };
+    const closed=Array.isArray(r.results) ? r.results.filter((x)=>x && Array.isArray(x.actions) && x.actions.includes('departed')).length
+      : r.closed;
+    const did=[say(closed, 'account closed', 'accounts closed'),
+      say(r.reset, 'account waits for a new password', 'accounts wait for a new password'),
+      say(r.record_changed, 'account linked to a new staff record', 'accounts linked to a new staff record')];
+    const left=[Number.isInteger(r.not_closed) ? say(r.not_closed, 'not on the staff list and still open')
+        : say(r.not_on_roster, 'not on the staff list'),
+      say(r.address_changed, 'with another address in PhishAwareness (see Activity)'),
+      say(r.no_onboarding_module, 'waiting for an onboarding module (make one under Modules)'),
+      count(r.unreachable) ? `PhishAwareness could not be asked about ${r.unreachable}` : '',
+      say(r.not_synced, 'could not be synced')].filter(Boolean);
+    const why=count(r.not_closed) && typeof r.not_closed_why==='string' && r.not_closed_why ? ' '+r.not_closed_why : '';
+    const told=[...did.filter(Boolean), ...left].join('; ');
+    return { left:left.length>0, words:`Synced ${r.synced} employees, ${r.changed} change(s)`+(told ? ` - ${told}.` : '.')
+      +(count(r.not_synced) ? whyNotSynced(r) : '')+why };
+  }
+
   // Busy while it runs by the click's own aria-disabled (start.js) - never `disabled`, which takes the focus from the
   // button pressed (RP3).
   async function sync(){
@@ -230,16 +256,7 @@ const Adm = (() => {
     // answered or refused, the "Syncing..." toast goes - no toast goes by a clock (N1512); what the sync did is said
     // below: a toast, the status line, or the lead of the overview's failure card
     finally{ App.untoast(syncing); }
-    // who could not be synced, so "Synced 3" never hides a wrong organisation - nor a person the sync passed over
-    // (N1816: a text for them it cannot store). That count is read as the house reads a count (a whole number, above
-    // 0 - else none: an older answer, or one the page cannot read) and said last, so the why after it reads as its own
-    // (N1965)
-    const notSynced=Number.isInteger(r.not_synced) && r.not_synced>0 ? r.not_synced : 0;
-    const also=[r.not_on_roster?`${r.not_on_roster} not on the staff list`:'',
-                r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'',
-                notSynced?`${notSynced} could not be synced`:'']
-      .filter(Boolean).join('; ');
-    const words=`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.')+(notSynced?whyNotSynced(r):'');
+    const {words, left}=syncSaid(r);
     // the overview again - where it was pressed only (FX132) - outside the sync's own try (L1): a failure of that
     // read leads with what the sync did (N1011); the focus on its h1, the button gone (RP3)
     const drawn=here() ? await overview(words) : null;
@@ -247,9 +264,9 @@ const Adm = (() => {
     // why in its own alert - what the sync did comes as a toast, which leaves it in place (C-3) and stays until it
     // is dismissed (N1512) - never under the next account (N1805)
     if(!still()){ App.toastLeft(words); return; }
-    // something left to do (who is not on the staff list, who PhishAwareness could not be asked about, who the sync
-    // passed over): it stays in the status line - it was an 8 s toast (RP4's rule, item 5); all done: a toast
-    if(drawn!==false || !here()){ if(also) App.say(words); else App.toast(words); }
+    // something left to do (syncSaid): it stays in the status line - it was an 8 s toast (RP4's rule, item 5); all
+    // done: a toast
+    if(drawn!==false || !here()){ if(left) App.say(words); else App.toast(words); }
     if(here() && App.focusLost()) App.regain();
   }
 
@@ -469,7 +486,54 @@ const Adm = (() => {
     // Phase 7b's own records (the re-review's O1, FX78): where from, to the end of which day - in happened()
     sign_in_allowed:'Allowed sign-ins from outside the trusted countries',
     sign_in_allowance_removed:'Withdrew an allowance to sign in from outside the trusted countries',
+    // what the sync did to an account (leavers.py, remediation.py - chat 75, N3833): the rest in synced()
+    account_closed_inactive:'Account closed: marked as departed in PhishAwareness',
+    account_closed_removed:'Account closed: not on the staff list any more',
+    roster_address_changed:'Has another address in PhishAwareness',
+    account_reset_returned:'Closed account opened again: the old password and authenticator app no longer work',
+    account_reset_new_record:'Account given to a new person',
+    roster_record_changed:'Linked to a new staff record of the same name',
+    // the portal's own settings, by an administrator (routes_admin.py _on_record): the rest in changedOf()
+    ticketing_changed:'Ticketing changed',
+    settings_changed:'Settings changed',
   };
+  // The records of the sync, or of a link used meanwhile, with what helps in them (N3833): the address the person has
+  // now, whose account it was, what a new person's account lost, how many sign-ins ended
+  const some=(n, one)=>n+' '+one+(n===1 ? '' : 's');
+  function synced(r, d, text){
+    const said=(v)=>typeof v==='string' && v.trim() ? v : '';
+    if(r.action==='roster_address_changed'){
+      return text+(said(d.address) ? ', '+d.address : '')+': the account stays open under the old one';
+    }
+    if(r.action==='account_reset_new_record'){
+      const gone=[[d.acknowledgements_withdrawn, 'policy acknowledgement'], [d.modules_withdrawn, 'open module']]
+        .filter(([list])=>Array.isArray(list) && list.length).map(([list, one])=>some(list.length, one)).join(' and ');
+      return text+(said(d.name_before) ? ', it was '+d.name_before+"'s" : '')
+        +': the old password and authenticator app no longer work, and the onboarding starts again'
+        +(gone ? ' - '+gone+' withdrawn' : '');
+    }
+    if(String(r.action).startsWith('account_closed_') && Number.isInteger(d.sessions_ended) && d.sessions_ended>0){
+      return text+' - '+some(d.sessions_ended, 'sign-in')+' ended';
+    }
+    return text;
+  }
+  // The fields a change of Ticketing or Settings touched, in the page's words, each with what it was and is where the
+  // record says so (N3833). A secret - the service token, the auth header's value - is in no record: its name alone
+  const FIELDS={ enabled:'switched on or off', webhook_url:'the webhook address', auth_header_name:'the auth header name',
+    system_label:'the system label', auth_header:'the auth header value', pa_base_url:'the PhishAwareness URL',
+    pa_tenant_id:'the tenant ID', pa_service_token:'the service token', onboarding_floor:'the onboarding baseline',
+    inperson_after_days:'the days before in-person awareness' };
+  const HEADER_NOW={ set:'typed anew', removed:'removed', dropped:'deleted, as the address is another server' };
+  function changedOf(d){
+    const shown=(v)=>v===null || v===undefined || v==='' ? 'none' : String(v);
+    const fields=(Array.isArray(d.changed) ? d.changed : []).map((field)=>{
+      const key=field==='webhook_url' ? 'address' : field;        // of the webhook's address its server alone is kept
+      const more=field==='auth_header' ? HEADER_NOW[d.auth_header]
+        : key+'_before' in d ? 'from '+shown(d[key+'_before'])+' to '+shown(d[key]) : '';
+      return (FIELDS[field] || String(field))+(more ? ' ('+more+')' : '');
+    });
+    return fields.length ? ': '+countryNames(fields) : '';
+  }
   function happened(r){
     const d=(r.detail && typeof r.detail==='object') ? r.detail : {};
     if(r.action==='recovery_code_used'){
@@ -494,9 +558,10 @@ const Adm = (() => {
       const sameDay=App.day(d.until)===App.day(r.at);
       text+=' - until '+(sameDay ? App.clock(d.until) : App.when(d.until));
     }
-    return text;
+    if(r.action==='ticketing_changed' || r.action==='settings_changed') return text+changedOf(d);
+    return synced(r, d, text);
   }
-  // who did it: the employee themself, or (a reset) the administrator
+  // who did it: the employee themself, the administrator (a reset, a change of the settings), or the portal's sync
   const by=(r)=>r.actor_email && String(r.actor_email).toLowerCase()!==String(r.subject_email||'').toLowerCase()
     ? r.actor_email : 'the employee';
   // --- where a network was (Phase 7b): App's helpers - the employee's Security page says it too (N410) ------
@@ -1093,9 +1158,9 @@ const Adm = (() => {
         <h1>Activity</h1>
         ${reviewHtml(entries)}
         <h2 id="act-h">What happened</h2>
-        <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones. The newest ${rows.length>=200?'200':'entries'} first.</p>
+        <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones, accounts the sync closed, opened again or linked anew - and changes of Ticketing and Settings. The newest ${rows.length>=200?'200':'entries'} first.</p>
         ${rows.length ? `${App.scrollBox({by:'act-h'})}<table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
-          ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
+          ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email||'-')}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">Nothing has happened to employees' accounts yet.</p>`}
       </div>`;
   }
@@ -1109,10 +1174,11 @@ const Adm = (() => {
   // (RP3; a read that failed puts it on its own card).
   // Its sign-in left while the page was read again (C-3): said on the screen that follows, never under the next
   // account (N1805) - nothing of the page's own is done there.
-  async function done(here, words, draw){
+  // `left`: something is left to do - the words stay in the status line, as the sync's do (RP4)
+  async function done(here, words, draw, left=false){
     const still=mine(), drawn=here() ? await draw(words) : null;
     if(!still()){ App.toastLeft(words); return; }
-    if(drawn!==false || !here()) App.toast(words);
+    if(drawn!==false || !here()){ if(left) App.say(words); else App.toast(words); }
     if(!here()) return;
     if(here() && App.focusLost()) App.regain();         // with the phone's drawer open: into it (N1014)
   }
@@ -1136,7 +1202,7 @@ const Adm = (() => {
       <div class="card">
         <h1 id="policies-h">Policies</h1>
         ${pols.length? `${App.scrollBox({by:'policies-h'})}<table><thead><tr><th>Title</th><th>Ver</th><th>Ack'd</th><th>Remediation</th><th>Active</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-          ${pols.map(p=>`<tr><th scope="row"><span id="apol-${App.esc(p.id)}">${App.esc(p.title)}</span>${p.file_name?` <span class="pill">file</span>`:''}</th><td>${App.esc(p.version)}</td>
+          ${pols.map(p=>`<tr><th scope="row"><span id="apol-${App.esc(p.id)}">${App.esc(p.title)}</span>${p.file_name?` <span class="pill">${p.file_available===false?'file missing':'file'}</span>`:''}</th><td>${App.esc(p.version)}</td>
             <td>${p.acks}/${p.of_users}</td><td>${p.triggers_remediation?'yes':'no'}</td>
             <td>${p.active?'yes':'<span class="muted">no</span>'}</td>
             <td>${p.active&&canConfigure()?`<button type="button" class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivatePolicy" data-args='["${p.id}"]' aria-describedby="apol-${App.esc(p.id)}">Retire</button>`:''}</td></tr>`).join('')}
@@ -1148,7 +1214,7 @@ const Adm = (() => {
           <label for="pcTitle">Title (required)</label><input id="pcTitle" required aria-describedby="pcTitle-error" placeholder="Acceptable Use Policy"><p class="small field-error" id="pcTitle-error"></p>
           <div class="formgrid"><div><label for="pcVer">Version</label><input id="pcVer" value="1.0"></div>
           <div><label for="pcMod">Remediation module</label><select id="pcMod"><option value="">- none -</option>${modOpts}</select></div></div>
-          <label for="pcBody">Body (HTML allowed)</label><textarea id="pcBody" placeholder="<p>Policy text...</p>"></textarea>
+          <label for="pcBody">Body (HTML allowed)</label><textarea id="pcBody" aria-describedby="pcBody-error" placeholder="<p>Policy text...</p>"></textarea><p class="small field-error" id="pcBody-error"></p>
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="pcRem" checked style="width:auto"> Assign remediation to everyone on publish</label>
           <div class="spacer"></div>
           <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.createPolicy">Publish policy</button>
@@ -1181,11 +1247,21 @@ const Adm = (() => {
     return !first;
   }
 
+  // The longest text a policy or a lesson may have - the server's own (portal/app/sanitize.py MAX_HTML), counted as it
+  // counts: a character outside the first 65,536 is one. A longer one was cut there while the page said "Published"
+  // (the final security review, po-app-8); the server refuses it now, and it is said here before it is sent
+  const MAX_HTML=100000;
+  function tooLong(text, or=''){
+    const n=[...text].length, said=(count)=>count.toLocaleString('en-US');
+    return n<=MAX_HTML ? '' : `This text is ${said(n)} characters long and the most is ${said(MAX_HTML)} - shorten it${or}.`;
+  }
+
   async function createPolicy(){
     const body={ title:$id('pcTitle').value.trim(), version:$id('pcVer').value.trim()||'1.0',
       body_html:$id('pcBody').value, triggers_remediation:$id('pcRem').checked,
       remediation_module_key:$id('pcMod').value||null };
-    if(!fieldsRight([['pcTitle', body.title ? '' : 'Title required.']])) return;
+    if(!fieldsRight([['pcTitle', body.title ? '' : 'Title required.'],
+                     ['pcBody', tooLong(body.body_html, ' or upload it as a document')]])) return;
     const here=onPage();
     let r; try{ r=await api('/api/portal/admin/policies',{method:'POST',body}); }
     catch(e){ App.failNamed(e, here, NOT_PUBLISHED); return; }
@@ -1246,7 +1322,7 @@ const Adm = (() => {
         <label for="mRes">Resource URL (optional)</label><input id="mRes" placeholder="https://www.cisa.gov/...">
         <label for="mVid">Video embed URL (optional, e.g. YouTube /embed/...)</label><input id="mVid" placeholder="">
         <label for="mDesc">Description</label><input id="mDesc">
-        <label for="mLesson">Lesson (HTML allowed)</label><textarea id="mLesson"></textarea>
+        <label for="mLesson">Lesson (HTML allowed)</label><textarea id="mLesson" aria-describedby="mLesson-error"></textarea><p class="small field-error" id="mLesson-error"></p>
         <label for="mQ">Questions (JSON array)</label><textarea id="mQ" aria-describedby="mQ-error" placeholder='${qExample}'></textarea><p class="small field-error" id="mQ-error"></p>
         <div class="spacer"></div>
         <button type="button" class="primary" data-n="${NONCE}" data-act="Adm.createModule">Create module</button>
@@ -1264,6 +1340,7 @@ const Adm = (() => {
       resource_url:$id('mRes').value.trim()||null, video_embed_url:$id('mVid').value.trim()||null,
       description:$id('mDesc').value.trim(), lesson_html:$id('mLesson').value, questions };
     if(!fieldsRight([['mKey', body.key ? '' : 'Key required.'], ['mTitle', body.title ? '' : 'Title required.'],
+                     ['mLesson', tooLong(body.lesson_html)],
                      ['mQ', listed ? '' : 'Questions must be a valid JSON array.']])) return;
     const here=onPage();
     try{ await api('/api/portal/admin/modules',{method:'POST',body}); }
@@ -1279,6 +1356,24 @@ const Adm = (() => {
   }
 
 
+  // A field that holds a stored secret, and the one right before it, are no sign-in's (F-c, TS-5): the administrator's
+  // own sign-in is on this same address, and Chrome filled the password it keeps for it into the webhook's header value
+  // and the e-mail address into the header's name - the service token and the tenant ID alike, with no tenant ID saved -,
+  // and a Save stored both. These are for the password managers that read their own attribute alone, as on the console's
+  // Claude key; what stops Chrome is that no password field stands there.
+  const NO_SIGN_IN='spellcheck="false" autocapitalize="off" data-1p-ignore="" data-lpignore="true" data-bwignore=""';
+  // The secret itself: a text field drawn as dots (portal.css, `data-secret`), as the console's (hooks.js STORED_SECRET).
+  // As a password field it brought the browser's offer to keep it, in clear, in its password store (chat 75, N3836).
+  // "off" keeps what is typed out of the browser's form history; no service is sent it to check or to go on with.
+  const STORED_SECRET='type="text" autocomplete="off" writingsuggestions="false" data-secret="" '+NO_SIGN_IN;
+
+  // A stored secret this server cannot read any more: said at its field, as the server's logs say it (chat 75, N3834)
+  const KEY_CHANGED='cannot be read (PORTAL_ENCRYPTION_KEY may have changed since it was saved), so ';
+  const HEADER_UNREADABLE='The stored value '+KEY_CHANGED+'no ticket can carry it - type it again and press Save, or have '
+    +'the old key put back.';
+  const TOKEN_UNREADABLE='The stored token '+KEY_CHANGED+'the sync can ask about nobody - paste it again with your code '
+    +'and press Save connection, or have the old key put back.';
+
   async function ticketing(lead=''){
     const here=onPage();
     let cfg, logs; try{ [cfg,logs]=await Promise.all([api('/api/portal/admin/ticket-config'),api('/api/portal/admin/tickets')]); }
@@ -1293,8 +1388,9 @@ const Adm = (() => {
         <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="tEnabled" ${cfg.enabled?'checked':''} style="width:auto"> Enabled</label>
         <label for="tUrl">Webhook URL</label><input id="tUrl" value="${App.esc(cfg.webhook_url||'')}" placeholder="https://your-org.atlassian.net/.../hooks/...">
         <div class="formgrid">
-          <div><label for="tHName">Auth header name (optional)</label><input id="tHName" value="${App.esc(cfg.auth_header_name||'')}" placeholder="Authorization"></div>
-          <div><label for="tHVal">Auth header value ${cfg.auth_header_set?'(set - leave blank to keep)':''}</label><input id="tHVal" type="password" placeholder="${cfg.auth_header_set?'------':'Bearer ...'}"></div>
+          <div><label for="tHName">Auth header name (optional)</label><input id="tHName" autocomplete="off" ${NO_SIGN_IN} value="${App.esc(cfg.auth_header_name||'')}" placeholder="Authorization"></div>
+          <div><label for="tHVal">Auth header value ${cfg.auth_header_set?'(set - leave blank to keep)':''}</label><input id="tHVal" ${STORED_SECRET} aria-describedby="tHVal-error" placeholder="${cfg.auth_header_set?'------':'Bearer ...'}">
+            <p class="small field-error" id="tHVal-error">${cfg.auth_header_unreadable===true?HEADER_UNREADABLE:''}</p></div>
         </div>
         <label for="tLabel">System label</label><input id="tLabel" value="${App.esc(cfg.system_label||'Jira')}">
         <div class="spacer"></div>
@@ -1313,14 +1409,18 @@ const Adm = (() => {
     }catch(e){ return unread('The ticketing settings', App.UNREADABLE, 'Adm.tab', '["ticketing"]', lead); }     // an answer it cannot draw (L1)
   }
 
+  const HEADER_DROPPED='Ticketing saved, but the auth header value was deleted, because the address is another server - '
+    +'type the value again and press Save.';
   async function saveTicketConfig(){
     const body={ enabled:$id('tEnabled').checked, webhook_url:$id('tUrl').value.trim(),
       auth_header_name:$id('tHName').value.trim(), system_label:$id('tLabel').value.trim()||'Jira' };
     const v=$id('tHVal').value; if(v) body.auth_header_value=v;
     const here=onPage();
-    try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); }
+    let r; try{ r=await api('/api/portal/admin/ticket-config',{method:'PUT',body}); }
     catch(e){ App.failNamed(e, here, NOT_SAVED); return; }
-    await done(here, 'Ticketing saved.', ticketing);
+    // the header's value is the server's it was saved for (po-app-5): gone with a change of server, and left to type
+    const dropped=r.auth_header_dropped===true;
+    await done(here, dropped ? HEADER_DROPPED : 'Ticketing saved.', ticketing, dropped);
   }
   async function testTicket(){
     const here=onPage(), still=mine();
@@ -1352,8 +1452,9 @@ const Adm = (() => {
         <p class="muted small">The portal URL/tenant were set from your admin sign-in. The service token below authenticates the portal's own background automation - generate it in PhishAwareness under Manage &rarr; Integration (rotate "Portal service token") and paste it here.</p>
         <div class="formgrid">
           <div><label for="sUrl">PhishAwareness URL</label><input id="sUrl" value="${App.esc(s.pa_base_url||'')}"></div>
-          <div><label for="sTid">Tenant ID</label><input id="sTid" value="${App.esc(s.pa_tenant_id||'')}"></div>
-          <div><label for="sToken">Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
+          <div><label for="sTid">Tenant ID</label><input id="sTid" autocomplete="off" ${NO_SIGN_IN} value="${App.esc(s.pa_tenant_id||'')}"></div>
+          <div><label for="sToken">Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" ${STORED_SECRET} aria-describedby="sToken-error" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}">
+            <p class="small field-error" id="sToken-error">${s.pa_service_token_unreadable===true?TOKEN_UNREADABLE:''}</p></div>
           <div><label for="sCode">Your code</label><input id="sCode" autocomplete="one-time-code" aria-describedby="sCode-hint sCode-error">
             <p class="small field-error" id="sCode-error"></p></div>
         </div>

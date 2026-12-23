@@ -181,6 +181,26 @@ def presented_token(request: Request, kind: str) -> tuple[str | None, bool]:
     return request.cookies.get(cookie_name(_COOKIES[kind][0])), True
 
 
+def may_send_a_file(request: Request) -> bool:
+    """Does the request come from an administrator whose session can be used
+    now (N3767)? Asked before a policy's file is taken (body_limit.py), so an
+    outsider's is never written; the route's own check still decides what
+    they may do, and says why not. When the database cannot say right now,
+    the route answers for itself."""
+    from app import db as dbm
+    token, _ = presented_token(request, sessions.ADMIN)
+    if not token:
+        return False
+    try:
+        with dbm.SessionLocal() as db:
+            sessions.find(db, token, sessions.ADMIN)
+    except sessions.Ended:
+        return False
+    except SQLAlchemyError:
+        pass
+    return True
+
+
 def verify_csrf(request: Request, expected: str) -> None:
     """403 unless this state-changing request's X-CSRF-Token is `expected` -
     the value bound to the session that authenticates it. Only for a request
@@ -406,7 +426,10 @@ def from_this_page(request: Request) -> bool:
 def check_tab(request: Request, row: m.PortalSession) -> None:
     """409 when the tab names another account (X-Portal-As) than the one the
     browser's session is now - before anything happens, a sign-out included
-    (review CR-L2). A request without the header is not refused."""
+    (review CR-L2). A request without the header is not refused. An ENDED
+    session is compared too (_session - the console's N1127): that account's
+    end, and where it signed in again, are told only to a tab that names it
+    or names none."""
     shown = request.headers.get(AS_HEADER)
     if shown is not None and shown != row.subject:
         raise OtherAccount()
@@ -423,6 +446,8 @@ def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
     try:
         row = sessions.find(db, token, kind)
     except sessions.Ended as ended:
+        if ended.session is not None:         # another account's ENDED session: refused as a live one
+            check_tab(request, ended.session)
         raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session),
                            admin=kind == sessions.ADMIN) from None
     require_same_browser(request, db, row)
@@ -733,7 +758,7 @@ def _tell_phishawareness(db: Session, row: m.PortalSession, network: str | None,
     from app.countries.lookup import NO_COUNTRY
     key, now = (row.id, network, outside.kind), sessions._now()
     with _told_lock:
-        if key in _told and (_told[key] is None or now - _told[key] < CHECK_PAUSE):
+        if key in _told and (_told[key] is None or abs(now - _told[key]) < CHECK_PAUSE):
             return
     try:
         token = row.backend_token            # deferred: read only when asked
@@ -959,6 +984,8 @@ ADMIN_ROLES = ("super_admin", "org_admin", "operator")
 RECHECK_EVERY = timedelta(seconds=60)       # PhishAwareness is asked at most this often
 TRUST_UNREACHABLE = timedelta(minutes=5)    # after the last good answer, then fail closed
 CHECK_PAUSE = timedelta(seconds=15)         # after a check got no answer, that session waits this
+# each of the three is a distance, backwards too: a check made while the clock was ahead is as far off as one
+# long past, and is no reason to wait for that day (N3850)
 _check_failed: dict[str, datetime] = {}     # session id -> when its last check got no answer
 UNREACHABLE = ("PhishAwareness cannot confirm your sign-in right now - try again in a "
                "moment.")
@@ -1009,7 +1036,7 @@ def _unanswered(last, now) -> None:
     """PhishAwareness gave no answer: carry on until TRUST_UNREACHABLE after
     the last good one, then 503 (fail closed - the session is kept for when
     PhishAwareness is back)."""
-    if last is not None and now - last < TRUST_UNREACHABLE:
+    if last is not None and abs(now - last) < TRUST_UNREACHABLE:
         return
     raise HTTPException(503, UNREACHABLE, headers={"Retry-After": "30"}) from None
 
@@ -1017,7 +1044,7 @@ def _unanswered(last, now) -> None:
 def _failed_lately(session_id: str, now: datetime) -> bool:
     """Did a check of this session get no answer within CHECK_PAUSE (review CR-M3)?"""
     failed = _check_failed.get(session_id)
-    return failed is not None and now - failed < CHECK_PAUSE
+    return failed is not None and abs(now - failed) < CHECK_PAUSE
 
 
 def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = False) -> None:
@@ -1036,7 +1063,7 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = F
     sign-ins before it)."""
     now = sessions._now()
     last = as_utc(row.backend_checked_at)
-    if not (force or change) and last is not None and now - last < RECHECK_EVERY:
+    if not (force or change) and last is not None and abs(now - last) < RECHECK_EVERY:
         return
     session_id, subject = row.id, row.subject
     conn = pa.resolve_conn(db)
@@ -1065,7 +1092,7 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = F
     except pa.PAError:
         # requests run on many threads: walk a copy (as sessions.touch does)
         for key, at in list(_check_failed.items()):
-            if now - at >= CHECK_PAUSE:
+            if abs(now - at) >= CHECK_PAUSE:
                 _check_failed.pop(key, None)
         _check_failed[session_id] = now
         _unanswered(last, now)

@@ -15,6 +15,8 @@ from app import outbound
 from app.config import settings
 from app.tests.accounts import admin_sign_in
 from app.tests.conftest import auth
+from app.tests.drip import head
+from app.tests.test_ticket_call_bounded import Host
 
 
 @pytest.mark.parametrize("url", [
@@ -61,25 +63,29 @@ def test_a_stored_internal_webhook_is_never_called(client, fake_pa, monkeypatch)
         cfg.enabled, cfg.webhook_url = True, "http://169.254.169.254/latest"
         db.merge(cfg)
         db.commit()
-        monkeypatch.setattr(ticket.httpx, "post", lambda *a, **k: pytest.fail("posted"))
+        monkeypatch.setattr(ticket, "_post", lambda *a, **k: pytest.fail("posted"))
         out = ticket.send_test(db)
         assert out["ok"] is False and "allowlist" in out["reason"]
     finally:
         db.close()
 
 
-def test_redirects_are_never_followed(client, fake_pa, monkeypatch):
-    from app import ticket
-    seen = {}
-
-    class R:
-        status_code, text = 201, "ok"
-    monkeypatch.setattr(ticket.httpx, "post", lambda url, **kw: seen.update(kw) or R())
+def _test_ticket(client, monkeypatch, url) -> dict:
+    """"Send test ticket" to a server of the test's own on this machine."""
+    monkeypatch.setattr(settings, "TICKET_HOST_ALLOWLIST", "127.0.0.1")
     tok = _admin(client)
-    client.put("/api/portal/admin/ticket-config", headers=auth(tok),
-               json={"enabled": True, "webhook_url": "https://tickets.example/hook"})
-    client.post("/api/portal/admin/ticket-config/test", headers=auth(tok))
-    assert seen.get("follow_redirects") is False
+    r = client.put("/api/portal/admin/ticket-config", headers=auth(tok),
+                   json={"enabled": True, "webhook_url": url})
+    assert r.status_code == 200, r.text
+    return client.post("/api/portal/admin/ticket-config/test", headers=auth(tok)).json()
+
+
+def test_redirects_are_never_followed(client, fake_pa, monkeypatch):
+    with Host(head(2) + b"ok") as inside:
+        with Host(head(0, status="307 Elsewhere", more=(f"Location: {inside.url}",))) as host:
+            out = _test_ticket(client, monkeypatch, host.url)
+        assert (out["ok"], out["status_code"]) == (False, 307)
+        assert inside.request == b""
 
 
 def test_a_name_that_does_not_resolve_is_refused_unless_listed(monkeypatch):
@@ -92,17 +98,13 @@ def test_a_name_that_does_not_resolve_is_refused_unless_listed(monkeypatch):
 
 
 def test_the_webhook_ignores_proxy_settings(client, fake_pa, monkeypatch):
-    from app import ticket
-    seen = {}
-
-    class R:
-        status_code, text = 201, "ok"
-    monkeypatch.setattr(ticket.httpx, "post", lambda url, **kw: seen.update(kw) or R())
-    tok = _admin(client)
-    client.put("/api/portal/admin/ticket-config", headers=auth(tok),
-               json={"enabled": True, "webhook_url": "https://tickets.example/hook"})
-    client.post("/api/portal/admin/ticket-config/test", headers=auth(tok))
-    assert seen.get("trust_env") is False
+    with Host(head(2) + b"no") as proxy, Host(head(2) + b"ok") as host:
+        for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.setenv(name, proxy.url)
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+        out = _test_ticket(client, monkeypatch, host.url)
+        assert (out["ok"], out["response"]) == (True, "ok") and proxy.request == b""
 
 
 

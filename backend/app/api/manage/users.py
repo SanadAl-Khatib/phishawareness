@@ -9,7 +9,12 @@ administrator cannot demote or remove themselves either; the super
 administrator belongs to no organisation and is never listed here).
 Every invitation is saved first and emailed after (no transaction while the
 mail server is talked to); if it cannot be sent, it is taken back
-(app/api/mail_errors.py send_or_undo).
+(app/api/mail_errors.py send_or_undo). A new one needs a code of the
+administrator's own authenticator, as a reset of two-step sign-in does: a
+stolen session must not make itself an account, nor raise one it has - a
+higher role needs the code too (N4000), a lower one or a department does not.
+An invitation sent AGAIN needs none, nor does a password reset: both go to an
+address the account already has.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ from app.accounts import links, mfa, sessions
 from app.api import schemas as s
 from app.api import two_step
 from app.api.addresses import account_address, add_account
-from app.api.mail_errors import send_or_undo
+from app.api.mail_errors import require_mail, send_or_undo, written
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
 from app.api.security import RESET_BY_OWNER, CurrentUser, enforce_tenant, served_department
 from app.db import models as m
@@ -33,6 +38,8 @@ router = APIRouter()
 
 _ORG_ADMINS_ARE_THE_SUPER_ADMINS = (
     "Only the super administrator can invite, change or remove organisation administrators.")
+_RAISE_NEEDS_A_CODE = ("A higher role needs the code your own authenticator app shows now. "
+                       "Nothing was changed.")
 
 
 # ============================================================
@@ -71,6 +78,13 @@ def _target(db: Session, tenant_id: str, user_id: str) -> m.User:
     return u
 
 
+def _lock_both(db: Session, actor: CurrentUser, target: m.User) -> None:
+    """The rows of who changes an account and of the account, always in this
+    order: two administrators changing each other cannot deadlock."""
+    for person in sorted({actor.id, target.id}):
+        sessions.lock_person(db, person)
+
+
 def _link_taker(link_id: str, tenant_id: str, actor: str, action: str, email: str):
     """The undo of a new link whose email failed: the link goes (unless it was
     used meanwhile - the email arrived after all) and the failure is on the
@@ -103,9 +117,11 @@ def list_users(tenant_id: str, db: Session = Depends(get_db),
 
 
 @router.post("/users", response_model=s.UserInvited, status_code=201,
-             responses=s.refusals(401, 403, 404, 409, 500, 502, 503))
+             responses=s.own_code_refusals(404, 409, 500, 502))
 def invite_user(tenant_id: str, body: s.UserInvite,
                 db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
+    """Invite somebody. `code`: the code YOUR authenticator shows now (a wrong
+    one counts on your account); refused for anything else, it is not used."""
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
     _may_grant(user, body.role)
@@ -116,17 +132,21 @@ def invite_user(tenant_id: str, body: s.UserInvite,
         email = account_address(body.email)
     except mailer.InvalidMail:
         raise HTTPException(422, "Enter a valid email address.") from None
-    if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
-        raise HTTPException(409, "That address already has an account.")
-    u = m.User(tenant_id=tenant_id, email=email, role=m.UserRole(body.role),
-               department_scope=scope, status=m.UserStatus.invited)
-    add_account(db, u)                   # taken meanwhile: 409
-    token, _link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email)
-    _audit(db, tenant_id, user.email, "invite_user", {"email": email, "role": body.role})
-    # the mail and the undo need nothing from the database after the commit,
-    # so no transaction can be open while the mail server is talked to
-    mail, user_id = _invitation(db, u, token), u.id
-    db.commit()                          # saved first: no transaction while mail is sent
+    said = {"what": "The invitation", "undone": "Nothing was created."}
+    require_mail(**said)
+    with two_step.own_code(db, user) as ask:
+        if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
+            raise HTTPException(409, "That address already has an account.")
+        ask(body.code, "invite_user", organisation=tenant_id, email=email)
+        u = m.User(tenant_id=tenant_id, email=email, role=m.UserRole(body.role),
+                   department_scope=scope, status=m.UserStatus.invited)
+        add_account(db, u)               # taken meanwhile: 409
+        token, _link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email)
+        _audit(db, tenant_id, user.email, "invite_user", {"email": email, "role": body.role})
+        # the mail and the undo need nothing from the database after the commit,
+        # so no transaction can be open while the mail server is talked to
+        mail, user_id = written(lambda: _invitation(db, u, token), **said), u.id
+    # committed (own_code): saved first, no transaction while mail is sent
 
     def undo(db: Session) -> bool:       # never an account someone has set up meanwhile
         gone = (db.query(m.User)
@@ -136,8 +156,7 @@ def invite_user(tenant_id: str, body: s.UserInvite,
         if gone:
             _audit(db, tenant_id, user.email, "invite_mail_failed", {"email": email})
         return bool(gone)
-    where = send_or_undo(db, mail, undo, what="The invitation", undone="Nothing was created.",
-                         ref=f"account {user_id}")
+    where = send_or_undo(db, mail, undo, **said, ref=f"account {user_id}")
     db.refresh(u)
     return s.UserInvited(**_user_out(u).model_dump(), outbox=where != "smtp")
 
@@ -156,50 +175,63 @@ def resend_invite(tenant_id: str, user_id: str,
     token, link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email,
                               revoke_earlier=False)
     link_id, link_at, email, user_ref = link.id, link.created_at, u.email, u.id
-    mail = _invitation(db, u, token)
+    said = {"what": "The invitation", "undone": "The earlier invitation still works."}
+    mail = written(lambda: _invitation(db, u, token), **said)
     _audit(db, tenant_id, user.email, "resend_invite", {"email": email})
     db.commit()                          # saved first: no transaction while mail is sent
     where = send_or_undo(db, mail, _link_taker(link_id, tenant_id, user.email,
                                                "resend_invite_mail_failed", email),
-                         what="The invitation", undone="The earlier invitation still works.",
-                         ref=f"account {user_ref}, link {link_id}")
+                         **said, ref=f"account {user_ref}, link {link_id}")
     links.revoke(db, user_ref, m.LinkPurpose.invite, older_than=link_at)
     db.commit()
     return {"sent_to": email, "outbox": where != "smtp"}
 
 
 @router.patch("/users/{user_id}", response_model=s.UserOut,
-              responses=s.refusals(401, 403, 404))
+              responses=s.own_code_refusals(404))
 def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
                 db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
+    """Change an account's role or its department. `code`: the code YOUR
+    authenticator shows now, for a role that ranks above the account's present
+    one (a wrong one counts on your account). For a lower or the same role, or
+    a department alone, none is needed and none is looked at."""
     enforce_tenant(user, tenant_id)
     u = _target(db, tenant_id, user_id)
-    _may_manage(user, u)
-    # the RESULT decides (review CR-M2): a viewer never ends up without a department
-    role = body.role if body.role is not None else u.role.value
-    scope = (_department(body.department_scope) if body.department_scope is not None
-             else u.department_scope)
-    if role != u.role.value:
-        _may_grant(user, role)
-    if role == "dept_viewer" and not _department(scope):
-        raise HTTPException(422, "dept_viewer requires a department_scope")
-    detail = {"id": user_id, "email": u.email}       # who, and what changed from -> to
-    if role != u.role.value:
-        detail["role"] = [u.role.value, role]
-        # signed out everywhere: the next sign-in carries the new role (decision
-        # "Sessions"); a new department applies at once without it
-        sessions.revoke_all(db, u.id, sessions.ACCESS_CHANGED)
-    if scope != u.department_scope:
-        detail["department_scope"] = [u.department_scope, scope]
-    if served_department(role, scope) != served_department(u.role.value, u.department_scope):
-        # Campaign alerts' "seen" was of figures it is no longer served (N1504): its next look counts all as
-        # new. The person's row first - a mark of theirs running now is stored before, or sees the change
-        sessions.lock_person(db, u.id)
-        db.query(m.CampaignAlertsSeen).filter_by(user_id=u.id).delete(synchronize_session=False)
-    u.role, u.department_scope = m.UserRole(role), scope
-    _audit(db, tenant_id, user.email, "update_user", detail)
-    db.commit()
-    db.refresh(u)
+    with two_step.short_wait(db):
+        _lock_both(db, user, u)
+    with two_step.own_code(db, user) as ask:
+        db.expire(u)                         # read again under its row: another administrator may just
+        u = _target(db, tenant_id, user_id)  # have changed it, and what counts is the role it has now
+        _may_manage(user, u)
+        # the RESULT decides (review CR-M2): a viewer never ends up without a department
+        role = body.role if body.role is not None else u.role.value
+        scope = (_department(body.department_scope) if body.department_scope is not None
+                 else u.department_scope)
+        if role != u.role.value:
+            _may_grant(user, role)
+        if role == "dept_viewer" and not _department(scope):
+            raise HTTPException(422, "dept_viewer requires a department_scope")
+        detail = {"id": user_id, "email": u.email}       # who, and what changed from -> to
+        if role != u.role.value:
+            detail["role"] = [u.role.value, role]
+            if s.ROLES_BY_RANK.index(role) > s.ROLES_BY_RANK.index(u.role.value):
+                if body.code is None:
+                    raise HTTPException(422, _RAISE_NEEDS_A_CODE)
+                ask(body.code, "raise_role", organisation=tenant_id, **detail)
+            # signed out everywhere: the next sign-in carries the new role (decision
+            # "Sessions"); a new department applies at once without it
+            sessions.revoke_all(db, u.id, sessions.ACCESS_CHANGED)
+        if scope != u.department_scope:
+            detail["department_scope"] = [u.department_scope, scope]
+        if served_department(role, scope) != served_department(u.role.value, u.department_scope):
+            # Campaign alerts' "seen" was of figures it is no longer served (N1504): its next look counts
+            # all as new. The person's row first - a mark of theirs running now is stored before, or sees
+            # the change
+            sessions.lock_person(db, u.id)
+            db.query(m.CampaignAlertsSeen).filter_by(user_id=u.id).delete(synchronize_session=False)
+        u.role, u.department_scope = m.UserRole(role), scope
+        _audit(db, tenant_id, user.email, "update_user", detail)
+    db.refresh(u)                            # committed (own_code)
     return _user_out(u, mfa.is_set_up(db, u.id))
 
 
@@ -236,16 +268,16 @@ def reset_password(tenant_id: str, user_id: str,
     token, link = links.issue(db, u, m.LinkPurpose.reset, created_by=user.email,
                               revoke_earlier=False)
     link_id, link_at, email, user_ref = link.id, link.created_at, u.email, u.id
-    mail = templates.password_reset(email, link=links.url(token),
-                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
-                                    set_aside=u.password_hash == RESET_BY_OWNER,   # N120
-                                    reason="admin")                                # G2-F 4
+    said = {"what": "The reset email", "undone": "Any earlier reset link still works."}
+    mail = written(lambda: templates.password_reset(
+        email, link=links.url(token), expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
+        set_aside=u.password_hash == RESET_BY_OWNER,   # N120
+        reason="admin"), **said)                       # G2-F 4
     _audit(db, tenant_id, user.email, "send_reset_link", {"email": email})
     db.commit()                          # saved first: no transaction while mail is sent
     where = send_or_undo(db, mail, _link_taker(link_id, tenant_id, user.email,
                                                "reset_mail_failed", email),
-                         what="The reset email", undone="Any earlier reset link still works.",
-                         ref=f"account {user_ref}, link {link_id}")
+                         **said, ref=f"account {user_ref}, link {link_id}")
     links.revoke(db, user_ref, m.LinkPurpose.reset, older_than=link_at)
     db.commit()
     return {"sent_to": email, "outbox": where != "smtp"}
@@ -278,8 +310,7 @@ def reset_two_step(tenant_id: str, user_id: str, body: s.CodeIn,
     _may_manage(user, u)
     notice = None
     with two_step.short_wait(db):                # a busy database: 503, nothing done (review P2)
-        for person in sorted({user.id, u.id}):   # both, always in this order: two administrators
-            sessions.lock_person(db, person)     # resetting each other cannot deadlock
+        _lock_both(db, user, u)
         if not mfa.is_set_up(db, u.id):
             raise HTTPException(409, NOTHING_TO_RESET)
         refusal, _ = two_step.step_up(db, user, body.code, "reset_two_step", id=u.id, email=u.email)

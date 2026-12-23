@@ -467,7 +467,7 @@ describe("the sections are links", () => {
   test("each names its address - the open one marked - and a plain click moves here", async () => {
     const { user } = await console_();
     expect(within(sections()).getAllByRole("link").map((a) => a.getAttribute("href")))
-      .toEqual(["#/overview", "#/people", "#/trends", "#/manage", "#/review"]);
+      .toEqual(["#/overview", "#/people", "#/trends", "#/calculation", "#/simulations", "#/manage", "#/review"]);
     expect(within(sections()).queryAllByRole("button")).toEqual([]);
     await waitFor(() => expect(link("Overview")).toHaveAttribute("aria-current", "page"));
     const entries = window.history.length;

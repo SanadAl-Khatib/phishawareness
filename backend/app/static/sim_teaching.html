@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<!--
+  The teaching page of a local run (Phase 9c, R4 - backend/app/api/sim_landing.py): the end of a visit (the
+  form sent, a link_only run's link opened) and the one answer to every request that records nothing. A fixed
+  page with no script and no form; its style carries the answer's own nonce.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>This was a phishing simulation</title>
+  <style nonce="{{nonce}}">
+    body { font-family: system-ui, sans-serif; background: #f3f4f6; margin: 0;
+           display: grid; place-items: center; min-height: 100vh; }
+    .card { background: #fff; padding: 32px; border-radius: 10px; width: 320px;
+            box-shadow: 0 6px 24px rgba(0,0,0,.08); }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    p.sub { color: #6b7280; font-size: 13px; margin: 0 0 20px; }
+    .teach { text-align: center; }
+    .teach h1 { color: #b45309; }
+  </style>
+</head>
+<body>
+  <div class="card teach">
+    <h1>This was a phishing simulation</h1>
+    <p class="sub">No password was captured or stored. This exercise helps
+      your team practise spotting suspicious sign-in pages. Look for the
+      warning signs: unexpected urgency, an unfamiliar link, and a request to
+      re-enter credentials.</p>
+  </div>
+</body>
+</html>

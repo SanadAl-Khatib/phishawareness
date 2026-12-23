@@ -11,10 +11,16 @@ REM --- 1. require Python 3.12 (deps do NOT build on 3.14) ---
 py -3.12 --version >nul 2>&1
 if errorlevel 1 goto NOPY
 
-REM --- 2. backend venv must be Python 3.12 (rebuild if wrong/absent) ---
+REM --- 1b. nothing on its ports yet: a second start would break the first one ---
+py -3.12 backend\scripts\ports_free.py
+if errorlevel 1 goto TAKEN
+
+REM --- 2. backend venv must be Python 3.12 and whole (rebuild if wrong/stopped half-way/absent) ---
+REM     python.exe comes first and pip's list of its own files, RECORD, last: a start whose
+REM     window was closed in between leaves the one without the other.
 cd backend
 if not exist ".venv\Scripts\python.exe" goto MAKEVENV
-".venv\Scripts\python.exe" -c "import sys;exit(0 if sys.version_info[:2]==(3,12) else 1)" >nul 2>&1
+".venv\Scripts\python.exe" -c "import sys, importlib.metadata as m; sys.exit(sys.version_info[:2] != (3, 12) or not any(d.read_text('RECORD') for d in m.distributions(name='pip')))" >nul 2>&1
 if errorlevel 1 ( echo [i] Rebuilding venv on Python 3.12... & rmdir /s /q .venv & goto MAKEVENV )
 goto DEPS
 
@@ -36,16 +42,22 @@ echo [i] Checking this install's own keys...
 if errorlevel 1 goto KEYFAIL
 cd ..
 
+REM --- 2c. asked again: another start may have come while this one installed ---
+py -3.12 backend\scripts\ports_free.py
+if errorlevel 1 goto TAKEN
+
 REM --- 3. start GoPhish (delivery tool) if it sits beside the project ---
 echo [i] Starting GoPhish (optional - only needed for live campaigns)...
-start "GoPhish" cmd /k "%~dp0run_gophish.bat"
+start "GoPhish" /d "%~dp0." cmd /k .\run_gophish.bat
 
 REM --- 4. start the API and the Web app, each in its own window ---
-start "PhishAwareness API" cmd /k "%~dp0run_api.bat"
-start "PhishAwareness Web" cmd /k "%~dp0run_web.bat"
+REM     The folder is given to start (/d), never to cmd: cmd reads its line once more, and an
+REM     ampersand or a name in percent signs in the folder's path would break it there.
+start "PhishAwareness API" /d "%~dp0." cmd /k .\run_api.bat
+start "PhishAwareness Web" /d "%~dp0." cmd /k .\run_web.bat
 
 REM --- 4b. start the Awareness & Remediation Portal (separate service) ---
-start "Remediation Portal" cmd /k "%~dp0run_portal.bat"
+start "Remediation Portal" /d "%~dp0." cmd /k .\run_portal.bat
 
 REM --- 5. open the apps in the browser once the servers are up ---
 echo [i] Waiting for the web servers to come up...
@@ -78,6 +90,10 @@ exit /b 0
 echo [ERROR] Python 3.12 not found (py -3.12).
 echo Install it from https://www.python.org/downloads/release/python-31210/
 echo Tick "Add python.exe to PATH" during setup, then re-run this file.
+pause & exit /b 1
+
+:TAKEN
+echo [ERROR] Nothing was started - read the lines above.
 pause & exit /b 1
 
 :VENVFAIL

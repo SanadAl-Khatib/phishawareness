@@ -142,6 +142,42 @@ def test_dev_outbox_saves_the_message_when_no_smtp_host_is_set(mail_env):
     assert msg.get_content().count(LINK) == 1
 
 
+def test_a_saved_email_can_be_read_in_a_text_editor(mail_env):
+    """Chat 75, H-1 (N3840): the file was quoted-printable, so an editor showed the link as "#link=3D..."
+    and broke it in two when it was long; whoever copied it from there got a link that no server knows (a
+    400). The file holds the text as it was written: the link whole, on a line of its own, and letters of
+    any alphabet."""
+    name = "".join(map(chr, (0x0634, 0x0631, 0x0643, 0x0629))) + " & Soci" + chr(0xe9) + "t" + chr(0xe9)
+    link = LINK.replace("k=", "link=") + "=" + "A" * 80
+    mail = templates.invite("new.person@corp.test", org_name=name, role="operator", link=link,
+                            expires_hours=72)
+    where = send(mail)
+    text = (mail_env / f"{where}.eml").read_bytes().decode("utf-8")
+    assert link in text.splitlines() and "=3D" not in text
+    assert name in text and mail.body in text.replace("\r\n", "\n")
+    assert outbox.read(where)["body"] == mail.body + "\n"          # and the viewer reads it as before
+
+
+def test_the_server_console_names_the_saved_file(monkeypatch, mail_env):
+    """Chat 75, H-2 (N3841): the console's pages say that the server console names it."""
+    said = []
+    monkeypatch.setattr(mailer.log, "info", lambda *a, **k: said.append(a[0] % a[1:]))
+    where = send(_invite())
+    assert said == [f"mail: {_invite().kind} to n***@corp.test saved as a file, not sent: "
+                    f"{mail_env / where}.eml"]
+
+
+def test_what_goes_to_a_mail_server_is_as_it_was(mail_env, smtp_server):
+    """The other half of H-1: a server gets plain ASCII in short lines (quoted-printable), whatever the
+    text holds."""
+    mail = _invite(org="Soci" + chr(0xe9) + "t" + chr(0xe9))
+    assert send(mail) == "smtp"
+    [raw] = smtp_server.messages
+    assert raw.isascii() and max(map(len, raw.splitlines())) <= 78
+    msg = _parse(raw)
+    assert msg["Content-Transfer-Encoding"] == "quoted-printable"
+    assert msg.get_content().replace("\r\n", "\n") == mail.body + "\n"
+
 def _same_tick(monkeypatch):
     """The clock as Windows often gives it: every call in the same tick."""
     from datetime import datetime, timezone
@@ -639,16 +675,23 @@ def test_outbox_viewer_answers_local_host_names(mail_env, host):
     assert _local().get(f"/dev/outbox/{mid}", headers={"Host": host}).status_code == 200
 
 
-@pytest.mark.parametrize("header", [("Via", "1.1 proxy"), ("X-Forwarded-For", "127.0.0.1"),
-                                    ("Forwarded", "for=127.0.0.1"),
-                                    ("X-Real-IP", "127.0.0.1"),
-                                    ("X-Forwarded-Host", "localhost")])
+# every header that a proxy, a load balancer or a CDN is known to add, one of them alone (the final security
+# review, po-auth-7; N3769): the list of the landing page's tests (the backend's test_local_run_landing.py)
+FORWARDED = ("Forwarded", "Via", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP",
+             "X-Forwarded-Port", "X-Forwarded-Server", "X-Forwarded-Prefix", "X-Forwarded-Anything",
+             "X-Original-Forwarded-For", "X-Original-Host", "X-Client-IP", "X-Cluster-Client-IP",
+             "X-ARR-ClientIP", "True-Client-IP", "CF-Connecting-IP", "CF-Connecting-IPv6", "CF-Ray",
+             "CDN-Loop", "Fastly-Client-IP", "Fly-Client-IP", "X-Azure-ClientIP",
+             "X-Envoy-External-Address", "X-Amzn-Trace-Id")
+
+
+@pytest.mark.parametrize("header", FORWARDED)
 def test_outbox_viewer_refuses_forwarded_requests(mail_env, header):
     """A proxy on this machine (or a trusted X-Forwarded-For) must not make
     a remote visitor look local."""
     mid = send(_invite())
     for path in _viewer_paths(mid):
-        assert _local().get(path, headers=dict([header])).status_code == 404, (header, path)
+        assert _local().get(path, headers={header: "127.0.0.1"}).status_code == 404, (header, path)
 
 
 @pytest.mark.parametrize("site,code", [("cross-site", 404), ("same-site", 404),

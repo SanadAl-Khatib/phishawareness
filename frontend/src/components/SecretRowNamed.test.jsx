@@ -2,12 +2,14 @@
 // Integration tab's three secret buttons were "Rotate", "Rotate" and "Generate" - A56b-3 tied each to its secret by
 // its DESCRIPTION, so a screen reader's list of buttons (NVDA's Elements list, VoiceOver's rotor), which reads names
 // only, still could not tell them apart. Now each is NAMED for its secret, its own word first as it is seen: "Rotate
-// Webhook signing secret", "Generate Portal service token" - and while it works "Rotating... Webhook signing
-// secret". The words on the buttons stay as they were. Only fetch and the browser's "are you sure?" are replaced.
+// Webhook signing secret", "Generate Portal service token". The words on the buttons stay as they were. Changed on
+// purpose (N3924, the gate of 23 December 2026): the button opens a dialog that asks for a code, and while the value is
+// made it is the dialog's button that says "Rotating..."; the row's keeps its name. Only fetch is replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
+import { answerSecret } from "../test/ownCode.js";
 import { deferred, fakeServer } from "../test/server.js";
 import Integration from "./Integration.jsx";
 
@@ -24,7 +26,6 @@ const rowOf = (label) => screen.getByText(label).closest(".int-row");
 const buttonOf = (label) => within(rowOf(label)).getAllByRole("button").at(-1);
 
 function integration(rotate = NEVER) {
-  vi.stubGlobal("confirm", () => true);
   fakeServer({ [`GET ${M}/integration`]: { body: INTEGRATION }, [`GET ${M}/integration/status`]: NEVER,
     [`GET ${M}/integration/entra/status`]: NEVER, [`GET ${M}/integration/gophish/status`]: NEVER,
     [`GET ${M}/service-tokens`]: NEVER, [`GET ${M}/integration/gophish/campaigns`]: NEVER,
@@ -45,17 +46,19 @@ describe("each secret's button is named for its secret, its own word first (N182
       expect(buttonOf(PORTAL)).toHaveAccessibleName("Generate Portal service token");
     });
 
-  test("while it works, its busy word first: Rotating... Webhook signing secret - the others keep their names",
+  test("while the value is made the dialog's button says so: Rotating... - every row's button keeps its name",
     async () => {
       const held = deferred();
       const user = integration(() => held.promise);
       await user.click(within(await waitFor(() => rowOf(WEBHOOK)))
         .getByRole("button", { name: "Rotate Webhook signing secret" }));
-      await waitFor(() => expect(buttonOf(WEBHOOK)).toHaveTextContent("Rotating..."));
-      expect(buttonOf(WEBHOOK)).toHaveAccessibleName("Rotating... Webhook signing secret");
+      const dialog = await answerSecret(user, WEBHOOK);
+      await within(dialog).findByRole("button", { name: "Rotating..." });
+      expect(buttonOf(WEBHOOK)).toHaveAccessibleName("Rotate Webhook signing secret");
       expect(buttonOf(BEACON)).toHaveAccessibleName("Rotate Beacon ingest token");
       expect(buttonOf(PORTAL)).toHaveAccessibleName("Generate Portal service token");
       held.resolve({ body: { tenant_id: "t1", field: "webhook_secret", value: "whsec-1" } });
-      await waitFor(() => expect(buttonOf(WEBHOOK)).toHaveAccessibleName("Rotate Webhook signing secret"));
+      expect(await within(rowOf(WEBHOOK)).findByText("whsec-1")).toBeInTheDocument();
+      expect(buttonOf(WEBHOOK)).toHaveAccessibleName("Rotate Webhook signing secret");
     });
 });

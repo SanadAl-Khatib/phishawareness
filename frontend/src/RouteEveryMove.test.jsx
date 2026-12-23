@@ -13,6 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { accountBlock, fakeServer, inMinutes, sections, signIn, signInSteps, typeCode } from "./test/server.js";
+import { noExplanation } from "./test/explanation.js";  // Phase 9c (C4): the drawer's explanation read
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
@@ -22,7 +23,7 @@ const ROW = { employee_id: "e1", full_name: "Ana Lima", department: "Finance", j
 const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
 const ROUTES = { ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET ${D}/${p}`, NOT_HERE])), [`GET ${D}/employees`]: { body: [ROW] },
-  [`GET ${D}/employees/e1`]: NOT_HERE, [`GET ${D}/employees/e1/trend`]: NOT_HERE,
+  [`GET ${D}/employees/e1`]: NOT_HERE, [`GET ${D}/employees/e1/trend`]: NOT_HERE, ...noExplanation("t1", "e1"),
   "GET /api/v1/tenants/t1/manage/campaigns": { body: [] },
   "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
   "GET /api/v1/setup/status": { body: { needed: false } },

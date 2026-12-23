@@ -15,7 +15,7 @@ country_of(network) answers for a network as sessions.ip_prefix gives it (the
   reserved block, or a region (EU, AP): outside (N182);
 - None when there is nothing to compare: no address at all (N34), or no data
   loaded yet (N184 - the callers ask the data's state first).
-DEV_LOOPBACK_COUNTRY gives loopback a country, outside production (N197).
+DEV_LOOPBACK_COUNTRY gives loopback a country, in development only (N197).
 The data is kept current by refresh.py (step 2).
 """
 from __future__ import annotations
@@ -60,15 +60,15 @@ def install(table: Table | None) -> None:
 def dev_loopback_country() -> str | None:
     """DEV_LOOPBACK_COUNTRY (N197): the country a loopback address has, so the
     browser check on one machine can see Alert and Block - a code of the names
-    table, else none; refused in production (said once)."""
+    table, else none; refused outside development (N3768 - said once)."""
     global _dev_refused
     code = settings.DEV_LOOPBACK_COUNTRY.strip().upper()
     if not code:
         return None
-    if settings.is_production():
+    if not settings.is_development():
         if not _dev_refused:
             _dev_refused = True
-            log.error("DEV_LOOPBACK_COUNTRY is set in production - it is not used")
+            log.error("DEV_LOOPBACK_COUNTRY is set outside development - it is not used")
         return None
     return code if code in NAMES else None
 

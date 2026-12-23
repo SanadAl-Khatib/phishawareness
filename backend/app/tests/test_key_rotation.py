@@ -145,6 +145,24 @@ def test_an_authenticators_secrets_are_rekeyed_with_the_rest(tmp_path, keys):
     assert (_opens(NEW, row.secret), _opens(NEW, row.pending_secret)) == ("CONFIRMED", "WAITING")
 
 
+def test_the_ai_providers_key_is_rekeyed_with_the_rest(tmp_path, keys):
+    """Phase 9c, S1 (section 3): the install's Claude key is a stored secret like the others - named while
+    only the old key opens it, re-encrypted, then opened with the new key alone; read by its row's id, the
+    fixed "install" (crypto.py reads every secret table by its id)."""
+    _, eng = _db(tmp_path)
+    with eng.begin() as c:
+        c.execute(sa.text("INSERT INTO ai_provider (id, api_key, updated_at) "
+                          "VALUES ('install', :k, '2026-01-01 00:00:00')"),
+                  {"k": _under(OLD, "sk-ant-api03-x")})
+    with eng.connect() as c:
+        assert crypto.unreadable(c) == ["ai_provider.api_key (id install)"]
+    with eng.begin() as c:
+        assert crypto.reencrypt_all(c) == 1
+        assert crypto.unreadable(c) == []
+    with eng.connect() as c:
+        assert _opens(NEW, c.execute(sa.text("SELECT api_key FROM ai_provider")).scalar()) == "sk-ant-api03-x"
+
+
 # --- the script --------------------------------------------------------------
 def test_nothing_is_committed_when_a_secret_would_stay_under_an_old_key(
         tmp_path, keys, monkeypatch, capsys):

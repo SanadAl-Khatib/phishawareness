@@ -6,6 +6,7 @@ Tests for the two new operator integrations:
 Both mock only the network boundary, so the real mapping, upsert, linking,
 guardrail and RBAC logic is exercised.
 """
+import io
 import json
 import os
 
@@ -183,20 +184,9 @@ def test_entra_sync_upserts_roster(client, monkeypatch):
     assert len([e for e in roster2 if e["email"] == "ada@acme.io"]) == 1
 
 
-class _FakeGraphResponse:
-    """Minimal stand-in for the object `urllib.request.urlopen` returns:
-    usable as a context manager, `.read()` gives raw JSON bytes."""
-    def __init__(self, body: dict):
-        self._body = json.dumps(body).encode()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def read(self):
-        return self._body
+def _graph_answer(body: dict):
+    """What an opened call gives: usable as a context manager, `.read()` gives raw JSON bytes."""
+    return io.BytesIO(json.dumps(body).encode())
 
 
 def test_entra_rejects_untrusted_nextlink(monkeypatch):
@@ -206,22 +196,22 @@ def test_entra_rejects_untrusted_nextlink(monkeypatch):
     refuse to follow it rather than silently making the request."""
     calls = {"n": 0}
 
-    def fake_urlopen(req, timeout=25):
+    def fake_open(req, timeout=25, verify=True):
         calls["n"] += 1
         url = req.full_url
         if "login.microsoftonline.com" in url:
-            return _FakeGraphResponse({"access_token": "faketoken"})
+            return _graph_answer({"access_token": "faketoken"})
         if calls["n"] == 2:
             # First (legitimate) Graph page, but its nextLink points off
             # the allowed host - fetch_users must never follow it.
-            return _FakeGraphResponse({
+            return _graph_answer({
                 "value": [{"id": "1", "displayName": "A", "mail": "a@acme.io"}],
                 "@odata.nextLink": "https://evil.example/v1.0/users?$skiptoken=x",
             })
         raise AssertionError(
-            "must never call urlopen against the untrusted nextLink host")
+            "must never open a call to the untrusted nextLink host")
 
-    monkeypatch.setattr(entra_mod.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(entra_mod.outbound, "open_checked", fake_open)
 
     class _FakeTenant:
         entra_tenant_id = "tid"
@@ -361,7 +351,7 @@ def test_gophish_config_verify_tls_tri_state(client, monkeypatch):
     """The config endpoint's verify_tls field: omit to leave unchanged,
     true/false to set an override, explicit null to clear back to the
     server default."""
-    monkeypatch.setattr(gp_sync_mod, "list_campaigns", lambda tenant: [])
+    monkeypatch.setattr(gp_sync_mod, "short_list", lambda tenant: [])
 
     body = _seed(client)
     tid = body["tenant_id"]

@@ -10,7 +10,9 @@ console uses. Previously the portal held a real operator/admin login and
 authenticated the same way a human does, which meant a leaked portal
 credential carried the full operator blast radius (campaign launch, roster,
 user management), not just this narrow signal surface. It then:
-  * pulls each employee's current HRS / band (to decide remediation),
+  * pulls each employee's HRS / band and how many of their campaigns they
+    engaged with - clicked or deeper - all as the last recompute stored
+    them (to decide remediation),
   * pushes a baseline risk FLOOR after onboarding (new hire -> Moderate),
   * raises / clears the "needs in-person awareness" mark when a user is
     stuck High/Critical for too long (which the org's ticketing system
@@ -36,6 +38,7 @@ tenant_id than the one in the URL and must be checked).
 from __future__ import annotations
 
 import hmac
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal, get_args
@@ -45,10 +48,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.accounts import sessions, sign_in_watch, trusted_countries
+from app.api.schemas import RequestTime
 from app.countries import UNKNOWN, is_code
+from app.crypto import CryptoError
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
@@ -57,7 +63,7 @@ from app.mail import mailer, templates
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
 from app.tenancy import lock_roster
-from app.timeutil import as_utc
+from app.timeutil import AHEAD, as_utc
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
 
@@ -69,6 +75,43 @@ _SERVICE_ACTOR = "portal-service"
 log = get_logger(__name__)
 
 
+_WRONG_TOKEN = "invalid or missing portal service token"
+UNREADABLE_TOKEN_LOG_EVERY = timedelta(hours=1)    # the warning of a token it cannot read, per organisation
+_unreadable_lock = threading.Lock()
+_unreadable: dict[str, list] = {}       # organisation id -> [when its warning was last said, calls left out]
+
+
+def _token_unreadable(tenant_id: str, why: str) -> None:
+    """The warning of a portal call refused because the organisation's own
+    token cannot be read (N2987) - said at once, then at most once an
+    UNREADABLE_TOKEN_LOG_EVERY per organisation, with how many of its calls
+    were left out since its last line (N3040): a portal syncs every few
+    minutes, several calls a run, each one refused until the token is put
+    right, and each would say it again. The codebase's rule for a line that
+    would come back (upkeep._failed, trusted_countries._unchecked): the look
+    and the note one step under a lock, as the server's thread pool runs
+    calls at once. Kept by each process; only an organisation on record
+    whose token cannot be read is ever noted, so the record grows no larger
+    than the organisations. Its id, the count and `why` - the CryptoError's
+    own message (the second review's R2): a value saved under another key,
+    or a key setting that holds no Fernet key (then no secret can be read
+    at all, and the line says so rather than that the key may have
+    changed); crypto's messages name a setting, never a value - never a
+    token."""
+    now = sessions._now()
+    with _unreadable_lock:
+        seen = _unreadable.get(tenant_id)
+        if seen is not None and now - seen[0] < UNREADABLE_TOKEN_LOG_EVERY:
+            seen[1] += 1
+            return
+        left_out = seen[1] if seen is not None else 0
+        _unreadable[tenant_id] = [now, 0]
+    more = f" - {left_out} more such calls since the last such line" if left_out else ""
+    log.warning("a portal call for organisation %s was refused as a wrong token is: its portal service "
+                "token cannot be read (%s) - list the old key in ENCRYPTION_OLD_KEYS, or generate a new "
+                "token (Manage -> Integration) and enter it in the portal's Settings%s", tenant_id, why, more)
+
+
 def require_portal_token(
     tenant_id: str, db: Session = Depends(get_db),
     x_portal_token: str | None = Header(default=None),
@@ -78,14 +121,26 @@ def require_portal_token(
     resolved Tenant so handlers don't need a second lookup. The token is
     compared as bytes (review S4): a header may carry any byte, and
     compare_digest refuses str with letters beyond ASCII - a wrong token is
-    a 401, never a 500."""
-    tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
+    a 401, never a 500.
+
+    Of the organisation's secrets only the token is decrypted (N2984): the
+    model defers all six, and the token's is asked for with the row (N3750).
+    The token itself unreadable: refused as a wrong token is, and logged - at
+    most once an hour per organisation (_token_unreadable, N3040). A handler
+    may read the row after a rollback too (the throttled alert's and
+    summary's): it is loaded again without a secret (N3755)."""
+    try:
+        tenant = (db.query(m.Tenant).options(undefer(m.Tenant.portal_service_token))
+                  .filter_by(id=tenant_id).first())
+    except CryptoError as unreadable:
+        _token_unreadable(tenant_id, str(unreadable))
+        raise HTTPException(401, _WRONG_TOKEN) from None
     if tenant is None:
         raise HTTPException(404, "tenant not found")
     token = tenant.portal_service_token
     if not token or not x_portal_token or not hmac.compare_digest(
             token.encode("utf-8", "surrogateescape"), x_portal_token.encode("utf-8", "surrogateescape")):
-        raise HTTPException(401, "invalid or missing portal service token")
+        raise HTTPException(401, _WRONG_TOKEN)
     return tenant
 
 
@@ -100,8 +155,12 @@ def _sl(e):
 
 def _signal(db, tenant_id: str, e) -> dict:
     """The single employee 'signal' object the portal reads back: current
-    score plus the two portal-written marks. HRS/band come from the cached
-    score row (0 / Low before the first campaign is scored)."""
+    score plus the two portal-written marks. HRS/band and the two counts of
+    campaigns come from the cached score row - as the last recompute stored
+    them, all of one moment (0 / Low before the first campaign is scored).
+    `scored`: whether there is such a row. A recompute stores one for every
+    active person, so an active one without has not been recomputed since they
+    were added or came back - their 0 / Low is no score."""
     row = (db.query(m.EmployeeScoreRow)
            .filter_by(tenant_id=tenant_id, employee_id=e.id).first())
     tenant = db.get(m.Tenant, tenant_id)      # the session's identity map: one query a list
@@ -114,11 +173,19 @@ def _signal(db, tenant_id: str, e) -> dict:
         "department": e.department,
         "job_title": e.job_title,
         "seniority_level": _sl(e),
+        "scored": row is not None,
         "hrs": row.hrs if row else 0.0,
         "hrs_band": row.hrs_band if row else "Low",
         "susceptibility_index": row.susceptibility_index if row else 0.0,
         "org_risk": row.org_risk if row else 0.0,
         "campaigns_scored": row.campaigns_scored if row else 0,
+        # of them, those engaged with - clicked or deeper: a rise while High / Critical is the portal's
+        # fresh failure - a report or an open alone is none, though campaigns_scored counts it (N2920;
+        # GATE1_PHASE9B.md 6.1). Counted at the last recompute, with the scores - the same moment as
+        # campaigns_scored and the band (N2926: counted from the events when served, an engagement not yet
+        # in the scores went into the portal's kept count unseen). null in a row stored before it was
+        # counted, until the next recompute: the portal then goes by campaigns_scored (N2921)
+        "campaigns_engaged": row.campaigns_engaged if row else 0,
         "risk_floor": e.risk_floor,
         "needs_inperson_awareness": bool(e.needs_inperson_awareness),
         # False once the person left (M6): their score is no longer kept, so
@@ -138,6 +205,25 @@ class RiskFloorIn(BaseModel):
 class InPersonFlagIn(BaseModel):
     on: bool
     reason: str | None = Field(default=None, max_length=300)
+
+
+def _person(db, tenant_id: str, employee_id: str) -> m.Employee:
+    """The person of the organisation, as they are now (read again when this session holds them already: a
+    commit expires nothing) - 404 when there is none."""
+    e = db.query(m.Employee).populate_existing().filter_by(tenant_id=tenant_id, id=employee_id).first()
+    if not e:
+        raise HTTPException(404, "employee not found")
+    return e
+
+
+def _written(db) -> None:
+    """The write about a person committed - or their 404 and nothing kept, when the roster's delete of them
+    ended since they were read: the write found no row (Phase 9c, F-d; N3529's rule for a campaign's edit)."""
+    try:
+        db.commit()
+    except StaleDataError:
+        db.rollback()
+        raise HTTPException(404, "employee not found") from None
 
 
 def _employee_by_email(db, tenant_id: str, email: str):
@@ -173,20 +259,21 @@ def portal_set_risk_floor(tenant_id: str, employee_id: str, body: RiskFloorIn,
                           tenant: m.Tenant = Depends(require_portal_token)):
     """Set (or clear, value=null) an employee's baseline HRS floor. The floor
     only ever RAISES a score and is superseded once real behaviour scores
-    higher. Re-folds the tenant's cached scores so the console shows it now."""
-    e = (db.query(m.Employee)
-         .filter_by(tenant_id=tenant_id, id=employee_id).first())
-    if not e:
-        raise HTTPException(404, "employee not found")
+    higher. Re-folds the tenant's cached scores so the console shows it now.
+    Someone the roster's delete removes meanwhile is not found, as one never
+    there - before the floor is written, or before the answer is read (F-d)."""
+    e = _person(db, tenant_id, employee_id)
     e.risk_floor = body.value
     _audit(db, tenant_id, "portal_set_risk_floor",
            {"employee_id": employee_id, "value": body.value})
-    db.commit()
-    # re-fold the floor into the cached scores (score_tenant_from_db applies it)
+    _written(db)
+    # re-fold the floor into the cached scores (score_tenant_from_db applies it). Its read moment comes after
+    # the floor's commit (N3080): scores read later - another writer's, stored first - hold the floor, and
+    # persist_scores leaves them; the answer is the person's stored row either way
+    read_at = m._now()
     emp_scores, camp_scores = score_tenant_from_db(db, tenant_id)
-    persist_scores(db, tenant_id, emp_scores, camp_scores)
-    db.refresh(e)
-    return _signal(db, tenant_id, e)
+    persist_scores(db, tenant_id, emp_scores, camp_scores, read_at=read_at)
+    return _signal(db, tenant_id, _person(db, tenant_id, employee_id))
 
 
 # --- write: in-person awareness mark ------------------------------------
@@ -198,11 +285,9 @@ def portal_set_inperson_flag(tenant_id: str, employee_id: str,
     """Raise or clear the 'needs in-person security awareness' mark. Set when
     a user is stuck High/Critical past the org's tolerance; the portal also
     raises an external ticket. `inperson_since` is stamped on first raise and
-    preserved until cleared, so 'how long flagged' is measurable."""
-    e = (db.query(m.Employee)
-         .filter_by(tenant_id=tenant_id, id=employee_id).first())
-    if not e:
-        raise HTTPException(404, "employee not found")
+    preserved until cleared, so 'how long flagged' is measurable. Someone
+    deleted meanwhile is not found, as at the floor's write."""
+    e = _person(db, tenant_id, employee_id)
     if body.on:
         e.needs_inperson_awareness = True
         e.inperson_reason = body.reason
@@ -214,9 +299,8 @@ def portal_set_inperson_flag(tenant_id: str, employee_id: str,
         e.inperson_since = None
     _audit(db, tenant_id, "portal_set_inperson_flag",
            {"employee_id": employee_id, "on": body.on, "reason": body.reason})
-    db.commit()
-    db.refresh(e)
-    return _signal(db, tenant_id, e)
+    _written(db)
+    return _signal(db, tenant_id, _person(db, tenant_id, employee_id))
 
 
 # --- write: a high-risk event on an employee's portal sign-in (Phase 7a, N12) --------
@@ -261,7 +345,7 @@ class SecurityAlertIn(BaseModel):
     email: str = Field(max_length=200)
     browser: str | None = Field(default=None, max_length=60)
     network: str | None = Field(default=None, max_length=50)
-    at: datetime | None = None
+    at: RequestTime | None = None
     country: str | None = Field(default=None, max_length=7, description=(
         "outside_country and blocked_country only - and required there (Phase 7b): where the registries' "
         "files place the network, a two-letter code (of the names table or not - N424) or \"unknown\"."))
@@ -294,17 +378,6 @@ class SecurityAlertOut(BaseModel):
     why: Literal["hour", "day"] | None = None
 
 
-def _lock_organisation(db, tenant_id: str) -> None:
-    """One alert decision per organisation at a time - the organisation's lock
-    as every roster writer takes it (tenancy.lock_roster, review DB2):
-    Postgres - its row FOR NO KEY UPDATE, which the inserts of the
-    organisation's rows that check their foreign key do not wait for (FOR
-    UPDATE made them all wait); SQLite - a no-op UPDATE of `name` takes the
-    write lock as the first write (never of the primary key: SQLite would
-    run the foreign key scans of every table that references tenants)."""
-    lock_roster(db, tenant_id)
-
-
 def _throttled(db, tenant_id: str, email: str, kind: str, now: datetime, where: dict) -> str | None:
     """Why the alert is not sent - HOUR: one about this employee and kind
     went within ALERT_EVERY (a country kind's: from the same place, `where`
@@ -316,7 +389,8 @@ def _throttled(db, tenant_id: str, email: str, kind: str, now: datetime, where: 
     log."""
     a = m.AuditLog
     sent = db.execute(select(a.detail, a.created_at).where(
-        a.tenant_id == tenant_id, a.action == ALERT_ACTION, a.created_at > now - timedelta(days=1))
+        a.tenant_id == tenant_id, a.action == ALERT_ACTION, a.created_at > now - timedelta(days=1),
+        a.created_at <= now + AHEAD)              # one of a clock that was ahead holds nothing back (N3784)
         .order_by(a.created_at.desc()).limit(ALERTS_A_DAY + COUNTRY_ALERTS_A_DAY)).all()
     for detail, at in sent:
         d = detail or {}
@@ -364,7 +438,7 @@ def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = D
     employee = _employee_by_email(db, tenant_id, email)
     if employee is None or not employee.active:
         return JSONResponse(status_code=422, content={"detail": NOT_ON_ROSTER, "code": ROSTER_CODE})
-    _lock_organisation(db, tenant_id)
+    lock_roster(db, tenant_id)         # one decision per organisation at a time
     # Phase 7b (N341): where it was - a country kind's throttle goes by it too (FX2, N423)
     where = {"country": body.country, "second": body.second} if body.kind in COUNTRY_KINDS else {}
     why = _throttled(db, tenant_id, email, body.kind, now, where)
@@ -492,7 +566,8 @@ def _said_today(db, tenant_id: str, now: datetime) -> bool:
     its lock: of two at once the second waits, then finds the first.)"""
     a = m.AuditLog
     return db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == SUMMARY_ACTION,
-                                         a.created_at > now - SUMMARY_EVERY).limit(1)).first() is not None
+                                         a.created_at > now - SUMMARY_EVERY,
+                                         a.created_at <= now + AHEAD).limit(1)).first() is not None
 
 
 @router.post("/review-summary", response_model=PortalSummaryOut, responses={
@@ -514,7 +589,7 @@ def portal_review_summary(tenant_id: str, body: PortalSummaryIn, db: Session = D
     first, the emails go before the answer; none could be emailed - off the
     record again, 503, and the portal tries again (N127)."""
     now = sessions._now()
-    _lock_organisation(db, tenant_id)
+    lock_roster(db, tenant_id)         # one decision per organisation at a time
     if _said_today(db, tenant_id, now):
         db.rollback()
         return {"status": "throttled", "admins": 0}

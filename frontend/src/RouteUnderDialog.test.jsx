@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import App from "./App.jsx";
 import { fakeServer, sections, signIn } from "./test/server.js";
+import { noExplanation } from "./test/explanation.js";  // Phase 9c (C4): the drawer's explanation read
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
@@ -23,7 +24,7 @@ const ENTRY = { id: "r1", account: "bo@example.test", role: "operator", organisa
   reviewed_at: null, reviewed_by: null, note: null };
 const READS = { ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET ${D}/${p}`, NOT_HERE])), [`GET ${D}/employees`]: { body: [ROW] },
-  [`GET ${D}/employees/e1`]: NOT_HERE, [`GET ${D}/employees/e1/trend`]: NOT_HERE,
+  [`GET ${D}/employees/e1`]: NOT_HERE, [`GET ${D}/employees/e1/trend`]: NOT_HERE, ...noExplanation("t1", "e1"),
   "GET /api/v1/tenants/t1/manage/campaigns": { body: [] }, "GET /api/v1/review": { body: { entries: [ENTRY] } } };
 const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
 const h1 = () => screen.getByRole("heading", { level: 1 });
@@ -120,8 +121,8 @@ describe("no view changes under an open dialog (R-4, N1135)", () => {
 
   test("the administrators' guide says so", () => {
     const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8").replace(/\s+/g, " ");
-    expect(doc).toContain("While a dialog is open - a person's details, the search (Ctrl+K), a question the console "
-      + "asks - Back, Forward and an address typed in change nothing: the address is put back, and the dialog stays as "
+    expect(doc).toContain("While a dialog is open (a person's details, the search, a question the console "
+      + "asks), Back, Forward and an address typed in change nothing: the address is put back, and the dialog stays as "
       + "it is. Close it first.");
   });
 });

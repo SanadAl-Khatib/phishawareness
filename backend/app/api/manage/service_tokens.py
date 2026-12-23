@@ -2,7 +2,9 @@
 
 An organisation admin makes one for named scopes - the token is shown ONCE
 (only its SHA-256 is kept) - sees them all (never the token), and revokes
-them. Making and revoking are audit-logged. app/accounts/service_tokens.py
+them. Making one needs a code of the admin's own authenticator: a stolen
+session would otherwise leave with a token for a year. Making and revoking are
+audit-logged. app/accounts/service_tokens.py
 """
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts import service_tokens
 from app.api import schemas as s
+from app.api import two_step
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
 from app.api.security import CurrentUser, enforce_tenant
 from app.db.base import get_db
@@ -33,18 +36,20 @@ def list_service_tokens(tenant_id: str, db: Session = Depends(get_db),
 
 
 @router.post("/service-tokens", response_model=s.ServiceTokenMade, status_code=201,
-             responses=s.refusals(401, 403, 404))
+             responses=s.own_code_refusals(404))
 def make_service_token(tenant_id: str, body: s.ServiceTokenIn, db: Session = Depends(get_db),
                        user: CurrentUser = Depends(_ADMIN)):
-    """The token is in this answer and nowhere else - copy it now."""
+    """The token is in this answer and nowhere else - copy it now. `code`: the
+    code YOUR authenticator shows now (a wrong one counts on your account)."""
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
-    token, row = service_tokens.issue(db, tenant_id, body.name, body.scopes,
-                                      created_by=user.email, days=body.expires_in_days)
-    _audit(db, tenant_id, user.email, "create_service_token",
-           {"id": row.id, "name": row.name, "scopes": row.scopes,
-            "expires_at": as_utc(row.expires_at).isoformat()})
-    db.commit()
+    with two_step.own_code(db, user) as ask:                     # it commits
+        ask(body.code, "create_service_token", organisation=tenant_id, name=body.name)
+        token, row = service_tokens.issue(db, tenant_id, body.name, body.scopes,
+                                          created_by=user.email, days=body.expires_in_days)
+        _audit(db, tenant_id, user.email, "create_service_token",
+               {"id": row.id, "name": row.name, "scopes": row.scopes,
+                "expires_at": as_utc(row.expires_at).isoformat()})
     return s.ServiceTokenMade(id=row.id, name=row.name, scopes=row.scopes,
                               expires_at=row.expires_at, token=token)
 

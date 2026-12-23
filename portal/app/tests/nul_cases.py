@@ -289,7 +289,7 @@ def a_webhooks_answer_with_a_nul_is_kept_as_a_note():
     _ticketing(client, headers)
     lines, listening = logged_by(ticket)
     answer = SimpleNamespace(status_code=201, text="created\x00ABC-1")
-    with patch.object(ticket.httpx, "post", lambda *a, **kw: answer), listening:
+    with patch.object(ticket, "_post", lambda *a, **kw: answer), listening:
         r = client.post("/api/portal/admin/ticket-config/test", headers=headers)
     assert r.status_code == 200, r.text
     assert r.json() == {"ok": True, "status_code": 201, "response": NOT_KEPT}
@@ -350,12 +350,12 @@ def a_name_kept_from_before_is_noted_in_the_tickets_row():
     fp.emps["ann@acme.test"]["full_name"] = "Ann\x00 A"
     kept_from_before("portal_users", "full_name", "Ann\x00 A", uid)
     set_setting(inperson_after_days=0)
-    fp.set_state("ann@acme.test", hrs=92, band="Critical", campaigns=1)
+    fp.set_state("ann@acme.test", hrs=92, band="Critical", campaigns=1, engaged=1)
     headers = _admin(client)
     _ticketing(client, headers)
     sent = []
     lines, listening = logged_by(ticket)
-    with patch.object(ticket.httpx, "post", lambda url, json=None, **kw: sent.append(json) or SimpleNamespace(
+    with patch.object(ticket, "_post", lambda url, json=None, **kw: sent.append(json) or SimpleNamespace(
             status_code=201, text="ok")), listening:
         for _ in range(2):
             r = client.post("/api/portal/admin/sync", headers=headers)
