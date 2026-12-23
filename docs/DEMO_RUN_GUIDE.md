@@ -14,7 +14,8 @@ real is in it.
 Words in bold type are on the screen exactly as written here.
 
 The talk has a short sheet of its own, `DEMO_12_MINUTES.md`: the same steps
-with the same numbers and times, and every word to say. This page holds the
+with the same numbers and times, and every word to say. It is not in this
+folder: print it with this page and keep the two together. This page holds the
 preparation, the reasons, and what to do when something goes wrong.
 
 | Part | When |
