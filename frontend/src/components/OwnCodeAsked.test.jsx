@@ -236,8 +236,9 @@ test.each([["an invitation", INVITE], ["a new organisation", CREATE]])(
     expect(server.sent(form.route)).toHaveLength(0);
   });
 
-test("the code is written in the code fields' own letters in these forms too", () => {
+test("the code is written in the code fields' own letters in these forms too, its hint in line with the next field's", () => {
   expect(rulesFor(".form-field .input.mono")).toMatch(/font-family:\s*var\(--mono\)/);
+  expect(rulesFor(".form-field .input.mono ~ .field-hint")).toMatch(/margin-top:\s*0\b/);
 });
 
 test("a token's form says at the field that the code is missing, as its other problems", async () => {

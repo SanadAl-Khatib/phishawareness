@@ -164,14 +164,17 @@ describe("a secret's Rotate and Generate ask for a code of your own authenticato
     + "behind the dialog is still inert; its row's button has the focus and says it too", async () => {
     const { user } = await asked({ body: { tenant_id: "t1", field: "webhook_secret", value: { v: 1 } } });
     const alert = screen.getAllByRole("alert").find((a) => !a.closest("[role='dialog']"));
+    // the page at the moment React writes the words (a MutationObserver would come after its effects)
     const heard = [];
-    const watch = new MutationObserver(() => {
-      if (alert.textContent) heard.push([alert.textContent, screen.queryByRole("dialog"), alert.closest("[inert]")]);
-    });
-    watch.observe(alert, { childList: true, characterData: true, subtree: true });
+    const text = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
+    Object.defineProperty(alert, "textContent", { configurable: true, get() { return text.get.call(this); },
+      set(words) {
+        if (words) heard.push([words, document.querySelector("[role='dialog']"), alert.closest("[inert]")]);
+        text.set.call(this, words);
+      } });
     await answerSecret(user, WEBHOOK, "123456");
     await waitFor(() => expect(heard).toEqual([[UNREAD, null, null]]));
-    watch.disconnect();
+    delete alert.textContent;
     expect(buttonOf(WEBHOOK)).toHaveFocus();
     expect(buttonOf(WEBHOOK)).toHaveAccessibleDescription(UNREAD);
   });
