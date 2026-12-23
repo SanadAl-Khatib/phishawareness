@@ -14,7 +14,7 @@ import json
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 
 from app.config import settings
@@ -36,6 +36,10 @@ log = get_logger(__name__)      # the backend's log stream (review S56c-5) - not
 CAMPAIGN_NOT_SYNCED = "Its id or its name in GoPhish holds a NUL character (0x00), which cannot be stored."
 CAMPAIGN_ID_TOO_LONG = "Its id in GoPhish {why}, which cannot be stored."
 HOLDS_NUL = "holds a NUL character (0x00)"
+# a campaign of ours that is older than GoPhish's of its number (predates): said in the details
+DATE_KEPT = ("This campaign has events from before GoPhish launched its campaign of that number, so the "
+             "number is another campaign's now. The date here stays as it is. Take the number off this "
+             "campaign (external_ref) and sync again: GoPhish's campaign then gets one of its own.")
 # what GoPhish says of a recipient that a NEW roster record is made from (_new_employee)
 _NEW_PERSON_FIELDS = ("first_name", "last_name", "department", "position")
 
@@ -284,18 +288,33 @@ def _first_event(gc: dict) -> datetime | None:
     return min((at for ev in gc.get("timeline") or [] if (at := time_of(ev.get("time")))), default=None)
 
 
-def _date_by_launch(db, tenant_id: str, ext: str, launched: datetime | None) -> int:
+_CLOCKS_APART = timedelta(days=1)       # an event of the first hours may have the time of another clock
+
+
+def predates(db, camp: m.Campaign, launched: datetime) -> bool:
+    """Has our campaign an event from before GoPhish launched the one of its number? Then the number names
+    another campaign there now - a GoPhish that was set up anew counts from 1 again -, and ours is not dated
+    by its launch: every failure of long ago would count as of that day (N3862)."""
+    e = m.InteractionEvent
+    return db.query(e.id).filter(e.campaign_id == camp.id,
+                                 e.occurred_at < launched - _CLOCKS_APART).first() is not None
+
+
+def _date_by_launch(db, tenant_id: str, ext: str, launched: datetime | None) -> tuple[int, int]:
     """Our campaigns linked to GoPhish campaign `ext` dated by its launch: how many had another date - one
-    linked before this rule, or linked while nobody could ask GoPhish. The same launch again changes none.
-    Every campaign of the number (two may have it: Phase 10)."""
+    linked before this rule, or linked while nobody could ask GoPhish -, and how many kept theirs because
+    they are older (predates). The same launch again changes none. Every campaign of the number (two may
+    have it: Phase 10)."""
     if launched is None:
-        return 0
+        return 0, 0
     linked = db.query(m.Campaign).populate_existing().filter_by(tenant_id=tenant_id, external_ref=ext)
     others = [camp for camp in linked if camp.created_at != launched]
+    older = [camp for camp in others if predates(db, camp, launched)]
     for camp in others:
-        camp.created_at = launched
+        if camp not in older:
+            camp.created_at = launched
     db.flush()
-    return len(others)
+    return len(others) - len(older), len(older)
 
 
 def _stats(gc):
@@ -420,7 +439,7 @@ def sync_tenant(db, tenant_id):
     out = {"campaigns_synced": 0, "employees_created": 0,
            "events_ingested": 0, "skipped_existing": 0, "details": [],
            "recipients_not_synced": 0, "campaigns_not_synced": 0, "campaigns_redated": 0,
-           "recipients_removed": 0}
+           "campaigns_date_kept": 0, "recipients_removed": 0}
     try:
         _sync_campaigns(db, tenant, out)
     except GoPhishError as e:
@@ -436,8 +455,9 @@ def _note_sync(db, tenant_id: str, out: dict, **more) -> None:
     db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action="sync_gophish",
                       detail={"campaigns": out["campaigns_synced"],
                               "events": out["events_ingested"],
-                              # scores move by the first, and by the second somebody is not in them
-                              **{k: out[k] for k in ("campaigns_redated", "recipients_removed") if out[k]},
+                              # scores move by the first, and by the last somebody is not in them
+                              **{k: out[k] for k in ("campaigns_redated", "campaigns_date_kept",
+                                                     "recipients_removed") if out[k]},
                               **more}))
     db.commit()
 
@@ -514,7 +534,9 @@ def _sync_campaigns(db, tenant: m.Tenant, out: dict) -> None:
                               created_at=launched or _first_event(gc) or datetime.now(timezone.utc))
             db.add(camp)
             db.flush()
-        out["campaigns_redated"] += _date_by_launch(db, tenant_id, ext, launched)
+        redated, older = _date_by_launch(db, tenant_id, ext, launched)
+        out["campaigns_redated"] += redated
+        out["campaigns_date_kept"] += older
 
         # 0) a recipient whose rid is already bound is that person, even if
         #    their address has since changed in the directory (M6)
@@ -585,11 +607,16 @@ def _sync_campaigns(db, tenant: m.Tenant, out: dict) -> None:
         out["details"].append({"gophish_id": ext, "name": gc.get("name"),
                                "events_ingested": ingested, "stats": _stats(gc),
                                "recipients_not_synced": len(left),
-                               **({"recipients_removed": len(gone)} if gone else {})})
+                               **({"recipients_removed": len(gone)} if gone else {}),
+                               **({"date_kept": DATE_KEPT} if older else {})})
         db.commit()      # release the write lock between campaigns
         out["recipients_not_synced"] += len(left)
         gone_people |= gone
         out["recipients_removed"] = len(gone_people)
+        if older:
+            log.warning("gophish sync: the campaign linked to %s in tenant %s has events from before GoPhish "
+                        "launched that one, and keeps its date: the number is another campaign's now",
+                        one_line(ext), tenant_id)
         if gone:
             log.info("gophish sync: %d recipient(s) of campaign %s left out in tenant %s: they were removed "
                      "from the roster", len(gone), one_line(ext), tenant_id)

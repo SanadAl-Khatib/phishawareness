@@ -344,7 +344,7 @@ def _record_launch(db: Session, tenant_id: str, gid: str, new: m.Campaign, actor
         local = new
         db.add(local)
         db.flush()
-    if launched is not None:
+    if launched is not None and not _gp.predates(db, local, launched):
         local.created_at = launched
     local_id, recorded = local.id, (local.tier, local.attack_vector)
     _audit(db, tenant_id, actor, "gophish_launch_campaign", detail)

@@ -66,6 +66,36 @@ def test_a_correction_is_on_the_audit_trail():
     assert [row.detail.get("campaigns_redated") for row in rows] == [1, None]
 
 
+@pytest.mark.parametrize("by", ["the sync", "the link route", "Manage's edit", "a launch"])
+def test_an_old_failure_stays_old_whatever_its_number_names_now(by):
+    """15.0 Low before; with the number's new launch as its date it was 61.1 High, wherever the number was
+    set (fable-1 of the check of the fixes; N3862). What came of another launch is nobody's old failure."""
+    org = Org(listed(1, events=FAILED))
+    org.sync()
+    [cid] = _ids(org)
+    if by == "the sync":
+        org.campaigns = [listed(1, NOW, NOW, rid="new", email="bob@acme.test")]
+        org.sync()
+    elif by == "a launch":              # the new GoPhish gives our launch the number 1 again
+        org.launched = {"id": 1, "status": "In progress", "results": [], "launch_date": stamp(NOW),
+                        "created_date": stamp(NOW)}
+        org.ask("POST", "/manage/integration/gophish/campaigns/launch", LAUNCH)
+    else:
+        org.campaigns.append(listed(2, NOW, NOW))
+        if by == "the link route":
+            org.ask("POST", f"/campaigns/{cid}/link", {"external_ref": "2"})
+        else:
+            org.ask("PATCH", f"/manage/campaigns/{cid}", {"external_ref": "2"})
+    assert list(org.dates().values()) == [as_kept(OLD)]
+    scores = _scores(org)
+    assert (15.0, "Low") in scores and {band for _, band in scores} == {"Low"}
+
+
+def _ids(org) -> list[str]:
+    with base.SessionLocal() as s:
+        return [c.id for c in s.query(m.Campaign).filter_by(tenant_id=org.tid)]
+
+
 # --- which time it is --------------------------------------------------------------------------------------
 LATER = NOW + timedelta(days=9)
 

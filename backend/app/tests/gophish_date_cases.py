@@ -180,5 +180,39 @@ def two_campaigns_of_one_number_are_both_dated_and_the_events_stay_with_one():
             assert {c.created_at for c in s.query(m.Campaign).filter_by(tenant_id=org.tid)} == {as_kept(OLD)}
 
 
+RECENT = NOW - timedelta(hours=2)
+AGAIN = (("Email Sent", RECENT), ("Clicked Link", RECENT))
+
+
+def a_number_that_names_another_campaign_now_dates_nothing():
+    """GoPhish was set up anew and counts from 1 again (fable-1 of the check of the fixes; N3862): dated by
+    the new number 1, ours of a year ago, with everybody who failed it, would count as today's."""
+    org = Org(listed(1, events=FAILED))
+    org.sync()
+    org.campaigns = [listed(1, RECENT, RECENT, AGAIN, rid="new", email="bob@acme.test")]
+    for _ in range(2):                          # the nightly sync's next question finds the same
+        out = org.sync()
+        assert (out["campaigns_redated"], out["campaigns_date_kept"]) == (0, 1)
+        assert ["external_ref" in d.get("date_kept", "") for d in out["details"]] == [True]
+    assert org.dates() == {"1": as_kept(OLD)}
+
+
+def events_of_the_first_hours_by_another_clock_do_not_keep_a_wrong_date():
+    """Ours was dated on the day it was linked; the landing page's signals have this server's clock, which is
+    behind GoPhish's. The launch is still its date."""
+    org = Org(listed(1, events=FAILED))
+    cid = org.campaign("1", OLD - timedelta(days=30))
+    with base.SessionLocal() as s:
+        ann = s.query(m.Employee.id).filter_by(tenant_id=org.tid).scalar()
+        s.add(m.InteractionEvent(tenant_id=org.tid, campaign_id=cid, employee_id=ann,
+                                 event_type=m.EventType.clicked, occurred_at=OLD - timedelta(hours=3)))
+        s.commit()
+    out = org.sync()
+    assert (out["campaigns_redated"], out["campaigns_date_kept"]) == (1, 0)
+    assert org.dates() == {"1": as_kept(OLD)}
+
+
 CASES = [a_second_sync_changes_nothing,
-         two_campaigns_of_one_number_are_both_dated_and_the_events_stay_with_one]
+         two_campaigns_of_one_number_are_both_dated_and_the_events_stay_with_one,
+         a_number_that_names_another_campaign_now_dates_nothing,
+         events_of_the_first_hours_by_another_clock_do_not_keep_a_wrong_date]

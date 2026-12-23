@@ -29,6 +29,7 @@ from app.api.sim_guards import is_local_run, not_a_local_run, refuse_edit
 from app.db import models as m
 from app.db.base import get_db
 from app.db.narrowed import of_tenant
+from app.integrations.gophish_sync import predates
 from app.integrations.recipients import (
     MIXED_GOPHISH_ERROR,
     MIXED_GOPHISH_NOTICE,
@@ -191,8 +192,8 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
     if body.external_ref is not None and body.external_ref != c.external_ref:
         c.external_ref = body.external_ref
         forget_rids(db, c.id)     # they belonged to the previously linked campaign
-        if launched:
-            c.created_at = launched       # its age counts from GoPhish's launch (N3774)
+        if launched and not predates(db, c, launched):
+            c.created_at = launched       # its age counts from GoPhish's launch (N3774, N3862)
     _audit(db, tenant_id, user.email, "update_campaign", {"id": campaign_id})
     write_or_gone(db, campaign_id)
     # the answer is read before the commit, while the campaign's row is held: a delete waits for it

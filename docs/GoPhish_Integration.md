@@ -145,6 +145,15 @@ failed an old campaign then go down at the next Recompute, or the nightly one.
 The line after **Sync now** says how many campaigns were corrected, and so does
 the audit log's `sync_gophish` entry (`campaigns_redated`).
 
+A campaign that has events from more than a day before GoPhish's launch keeps
+its date. Its number then belongs to another campaign in GoPhish, which happens
+when GoPhish was set up anew and counts from 1 again. The sync's answer counts
+such campaigns (`campaigns_date_kept`), and its `details` and the server log
+name them. New results of that number are still stored on the old campaign, so
+take the number off it (`PATCH /api/v1/tenants/<TID>/manage/campaigns/<ID>` with
+`{"external_ref": ""}`) and press **Sync now**: GoPhish's campaign then gets one
+of its own.
+
 ## 5. Event mapping
 
 | GoPhish event   | Stored event type | Notes |

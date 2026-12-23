@@ -271,14 +271,15 @@ def link_gophish_campaign(tenant_id: str, campaign_id: str,
     if req.external_ref != camp.external_ref:
         from app.api.manage import check_gophish_link
         from app.api.manage.campaigns import hold_to_relink
+        from app.integrations.gophish_sync import predates
         launched = check_gophish_link(db, tenant_id, req.external_ref)
         camp = hold_to_relink(db, tenant_id, campaign_id)
         if is_mixed(camp.attack_vector):        # it may be by now
             raise HTTPException(422, MIXED_GOPHISH_ERROR)
         if req.external_ref != camp.external_ref:       # nor linked so by another request meanwhile
             forget_rids(db, camp.id)  # they belonged to the previously linked campaign
-        if launched:
-            camp.created_at = launched      # its age counts from GoPhish's launch (N3774)
+        if launched and not predates(db, camp, launched):
+            camp.created_at = launched      # its age counts from GoPhish's launch (N3774, N3862)
     camp.external_ref = req.external_ref
     _audit(db, tenant_id, user.email, "link_gophish",
            {"campaign": campaign_id, "external_ref": req.external_ref})
