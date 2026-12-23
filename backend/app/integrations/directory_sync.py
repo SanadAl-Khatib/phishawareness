@@ -83,6 +83,7 @@ def upsert_roster_from_directory(
     listed = {did for d, did in rows if did and d.get("enabled", True)}
 
     for d, did in rows:
+        freed = False           # did this row free an address or a directory id that a later one may take?
         enabled = d.get("enabled", True)
         email = normalise_email(d["email"])
         if not email:
@@ -120,6 +121,7 @@ def upsert_roster_from_directory(
                 by_email.pop(emp.email, None)
                 emp.email = email
                 by_email[email] = emp
+                freed = True
                 counts["renamed"] += 1
         if emp is None:
             emp = by_email.get(email)
@@ -127,6 +129,7 @@ def upsert_roster_from_directory(
             if did and old and old != did and takeover and not old.startswith(mine):
                 by_dir.pop(old, None)            # the other directory is no longer used
                 emp.directory_id = None
+                freed = True
             elif did and old and old != did and old.startswith(mine):
                 if old in in_this_run:
                     log.warning("two %s accounts claim %s in tenant %s; record left as is",
@@ -135,6 +138,7 @@ def upsert_roster_from_directory(
                     continue
                 by_dir.pop(old, None)            # re-created under a new id
                 emp.directory_id = None
+                freed = True
         try:
             sl = m.SeniorityLevel(d["seniority_level"])
         except ValueError:
@@ -167,10 +171,13 @@ def upsert_roster_from_directory(
         if enabled and owned and emp.active is False:
             emp.active, emp.deactivated_at = True, None
             counts["reactivated"] += 1
-        # written row by row, so the unique email and directory-id indexes see
-        # the changes in the order they are made (a freed address or id can
-        # be taken by a later row)
-        db.flush()
+        # Written at once, with everything before it, so that the unique email and
+        # directory-id indexes see a freed address or id before a later row takes
+        # it: a flush writes its new rows before its changed ones. The others wait
+        # for the end and are written together - one by one they held SQLite's
+        # write lock 15 seconds for 20,000 people (N3865)
+        if freed:
+            db.flush()
 
     if users:
         for did, emp in by_dir.items():

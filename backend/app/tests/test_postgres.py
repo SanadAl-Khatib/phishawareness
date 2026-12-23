@@ -2163,6 +2163,15 @@ def test_a_sync_dates_campaigns_by_their_launch_on_postgres(case):
     case()
 
 
+from app.tests import directory_order_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", directory_order_cases.CASES, ids=lambda case: case.__name__)
+def test_the_order_of_the_directorys_list_on_postgres(case):
+    """out-3 of the check of the fixes (N3865); SQLite: test_directory_sync_holds_the_lock_briefly.py."""
+    case()
+
+
 from app.tests import removed_person_cases  # noqa: E402
 
 
