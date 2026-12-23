@@ -13,7 +13,7 @@ const read = (...path) => readFileSync(join(repo, ...path), "utf-8");
 test("the guide's roster import refuses a file with a NUL as the import does", () => {
   const code = read("backend", "app", "api", "manage", "roster.py");
   // the whole file is read for its first NUL before anything is applied, and refused with its row
-  expect(code).toMatch(/row = _first_nul\(raw\)\s*\n\s*if row is not None:\s*\n\s*raise HTTPException\(422, NUL_IN_HEADER if row == 1 else NUL_IN_ROW\.format\(row=row\)\)\s*\n[\s\S]*?\n {4}lock_roster\(/);
+  expect(code).toMatch(/row = _first_nul\(raw, filled\)\s*\n\s*if row is not None:\s*\n\s*raise HTTPException\(422, NUL_IN_HEADER if row == 1 else NUL_IN_ROW\.format\(row=row\)\)\s*\n[\s\S]*?\n {4}lock_roster\(/);
   expect(code).toMatch(/NUL_IN_ROW = \("Row \{row\} of the file holds a NUL character \(0x00\), which cannot be imported - nothing was "/);
   expect(code).toMatch(/a file saved as UTF-16 "\s*\n\s*"has one after every letter\. Save the file as CSV UTF-8/);
   const guide = read("docs", "Administration.md").replace(/\s+/g, " ");

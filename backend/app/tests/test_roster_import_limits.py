@@ -58,6 +58,15 @@ def _refused(tid, raw) -> str:
     return e.value.detail
 
 
+def _refused_more(tid, raw) -> str:
+    """The refusal of a second file: what the first brought stays."""
+    before = _on_record(tid)
+    with pytest.raises(HTTPException) as e:
+        _import(tid, raw)
+    assert _on_record(tid) == before
+    return e.value.detail
+
+
 # --- what is done before the lock --------------------------------------------------------------------------
 def test_every_row_is_checked_before_the_lock(tid, monkeypatch):
     order = []
@@ -98,6 +107,34 @@ def test_a_file_has_at_most_50000_rows(tid, monkeypatch):
     assert _import(tid, HEAD + _people(40) + "\n\n").created == 40             # an empty line is no row
 
 
+BLANKS = {"commas": ",,,,,\n", "spaces": " , ,\t,,,\n", "quotes": '"","","","","",""\n', "fewer": ",\n"}
+
+
+@pytest.mark.parametrize("blank", BLANKS)
+def test_a_row_of_empty_cells_is_no_row(tid, monkeypatch, blank):
+    """A spreadsheet saves the rows below its list too: 1,100 of them refused a list of 300 people whole, and
+    60,000 were "more than 50,000 rows" (py-3 of the check of the fixes; N3870)."""
+    monkeypatch.setattr(roster, "MAX_ROWS", 40)
+    out = _import(tid, HEAD + _people(20) + BLANKS[blank] * 1100 + _people(20, start=20))
+    assert (out.created, out.skipped, out.errors) == (40, 0, [])
+    assert "more than 40 rows" in _refused_more(tid, HEAD + _people(41) + BLANKS[blank] * 1100)
+
+
+def test_the_rows_keep_their_numbers_past_the_empty_ones(tid):
+    out = _import(tid, HEAD + _people(1) + ",,,,,\n" * 3 + "x\n" + _people(1, start=1))
+    assert (out.created, out.skipped) == (2, 1) and out.errors[0].startswith("row 6: ")
+    with pytest.raises(HTTPException) as e:
+        _import(tid, HEAD + ",,,,,\n" * 3 + "a\x00b,,,\n")
+    assert "Row 5 of the file holds a NUL" in e.value.detail
+
+
+def test_a_row_that_says_something_in_another_column_is_refused_as_before(tid):
+    """Judged by the whole line: a name typed into a column the import does not know is somebody left out."""
+    head = HEAD.replace("\n", ",notes\n")
+    out = _import(tid, head + ",,,,,,Ann Smith\n" + ",,,,,,\n")
+    assert (out.created, out.skipped, len(out.errors)) == (0, 1, 1)
+
+
 def test_the_route_says_it(tid):
     auth, _ = signed_in(tid, "operator")
     r = TestClient(app).post(f"/api/v1/tenants/{tid}/manage/employees/import", headers=auth,
@@ -105,7 +142,8 @@ def test_the_route_says_it(tid):
     assert r.status_code == 422 and "nothing was imported" in r.json()["detail"]
 
 
-@pytest.mark.parametrize("rows, name", [(49_999, "x"), (4_000_000, "")], ids=["one character", "empty lines"])
+@pytest.mark.parametrize("rows, name", [(49_999, "x"), (4_000_000, ""), (200_000, ",,,,,")],
+                         ids=["one character", "empty lines", "a sheet's rows of empty cells"])
 def test_a_file_of_nothing_costs_little_memory(tid, rows, name):
     """Of 10 MB of one-character rows each sentence was kept: 1.2 GB (row D17)."""
     raw = HEAD + f"{name}\n" * rows

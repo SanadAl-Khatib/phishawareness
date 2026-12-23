@@ -253,7 +253,9 @@ Two more things refuse the whole file, and the refusal names the row:
   return without a line feed. The events' import (`/events/csv`) refuses such a
   file too.
 
-Nothing is imported from a file that is refused whole.
+Nothing is imported from a file that is refused whole. Rows whose cells are all
+empty, which a spreadsheet often saves below its list, are passed over and
+counted nowhere.
 
 ### Users
 

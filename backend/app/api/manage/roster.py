@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import io
+from array import array
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
@@ -184,15 +185,20 @@ async def import_roster(tenant_id: str, file: UploadFile = File(...),
     return await run_in_threadpool(_import_rows, db, tenant_id, raw, user)
 
 
-def _first_nul(raw: str) -> int | None:
+def _first_nul(raw: str, filled: array | None = None) -> int | None:
     """The row of the file - its column names are row 1 - where the first NUL
     character (0x00) is, or None: read through before anything is applied, in
     every cell there is - one that a second column of its name hides too (N3736).
-    A file of more than MAX_ROWS rows is refused here, before it is read on."""
+    A file of more than MAX_ROWS rows is refused here, before it is read on. A row
+    of empty cells is none, as an empty line is none: a spreadsheet saves some
+    below its list (N3870). `filled` gets the numbers of the others."""
+    filled = array("L") if filled is None else filled
     for number, row in enumerate(csv_lines(raw), start=1):
         if _holds_nul(row):
             return number
-        if number > MAX_ROWS + 1:           # row 1 is the column names
+        if any(cell.strip() for cell in row):
+            filled.append(number)
+        if len(filled) > MAX_ROWS + 1:      # row 1 is the column names
             raise HTTPException(422, TOO_MANY_ROWS.format(most=MAX_ROWS))
     return None
 
@@ -204,7 +210,8 @@ def _import_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.ImportRes
     # imported (review C56b-3, N2014). Found in the file, not at the statement:
     # a known person's row is written only at a later row's flush, or at the end.
     # A file saved as UTF-16 has one after every letter - its column names say so.
-    row = _first_nul(raw)
+    filled = array("L")
+    row = _first_nul(raw, filled)
     if row is not None:
         raise HTTPException(422, NUL_IN_HEADER if row == 1 else NUL_IN_ROW.format(row=row))
     headers = set(column_names(raw))
@@ -215,7 +222,7 @@ def _import_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.ImportRes
     if not required <= headers:
         raise HTTPException(400, f"CSV missing required columns: {sorted(required - headers)}")
 
-    people, skipped, errors = _checked(raw)
+    people, skipped, errors = _checked(raw, filled)
     # Only now, with every row checked, the organisation's lock - on SQLite the
     # whole database's write lock: nobody of any organisation signs in while it
     # is held (be-data-5; N3778)
@@ -227,12 +234,18 @@ def _import_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.ImportRes
     return s.ImportResult(created=created, updated=updated, skipped=skipped, errors=errors)
 
 
-def _checked(raw: str) -> tuple[list[dict], int, list[str]]:
-    """The file's rows as the people they name; how many were refused; what is wrong with the first
-    ERRORS_SAID of those. Above MAX_REFUSED the file is refused whole."""
+def _checked(raw: str, filled: array) -> tuple[list[dict], int, list[str]]:
+    """The file's rows as the people they name - those of the numbers `filled`, the others hold nothing in any
+    column (_first_nul); how many were refused; what is wrong with the first ERRORS_SAID of those. Above
+    MAX_REFUSED the file is refused whole."""
     people: list[dict] = []
     skipped, errors = 0, []
+    numbers = (n for n in filled if n > 1)          # in the file's order; row 1 is the column names
+    wanted = next(numbers, None)
     for i, row in enumerate(csv_rows(raw, _ROSTER_COLUMNS), start=2):
+        if i != wanted:
+            continue
+        wanted = next(numbers, None)
         # Validate through the same EmployeeCreate schema the manual
         # add-employee endpoint uses, so a CSV row is held to exactly
         # the same length caps and seniority enum as a hand-typed one -
