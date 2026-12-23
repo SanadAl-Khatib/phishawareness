@@ -25,10 +25,14 @@ end with `\n` only. A few leaked passwords contain other line-break characters,
 so never read this file with `str.splitlines()`.
 
 To build it again, byte for byte the same, download the source file at the
-commit above and run this in `backend/`:
+commit above and run this in `backend/` with the backend's own Python 3.12:
 
 ```
-python scripts/build_password_list.py Pwdb_top-10000000.txt
+.venv\Scripts\python.exe scripts\build_password_list.py Pwdb_top-10000000.txt
 ```
+
+The script writes over the bundled file. Another Python version can write other
+bytes (3.14 on Windows does). The server refuses such a file, and then no
+password can be set.
 
 The script refuses a file with a different SHA-256.

@@ -9,8 +9,10 @@ check for leaked passwords when Have I Been Pwned cannot be reached, or with
 
 It is a byte-identical copy of `backend/app/data/common_passwords.txt.gz`,
 because the portal runs without the backend's files. A test compares the two. To
-change it, build the backend's file again and copy it here; never change only
-one.
+change it, build the backend's file again, copy it here, and put its new SHA-256
+into `LIST_SHA256` in `app/accounts/passwords.py` of both apps. An app whose
+list has another SHA-256 than its code refuses it, and no password can be set
+there.
 
 | | |
 |---|---|
@@ -30,10 +32,14 @@ end with `\n` only. A few leaked passwords contain other line-break characters,
 so never read this file with `str.splitlines()`.
 
 To build it again, byte for byte the same, download the source file at the
-commit above, run this in `backend/`, and copy the result here:
+commit above, run this in `backend/` with the backend's own Python 3.12, and copy
+the result here:
 
 ```
-python scripts/build_password_list.py Pwdb_top-10000000.txt
+.venv\Scripts\python.exe scripts\build_password_list.py Pwdb_top-10000000.txt
 ```
+
+Another Python version can write other bytes (3.14 on Windows does). Both apps
+refuse such a file, and then no password can be set.
 
 The script refuses a file with a different SHA-256.

@@ -63,15 +63,24 @@ Then open http://localhost:8100:
   and shows ten recovery codes once: save them. From then on every sign-in asks
   for the app's code (`docs/PORTAL_GUIDE.md`, section 9a).
 
-The background work needs a service token from the console;
-`docs/PORTAL_GUIDE.md`, section 11, has the steps.
+Before employees sign up, the portal needs a service token from the console;
+`docs/PORTAL_GUIDE.md`, section 11, has the steps. Without the token no sign-up
+link is sent, although the page says that one is on its way, no password can be
+set, and the background work does nothing.
 
 ## Configuration
 
 Settings are environment variables or lines in `portal/.env`; a variable wins
-over the file. `.env.example` is a file to start from. All are optional in
-development. The PhishAwareness connection, the floor and the days can also be
-set on the portal's Settings page, which wins over both.
+over the file. All are optional in development. The PhishAwareness connection,
+the floor and the days can also be set on the portal's Settings page, which wins
+over both.
+
+`setup.bat` and `Start-PhishAwareness.bat` make `portal/.env` and write this
+install's own keys into it. Add your lines to that file; `.env.example` shows
+what can be set. Never copy `.env.example` over a `portal/.env` that is there:
+the encryption key in it is the only one, and without it no employee's
+authenticator code can be checked, the stored service token cannot be read, and
+`Start-PhishAwareness.bat` starts nothing.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -79,7 +88,7 @@ set on the portal's Settings page, which wins over both.
 | `PORTAL_URL` | `http://localhost:8100` | The portal's public address, which emailed links point to; https outside development |
 | `PORTAL_DATABASE_URL` | `sqlite:///./portal.db` | The portal's own database. Keep it on SQLite: a new version adds its columns only there |
 | `PORTAL_SECRET_KEY` | a published value | Signs the sessions, 32 characters or more. `backend/scripts/make_local_secrets.py` (run by the setup and the launcher) writes this install's own into `portal/.env` |
-| `PORTAL_ENCRYPTION_KEY` | a published value | Encrypts the stored secrets, the employees' authenticator keys included; written by the same script. Back `portal/.env` up with `portal.db` |
+| `PORTAL_ENCRYPTION_KEY` | a published value | Encrypts the stored secrets, the employees' authenticator keys included; written by the same script. Back up `portal/.env` as well as `portal.db`, and keep the two copies apart |
 | `PORTAL_ENCRYPTION_OLD_KEYS` | empty | Earlier encryption keys, separated by commas, while a key is changed (`scripts/rotate_encryption_key.py`) |
 | `PA_BASE_URL` | `http://127.0.0.1:8000` | The PhishAwareness API |
 | `PA_TENANT_ID` | empty | The organisation this portal belongs to. Set it before the first start when PhishAwareness serves several |
@@ -91,7 +100,7 @@ set on the portal's Settings page, which wins over both.
 | `PORTAL_UPKEEP` | on | The job that runs every 5 minutes: delayed emails, alerts, clean-up. `0`, `false`, `no` or `off` only for the tests |
 | `PORTAL_SMTP_HOST` | empty | The mail server. Without it development keeps each email as a file, and any other environment sends none |
 | `PORTAL_SMTP_TLS`, `PORTAL_SMTP_PORT` | `starttls`, 587 | `ssl` means port 465; `none` (port 25) only for a mail relay on the same machine |
-| `PORTAL_SMTP_USER`, `PORTAL_SMTP_PASSWORD`, `PORTAL_SMTP_FROM`, `PORTAL_SMTP_CA_FILE` | empty | The mail account, the sender's address, and a company CA (PEM file) for the server's certificate |
+| `PORTAL_SMTP_USER`, `PORTAL_SMTP_PASSWORD`, `PORTAL_SMTP_FROM`, `PORTAL_SMTP_CA_FILE` | empty | The mail account; the sender's address, without which no email goes out once `PORTAL_SMTP_HOST` is set; and a company CA (PEM file) for the server's certificate |
 | `PORTAL_MAIL_OUTBOX_DIR`, `PORTAL_DEV_OUTBOX_VIEWER` | `portal/mail_outbox`, off | Where development keeps the emails; `1` shows them at `/dev/outbox`, in development and on this machine only |
 | `PORTAL_PASSWORD_BREACH_CHECK` | `hibp` | Asks Have I Been Pwned about a new password (only the first 5 characters of its SHA-1 leave the server); `local` uses the bundled list alone |
 | `PORTAL_RATE_LIMIT_PER_MINUTE` | 60; off in development | Requests a minute for signing in, from one address; 0 switches it off |
@@ -108,15 +117,21 @@ set on the portal's Settings page, which wins over both.
 
 ## Tests
 
+`setup.bat` installs what the tests need. `Start-PhishAwareness.bat` and
+`run_portal.bat` do not install pytest; after them, run the first of these two
+commands once:
+
 ```bat
 cd portal
+..\backend\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.txt
 ..\backend\.venv\Scripts\python.exe -m pytest app/tests -q
 ```
 
 The suite runs against a fake PhishAwareness, so the whole escalation flow
 (onboarding floor, remediation after a failure and for a policy, in-person mark
 and ticket) is tested without a live backend. The tests of the page's scripts
-are in `spa-tests` and run on the console's tools, in jsdom:
+are in `spa-tests` and run on the console's tools, in jsdom (`npm ci` in
+`frontend` first, if its `node_modules` is not there):
 
 ```bat
 cd frontend
