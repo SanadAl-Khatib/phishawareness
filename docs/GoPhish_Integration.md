@@ -115,11 +115,13 @@ curl -X POST https://<host>/api/v1/tenants/<TID>/campaigns/<LOCAL_CAMPAIGN_ID>/l
   -d '{"external_ref": "<gophish_campaign_id>"}'
 ```
 
-The token needs the scope `campaigns:link`. The number must belong to a campaign
-that the organisation's own GoPhish connection can see, or the call is refused
-with a 422. Without a connection nobody can check the number; it is then taken
-in development and where there is one organisation, and refused elsewhere (409).
-A campaign whose vector is "mixed" cannot be linked, and a local run never is.
+`<LOCAL_CAMPAIGN_ID>` is the platform's own id of the campaign; section 6 says
+where to read it. The token needs the scope `campaigns:link`. The number must
+belong to a campaign that the organisation's own GoPhish connection can see, or
+the call is refused with a 422. Without a connection nobody can check the
+number; it is then taken in development and where there is one organisation, and
+refused elsewhere (409). A campaign whose vector is "mixed" cannot be linked,
+and a local run never is.
 
 ### Events that come before the link
 
@@ -213,11 +215,12 @@ in `CORS_ORIGINS`, by default the console's two (`http://localhost:5173` and
 every browser drops the reports; tried in Microsoft Edge on 23 December 2026,
 nothing arrived. If the landing page is on another domain than the console, you
 can add its address (such as `https://sim.example.org`) to `CORS_ORIGINS` in
-`backend/.env` beside the console's. In the same trial the stay, the field and
-the typing then arrived, but a report sent while the page was being closed was
-sometimes lost. Never add an address on the console's own host or domain,
-another port included: a page there can then read the platform's answers in the
-name of whoever is signed in to the console in that browser.
+`backend/.env` beside the console's, and then start the backend again: it reads
+the file only at its start. In the same trial the stay, the field and the typing
+then arrived, but a report sent while the page was being closed was sometimes
+lost. Never add an address on the console's own host or domain, another port
+included: a page there can then read the platform's answers in the name of
+whoever is signed in to the console in that browser.
 
 The second is a browser that blocks trackers. Tried in Brave on 22 December
 2026: set to block trackers aggressively, it never asks for a file called
@@ -262,11 +265,18 @@ curl -X POST https://<host>/api/v1/tenants/<TID>/events \
   }'
 ```
 
-`campaign_id` and `employee_id` are the platform's own ids, the ones from
-`/manage/campaigns` and `/manage/employees`, and not GoPhish's numbers. Send one
-event per occurrence, and nothing else: your script must send nothing a person
-typed. An event for a campaign or a person that is not the organisation's, or
-for a local run, is counted under `rejected` in the answer and not stored.
+`campaign_id` and `employee_id` are the platform's own ids, and not GoPhish's
+numbers. A service token cannot read them, and the console's lists do not show
+them. An operator or administrator who is signed in to the console opens another
+tab in the same browser and enters the console's address with
+`/api/v1/tenants/<TID>/manage/campaigns` or
+`/api/v1/tenants/<TID>/manage/employees` after it. The answer lists the
+campaigns or the people, each with its `id`.
+
+Send one event per occurrence, and nothing else: your script must send nothing a
+person typed. An event for a campaign or a person that is not the
+organisation's, or for a local run, is counted under `rejected` in the answer
+and not stored.
 
 You may attach `event_metadata`, to say where an event came from. A field in it
 is refused when its name is or holds a credential's word (`app/api/schemas.py`
@@ -319,8 +329,9 @@ schedule of your own is only for fresher scores while a campaign runs.
 
 1. **Ping** on GoPhish's **Webhooks** page succeeds.
 2. Send yourself a small GoPhish campaign and click its link. **Connection
-   status**, at the top of **Manage > Integration**, then counts the events of
-   "GoPhish webhook" and says when the last new one came.
+   status**, at the top of **Manage > Integration**, then counts the events under
+   "GoPhish webhook" and says when the last new one came. It counts what **Sync
+   now** brought there too, so look before you press that.
 3. Press **Recompute**. Your own score has moved.
 
 ## What the platform does not do here
