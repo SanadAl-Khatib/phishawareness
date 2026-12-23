@@ -49,3 +49,30 @@ def test_the_documents_say_what_off_means():
 def test_the_tests_run_without_it():
     from app.config import settings
     assert settings.AUTO_SYNC_SECONDS == 0
+
+
+@pytest.mark.parametrize("seconds, said", [(0, True), (-5, True), (60, False), (300, False)])
+def test_a_start_with_the_sync_off_says_so_and_what_it_means(monkeypatch, seconds, said):
+    """Start-1 of the check of the fixes (N3855): a portal/.env copied from the example of before chat 75
+    has the 0, and counts since the launcher no longer sets 300. The file is the owner's and stays as it is:
+    the portal's window says it, in one line, at every start."""
+    from fastapi.testclient import TestClient
+
+    from app import main
+    from app.config import settings
+    monkeypatch.setattr(settings, "AUTO_SYNC_SECONDS", seconds)
+    monkeypatch.setattr(main.asyncio, "sleep", _never)              # no sync begins in the time of this test
+    warned = []
+    monkeypatch.setattr(main.log, "warning", lambda text, *args: warned.append(text % args))
+    with TestClient(main.app):
+        pass
+    lines = [line for line in warned if "background sync" in line]
+    assert len(lines) == said
+    for line in lines:
+        assert "OFF" in line and f"{NAME}={seconds}" in line and "\n" not in line
+        assert "people who left keep their portal account" in line
+
+
+async def _never(seconds):
+    import asyncio
+    await asyncio.Event().wait()

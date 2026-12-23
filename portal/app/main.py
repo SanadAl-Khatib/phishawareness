@@ -124,12 +124,25 @@ def log_key_configuration() -> None:
                     "; ".join(problems), " and ".join(risks))
 
 
+def log_sync_configuration() -> None:
+    """One line, at every start, when the background sync is off: nothing else tells the portal that
+    somebody left (N3855). It says it and changes nothing - a 0 copied from an old example file and one that
+    is meant look the same."""
+    seconds = settings.AUTO_SYNC_SECONDS
+    if not seconds or seconds < 0:
+        log.warning("The background sync is OFF (PORTAL_AUTO_SYNC_SECONDS=%s, in portal/.env or the "
+                    "environment): people who left keep their portal account, and nobody gets training, an "
+                    "in-person mark or a ticket after a new failure, until an administrator presses "
+                    "\"Run sync & escalation now\". 300 is the usual value.", seconds)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
     log_key_configuration()   # published or malformed keys: refused outside development (below), loud here
     log_mail_configuration()      # where account email goes; warns if production can't send
     log_password_configuration()  # which breach checks run; warns about a typo
+    log_sync_configuration()
     # the leaked-password list (~1 s to load) off the event loop, so the
     # first employee who sets a password does not wait for it
     threading.Thread(target=preload_password_list, name="password-list", daemon=True).start()
