@@ -77,7 +77,7 @@ _PROOF_MAX = 1_000                     # organisations with a portal token (real
 _proofs: dict[str, tuple[float, bytes]] = {}       # tenant id -> (read at, sha256 of its token)
 _NO_PROOF_MAX = 1_000                  # names without one before they are all forgotten
 _no_proof: dict[str, float] = {}       # tenant id -> read at
-_clock = time.monotonic
+_clock = time.monotonic        # never set back: a try counts for a minute, whatever the clock does (N3867)
 _PRUNE_AT = 10_000                     # tracked addresses before idle ones are dropped
 _PRUNE_EVERY = 5.0                     # seconds; a flood can't make every request scan
 _last_prune = 0.0
@@ -176,7 +176,7 @@ def _remember(tenant_id: str, digest: bytes | None) -> bytes | None:
 def _may_look_up(caller: str, limit: int) -> bool:
     """A lookup of a name not remembered: at most `limit` a minute per caller
     address (address_budgets), counted on its own."""
-    return _spend(address_budgets("proof-lookup", caller, limit), time.time())
+    return _spend(address_budgets("proof-lookup", caller, limit), _clock())
 
 
 async def _forwarded(headers, caller: str, lookups: int):
@@ -227,7 +227,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     own = [((*key, tenant), limit)
                            for key, limit in address_budgets("portal-login", ip, base * factor)]
                     budgets = [*own, (("portal", tenant), base * PORTAL_FACTOR)]
-            now = time.time()
+            now = _clock()
             global _last_prune
             if len(_hits) > _PRUNE_AT and now - _last_prune >= _PRUNE_EVERY:
                 _last_prune = now
