@@ -226,7 +226,8 @@ describe("inviting", () => {
     await openInvite(user);
     await user.type(screen.getByLabelText("Email"), "op2@example.test");
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
-    await announced("status", "dev outbox");
+    await announced("status", "Development server: the email was saved as a file, not sent. The server console names the file.");
+    expect(within(screen.getByText(/Development server/)).queryByRole("link")).toBeNull();
     expect(server.sent(`POST ${USERS}`)[0].json()).toEqual({ email: "op2@example.test", role: "operator" });
   });
 

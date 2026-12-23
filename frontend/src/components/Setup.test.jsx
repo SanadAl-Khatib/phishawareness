@@ -79,17 +79,21 @@ describe("the setup screen", () => {
     await screenTold(
       "We sent a link to owner@example.test. Open it to choose the super administrator's password - it works for 24 hours.");
     expect(server.sent(SETUP)[0].json()).toEqual({ code: CODE, email: "owner@example.test" });
-    expect(screen.queryByRole("link", { name: /dev outbox/ })).toBeNull();
+    expect(screen.queryByText(/development server/)).toBeNull();
     expect(screen.getByRole("heading", { name: "Check your email" })).toHaveFocus();   // FX8
   });
 
-  test("a recovery link works for 1 hour, and a development server points to the dev outbox", async () => {
+  // chat 75, H-2: a link stood here that could never open - the viewer refuses a click from another page, and is off
+  // unless it is switched on
+  test("a recovery link works for 1 hour, and a development server says where the email is", async () => {
     const { user } = arrive({ [SETUP]: { status: 202, body: {
       sent_to: "owner@example.test", expires_hours: 1, outbox: true } } });
     await submitSetup(user);
     await screenTold("it works for 1 hour.");
-    expect(screen.getByRole("link", { name: /dev outbox/ }))
-      .toHaveAttribute("href", "http://localhost:8000/dev/outbox");
+    expect(screen.getByText(/This is a development server/)).toHaveTextContent("This is a development server: the email "
+      + "was saved as a file, not sent. The server console names the file. Open it in a text editor, copy the link and "
+      + "paste it into the address bar.");
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   test.each([

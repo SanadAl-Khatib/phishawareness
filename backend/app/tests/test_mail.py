@@ -158,6 +158,15 @@ def test_a_saved_email_can_be_read_in_a_text_editor(mail_env):
     assert outbox.read(where)["body"] == mail.body + "\n"          # and the viewer reads it as before
 
 
+def test_the_server_console_names_the_saved_file(monkeypatch, mail_env):
+    """Chat 75, H-2 (N3841): the console's pages say that the server console names it."""
+    said = []
+    monkeypatch.setattr(mailer.log, "info", lambda *a, **k: said.append(a[0] % a[1:]))
+    where = send(_invite())
+    assert said == [f"mail: {_invite().kind} to n***@corp.test saved as a file, not sent: "
+                    f"{mail_env / where}.eml"]
+
+
 def test_what_goes_to_a_mail_server_is_as_it_was(mail_env, smtp_server):
     """The other half of H-1: a server gets plain ASCII in short lines (quoted-printable), whatever the
     text holds."""

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { DEV_OUTBOX_URL, createOrganisation, recompute, seedSample } from "../api.js";
+import { createOrganisation, recompute, seedSample } from "../api.js";
 import { focusIsStill } from "../hooks.js";
 import { localDate } from "../time.js";
 import ScrollBox from "./ScrollBox.jsx";
@@ -106,8 +106,7 @@ export default function Organisations({ view, orgs, error, onReload, current, on
            className={done ? "banner banner-ok" : sampleOff ? "banner banner-info" : undefined}>
         {done ? done.text : sampleOff ? SAMPLE_OFF : ""}
         {done?.outbox && (
-          <> Development server: the invitation is in the{" "}
-            <a href={DEV_OUTBOX_URL} target="_blank" rel="noopener noreferrer">dev outbox</a>, not sent.</>
+          <> Development server: the email was saved as a file, not sent. The server console names the file.</>
         )}
       </div>
       <div role="alert" className={err || error ? "banner banner-error" : undefined}>{err || error}</div>

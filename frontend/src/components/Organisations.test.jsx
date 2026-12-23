@@ -231,7 +231,8 @@ describe("creating an organisation", () => {
     await openForm(user);
     await user.click(screen.getByRole("button", { name: "Create and invite" }));
     await announced("status", "Fabrikam created - invitation sent to boss@fabrikam.test.");
-    await announced("status", "dev outbox");
+    await announced("status", "Development server: the email was saved as a file, not sent. The server console names the file.");
+    expect(within(screen.getByText(/Development server/)).queryByRole("link")).toBeNull();
     expect(server.sent(`POST ${ORGS}`)[0].json()).toEqual({ name: "Fabrikam", admin_email: "boss@fabrikam.test" });
     await waitFor(() => expect(server.sent(`GET ${ORGS}`)).toHaveLength(2));
   });

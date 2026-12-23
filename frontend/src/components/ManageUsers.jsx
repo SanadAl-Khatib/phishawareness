@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  DEV_OUTBOX_URL, deleteUser, inviteUser, listUsers, resendInvite, sendResetLink, updateUser,
+  deleteUser, inviteUser, listUsers, resendInvite, sendResetLink, updateUser,
 } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
 import ResetTwoStep from "./ResetTwoStep.jsx";
@@ -188,8 +188,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
       <div role="status" ref={message} tabIndex={-1} className={sent ? "banner banner-ok" : undefined}>
         {sent?.text}
         {sent?.outbox && (
-          <> Development server: it is in the{" "}
-            <a href={DEV_OUTBOX_URL} target="_blank" rel="noopener noreferrer">dev outbox</a>, not sent.</>
+          <> Development server: the email was saved as a file, not sent. The server console names the file.</>
         )}
       </div>
       <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
