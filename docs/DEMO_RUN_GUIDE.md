@@ -263,7 +263,7 @@ wrote it, how long it took, its estimated cost, and the warning signs it holds.
 
 *You can say,* while it writes: "Claude gets the company's name, the industry,
 the language, the department, the level, the kind of attack and these events.
-It never gets a person's name or address."
+It gets nothing from a person's record."
 
 *If nothing has come after 30 seconds, or a red line comes instead of the
 emails,* stay calm and go to part 4. An email is ready there.
@@ -562,7 +562,7 @@ and 6 of part 1 again.
 
 ## 8. If they ask
 
-The talk's sheet has ten short answers with the file where each is written.
+The talk's sheet has sixteen short answers with the file where each is written.
 These say a little more.
 
 - *Does Claude see the employees?* No. It gets no name, address, job title or

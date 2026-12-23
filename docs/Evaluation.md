@@ -379,19 +379,19 @@ prove it.
 
 ## 5. Software correctness (supporting)
 
-The last full run of all tests was on 22 December 2026, at commit `4551a37`, and
+The last full run of all tests was on 23 December 2026, at commit `9ec1b08c`, and
 no test failed:
 
 | Suite | Passed | Command | Folder |
 |---|---|---|---|
-| Backend | 7,816 | `python -m pytest app/tests -q` | `backend` |
-| Backend on PostgreSQL 16 | 290 | `python -m pytest app/tests/test_postgres.py -q` | `backend` |
-| Portal | 2,604 | `python -m pytest app/tests -q` | `portal` |
+| Backend | 8,786 | `python -m pytest app/tests -q` | `backend` |
+| Backend on PostgreSQL 16 | 364 | `python -m pytest app/tests/test_postgres.py -q` | `backend` |
+| Portal | 3,089 | `python -m pytest app/tests -q` | `portal` |
 | Portal on PostgreSQL 16 | 14 | `python -m pytest app/tests/test_nul_refused_on_postgres.py -q` | `portal` |
-| Console | 3,993 | `npm test` | `frontend` |
-| Portal's page | 1,905 | `npm run test:portal` | `frontend` |
+| Console | 4,152 | `npm test` | `frontend` |
+| Portal's page | 1,972 | `npm run test:portal` | `frontend` |
 
-That is 16,622 tests. A test that runs with five inputs counts as five. The
+That is 18,377 tests. A test that runs with five inputs counts as five. The
 backend skipped 5 more and the portal 2: they need file permissions that Windows
 does not have, or an account that may create symbolic links, or they are the
 PostgreSQL files, which run by themselves with `TEST_POSTGRES_URL` set. The numbers

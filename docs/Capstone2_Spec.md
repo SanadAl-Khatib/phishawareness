@@ -3,7 +3,7 @@
 
 - Team: Sanad Al-Khatib, Omar Al Sheikh Khalil, Ghassan Hittini, Saad Thibian
 - Supervisors: Dr. Mariam Biltawi, Eng. Sami Al-Mashaqbeh
-- Institution: Al-Hussein Technical University, B.Sc. Cyber Security & Computer Science
+- Institution: Al Hussein Technical University, B.Sc. Cyber Security & Computer Science
 - Build window: Oct 2026 to Feb 2027
 - Status when it was locked: planning complete, all design decisions resolved, ready to build on the start message
 

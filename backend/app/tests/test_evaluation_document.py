@@ -296,7 +296,7 @@ def test_the_test_files_and_commands_it_names_are_there():
 
 def test_the_one_count_of_tests_is_dated_and_adds_up():
     said = _section("## 5. Software correctness", "## 6.")
-    assert ("The last full run of all tests was on 22 December 2026, at commit `4551a37`, and no test "
+    assert ("The last full run of all tests was on 23 December 2026, at commit `9ec1b08c`, and no test "
             "failed:") in said
     counts = [int(n.replace(",", "")) for n in re.findall(r"\| ([\d,]+) \| `(?:python|npm)", said)]
     assert len(counts) == 6 and f"That is {sum(counts):,} tests." in said

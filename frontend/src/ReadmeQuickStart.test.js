@@ -89,7 +89,7 @@ test("the two lists of the documents: every file they lead to is there, and no g
   const start = read("docs/00_START_HERE.html");
   const page = [...start.matchAll(/href="([^"]+)"/g)].map((found) => found[1]);
   const list = [...part(README, "## Documentation").matchAll(/\]\(([^)]+)\)/g)].map((found) => found[1]);
-  expect(page).toHaveLength(23);
+  expect(page).toHaveLength(25);
   for (const file of page) expect(isThere(file.startsWith("../") ? file.slice(3) : `docs/${file}`), file).toBe(true);
   for (const file of list) expect(isThere(file), file).toBe(true);
   // the presenter's own page is in neither: make-submission.ps1 has its name, and no other file may
@@ -101,9 +101,10 @@ test("the two lists of the documents: every file they lead to is there, and no g
     expect(page, name).toContain(name);
     expect(list, name).toContain(`docs/${name}`);
   }
-  // what the September files say of the platform is that day's: both lists say so
+  // the project's own documents are of one day, the guides go on: both lists say which one is right (chat 78, in place of the four files of September)
   for (const text of [part(README, "## Documentation"), flat(start)]) {
-    expect(text).toMatch(/15 September 2026 and describe the platform of that day, before two-step sign-in and the local runs/);
+    expect(text).toMatch(/December 2026/);
+    expect(text).toMatch(/(?:differs from the guides above|the guides above disagree), the guides are right\./);
   }
   for (const text of [flat(read(README)), flat(start)]) expect(text).not.toMatch(/\b119\b|\bpinned-alg|double-submit/);
 });

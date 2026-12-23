@@ -1,7 +1,7 @@
 # PhishAwareness
 
 An AI-powered platform for phishing awareness and risk scoring. Capstone 2
-project, Al-Hussein Technical University.
+project, Al Hussein Technical University.
 
 PhishAwareness shows an organisation which of its people are at risk from
 phishing, and trains them:
@@ -201,13 +201,19 @@ and only the demo's data has one.
 | [`docs/lure_tier_definitions.md`](docs/lure_tier_definitions.md) | the three difficulty tiers of an email |
 | [`docs/Capstone2_Spec.md`](docs/Capstone2_Spec.md) | the project's specification |
 
-Four files in `docs` are from 15 September 2026 and describe the platform of
-that day, before two-step sign-in and the local runs:
-[`PhishAwareness_Report.pdf`](docs/PhishAwareness_Report.pdf) (32 pages),
-[`PhishAwareness_Deck.pptx`](docs/PhishAwareness_Deck.pptx) (25 slides),
-[`PhishAwareness_Executive_Summary.pdf`](docs/PhishAwareness_Executive_Summary.pdf)
-and [`PhishAwareness_Walkthrough.pdf`](docs/PhishAwareness_Walkthrough.pdf).
-Where they differ from the guides above, the guides are right.
+Six more files in `docs` are the project's own documents, of December 2026:
+
+| Document | For whom |
+|---|---|
+| [`PhishAwareness_Executive_Summary.pdf`](docs/PhishAwareness_Executive_Summary.pdf) | readers with five minutes |
+| [`PhishAwareness_Walkthrough.pdf`](docs/PhishAwareness_Walkthrough.pdf) | everybody who wants to see each screen |
+| [`PhishAwareness_Report.pdf`](docs/PhishAwareness_Report.pdf) | supervisors and judges: the final report of Capstone 2 |
+| [`PhishAwareness_Deck.pptx`](docs/PhishAwareness_Deck.pptx) | the slides of the presentation, with the speaker's notes |
+| [`PhishAwareness_Overview.pdf`](docs/PhishAwareness_Overview.pdf) | the team: what each member must know to answer for the whole |
+| [`PhishAwareness_Handbook.pdf`](docs/PhishAwareness_Handbook.pdf) | whoever changes the code: how it works inside, and how to change it safely |
+
+Where one of them differs from the guides above, the guides are right. The files of
+15 September 2026 that stood here before are in the history of the repository.
 
 ## What's built
 
@@ -225,7 +231,7 @@ Where they differ from the guides above, the guides are right.
 
 The backend, the portal, the console and the portal's page each have automated
 tests, plus a ten-scenario score-sanity gate. `docs/Evaluation.md`, section 5,
-has the last full run with its date and its numbers. On 22 December 2026
+has the last full run with its date and its numbers. On 23 December 2026
 `pip-audit` and `npm audit` found no known vulnerability in any package, and the
 continuous integration asks again on every pull request.
 
@@ -424,6 +430,6 @@ frontend/src/    App.jsx api.js components/*.jsx                 React console, 
 portal/app/      main.py routes_admin.py routes_employee.py      the portal
                  remediation.py ticket.py pa_client.py static/   and its tests in portal/app/tests, portal/spa-tests
 instrumentation/ beacon.js example_landing.html                  for GoPhish landing pages
-docs/            guides, diagrams, the files of September 2026
+docs/            guides, diagrams, the report, the slides and the other documents
 .github/workflows/ci.yml     docker-compose.yml     SECURITY.md
 ```
