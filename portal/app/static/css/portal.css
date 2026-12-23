@@ -246,6 +246,7 @@ dialog::backdrop{background:var(--backdrop)}
 #still-err{color:var(--bad)}
 #still-err:empty{margin:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.grid + .card{margin-top:16px}
 
 /* stat tiles */
 .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}

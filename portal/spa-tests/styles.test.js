@@ -113,3 +113,9 @@ describe("at 320 px wide (6c review FX12)", () => {
     expect(rule("ul.codes")).toMatch(/grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(12em,\s*1fr\)\)/);
   });
 });
+
+// chat 77 (N3886): the second row of the overview's tiles touched the card under it
+test("the card under the overview's tiles stands as far from them as cards stand from each other", () => {
+  const between = CSS.match(/\n\.card\{[^}]*margin-bottom:(\d+px)/)[1];
+  expect(CSS).toContain(`.grid + .card{margin-top:${between}}`);
+});
