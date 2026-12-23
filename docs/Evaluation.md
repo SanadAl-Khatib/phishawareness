@@ -81,10 +81,10 @@ cd backend && python scripts/run_eval.py      # its first part
 python -m pytest app/tests/test_eval.py app/tests/test_scoring.py -q
 ```
 
-On Windows, PowerShell does not know `&&`. Type two lines there: `cd backend`,
-then `.venv\Scripts\python.exe scripts\run_eval.py`. The commands of sections 3
-and 4 work in the same way, with `.venv\Scripts\python.exe` for `python`.
-Section 5 has its own for Windows.
+The PowerShell that comes with Windows (5.1) does not know `&&`. Type two lines
+there: `cd backend`, then `.venv\Scripts\python.exe scripts\run_eval.py`. The
+commands of sections 3 and 4 work in the same way, with
+`.venv\Scripts\python.exe` for `python`. Section 5 has its own for Windows.
 
 ### Threats to validity
 
