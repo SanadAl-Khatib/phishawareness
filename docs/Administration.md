@@ -5,9 +5,13 @@ the administrators of each organisation. It covers the console, accounts and
 sign-ins, Claude and the local runs, the scores, and the care of the server and
 its database.
 
-The server's settings stand in `backend/.env`; with Docker, in the `.env` beside
-`docker-compose.yml`. `backend/.env.example` lists them with their defaults. A
-changed setting counts from the server's next start.
+The server's settings stand in `backend/.env`, and `backend/.env.example` lists
+them with their defaults. A changed setting counts from the server's next start.
+With Docker the settings stand in the `.env` beside `docker-compose.yml`, made
+from the `.env.example` there, and only a setting that `docker-compose.yml`
+names reaches the server. `MAX_UPLOAD_MB`, `UPKEEP`, `SIM_LANDING_BASE` and the
+`LDAP_...` and `ENTRA_...` settings are not among them. There a changed setting
+counts after `docker compose up -d`; `docker compose restart` does not read it.
 
 | You want to | Read |
 |---|---|
@@ -125,8 +129,9 @@ sideways, a page zoomed to 400 %) they stand after the page's content, where
 they cover nothing. A new one can then be out of sight until the page is
 scrolled to its end or F8 is pressed.
 
-Everything else the console says stands in its own lines and banners, and an
-error line has its own **Dismiss**.
+Everything else the console says stands in its own lines and banners. The error
+line under the top bar has its own **Dismiss**. An error inside a page has none
+and goes when you try again.
 
 ### Accessibility
 
@@ -179,9 +184,13 @@ sends nothing. Once it has a GoPhish number, that campaign's events count for it
 (`docs/GoPhish_Integration.md`, section 4).
 
 After that the page changes a campaign's status, and **Delete** removes it with
-its events. Its name, tier, attack vector and GoPhish number are changed through
-the API (`PATCH /api/v1/tenants/{tid}/manage/campaigns/{id}`). A local run is
-listed here too, but its status moves only on the Simulations page.
+its events. Its name, tier, attack vector and GoPhish number stay as they are:
+the console has no control to change them, and a service token cannot change them
+either. A campaign that **Sync now** brings in gets Tier 2 and
+`credential_harvest`. If that would be wrong, make the campaign here before the
+first sync, with its GoPhish number, tier and vector; the sync then keeps them.
+A local run is listed here too, but its status moves only on the Simulations
+page.
 
 **Sent** is how many people were sent the campaign, a figure apart from its
 events. "-" means that no send was ever recorded for it: it was imported, it is
@@ -198,9 +207,12 @@ a person's row:
   to score them again.
 - **Remove** deletes them with all their events.
 
-The page has no form for changing a person's details. Import them again with the
-new ones, let the directory sync bring them, or use the API
-(`PATCH /api/v1/tenants/{tid}/manage/employees/{id}`).
+The page has no form for changing a person's details, and a service token cannot
+change them either. Import them again with the new ones, or let the directory
+sync bring them. Never import a changed email address: the import knows a person
+by the address alone, so a new one makes a second person with no history. The
+directory sync changes the address of somebody it has brought in before and
+keeps their history.
 
 ### The roster file
 
@@ -263,9 +275,12 @@ works for 72 hours and a reset link for 1 hour. Until the reset link is used,
 the current password keeps working (an account set aside by "This wasn't me" has
 none).
 
-A new password has 12 to 128 characters. It is refused when it is on the list of
-leaked passwords that comes with the product, or when the service Have I Been
-Pwned knows it. That service (`api.pwnedpasswords.com`) is sent the first five
+A new password has 12 to 128 characters. It is refused when it holds the
+person's name or address, the organisation's or the product's name, a simple
+pattern (`aaaa`, `1234`, `qwert`, the same chunk over and over) or fewer than
+five different characters. It is also refused when it is on the list of leaked
+passwords that comes with the product, or when the service Have I Been Pwned
+knows it. That service (`api.pwnedpasswords.com`) is sent the first five
 characters of the password's SHA-1, never the password.
 `PASSWORD_BREACH_CHECK=local` asks only the list; the portal has a setting of
 its own, `PORTAL_PASSWORD_BREACH_CHECK`.
@@ -358,7 +373,8 @@ Each page of the console has an address of its own (`#/overview`, `#/people`,
 `#/trends`, `#/manage` and the rest) to bookmark, to share, or to open in a new
 tab with Ctrl, Cmd or the middle button. The address keeps what the page shows:
 People's department, band and role filters and its sort, the Trends range, the
-Manage tab and, for a super administrator, the id of the organisation open. It
+Manage tab, the id of the person whose score is worked out on "How this score is
+calculated" and, for a super administrator, the id of the organisation open. It
 never holds a name, an email or People's search text.
 
 An address opens after the sign-in. But where the server ended a sign-in, after
@@ -463,8 +479,9 @@ Five wrong codes end that sign-in; start again with the password. Ten wrong
 codes within 15 minutes, or thirty within a day, pause code checks for the
 account: 15 minutes the first time, and longer each time it happens again within
 a day (1 hour, 4 hours, then 24 hours). The console says until when. The
-portal's administrator sign-in gives one answer for everything, so there a
-paused account reads "incorrect email, password or code" until the pause ends.
+portal's administrator sign-in gives the same answer whether the address, the
+password or the code is wrong, and a paused account gets it too: it reads
+"incorrect email, password or code" until the pause ends.
 
 A pause does not touch sign-ins that are already running, and it always ends by
 itself. An administrator's reset of the person's two-step sign-in ends it at
@@ -511,10 +528,12 @@ password reset does not touch two-step sign-in, so whoever controls the mailbox
 still needs the phone.
 
 A super administrator who has lost the mailbox instead is replaced from the
-server. `python -m app.admin_recovery` prints a recovery code that works for 1
-hour. Enter it on the console's setup screen, with the new administrator's
-address. When that account is set up, the earlier super administrator is
-disabled. `--cancel` ends a recovery that was started.
+server. `python -m app.admin_recovery`, run from `backend/` with its own Python,
+prints a recovery code that works for 1 hour. Enter it on the console's setup
+screen, with the new administrator's address, and open the emailed link within
+that same hour: the link ends with the code, also when its email came late in the
+hour. When that account is set up, the earlier super administrator is disabled.
+`--cancel` ends a recovery that was started.
 
 ### The portal
 
@@ -852,7 +871,7 @@ country the allowance does not list, Block refuses the person there: at the
 sign-in or, in the console, from their next request when its answer comes after
 the sign-in. The portal's administrator pages do not follow such a later answer.
 It judges that person's next sign-in from that network within a day
-(`SECURITY.md`, residual (12)).
+(`SECURITY.md`, section 5, "Trusted countries", point 12).
 
 ### The second source: IPinfo Lite
 
@@ -905,9 +924,11 @@ in `COUNTRY_DATA_DIR` (`backend/country_data` unless set; the portal's
 storage. The last good copy stays in use when a download fails or a file looks
 wrong; when it is older than 7 days, the setting page says so. Without internet,
 set `COUNTRY_DOWNLOAD=0` (the portal: `PORTAL_COUNTRY_DOWNLOAD=0`) and import
-the combined file or the five registries' files yourself:
-`python -m app.countries import <file or folder>`. Both apps need outbound HTTPS
-to `ftp.ripe.net` and, with a lookup service, to `api.ipinfo.io`.
+the combined file or the five registries' files yourself, from `backend/` with
+its own Python: `.venv\Scripts\python.exe -m app.countries import <file or
+folder>`. A portal with a data folder of its own needs the same from `portal/`
+(`docs/PORTAL_GUIDE.md`, section 9c). Both apps need outbound HTTPS to
+`ftp.ripe.net` and, with a lookup service, to `api.ipinfo.io`.
 
 The switches. `SIGN_IN_COUNTRIES=off` (backend) and
 `PORTAL_SIGN_IN_COUNTRIES=off` (portal) make every organisation behave as Off on
@@ -935,7 +956,7 @@ organisation with a portal token it also says when the portal has not read the
 setting for an hour. It does so whatever this server's switch says, because the
 portal follows the setting as saved. The hour counts from this server's own
 start too, since a portal cannot read while PhishAwareness is down, so the first
-summary after a start (a minute after it) never says it.
+summary after a start (about 5 minutes after it) never says it.
 
 ## AI provider: Claude for the local runs
 
@@ -1114,7 +1135,8 @@ answers with the "This was a phishing simulation" page and records nothing.
 A run cannot be followed anywhere else, so not in the Docker setup and not
 behind a reverse proxy: there the landing page answers 404. If the backend does
 not use port 8000, set `SIM_LANDING_BASE` in `backend/.env` to
-`http://127.0.0.1:<port>`.
+`http://127.0.0.1:<port>`, and `VITE_API_BASE` in `frontend/.env` to
+`http://localhost:<port>`, or the console does not find it.
 
 ### In the rest of the console
 
@@ -1145,7 +1167,8 @@ share it.
 If you change `ENCRYPTION_KEY`, the key change's script re-encrypts the
 install's own database, not the demo's: it only names the demo's files. Do the
 demo's own steps before you remove the previous key. They are in
-`backend/.env.example`: the script once more, for the demo's database, then
+`backend/.env.example`: `Reset-Demo.bat` first, if the demo is to stay as its
+kept copy has it, then the script once more, for the demo's database, then
 `Keep-Demo.bat`, then the older copies in `demo` deleted. Without them the
 demo's sign-in fails, its Claude key cannot be read, and the copies stay open to
 whoever holds the previous key.
@@ -1312,9 +1335,12 @@ does not fall back to `default-src`, so it is named: every form of the console
 is sent by its script and names no address. Three notes:
 
 - `connect-src 'self'` holds while the API is served from the console's own
-  origin (the default: `VITE_API_BASE` empty). If the API is on another origin,
-  add exactly that origin to `connect-src` and nothing wider. Every request a
-  signed-in tab sends is then preflighted (the browser sends an `OPTIONS`
+  origin (the default: `VITE_API_BASE` empty). Serve the console on the API's own
+  host name. Another origin for the API can only be the same host name with
+  another port: a console on another host cannot read the API's CSRF cookie, so
+  every change is refused, the code step included, and nobody can sign in. With
+  another port, add exactly that origin to `connect-src` and nothing wider. Every
+  request a signed-in tab sends is then preflighted (the browser sends an `OPTIONS`
   request first), because it carries the header `X-Console-As`, the address of
   the account the tab shows. The backend allows every header for the origins in
   `CORS_ORIGINS`; a proxy or gateway in front of it must let `OPTIONS` through
@@ -1378,20 +1404,21 @@ good start. After a failed one the log says how to put it back. Run one backend
 process per SQLite file. On Postgres a lock keeps two instances that start
 together from migrating at once.
 
-To run the migrations yourself instead:
+To run the migrations yourself instead, put `USE_ALEMBIC=1` (or true, or yes)
+into `backend/.env`. The app then leaves the schema to you at startup. With the
+server stopped, in a cmd window in the project's folder:
 
-```bash
+```bat
 cd backend
-export USE_ALEMBIC=1            # the app then leaves the schema to you at startup
-export DATABASE_URL=...         # your real database
-alembic upgrade head           # apply migrations
+.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-`USE_ALEMBIC` takes 1, true or yes. When you change the models later:
+It works on the database that `DATABASE_URL` names, in `backend/.env` or in that
+window (`set DATABASE_URL=...`). When you change the models later:
 
-```bash
-alembic revision --autogenerate -m "describe the change"
-alembic upgrade head
+```bat
+.venv\Scripts\python.exe -m alembic revision --autogenerate -m "describe the change"
+.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
 The migrations under `backend/migrations/versions/` build the current schema

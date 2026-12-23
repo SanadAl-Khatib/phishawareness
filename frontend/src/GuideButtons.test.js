@@ -41,10 +41,20 @@ test("the Users tab: who manages whom, as the server has it", () => {
 });
 
 test("Campaigns: after it is made, the page changes a campaign's status alone", () => {
-  expect(part(GUIDE, "### Campaigns")).toContain("After that the page changes a campaign's status, and **Delete** removes it "
-    + "with its events. Its name, tier, attack vector and GoPhish number are changed through the API");
+  const text = part(GUIDE, "### Campaigns");
+  expect(text).toContain("After that the page changes a campaign's status, and **Delete** removes it with its events. Its "
+    + "name, tier, attack vector and GoPhish number stay as they are: the console has no control to change them, and a "
+    + "service token cannot change them either.");
   const page = read("frontend/src/components/ManageCampaigns.jsx");
   expect([...page.matchAll(/updateCampaign\(([^)]*)\)/g)].map(([, given]) => given)).toEqual(["tenantId, cid, { status }"]);
+  // the server's side of it: a person's sign-in alone opens the change, and the sync gives what it does not know a default
+  expect(flat(read("backend/app/api/manage/campaigns.py")))
+    .toMatch(/@router\.patch\("\/campaigns\/\{campaign_id\}"[^@]*?user: CurrentUser = Depends\(_MANAGE\)/);
+  expect(read("backend/app/api/manage/common.py")).toContain('_MANAGE = require_roles("org_admin", "operator")');
+  expect(flat(read("backend/app/api/security.py"))).toContain("if not by_cookie and service_tokens.looks_like(token): raise "
+    + "HTTPException(status.HTTP_403_FORBIDDEN, SERVICE_TOKEN_REFUSED)");
+  expect(text).toContain("A campaign that **Sync now** brings in gets Tier 2 and `credential_harvest`.");
+  expect(read("backend/app/integrations/gophish_sync.py")).toContain("tier=2, attack_vector=m.AttackVector.credential_harvest,");
 });
 
 test("the demo leaves the real install's connections out, and this install's keys in", () => {
