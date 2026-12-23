@@ -134,7 +134,8 @@ test("a launch from the console: what GoPhish tells before it is saved is unmatc
   const launch = one("backend/app/api/manage/gophish.py", /\ndef gophish_launch_campaign\(([\s\S]*?)\n\ndef /);
   // GoPhish is asked first, the linked campaign saved after its answer
   expect(launch.indexOf("_gpa.create_campaign(")).toBeGreaterThan(-1);
-  expect(launch.indexOf("db.commit()")).toBeGreaterThan(launch.indexOf("_gpa.create_campaign("));
+  expect(launch.indexOf("_record_launch(db")).toBeGreaterThan(launch.indexOf("_gpa.create_campaign("));
+  expect(one("backend/app/api/manage/gophish.py", /\ndef _record_launch\(([\s\S]*?)\n\ndef /)).toContain("db.commit()");
   expect(read("backend/app/integrations/gophish_webhook.py")).toContain("gophish webhook unmapped:");
   const text = part("docs/INTEGRATIONS_GUIDE.md", "### Scoring linkage");
   expect(text).toMatch(/while the launch is still being saved[^.]*"unmapped"/);
