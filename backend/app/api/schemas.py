@@ -746,7 +746,8 @@ class GoPhishSyncResult(BaseModel):
     events_ingested: int
     skipped_existing: int
     details: list = []
-    # what GoPhish sent that holds a NUL character, which no database is given (N1816)
+    # what GoPhish sent that holds a NUL character, which no database is given (N1816), or is longer than its
+    # column (N3779) - and the campaigns GoPhish did not give (N3966); the details have each one's reason
     recipients_not_synced: int = 0
     campaigns_not_synced: int = 0
     # campaigns whose date was corrected to GoPhish's launch: their people's scores move (N3774)

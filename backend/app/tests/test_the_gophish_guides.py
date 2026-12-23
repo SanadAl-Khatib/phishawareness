@@ -4,8 +4,10 @@ changes, the ways to link a campaign, when an unsigned webhook is taken, and wha
 signals away."""
 import inspect
 import re
+import sqlite3
 from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from fastapi.routing import APIRoute
@@ -130,9 +132,33 @@ def test_whom_a_sync_does_not_add():
 def test_how_long_and_how_large_gophishs_answer_may_be():
     most = outbound.ANSWER_BYTES // (1024 * 1024)
     assert f"arrive within {outbound.ANSWER_S} seconds and be no larger than {most} MB" in GUIDE
-    assert "The sync asks for one campaign after the other" in GUIDE
-    assert "only a single campaign of about 70,000 recipients would reach that" in GUIDE
+    assert ("The sync asks for one campaign after the other, so it takes a single campaign of about 70,000 "
+            "recipients to reach that size.") in GUIDE
     assert 70_000 * 700 < outbound.ANSWER_BYTES < 80_000 * 700      # bytes a person, as measured
+
+
+def test_from_which_size_on_gophish_itself_is_slow_and_what_helps():
+    """GoPhish's short list, measured on a real 0.12.1 (people-4 of the check of batch K; N3965): its time
+    grows with the people and with the square of the campaigns. The command was run on its database, where the
+    list of 60 campaigns of 2,000 people went from 10.3 to 0.14 seconds; here it runs on a table of the same
+    columns."""
+    part = _raw("docs", "INTEGRATIONS_GUIDE.md").partition("### When GoPhish becomes slow")[2]
+    part = part.partition("\n### ")[0]
+    rows = [(int(n), int(p.replace(",", "")), float(took)) for n, p, took in re.findall(
+        r"^\| (\d+) \| ([\d,]+) \| ([\d.]+) s \|$", part, re.M)]
+    assert len(rows) == 6
+    measured = {people: max(row for row in rows if row[1] == people) for people in (2_000, 11_000)}
+    limit = {people: n * (outbound.ANSWER_S / took) ** 0.5 for people, (n, _, took) in measured.items()}
+    assert (round(limit[11_000], -1), round(limit[2_000], -1)) == (60, 150)
+    assert "at about 60 campaigns of 11,000 people or 150 of 2,000" in " ".join(part.split())
+    assert gophish_sync.NOT_IN_TIME in part
+    [command] = re.findall(r'^python -c "([^"\n]*)"$', part, re.M)
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, campaign_id BIGINT, user_id BIGINT, r_id TEXT)")
+    with mock.patch.object(sqlite3, "connect", lambda name: {"gophish.db": db}[name]):
+        exec(command, {})
+    [(_, _, _, plan)] = db.execute("EXPLAIN QUERY PLAN SELECT count(*) FROM results WHERE campaign_id = 1")
+    assert "results_by_campaign" in plan
 
 
 # --- the GoPhish guide --------------------------------------------------------------------------------------

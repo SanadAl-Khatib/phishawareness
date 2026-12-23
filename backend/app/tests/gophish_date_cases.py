@@ -64,6 +64,7 @@ class Org:
     def __init__(self, *campaigns: dict):
         self.campaigns = list(campaigns)
         self.asked, self.deleted = [], set()    # the paths asked; the numbers gone since the short list
+        self.fails: dict[str, Exception] = {}   # by number: what the question for its results ends with
         with base.SessionLocal() as s:
             t = m.Tenant(name=f"Dates {uuid.uuid4().hex[:6]}", gophish_base_url="https://gp.dates.test",
                          gophish_api_key="k")
@@ -100,6 +101,8 @@ class Org:
                 return self._says([])
             _, _, number, what = path.split("/")
             one = {str(c["id"]): c for c in self.campaigns}.get(number)
+            if number in self.fails:
+                raise self.fails[number]
             if one is None or number in self.deleted:
                 raise urllib.error.HTTPError(req.full_url, 404, "Not Found", None, io.BytesIO(b"{}"))
             return self._says(_short(one) if what == "summary" else {

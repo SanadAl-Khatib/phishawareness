@@ -4,7 +4,9 @@ an answer may have from 36 campaigns of 2,000 people on, and then the status, th
 good. The answers here are GoPhish 0.12.1's (gophish_date_cases.Org)."""
 from __future__ import annotations
 
+import io
 import json
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -61,19 +63,76 @@ def test_one_deleted_in_gophish_since_the_list_is_passed_over():
     assert _numbers(org) == ["1", "3"]
 
 
-def test_a_sync_that_breaks_off_keeps_what_it_has_and_says_so(monkeypatch):
-    """The second campaign's answer alone is too large: the first is synced, the answer and the trail say it,
-    and the next try goes on as any sync."""
-    large = listed(2, events=FAILED * 40)
-    org = Org(listed(1, events=FAILED), large, listed(3, events=FAILED))
-    monkeypatch.setattr(outbound, "ANSWER_BYTES", 8000)
+def _refused(status: int) -> HTTPError:
+    return HTTPError("https://gp.dates.test", status, "Refused", None, io.BytesIO(b"{}"))
+
+
+@pytest.mark.parametrize("away, why", [
+    (TimeoutError(), gophish_sync.NOT_IN_TIME), (ConnectionResetError(), gophish_sync.BROKE_OFF),
+    (URLError("refused"), "cannot reach GoPhish (refused)"),
+    *((_refused(status), f"GoPhish API error {status}: Refused")
+      for status in (401, 403, 429, 502, 503, 504))],
+    ids=lambda what: str(getattr(what, "code", type(what).__name__)))
+def test_a_sync_stops_where_gophish_is_away_and_says_what_it_has(away, why):
+    """The second campaign's question finds GoPhish away, too slow, or refusing every question: the first is
+    synced, the answer and the trail say it, and the next try goes on as any sync."""
+    org = Org(*(listed(n, events=FAILED) for n in (1, 2, 3)))
+    org.fails = {"2": away}
     said = org.ask("POST", f"{GP}/sync", status=502)["detail"]
-    assert said.startswith("GoPhish: GoPhish's answer cannot be taken: the answer is larger than")
-    assert said.endswith("1 campaign(s) were synced before that. Press Sync now again for the rest.")
+    assert said == (f"GoPhish: {why}. 1 campaign(s) were synced before that. Press Sync now again for the "
+                    "rest.")
     assert (_numbers(org), _trail(org)) == (["1"], [{"campaigns": 1, "events": 4, "stopped": True}])
-    monkeypatch.undo()
-    org.campaigns[1] = listed(2, events=FAILED)
+    assert org.asked[-1] == "/campaigns/2/results"
+    org.fails = {}
     assert org.sync()["events_ingested"] == 8
+
+
+TOO_LARGE = "GoPhish's answer cannot be taken: the answer is larger than 0 MB"
+
+
+@pytest.mark.parametrize("why", [TOO_LARGE, "GoPhish API error 500: Refused",
+                                 "GoPhish API error 400: Refused"])
+def test_a_campaign_that_fails_for_itself_alone_is_passed_over(monkeypatch, caplog, why):
+    """Each sync stopped at it, and no later campaign ever came in, however often Sync now was pressed
+    (people-8 of the check of batch K; N3966)."""
+    org = Org(*(listed(n, events=FAILED * (40 if n == 2 and why == TOO_LARGE else 1)) for n in (1, 2, 3)))
+    if why == TOO_LARGE:
+        monkeypatch.setattr(outbound, "ANSWER_BYTES", 8000)
+    else:
+        org.fails = {"2": _refused(int(why.split()[3].rstrip(":")))}
+    for _ in range(2):
+        if why != TOO_LARGE:
+            org.fails["2"] = _refused(org.fails["2"].code)          # its body is read once
+        out = org.sync()
+        assert (out["campaigns_synced"], out["campaigns_not_synced"], _numbers(org)) == (2, 1, ["1", "3"])
+        assert [d for d in out["details"] if "not_synced" in d] == [
+            {"gophish_id": "2", "name": "GoPhish 2", "not_synced": why}]
+    assert [r.getMessage() for r in caplog.records if "passed over" in r.getMessage()] == [
+        f"gophish sync: campaign 2 passed over in tenant {org.tid}: {why}"] * 2
+
+
+def test_a_sync_without_a_place_in_the_middle_says_one_full_stop(monkeypatch):
+    """calls-4: the reason is a whole sentence with its own full stop."""
+    org = Org(listed(1, events=FAILED), listed(2, events=FAILED))
+    org.fails = {"2": outbound.TooManyCalls(outbound.AT_ONCE.format(n=10))}
+    said = org.ask("POST", f"{GP}/sync", status=502)["detail"]
+    assert said == ("GoPhish: 10 other requests of your organisation are still waiting for an answer from "
+                    "GoPhish or the directory. Try again in a minute. 1 campaign(s) were synced before that. "
+                    "Press Sync now again for the rest.")
+
+
+def test_the_short_list_may_take_as_long_as_a_whole_answer(monkeypatch):
+    """GoPhish 0.12.1 counts its people for each campaign of the list anew, without an index: 27.5 s for 40
+    campaigns of 11,000 people, all of it before the first byte (people-4 of the check of batch K; N3965). Any
+    other question is answered at once, or not at all."""
+    org = Org(listed(1, events=FAILED))
+    waits, real = [], gophish_sync.ask
+    monkeypatch.setattr(gophish_sync, "ask", lambda req, timeout, verify: waits.append(
+        (req.full_url.rsplit("/", 1)[1], timeout)) or real(req, timeout, verify))
+    org.sync()
+    org.ask("GET", f"{GP}/status")
+    org.ask("GET", f"{GP}/campaigns")
+    assert waits == [("summary", outbound.ANSWER_S), ("results", 20)] + [("summary", outbound.ANSWER_S)] * 2
 
 
 def test_one_that_breaks_off_at_the_first_says_only_why():

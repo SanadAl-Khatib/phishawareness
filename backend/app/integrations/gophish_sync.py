@@ -218,17 +218,19 @@ def read_json(answer: bytes):
         raise GoPhishError(UNREADABLE, may_have_arrived=True) from e
 
 
-def _get(base, key, path, verify):
+def _get(base, key, path, verify, timeout=20):
     if not base or not key:
         raise GoPhishError("GoPhish base URL or API key not configured")
     req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + key})
-    return read_json(ask(req, 20, verify))
+    return read_json(ask(req, timeout, verify))
 
 
 def _short(base, key, verify) -> list[dict]:
     """GoPhish's short list of its campaigns: each with its number, name, status and times, and how many
-    people came how far - nobody by name, no event."""
-    answer = _get(base, key, "/api/campaigns/summary", verify)
+    people came how far - nobody by name, no event. GoPhish 0.12.1 reads all its recipients several times for
+    each campaign of it, so a large one's first byte may take as long as a whole answer (N3965; the guide says
+    from which size on, and what makes it quick)."""
+    answer = _get(base, key, "/api/campaigns/summary", verify, timeout=outbound.ANSWER_S)
     if not isinstance(answer, dict) or "campaigns" not in answer:
         raise GoPhishError(UNREADABLE)
     campaigns = answer["campaigns"] or []
@@ -242,11 +244,22 @@ def short_list(tenant) -> list[dict]:
     return _short(*resolve_conn(tenant))
 
 
+# what GoPhish, or a proxy before it, answers to every question alike: the key is not taken, or too many came
+_EVERY_QUESTION = (401, 403, 407, 408, 429)
+
+
+def _this_one_alone(e: GoPhishError) -> bool:
+    """Did the question fail for the campaign it was about, while GoPhish is there and answers?"""
+    return isinstance(e.__cause__, outbound.AnswerTooLarge) or (
+        e.status is not None and 400 <= e.status <= 500 and e.status not in _EVERY_QUESTION)
+
+
 def list_campaigns(tenant) -> Iterator[dict]:
     """GoPhish's campaigns, each with its people and events, and asked for only when its turn comes (N3861):
     in one answer they are about 700 bytes a person and campaign, more than an answer may hold
     (outbound.ANSWER_BYTES) from 36 campaigns of 2,000 people on. One deleted in GoPhish since the short list
-    is passed over."""
+    is passed over; one that fails for itself alone comes with the reason, as `not_synced`: the campaigns
+    after it would never be reached (N3966)."""
     base, key, verify = resolve_conn(tenant)
     for short in _short(base, key, verify):
         try:
@@ -254,7 +267,9 @@ def list_campaigns(tenant) -> Iterator[dict]:
         except GoPhishError as e:
             if e.status == 404:
                 continue
-            raise
+            if not _this_one_alone(e):
+                raise
+            whole = {"not_synced": str(e)}
         if not isinstance(whole, dict):
             raise GoPhishError(UNREADABLE)
         yield {**short, **whole}                    # the times are the short list's alone
@@ -437,13 +452,21 @@ def _campaign_not_synced(out: dict, tenant_id: str, ext: str, held: str, why: st
                            else CAMPAIGN_ID_TOO_LONG.format(why=why)})
 
 
+def _campaign_passed_over(out: dict, tenant_id: str, ext: str, gc: dict) -> None:
+    """A campaign GoPhish did not give (list_campaigns): said in the details, and named in the log."""
+    log.warning("gophish sync: campaign %s passed over in tenant %s: %s", one_line(ext), tenant_id,
+                one_line(gc["not_synced"]))
+    out["campaigns_not_synced"] += 1
+    out["details"].append({"gophish_id": ext, "name": gc.get("name"), "not_synced": gc["not_synced"]})
+
+
 STOPPED_AFTER = "{why}. {n} campaign(s) were synced before that. Press Sync now again for the rest."
 
 
 def sync_tenant(db, tenant_id):
     """Pull every campaign of the organisation's GoPhish into the platform; says what was done. GoPhish is
-    asked for one campaign after the other: when it fails at one, those before it are stored and stay so, and
-    the error says how many they are."""
+    asked for one campaign after the other: when it is away or too slow at one, those before it are stored and
+    stay so, and the error says how many they are."""
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise GoPhishError("tenant not found")
@@ -457,7 +480,9 @@ def sync_tenant(db, tenant_id):
         if not out["campaigns_synced"]:
             raise
         _note_sync(db, tenant_id, out, stopped=True)
-        raise GoPhishError(STOPPED_AFTER.format(why=e, n=out["campaigns_synced"]), status=e.status) from e
+        # one of our own reasons ends with a full stop (outbound.AT_ONCE)
+        said = STOPPED_AFTER.format(why=str(e).rstrip("."), n=out["campaigns_synced"])
+        raise GoPhishError(said, status=e.status) from e
     _note_sync(db, tenant_id, out)
     return out
 
@@ -497,6 +522,9 @@ def _sync_campaigns(db, tenant: m.Tenant, out: dict) -> None:
             continue
         if long := too_long(ext, m.Campaign.external_ref):
             _campaign_not_synced(out, tenant_id, ext, "id", long)
+            continue
+        if gc.get("not_synced"):
+            _campaign_passed_over(out, tenant_id, ext, gc)
             continue
         left = {}            # an address left out of this campaign -> what is wrong with a text of theirs
         names = {}

@@ -198,9 +198,45 @@ The same connection serves the sync and the campaign control. An installation
 with a single organisation can have it in `backend/.env` instead, as
 `GOPHISH_API_URL` and `GOPHISH_API_KEY`. Each answer of GoPhish has to arrive
 within 60 seconds and be no larger than 50 MB. The sync asks for one campaign
-after the other, so only a single campaign of about 70,000 recipients would
-reach that. If GoPhish fails in the middle of a sync, the campaigns before it
-are synced and the page says how many; press **Sync now** again for the rest.
+after the other, so it takes a single campaign of about 70,000 recipients to
+reach that size. A campaign whose answer is too large, or that GoPhish refuses
+to give, is passed over and the rest is synced. If GoPhish is away or too slow
+in the middle of a sync, the campaigns before that are synced and the page says
+how many; press **Sync now** again for the rest.
+
+### When GoPhish becomes slow
+
+The connection test, the list and every sync begin with GoPhish's short list of
+its campaigns. GoPhish 0.12.1 counts the results for each campaign on that list
+by reading through those of all campaigns, several times, because its database
+has no index for them. Measured on one busy computer on 23 December 2026, with
+made-up people:
+
+| Campaigns | People in each | GoPhish needed |
+|---|---|---|
+| 36 | 2,000 | 3.9 s |
+| 80 | 2,000 | 13.8 s |
+| 100 | 2,000 | 26.6 s |
+| 300 | 180 | 18.6 s |
+| 20 | 11,000 | 7.1 s |
+| 40 | 11,000 | 27.5 s |
+
+With twice as many campaigns it takes about four times as long. By that, the 60
+seconds are used up at about 60 campaigns of 11,000 people or 150 of 2,000. The
+line above the form then says "GoPhish did not answer in time", and nothing can
+be synced.
+
+An index makes the list quick: the 40 campaigns of 11,000 people then took 0.4
+seconds. It goes into GoPhish's own database, not the platform's. Close GoPhish
+and copy its file `gophish.db` to a safe place. Then run this in GoPhish's
+folder, and start GoPhish again:
+
+```bash
+python -c "import sqlite3; sqlite3.connect('gophish.db').execute('CREATE INDEX IF NOT EXISTS results_by_campaign ON results (campaign_id)')"
+```
+
+The index changes none of GoPhish's data, and GoPhish keeps it up to date from
+then on. A GoPhish on MySQL needs the same index there.
 
 ### Launch a campaign
 
