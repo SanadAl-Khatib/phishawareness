@@ -149,7 +149,8 @@ def create_campaign(tenant, spec: dict):
     if spec.get("send_by_date"):
         body["send_by_date"] = spec["send_by_date"]
     launched = _request(base, key, "POST", "/api/campaigns/", body, v)
-    if not isinstance(launched, dict):          # taken, by whatever answered so
+    # taken, by whatever answered so: GoPhish itself always gives the campaign its number
+    if not isinstance(launched, dict) or not launched.get("id"):
         raise GoPhishError(UNREADABLE, may_have_arrived=True)
     return launched
 

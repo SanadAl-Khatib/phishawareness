@@ -97,8 +97,8 @@ def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
             raise HTTPException(400, "base_url holds a space or a line break - enter it without")
         if bu and not bu.lower().startswith(("http://", "https://")):
             raise HTTPException(400, "base_url must be an http(s) URL")
-        if bu:
-            _allowed_host(bu, t)
+        if bu:          # its name is looked up: no connection is held meanwhile (N3868)
+            _allowed_host(bu, outbound.before_call(db, t))
         # without an address of its own it asks the server-wide one (gophish_sync.connection)
         before, after = (outbound.origin(url or settings.GOPHISH_API_URL) for url in (t.gophish_base_url, bu))
         if body.api_key is None and before != after:
@@ -437,12 +437,7 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
             raise _not_confirmed(db, tenant_id, user, detail, launched, e) from e
         raise _gp_error(e) from e
 
-    gid = str(res.get("id")) if res.get("id") is not None else None
-    detail["gophish_id"] = gid
-    if not gid:
-        _audit(db, tenant_id, user.email, "gophish_launch_campaign", detail)
-        db.commit()
-        return {"gophish_id": gid, "local_campaign_id": None, "status": res.get("status"), "warning": warning}
+    detail["gophish_id"] = gid = str(res["id"])
     new = m.Campaign(tenant_id=tenant_id, name=body.name, tier=body.tier, attack_vector=vec,
                      status=m.CampaignStatus.running, external_ref=gid)
     try:

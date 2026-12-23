@@ -8,6 +8,7 @@ of the host's name on. The answer has one deadline and one size, GoPhish's, an L
 Microsoft's."""
 from __future__ import annotations
 
+import gc
 import io
 import ipaddress
 import json
@@ -41,6 +42,9 @@ ROUTES = [
     ("PATCH", "/campaigns/{campaign}", {"external_ref": "73"}),
     ("GET", f"{ENTRA}/status", None), ("GET", f"{ENTRA}/preview", None), ("POST", f"{ENTRA}/sync", None),
     ("GET", f"{LDAP}/status", None), ("GET", f"{LDAP}/preview", None), ("POST", f"{LDAP}/sync", None),
+    # an address: its name is looked up before it is saved (N3868)
+    ("POST", f"{GP}/config", {"base_url": "https://gp.corp.test", "api_key": "k"}),
+    ("POST", f"{LDAP}/config", {"uri": "ldaps://dc.corp.test", "bind_password": "pw"}),
 ]
 LINK = ("POST", "/campaigns/{campaign}/link", {"external_ref": "74"})        # outside Manage
 
@@ -192,9 +196,10 @@ def _person(mail):
 
 
 @contextmanager
-def _ldap_server(*answers, every=0.05):
+def _ldap_server(*answers, every=0.05, ended=None):
     """Takes one connection; to the n-th request it sends the n-th of `answers`: the LDAP operations whole, or
-    - raw bytes - one byte at a time, `every` seconds apart (0: at once), until the client goes."""
+    - raw bytes - one byte at a time, `every` seconds apart (0: at once), until the client goes. `ended`: set
+    once the client has ended the connection after the last of them."""
     listener = socket.create_server(("127.0.0.1", 0))
     listener.settimeout(5)
     gone = threading.Event()
@@ -215,6 +220,10 @@ def _ldap_server(*answers, every=0.05):
                     else:
                         message = request[request.index(b"\x02\x01"):][:3]           # its number, sent back
                         conn.sendall(b"".join(_ber(0x30, message, op) for op in answer))
+                if ended is not None:
+                    while conn.recv(4096):          # its unbind, then the end
+                        pass
+                    ended.set()
         except OSError:
             return
     thread = threading.Thread(target=serve, daemon=True)
@@ -244,6 +253,30 @@ def test_a_directory_that_refuses_the_bind_is_said():
     with (_ldap_server([refused]) as uri,
           pytest.raises(ldap_dir.LdapError, match="cannot bind.*invalidCredentials")):
         _search(uri)
+
+
+@pytest.mark.parametrize("how", ["refused", "it breaks"])
+def test_a_bind_that_fails_leaves_no_connection_open(monkeypatch, how):
+    """out-7 of the check of the fixes (N3869): it stayed open until Python's collector happened to run, and a
+    wrong password tried again and again left one after the other at the domain controller."""
+    import ldap3
+    answers = [[_ber(0x61, b"\x0a\x01\x31", b"\x04\x00", b"\x04\x00")]]
+    if how == "it breaks":
+        def breaks(*a, **kw):
+            raise RuntimeError("broke")
+        monkeypatch.setattr(ldap3.Connection, "bind", breaks)
+        answers = []
+    ended = threading.Event()
+    gc.collect()
+    gc.disable()
+    try:
+        with _ldap_server(*answers, ended=ended) as uri:
+            with pytest.raises(ldap_dir.LdapError) as failed:
+                _search(uri)
+            assert ended.wait(3), "the server still waits for the end of the connection"
+        assert {"refused": "invalidCredentials", "it breaks": "broke"}[how] in str(failed.value)
+    finally:
+        gc.enable()
 
 
 # the first bytes of a message of 1,048,576 bytes, whose rest comes a byte at a time

@@ -78,6 +78,7 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
               else not outbound.is_loopback(outbound.host_of(uri)))
     tls = ldap3.Tls(validate=ssl.CERT_REQUIRED if verify else ssl.CERT_NONE,
                     ca_certs_file=settings.LDAP_CA_FILE or None)
+    conn = None
     try:
         server = ldap3.Server(uri, use_ssl=use_ssl, tls=tls, get_info=ldap3.NONE,
                               connect_timeout=_READ_S)
@@ -90,6 +91,7 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
         if not conn.bind():
             raise LdapError(conn.last_error or "the bind was refused")
     except Exception as e:
+        _end(conn)
         raise LdapError(f"cannot bind to LDAP ({e})") from e
     out = []
     try:
@@ -118,10 +120,16 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
     except Exception as e:
         raise LdapError(f"LDAP search failed ({e})") from e
     finally:
-        try:
+        _end(conn)
+
+
+def _end(conn) -> None:
+    """The connection ended now, a refused one too - not when Python's collector next runs (N3869)."""
+    try:
+        if conn is not None:
             conn.unbind()
-        except Exception:
-            pass
+    except Exception:
+        pass
 
 
 def fetch_users(tenant, limit=None):

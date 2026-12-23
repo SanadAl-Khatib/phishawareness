@@ -93,6 +93,9 @@ def _slow(handler):
 BROKEN = {"it goes away": lambda h: h.connection.shutdown(socket.SHUT_RDWR),
           "half an answer": lambda h: h.say(200, b'{"id": 5, "na', length=500),
           "a page": lambda h: h.say(200, b"<html>"), "a list": lambda h: h.say(200, b"[]"),
+          "an empty body": lambda h: h.say(200, b""), "no campaign": lambda h: h.say(200, b"{}"),
+          "a proxy's own words": lambda h: h.say(200, b'{"message": "ok"}'),
+          "no number": lambda h: h.say(200, b'{"id": 0, "name": "Spring"}'),
           "a proxy lost it": lambda h: h.say(502, b"bad gateway"),
           "a proxy waited too long": lambda h: h.say(504, b""), "no answer in time": _slow}
 
