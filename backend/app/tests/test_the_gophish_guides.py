@@ -158,6 +158,11 @@ def test_a_synced_campaign_is_tier_2_credential_harvest_in_every_guide():
     assert "tier=2, attack_vector=m.AttackVector.credential_harvest" in source
     for text in (GUIDE, GOPHISH, RUNBOOK):
         assert "as Tier 2 and `credential_harvest`" in text
+    # Edit in the campaign's row corrects the two, and every guide that names them says so (N3942)
+    corrected = _raw("frontend", "src", "components", "EditCampaign.jsx")
+    assert re.findall(r"change\.(\w+) = ", corrected) == ["tier", "attack_vector"]
+    for text in (GUIDE, GOPHISH, RUNBOOK):
+        assert "with **Edit** in the campaign's row" in text and "cannot correct" not in text
     # the console links a campaign when it is made, and has no field for it later
     campaigns = _raw("frontend", "src", "components", "ManageCampaigns.jsx")
     assert ">GoPhish campaign id (optional)</label>" in campaigns

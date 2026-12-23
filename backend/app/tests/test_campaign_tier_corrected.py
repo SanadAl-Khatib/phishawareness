@@ -1,8 +1,8 @@
 """A campaign's tier and attack vector corrected in Manage > Campaigns (the user's answer at the gate of 23
-December 2026; design calls N3940 to N3949). A sync gives a campaign it does not know Tier 2 and credential
-harvest, and the tier moves people's scores, so the edit is on the record with what it went from and to, no
-later sync undoes it, and the dialog's sentence on the scores is held to them here. Two requests at the same
-moment: relink_race_cases.py."""
+December 2026; design calls N3940, N3941 and N3943). A sync gives a campaign it does not know Tier 2 and
+credential harvest, and the tier moves people's scores. So the edit is on the record with what it went from
+and to, no later sync undoes it, and what the form says of the scores is held to them here. Two requests at
+the same moment: relink_race_cases.py."""
 import pytest
 
 import app.db.base as base

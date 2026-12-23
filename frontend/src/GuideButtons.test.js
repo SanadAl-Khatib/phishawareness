@@ -40,20 +40,32 @@ test("the Users tab: who manages whom, as the server has it", () => {
   expect(code).toContain('if role == "org_admin" and not actor.is_super_admin:');
 });
 
-test("Campaigns: after it is made, the page changes a campaign's status alone", () => {
+test("Campaigns: after it is made, the page changes a campaign's status, tier and vector alone", () => {
   const text = part(GUIDE, "### Campaigns");
-  expect(text).toContain("After that the page changes a campaign's status, and **Delete** removes it with its events. Its "
-    + "name, tier, attack vector and GoPhish number stay as they are: the console has no control to change them, and a "
-    + "service token cannot change them either.");
+  expect(text).toContain("After that the page changes a campaign's status, **Edit** changes its tier and its attack vector, "
+    + "and **Delete** removes it with its events. Its name and its GoPhish number stay as they are: the console has no "
+    + "control to change them.");
   const page = read("frontend/src/components/ManageCampaigns.jsx");
   expect([...page.matchAll(/updateCampaign\(([^)]*)\)/g)].map(([, given]) => given)).toEqual(["tenantId, cid, { status }"]);
-  // the server's side of it: a person's sign-in alone opens the change, and the sync gives what it does not know a default
+  const form = read("frontend/src/components/EditCampaign.jsx");
+  expect([...form.matchAll(/change\.(\w+) = /g)].map(([, field]) => field)).toEqual(["tier", "attack_vector"]);
+  expect(form).toContain("updateCampaign(tenantId, campaign.id, change)");
+  // the server's side of it: a person's sign-in alone opens the change - a service token gives a number, no more -, a
+  // local run's is refused, and the sync gives what it does not know a default
+  expect(text).toContain("A service token cannot change a campaign either, except that one with the scope `campaigns:link` can "
+    + "give it another GoPhish number (`docs/GoPhish_Integration.md`, section 4).");
+  expect(read("backend/app/accounts/service_tokens.py")).toContain('"campaigns:link"');
+  expect(text).toContain("A local run is listed here too, but its status moves only on the Simulations page, and it has no "
+    + "**Edit**: its email was written for its tier and vector.");
   expect(flat(read("backend/app/api/manage/campaigns.py")))
     .toMatch(/@router\.patch\("\/campaigns\/\{campaign_id\}"[^@]*?user: CurrentUser = Depends\(_MANAGE\)/);
   expect(read("backend/app/api/manage/common.py")).toContain('_MANAGE = require_roles("org_admin", "operator")');
   expect(flat(read("backend/app/api/security.py"))).toContain("if not by_cookie and service_tokens.looks_like(token): raise "
     + "HTTPException(status.HTTP_403_FORBIDDEN, SERVICE_TOKEN_REFUSED)");
-  expect(text).toContain("A campaign that **Sync now** brings in gets Tier 2 and `credential_harvest`.");
+  expect(text).toContain("A campaign that **Sync now** brings in gets Tier 2 and `credential_harvest`. If that is wrong, "
+    + "correct it with **Edit**; the next sync keeps what you chose.");
+  expect(text).toContain("The audit log keeps the old and the new value of both.");
+  expect(read("backend/app/api/manage/campaigns.py")).toContain('"update_campaign", {"id": campaign_id, **changed})');
   expect(read("backend/app/integrations/gophish_sync.py")).toContain("tier=2, attack_vector=m.AttackVector.credential_harvest,");
 });
 

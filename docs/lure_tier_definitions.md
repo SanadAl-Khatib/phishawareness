@@ -167,22 +167,23 @@ Each campaign has a `tier` (1-3) and an `attack_vector`. Where they are set
 depends on how the campaign is made:
 
 - In **Manage > Campaigns**, choose both in the form that **+ New campaign**
-  opens. The list shows them afterwards but has no control to change them. A
-  service token cannot change them either: the endpoint for it
+  opens. **Edit** in the campaign's row changes them later. A service token
+  cannot change them: the endpoint for it
   (`PATCH /api/v1/tenants/{tenant_id}/manage/campaigns/{campaign_id}`) refuses
   every service token.
 - For a GoPhish campaign launched from the console (**Manage > Integration**),
   choose both in the launch form.
 - A campaign that was started in GoPhish and comes in with **Sync now** gets Tier 2
-  and `credential_harvest`, and you cannot correct that afterwards. So make the
-  campaign first, in **Manage > Campaigns**, with its GoPhish number, its tier and
-  its vector. **Sync now** then finds it and keeps them.
+  and `credential_harvest`. Correct them with **Edit**; the next sync keeps what
+  you chose. Or make the campaign first, in **Manage > Campaigns**, with its
+  GoPhish number, its tier and its vector. **Sync now** then finds it and keeps
+  them.
 - For a local run, choose both when you make it on the **Simulations** page. They
   never change, because the email is written for them.
 
-The scores use the campaign's tier and vector as they are at the recompute. A
-campaign with a GoPhish number cannot be set to `mixed`; the platform asks for its
-real vector.
+The scores use the campaign's tier as it is at the recompute. The vector counts in
+no score, only in the penetration ratio (section 4). A campaign with a GoPhish
+number cannot be set to `mixed`; the platform asks for its real vector.
 
 Tier 3 imitates the person's own manager. A Tier 3 campaign is therefore scored as
 Tier 2 for a person with no manager on file.

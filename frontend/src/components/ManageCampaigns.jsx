@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listCampaigns, createCampaign, updateCampaign, deleteCampaign } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
+import EditCampaign, { VECTORS, vectorWords } from "./EditCampaign.jsx";
 import ScrollBox from "./ScrollBox.jsx";
+import { TIERS } from "./simulations/run.js";
 
-const VECTORS = ["link_only", "credential_harvest", "attachment_download", "chatbot", "mixed"];
 const STATUSES = ["draft", "scheduled", "running", "completed", "halted"];
 
 const blank = { name: "", tier: 1, attack_vector: "credential_harvest", external_ref: "" };
@@ -18,6 +19,7 @@ export default function ManageCampaigns({ tenantId }) {
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState("");     // "<action>:<campaign id>" in progress - one row action at a time
   const [pending, setPending] = useState(null);   // {id, status}: the status being saved, shown meanwhile
+  const [editing, setEditing] = useState(null);   // the row whose tier and vector are being corrected
   const latest = useLatest();
   const heading = useRef(null);       // "Try again": the focus stays on the panel
   const toggle = useRef(null);        // "+ New campaign": the focus comes back here when the form closes
@@ -62,6 +64,20 @@ export default function ManageCampaigns({ tenantId }) {
     try { await updateCampaign(tenantId, cid, { status }); await load(); }
     catch (e) { setErr(e.message); } finally { setRowBusy(""); setPending(null); }
   }
+  function edit(campaign) {
+    if (rowBusy) return;
+    setErr(""); setOk("");
+    setEditing(campaign);
+  }
+  // Saved: the dialog goes, and the focus is back on the row's button. The row shows the old tier until the list is
+  // read again, so no row action starts before that.
+  async function edited(said) {
+    setRowBusy(`edit:${editing.id}`);
+    setEditing(null);
+    await load();
+    setOk(said);
+    setRowBusy("");
+  }
   async function remove({ id: cid, name, local_run }) {
     if (rowBusy) return;
     if (!window.confirm(local_run
@@ -99,15 +115,13 @@ export default function ManageCampaigns({ tenantId }) {
             <div className="form-field">
               <label htmlFor={`${ids}-2`}>Tier</label>
               <select id={`${ids}-2`} value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
-                <option value={1}>Tier 1 - generic</option>
-                <option value={2}>Tier 2 - role-based</option>
-                <option value={3}>Tier 3 - manager impersonation</option>
+                {Object.entries(TIERS).map(([value, words]) => <option key={value} value={value}>{words}</option>)}
               </select>
             </div>
             <div className="form-field">
               <label htmlFor={`${ids}-3`}>Attack vector</label>
               <select id={`${ids}-3`} value={form.attack_vector} onChange={(e) => setForm({ ...form, attack_vector: e.target.value })}>
-                {VECTORS.map((v) => <option key={v} value={v}>{v.replace(/_/g, " ")}</option>)}
+                {VECTORS.map((v) => <option key={v} value={v}>{vectorWords(v)}</option>)}
               </select>
             </div>
             <div className="form-field">
@@ -155,7 +169,7 @@ export default function ManageCampaigns({ tenantId }) {
                   <th scope="row" className="name" id={`${ids}-c-${c.id}`}>{c.name}</th>
                   <td className="mono">T{c.tier}</td>
                   <td className="dim">
-                    {c.attack_vector.replace(/_/g, " ")}
+                    {vectorWords(c.attack_vector)}
                     {c.notice && (
                       <div role="note" style={{ fontSize: 11, color: "var(--high)", maxWidth: 220 }}>
                         {c.notice}
@@ -185,6 +199,10 @@ export default function ManageCampaigns({ tenantId }) {
                   <td className="num dim">{c.events}</td>
                   <td className="dim mono" style={{ fontSize: 12 }}>{c.external_ref || "-"}</td>
                   <td className="actions">
+                    {!c.local_run && (
+                      <button className="btn btn-xs" aria-disabled={rowBusy ? true : undefined}
+                              aria-describedby={`${ids}-c-${c.id}`} onClick={() => edit(c)}>Edit</button>
+                    )}
                     <button className="btn btn-xs btn-danger" aria-disabled={rowBusy ? true : undefined}
                             aria-describedby={`${ids}-c-${c.id}`} onClick={() => remove(c)}>
                       {rowBusy === `delete:${c.id}` ? "Deleting..." : "Delete"}</button>
@@ -200,6 +218,9 @@ export default function ManageCampaigns({ tenantId }) {
           </table>
         )}
       </ScrollBox>
+
+      {editing && <EditCampaign tenantId={tenantId} campaign={editing} onSaved={edited}
+                                onCancel={() => setEditing(null)} />}
     </div>
   );
 }

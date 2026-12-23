@@ -183,14 +183,20 @@ vector and, if there is one, the number of its GoPhish campaign. The record
 sends nothing. Once it has a GoPhish number, that campaign's events count for it
 (`docs/GoPhish_Integration.md`, section 4).
 
-After that the page changes a campaign's status, and **Delete** removes it with
-its events. Its name, tier, attack vector and GoPhish number stay as they are:
-the console has no control to change them, and a service token cannot change them
-either. A campaign that **Sync now** brings in gets Tier 2 and
-`credential_harvest`. If that would be wrong, make the campaign here before the
-first sync, with its GoPhish number, tier and vector; the sync then keeps them.
-A local run is listed here too, but its status moves only on the Simulations
-page.
+After that the page changes a campaign's status, **Edit** changes its tier and
+its attack vector, and **Delete** removes it with its events. Its name and its
+GoPhish number stay as they are: the console has no control to change them. A
+service token cannot change a campaign either, except that one with the scope
+`campaigns:link` can give it another GoPhish number
+(`docs/GoPhish_Integration.md`, section 4).
+
+A campaign that **Sync now** brings in gets Tier 2 and `credential_harvest`. If
+that is wrong, correct it with **Edit**; the next sync keeps what you chose. A
+new tier can change the scores of the campaign's people at the next Recompute,
+or at the nightly one. A new vector changes no score. The audit log keeps the old
+and the new value of both. A local run is listed here too, but its status moves
+only on the Simulations page, and it has no **Edit**: its email was written for
+its tier and vector.
 
 **Sent** is how many people were sent the campaign, a figure apart from its
 events. "-" means that no send was ever recorded for it: it was imported, it is

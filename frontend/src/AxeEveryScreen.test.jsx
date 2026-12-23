@@ -4,11 +4,11 @@
 // Dismiss), Trends, Manage's five tabs, To review, Account and Organisations - and a department viewer's views;
 // Campaign alerts open, the notice line; the palette with its results, "Still there?", the code to go on, Forget this
 // device?, Report a sign-in that wasn't you?, Mark as reviewed?, Allow until, Remove this allowance?, Reset two-step
-// sign-in?, a person's drawer, the phone's open drawer and the folded rail. jsdom draws no colour: what a green run
-// here cannot judge (contrast, a target's size, a scroll box's reach) test/axe.js says; contrast.test.js checks both
-// palettes' colours, and the browser look the rest. The palette is the one a person chose (`phish_console_theme`), set
-// on the page as main.jsx does (showTheme). Real timers throughout (axe waits on its own). Only fetch, the window's
-// width (matchMedia) and the browser's file hand-over are replaced.
+// sign-in?, a campaign's Edit, a person's drawer, the phone's open drawer and the folded rail. jsdom draws no colour:
+// what a green run here cannot judge (contrast, a target's size, a scroll box's reach) test/axe.js says;
+// contrast.test.js checks both palettes' colours, and the browser look the rest. The palette is the one a person chose
+// (`phish_console_theme`), set on the page as main.jsx does (showTheme). Real timers throughout (axe waits on its own).
+// Only fetch, the window's width (matchMedia) and the browser's file hand-over are replaced.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -307,6 +307,13 @@ describe.each(PALETTES)("axe on every screen - the %s palette (O3)", { timeout: 
     const viewer = (await screen.findByRole("rowheader", { name: "viewer@example.test" })).closest("tr");
     await user.click(within(viewer).getByRole("button", { name: "Reset two-step sign-in" }));
     await screen.findByRole("dialog", { name: "Reset two-step sign-in for viewer@example.test?" });
+    await expectAccessible(document);
+  });
+
+  test("a campaign's Edit over Manage's campaigns", async () => {
+    const { user } = await console_(palette, ADMIN, { ...DASHBOARD(), ...MANAGE }, "#/manage");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await screen.findByRole("dialog", { name: 'Edit "Invoice lure"' });
     await expectAccessible(document);
   });
 

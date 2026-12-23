@@ -249,10 +249,9 @@ A campaign that was started in GoPhish comes in with **Sync now** too, as Tier 2
 and `credential_harvest`. Recipients who are not on the staff list are added to
 it, with the department "Imported". Somebody who was removed from the staff list
 stays off it: the sync leaves them and their events out. If they were removed by
-mistake, add them again and press **Sync now**, and their events come back. You
-cannot correct the tier or the vector afterwards, neither in the console nor with
-a service token. So make the campaign first, in **Manage > Campaigns**, with its
-GoPhish number, tier and vector: **Sync now** then keeps them
+mistake, add them again and press **Sync now**, and their events come back. If
+the tier or the vector is wrong, correct it with **Edit** in the campaign's row in
+**Manage > Campaigns**; the next sync keeps what you chose
 (`docs/lure_tier_definitions.md`, section 5).
 
 If the connection breaks after GoPhish has the launch, the console says that the

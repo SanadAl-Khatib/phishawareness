@@ -81,7 +81,8 @@ which of its own campaigns that is. The link can be made in four ways:
 - Launch the campaign from the console (`INTEGRATIONS_GUIDE.md`, section 4). It
   is linked by itself.
 - Press **Sync now**. A campaign that the platform does not know yet is added
-  and linked, as Tier 2 and `credential_harvest`.
+  and linked, as Tier 2 and `credential_harvest`. If that is wrong, correct it
+  with **Edit** in the campaign's row in **Manage > Campaigns**.
 - Make the campaign in **Manage > Campaigns** with **+ New campaign** and enter
   the number under **GoPhish campaign id (optional)**.
 - Link a campaign that is already there by a call, below. The console has no

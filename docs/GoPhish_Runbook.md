@@ -92,9 +92,8 @@ last part of the address of the campaign's page (`/campaigns/<number>`). Make
 the campaign here before the first sync: **Manage > Campaigns**, **+ New
 campaign**, with its tier, its vector and the number under **GoPhish campaign id
 (optional)**. Without that, **Sync now** adds it as Tier 2 and
-`credential_harvest`, and you cannot correct those two afterwards, neither in
-the console nor with a service token (`docs/lure_tier_definitions.md`,
-section 5).
+`credential_harvest`. Correct the two with **Edit** in the campaign's row before
+you press **Recompute** (`docs/lure_tier_definitions.md`, section 5).
 
 ## 5. Run it, then score
 
