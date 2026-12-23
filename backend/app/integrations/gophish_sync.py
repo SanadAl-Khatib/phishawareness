@@ -174,8 +174,17 @@ _PROXY_LOST_IT = (502, 504)         # a proxy's, before GoPhish: it had no answe
 
 
 def ask(req, timeout, verify, words=lambda refused: refused.reason) -> bytes:
-    """One question to GoPhish: its whole answer. Whatever goes wrong is a GoPhishError - `words` gives an
-    HTTP refusal's own - and which of our sentences it is, the stage decides: urllib raises a URLError while
+    """One question to GoPhish: its whole answer, as one of the calls an organisation may have at once
+    (outbound.a_place). Whatever goes wrong is a GoPhishError - `words` gives an HTTP refusal's own."""
+    try:
+        with outbound.a_place():                    # until an error's body is read too
+            return _answer(req, timeout, verify, words)
+    except outbound.TooManyCalls as e:
+        raise GoPhishError(str(e)) from e           # not sent: never may_have_arrived
+
+
+def _answer(req, timeout, verify, words) -> bytes:
+    """ask's own work. Which of our sentences it is, the stage decides: urllib raises a URLError while
     it connects and sends, anything else comes after the request was sent (may_have_arrived, N3781). No
     sentence quotes what was sent: the refusal of a key with a line break in it quotes the whole key
     (be-data-8)."""

@@ -131,6 +131,14 @@ def fetch_users(tenant, limit=None):
     c = connection(tenant)
     if c.problem:
         raise EntraError(c.problem)
+    try:
+        with outbound.a_place():
+            return _read(c, limit)
+    except outbound.TooManyCalls as e:
+        raise EntraError(str(e)) from e
+
+
+def _read(c: EntraConn, limit: int | None) -> list[dict]:
     token = _token(c.tenant_id, c.client_id, c.client_secret)
     url = f"{GRAPH}/users?$select={_SELECT}&$top=100"
     out = []

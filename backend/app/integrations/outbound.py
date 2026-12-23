@@ -20,15 +20,20 @@ and on-prem LDAP (audit H8, M3).
 * One organisation's slow or endless service never holds the others up
   (be-data-3): what a call needs is read first and the request's database
   connection given back (before_call, N3771); a whole answer has one deadline
-  and one size (N3772).
+  and one size (N3772); and ten calls of an organisation may be under way at
+  once (a_place, N3863).
 """
 from __future__ import annotations
 
 import ipaddress
 import socket
 import ssl
+import threading
 import time
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from urllib.parse import urlsplit
 
 from app.config import settings
@@ -206,10 +211,46 @@ def before_call(db, tenant, *secrets: str) -> Caller:
     """What the organisation's calls need - its addresses and the `secrets` named - read, and the request's
     connection given back before anything outside is asked (base.give_back; N3771): held through the call,
     fifteen requests that waited on one organisation's slow GoPhish were the whole pool. Whatever the route
-    decides on after the call it reads again."""
+    decides on after the call it reads again. The calls of this request count as the organisation's from here
+    on (a_place)."""
     caller = Caller(tenant, secrets)
     give_back(db)
+    _asker.set(caller.id)
     return caller
+
+
+# --- how many calls of one organisation at once ------------------------------------------------------------
+# Each call holds one of the server's 40 worker threads until its answer is there, ANSWER_S at most, and every
+# ordinary request needs one: forty of one organisation's, waiting, stopped all the others (N3863). The
+# console asks five things at once at the most: the page its status, and "Load content" four.
+CALLS_AT_ONCE = 10
+AT_ONCE = ("{n} other requests of your organisation are still waiting for an answer from GoPhish or the "
+           "directory. Try again in a minute.")
+_asker: ContextVar[str | None] = ContextVar("the organisation whose service is asked", default=None)
+_under_way: dict[str, int] = {}         # organisation id -> its calls under way in this process
+_places = threading.Lock()
+
+
+class TooManyCalls(Exception):
+    """The organisation has CALLS_AT_ONCE calls under way: this one was not made, and nothing was sent."""
+
+
+@contextmanager
+def a_place() -> Iterator[None]:
+    """One call of the organisation that before_call named in this request, up to its answer's last byte."""
+    org = _asker.get()
+    with _places:
+        taken = _under_way.get(org, 0)
+        if org is not None and taken >= CALLS_AT_ONCE:
+            raise TooManyCalls(AT_ONCE.format(n=taken))
+        _under_way[org] = taken + 1
+    try:
+        yield
+    finally:
+        with _places:
+            _under_way[org] -= 1
+            if not _under_way[org]:
+                del _under_way[org]
 
 
 # --- the call ----------------------------------------------------------------------------------------------

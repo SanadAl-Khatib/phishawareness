@@ -680,7 +680,9 @@ None of these calls follows a redirect, and LDAP referrals are not followed. An
 answer has an end: 60 seconds and 50 MB for GoPhish, Entra and LDAP, 15 seconds
 for the ticketing system, of whose answer only the first few KB are read. The
 database connection is given back before the call, so a slow server of one
-organisation does not hold up the others' requests to the database.
+organisation does not hold up the others' requests to the database. An
+organisation can have ten calls to its GoPhish, Entra and LDAP under way at
+once; the next one is refused with a sentence and not sent.
 
 The certificate of a GoPhish or LDAP server is checked for every host but
 `localhost`, where GoPhish's own self-signed certificate is the norm.

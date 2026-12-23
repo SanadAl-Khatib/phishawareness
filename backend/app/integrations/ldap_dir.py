@@ -132,7 +132,11 @@ def fetch_users(tenant, limit=None):
         outbound.check_url(c.uri, tenant)      # saved before the allowlist existed (H8)
     except outbound.HostNotAllowed as e:
         raise LdapError(str(e)) from e
-    return _entries(c.uri, c.bind_dn, c.bind_password, c.base_dn, c.user_filter, limit=limit)
+    try:
+        with outbound.a_place():
+            return _entries(c.uri, c.bind_dn, c.bind_password, c.base_dn, c.user_filter, limit=limit)
+    except outbound.TooManyCalls as e:
+        raise LdapError(str(e)) from e
 
 
 def _map(e: dict) -> dict:
