@@ -15,7 +15,7 @@ import app.db.base as base
 from app.accounts import service_tokens
 from app.db import models as m
 from app.main import app
-from app.tests.accounts import login, make_user
+from app.tests.accounts import login, make_user, own_code
 
 T = datetime(2026, 10, 8, 9, 0, tzinfo=timezone.utc)
 
@@ -58,7 +58,8 @@ def _admin(client, tid, role="org_admin"):
 
 
 def _make(client, tid, headers, scopes, name="nightly import", **extra):
-    return client.post(_url(tid), headers=headers, json={"name": name, "scopes": scopes, **extra})
+    return client.post(_url(tid), headers=headers,
+                       json={"name": name, "scopes": scopes, "code": own_code(headers), **extra})
 
 
 def _token(client, tid, scopes):
@@ -229,7 +230,8 @@ def test_last_use_is_recorded(client, tid, clock):
     {"name": "y" * 81, "scopes": ["events:write"]},
 ])
 def test_a_request_for_a_token_must_make_sense(client, tid, body):
-    assert client.post(_url(tid), headers=_admin(client, tid), json=body).status_code == 422
+    h = _admin(client, tid)
+    assert client.post(_url(tid), headers=h, json={**body, "code": own_code(h)}).status_code == 422
 
 
 @pytest.mark.parametrize("token", ["pa_svc_short", "pa_svc_" + "A" * 43])

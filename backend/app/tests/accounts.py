@@ -20,7 +20,7 @@ from itertools import count
 from sqlalchemy import func
 
 import app.db.base as base
-from app.accounts import totp
+from app.accounts import sessions, totp
 from app.api.security import hash_password
 from app.db import models as m
 
@@ -56,6 +56,22 @@ def code_for(secret: str) -> str:
     returned (the authenticator's clock moves on one step)."""
     CLOCK.ahead += 1
     return totp.code_at(secret, totp.step_at())
+
+
+def own_code(headers: dict) -> str:
+    """The next code of the authenticator of whoever `headers` (Authorization,
+    as login() and headers_for() give them) are signed in as: for a request
+    that asks for one - an invitation, a new organisation, a service token,
+    a new secret."""
+    return code_for(_secret_by(headers))
+
+
+def _secret_by(headers: dict) -> str:
+    token = headers["Authorization"].removeprefix("Bearer ")
+    with base.SessionLocal() as s:
+        email = (s.query(m.User.email).join(m.AuthSession, m.AuthSession.user_id == m.User.id)
+                 .filter(m.AuthSession.token_hash == sessions.hash_token(token)).scalar())
+    return secret_of(email)
 
 
 def make_user(tenant_id: str | None, role: str = "org_admin", *,
@@ -221,10 +237,14 @@ def seed_headers() -> dict:
 
 
 @contextmanager
-def taken_meanwhile(email: str, *, tenant_id: str | None = None, role: str = "operator"):
+def taken_meanwhile(email: str, *, tenant_id: str | None = None, role: str = "operator",
+                    inside: bool = False):
     """Another request creates an account for `email` just before this app's
     next database flush - the race a route's own "is it taken?" check cannot
-    see (review DB-M4). The account is written on a second connection."""
+    see (review DB-M4). The account is written on a second connection -
+    or, `inside`, in the request's own transaction, for a route that holds the
+    write lock by then: on SQLite nobody else can write then, on Postgres they
+    can. That account goes with the request's rollback."""
     from sqlalchemy import event
     from sqlalchemy.orm import Session
     done = []
@@ -233,7 +253,7 @@ def taken_meanwhile(email: str, *, tenant_id: str | None = None, role: str = "op
         if done:
             return
         done.append(email)
-        with Session(base.engine) as other:
+        with Session(session.connection() if inside else base.engine) as other:
             other.add(m.User(tenant_id=tenant_id, email=email, role=m.UserRole(role),
                              status=m.UserStatus.invited))
             other.commit()
@@ -259,6 +279,29 @@ def forgot_at_once(email: str, n: int = 6) -> list[int]:
         return list(pool.map(one, range(n)))
 
 
+def invited_at_once(tid: str, askers: list[tuple[dict, str]], monkeypatch) -> list[tuple[int, str]]:
+    """Each of `askers` - (an Authorization header, the address to invite) -
+    invites at the same moment, on a client and with a code of their own.
+    Whoever writes first is slow (slow_link_issue), so the others arrive
+    meanwhile. Returns each one's (status code, code typed)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    slow_link_issue(monkeypatch)
+    CLOCK.ahead += 1                      # one step for all: each code is of its own authenticator
+    codes = [totp.code_at(_secret_by(headers), totp.step_at()) for headers, _ in askers]
+
+    def one(i):
+        headers, email = askers[i]
+        return TestClient(app, raise_server_exceptions=False).post(
+            f"/api/v1/tenants/{tid}/manage/users", headers=headers,
+            json={"email": email, "role": "operator", "code": codes[i]}).status_code
+    with ThreadPoolExecutor(max_workers=len(askers)) as pool:
+        return list(zip(pool.map(one, range(len(askers))), codes, strict=True))
+
+
 def sign_in_at_once(user: dict, monkeypatch, n: int = 2, seconds: float = 0.4) -> list[int]:
     """`n` sign-ins of one person completed at the same moment, each on its
     own client; returns the status codes of their last step. Each has passed
@@ -272,7 +315,6 @@ def sign_in_at_once(user: dict, monkeypatch, n: int = 2, seconds: float = 0.4) -
 
     from fastapi.testclient import TestClient
 
-    from app.accounts import sessions
     from app.main import app
     codes = recovery_codes_for(user, n)
     clients = [TestClient(app, raise_server_exceptions=False) for _ in range(n)]

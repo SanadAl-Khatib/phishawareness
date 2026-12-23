@@ -24,7 +24,7 @@ from app.crypto import CryptoError
 from app.db import models as m
 from app.main import app
 from app.tests import test_requests_secret_it_cannot_read as shared
-from app.tests.accounts import headers_for, login, make_user
+from app.tests.accounts import headers_for, login, make_user, own_code
 
 # the shared set-up's fixtures - F1's two organisations, their portal tokens, the app's log heard by caplog -
 # and its names
@@ -76,7 +76,8 @@ def _integration(client, tid: str, auth: dict) -> tuple:
 
 def _rotated(client, tid: str, auth: dict, field: str) -> str:
     """POST .../manage/integration/rotate: the new value of `field`, as its answer shows it - once."""
-    r = client.post(f"/api/v1/tenants/{tid}/manage/integration/rotate", headers=auth, json={"field": field})
+    r = client.post(f"/api/v1/tenants/{tid}/manage/integration/rotate", headers=auth,
+                    json={"field": field, "code": own_code(auth)})
     assert r.status_code == 200, r.text
     answer = r.json()
     assert (answer["tenant_id"], answer["field"], len(answer["value"])) == (tid, field, 43), answer
@@ -189,6 +190,7 @@ def test_an_organisation_that_does_not_exist_is_still_refused(fresh_db):
     boss, gone = headers_for(client, None, "super_admin"), "no-such-organisation"
     integration = f"/api/v1/tenants/{gone}/manage/integration"
     answers = [client.get(integration, headers=boss), client.get(f"{integration}/status", headers=boss),
-               client.post(f"{integration}/rotate", headers=boss, json={"field": "portal_service_token"})]
+               client.post(f"{integration}/rotate", headers=boss,
+                           json={"field": "portal_service_token", "code": own_code(boss)})]
     assert [(r.status_code, r.json()) for r in answers] == [(404, NOT_FOUND)] * 3
     assert _rotations(gone) == []

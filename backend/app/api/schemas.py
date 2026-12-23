@@ -378,10 +378,18 @@ class ImportResult(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
+# ---- a code typed ----
+class CodeIn(BaseModel):
+    """The authenticator app's code (six digits) - or, at the sign-in's code
+    step, one of the account's recovery codes."""
+    code: str = Field(min_length=1, max_length=64)
+
+
 # ---- users ----
-class UserInvite(BaseModel):
+class UserInvite(CodeIn):
     """An invitation: the person chooses their own password through the
-    emailed link (Phase 5b-1) - no password is ever set or shown here."""
+    emailed link (Phase 5b-1) - no password is ever set or shown here.
+    `code`: the one YOUR authenticator shows now."""
     email: str = Field(max_length=320)
     role: str
     department_scope: Optional[str] = Field(default=None, max_length=120)
@@ -421,7 +429,7 @@ class UserOut(BaseModel):
 # --- service tokens (Phase 6a-1; Gate 1 Q4) -----------------------------------
 
 
-class ServiceTokenIn(BaseModel):
+class ServiceTokenIn(CodeIn):
     name: str = Field(max_length=80)
     scopes: list[str] = Field(min_length=1, max_length=len(SERVICE_TOKEN_SCOPES))
     expires_in_days: int = Field(default=365, ge=1, le=365)
@@ -487,7 +495,7 @@ class IntegrationConfigOut(BaseModel):
     portal_service_token: Optional[str] = None  # present ONLY right after rotate
 
 
-class SecretRotateRequest(BaseModel):
+class SecretRotateRequest(CodeIn):
     field: str                                # "webhook_secret" | "ingest_token" | "portal_service_token"
 
     @field_validator("field")
@@ -784,7 +792,7 @@ class ForgotAnswer(BaseModel):
 
 
 # --- organisations (Phase 5b-1, super administrator) -------------------------
-class OrganisationCreate(BaseModel):
+class OrganisationCreate(CodeIn):
     name: str
     admin_email: str = Field(max_length=320)
 
@@ -900,12 +908,6 @@ class SignInStep(BaseModel):
     next: Literal["code", "set_up"]
     expires_at: datetime
     email: str
-
-
-class CodeIn(BaseModel):
-    """The authenticator app's code (six digits) - or, at the sign-in's code
-    step, one of the account's recovery codes."""
-    code: str = Field(min_length=1, max_length=64)
 
 
 class SignedInOut(ProfileOut):
@@ -1119,6 +1121,20 @@ def refusals(*codes: int) -> dict:
     SessionEndedOut for the 401 of a route that needs a session."""
     return {code: {"model": SessionEndedOut if code == 401 else ErrorOut,
                    "description": _REFUSALS[code]} for code in codes}
+
+
+def own_code_refusals(*codes: int) -> dict:
+    """refusals(*codes), and those of a route that asks for the acting
+    person's own authenticator code before it makes anything
+    (api/two_step.py own_code): no session, a refused code, a busy database."""
+    return {**refusals(401, 503, *codes),
+            403: {"model": ErrorOrStepRefused,
+                  "description": "Not allowed (`detail` only) - or the code is not right (`wrong_code`), or "
+                                 "your authenticator cannot be read on this server (`two_step_unreadable`): "
+                                 "nothing was made."},
+            429: {"model": ErrorOrStepRefused,
+                  "description": "Too many attempts from this address (`detail` only) - or too many wrong "
+                                 "codes for YOUR account (`locked`, with `until`): nothing was made."}}
 
 
 # a 401 from /auth/login or /auth/verify: no session yet - the same sentence for every account

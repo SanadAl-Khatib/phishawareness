@@ -318,14 +318,16 @@ DOCUMENTED = {                     # the refusals each account route can answer 
     ("post", "/api/v1/account/link/complete"): {400, 422, 429, 503},
     ("post", "/api/v1/account/forgot"): {429},
     ("get", "/api/v1/organisations"): {401, 403},
-    ("post", "/api/v1/organisations"): {401, 403, 409, 422, 500, 502, 503},
+    ("post", "/api/v1/organisations"): {401, 403, 409, 422, 429, 500, 502, 503},
     ("get", _USERS): {401, 403, 404},
-    ("post", _USERS): {401, 403, 404, 409, 422, 500, 502, 503},
+    ("post", _USERS): {401, 403, 404, 409, 422, 429, 500, 502, 503},
     ("post", _USERS + "/{user_id}/resend-invite"): {401, 403, 404, 409, 500, 502, 503},
     ("patch", _USERS + "/{user_id}"): {401, 403, 404, 422},
     ("delete", _USERS + "/{user_id}"): {400, 401, 403, 404},
     ("post", _USERS + "/{user_id}/reset-password"): {401, 403, 404, 409, 500, 502, 503},
 }
+# ... and those that ask for the administrator's own code: a refused one says which (`code`), another not
+OWN_CODE = {("post", "/api/v1/organisations"), ("post", _USERS)}
 
 
 @pytest.mark.parametrize(("method", "path"), sorted(DOCUMENTED), ids=lambda v: str(v))
@@ -340,7 +342,11 @@ def test_the_account_routes_document_their_refusals(method, path):
     for code in DOCUMENTED[(method, path)] - {422}:
         schema = responses[str(code)]["content"]["application/json"]["schema"]
         body = "SessionEndedOut" if code == 401 else "ErrorOut"     # a 401 says why (review FX21)
-        assert schema == {"$ref": f"#/components/schemas/{body}"}, (code, schema)
+        said = {"$ref": f"#/components/schemas/{body}"}
+        if (method, path) in OWN_CODE and code in (403, 429):
+            assert schema["anyOf"] == [said, {"$ref": "#/components/schemas/StepRefusedOut"}], (code, schema)
+        else:
+            assert schema == said, (code, schema)
 
 
 def test_the_password_answer_is_described_as_it_is_sent():

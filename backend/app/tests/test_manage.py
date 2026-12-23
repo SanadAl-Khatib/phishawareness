@@ -21,7 +21,7 @@ base.SessionLocal.configure(bind=base.engine)
 
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
+from app.tests.accounts import login, make_user, own_code, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -187,7 +187,7 @@ def test_user_management(client, dev_mail):
     # admin INVITES a user (Phase 5b-1): no password is set or returned; the
     # person chooses one through the emailed link (test_invites.py)
     r = client.post(f"{m}/users", headers=_A(admin),
-                    json={"email": "newop@corp.example", "role": "operator"})
+                    json={"email": "newop@corp.example", "role": "operator", "code": own_code(_A(admin))})
     assert r.status_code == 201, r.text
     uid = r.json()["id"]
     assert r.json()["status"] == "invited" and "password" not in r.text
@@ -196,11 +196,13 @@ def test_user_management(client, dev_mail):
 
     # dept_viewer without scope -> 422
     assert client.post(f"{m}/users", headers=_A(admin),
-                       json={"email": "v@corp.example", "role": "dept_viewer"}).status_code == 422
+                       json={"email": "v@corp.example", "role": "dept_viewer",
+                             "code": own_code(_A(admin))}).status_code == 422
 
     # cannot create super_admin
     assert client.post(f"{m}/users", headers=_A(admin),
-                       json={"email": "sa@corp.example", "role": "super_admin"}).status_code == 403
+                       json={"email": "sa@corp.example", "role": "super_admin",
+                             "code": own_code(_A(admin))}).status_code == 403
 
     # change role
     r = client.patch(f"{m}/users/{uid}", headers=_A(admin),
@@ -275,7 +277,7 @@ def test_integration_config_and_rotation(client):
 
     # rotate webhook secret: value shown once, status flips to set
     r = client.post(f"/api/v1/tenants/{tid}/manage/integration/rotate",
-                    json={"field": "webhook_secret"}, headers=admin)
+                    json={"field": "webhook_secret", "code": own_code(admin)}, headers=admin)
     assert r.status_code == 200, r.text
     assert r.json()["field"] == "webhook_secret" and len(r.json()["value"]) >= 20
     assert client.get(f"/api/v1/tenants/{tid}/manage/integration",
@@ -285,11 +287,11 @@ def test_integration_config_and_rotation(client):
     assert client.get(f"/api/v1/tenants/{tid}/manage/integration",
                       headers=op).status_code == 200
     assert client.post(f"/api/v1/tenants/{tid}/manage/integration/rotate",
-                       json={"field": "ingest_token"}, headers=op).status_code == 403
+                       json={"field": "ingest_token", "code": own_code(op)}, headers=op).status_code == 403
 
     # invalid field rejected
     assert client.post(f"/api/v1/tenants/{tid}/manage/integration/rotate",
-                       json={"field": "nope"}, headers=admin).status_code == 422
+                       json={"field": "nope", "code": own_code(admin)}, headers=admin).status_code == 422
 
 
 # ---- scoring settings (Manage -> Settings) ----

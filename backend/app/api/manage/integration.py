@@ -11,6 +11,7 @@ from sqlalchemy import case, func, update
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
+from app.api import two_step
 from app.api.manage.common import _ADMIN, _MANAGE, _audit, _require_tenant, _secrets_set
 from app.api.security import CurrentUser, enforce_tenant
 from app.api.sim_guards import not_a_local_run
@@ -54,14 +55,16 @@ def get_integration(tenant_id: str, db: Session = Depends(get_db),
     return _integration_config(db, tenant_id)
 
 
-@router.post("/integration/rotate", response_model=s.SecretRotateResult)
+@router.post("/integration/rotate", response_model=s.SecretRotateResult,
+             responses=s.own_code_refusals(404))
 def rotate_integration_secret(tenant_id: str, body: s.SecretRotateRequest,
                               db: Session = Depends(get_db),
                               user: CurrentUser = Depends(_ADMIN)):
     """Generate a new webhook secret, beacon ingest token, or portal service
     token. The value is returned once here and stored write-only; it cannot
     be read back later. Admins only (rotating invalidates the old value
-    immediately).
+    immediately). `code`: the code YOUR authenticator shows now (a wrong one
+    counts on your account).
 
     The organisation is checked by its id and the value written by its id
     (N3050): the column's type encrypts it as it is bound, and nothing of
@@ -72,10 +75,11 @@ def rotate_integration_secret(tenant_id: str, body: s.SecretRotateRequest,
     _require_tenant(db, tenant_id)
     field = body.field  # already validated by SecretRotateRequest
     value = _secrets.token_urlsafe(32)
-    db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values({field: value})
-               .execution_options(synchronize_session=False))
-    _audit(db, tenant_id, user.email, "rotate_secret", {"field": field})
-    db.commit()
+    with two_step.own_code(db, user) as ask:                     # it commits
+        ask(body.code, "rotate_secret", organisation=tenant_id, field=field)
+        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values({field: value})
+                   .execution_options(synchronize_session=False))
+        _audit(db, tenant_id, user.email, "rotate_secret", {"field": field})
     return s.SecretRotateResult(tenant_id=tenant_id, field=field, value=value)
 
 

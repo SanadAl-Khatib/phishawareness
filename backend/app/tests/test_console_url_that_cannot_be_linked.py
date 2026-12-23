@@ -15,7 +15,7 @@ from app.config import settings
 from app.db import models as m
 from app.main import app
 from app.tests import test_sign_in_watch as watch
-from app.tests.accounts import login, make_user
+from app.tests.accounts import login, make_user, own_code
 from app.tests.test_security_page import S, _post
 from app.tests.test_sign_in_watch import _browser, _events, _sign_in
 
@@ -55,19 +55,20 @@ def test_the_answer_names_the_setting_and_nothing_is_saved(fresh_db, dev_mail, w
     ann = make_user(tenant.id, "operator", email="ann@northwind.test")
     client = TestClient(app)
     h = {"Authorization": f"Bearer {login(client, root)}"}
-    bob = client.post(users, headers=h, json={"email": "bob@northwind.test", "role": "operator"}).json()["id"]
+    bob = client.post(users, headers=h, json={"email": "bob@northwind.test", "role": "operator",
+                                              "code": own_code(h)}).json()["id"]
     mails = len(list(dev_mail.glob("*.eml")))
     wrong_address()
     before = _rows()
     url, body, said, undone = {
-        "invite": (users, {"email": "eve@northwind.test", "role": "operator"}, "The invitation",
-                   "Nothing was created."),
+        "invite": (users, {"email": "eve@northwind.test", "role": "operator", "code": own_code(h)},
+                   "The invitation", "Nothing was created."),
         "resend": (f"{users}/{bob}/resend-invite", None, "The invitation",
                    "The earlier invitation still works."),
         "reset": (f"{users}/{ann['id']}/reset-password", None, "The reset email",
                   "Any earlier reset link still works."),
         "organisation": ("/api/v1/organisations",
-                         {"name": "Fabrikam", "admin_email": "boss@fabrikam.test"},
+                         {"name": "Fabrikam", "admin_email": "boss@fabrikam.test", "code": own_code(h)},
                          "The administrator's invitation", "Nothing was created."),
     }[what]
     r = client.post(url, headers=h, json=body)

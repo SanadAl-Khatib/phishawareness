@@ -9,7 +9,10 @@ administrator cannot demote or remove themselves either; the super
 administrator belongs to no organisation and is never listed here).
 Every invitation is saved first and emailed after (no transaction while the
 mail server is talked to); if it cannot be sent, it is taken back
-(app/api/mail_errors.py send_or_undo).
+(app/api/mail_errors.py send_or_undo). A new one needs a code of the
+administrator's own authenticator, as a reset of two-step sign-in does: a
+stolen session must not make itself an account. One sent AGAIN does not, nor
+does a password reset: both go to an address the account already has.
 """
 
 from __future__ import annotations
@@ -103,9 +106,11 @@ def list_users(tenant_id: str, db: Session = Depends(get_db),
 
 
 @router.post("/users", response_model=s.UserInvited, status_code=201,
-             responses=s.refusals(401, 403, 404, 409, 500, 502, 503))
+             responses=s.own_code_refusals(404, 409, 500, 502))
 def invite_user(tenant_id: str, body: s.UserInvite,
                 db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
+    """Invite somebody. `code`: the code YOUR authenticator shows now (a wrong
+    one counts on your account); refused for anything else, it is not used."""
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
     _may_grant(user, body.role)
@@ -116,18 +121,20 @@ def invite_user(tenant_id: str, body: s.UserInvite,
         email = account_address(body.email)
     except mailer.InvalidMail:
         raise HTTPException(422, "Enter a valid email address.") from None
-    if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
-        raise HTTPException(409, "That address already has an account.")
-    u = m.User(tenant_id=tenant_id, email=email, role=m.UserRole(body.role),
-               department_scope=scope, status=m.UserStatus.invited)
-    add_account(db, u)                   # taken meanwhile: 409
-    token, _link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email)
-    _audit(db, tenant_id, user.email, "invite_user", {"email": email, "role": body.role})
-    # the mail and the undo need nothing from the database after the commit,
-    # so no transaction can be open while the mail server is talked to
     said = {"what": "The invitation", "undone": "Nothing was created."}
-    mail, user_id = written(lambda: _invitation(db, u, token), **said), u.id
-    db.commit()                          # saved first: no transaction while mail is sent
+    with two_step.own_code(db, user) as ask:
+        if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
+            raise HTTPException(409, "That address already has an account.")
+        ask(body.code, "invite_user", organisation=tenant_id, email=email)
+        u = m.User(tenant_id=tenant_id, email=email, role=m.UserRole(body.role),
+                   department_scope=scope, status=m.UserStatus.invited)
+        add_account(db, u)               # taken meanwhile: 409
+        token, _link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email)
+        _audit(db, tenant_id, user.email, "invite_user", {"email": email, "role": body.role})
+        # the mail and the undo need nothing from the database after the commit,
+        # so no transaction can be open while the mail server is talked to
+        mail, user_id = written(lambda: _invitation(db, u, token), **said), u.id
+    # committed (own_code): saved first, no transaction while mail is sent
 
     def undo(db: Session) -> bool:       # never an account someone has set up meanwhile
         gone = (db.query(m.User)

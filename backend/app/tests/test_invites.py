@@ -25,12 +25,13 @@ from app.mail import mailer, outbox  # noqa: E402
 from app.main import app  # noqa: E402
 from app.tests.accounts import (  # noqa: E402
     PASSWORD,
+    invited_at_once,
     link_token,
     login,
     login_with,
     make_user,
+    own_code,
     sent_mail,
-    taken_meanwhile,
 )
 
 GOOD = "violet-harbor-ceramic-47"
@@ -61,9 +62,10 @@ def org(client):
         root={"Authorization": f"Bearer {login(client, root)}"})
 
 
-def _invite(client, org, email="ann@northwind.test", role="operator", who="admin", **extra):
-    return client.post(org.url, headers=getattr(org, who),
-                       json={"email": email, "role": role, **extra})
+def _invite(client, org, email="ann@northwind.test", role="operator", who="admin", code=None, **extra):
+    headers = getattr(org, who)
+    return client.post(org.url, headers=headers,
+                       json={"email": email, "role": role, "code": code or own_code(headers), **extra})
 
 
 def _accept(client, email, password=GOOD):
@@ -135,7 +137,8 @@ def test_an_operator_cannot_invite(client, org):
     op = make_user(org.tid, "operator", email="op@northwind.test")
     headers = {"Authorization": f"Bearer {login(client, op)}"}
     assert client.post(org.url, headers=headers,
-                       json={"email": "x@northwind.test", "role": "operator"}).status_code == 403
+                       json={"email": "x@northwind.test", "role": "operator",
+                             "code": own_code(headers)}).status_code == 403
 
 
 # --- N7: organisation administrators are the super administrator's -------------
@@ -271,8 +274,7 @@ def test_nothing_is_kept_when_sending_fails_in_an_unexpected_way(client, org, mo
     so a retry answered 409."""
     with monkeypatch.context() as failing:   # only the failure ends with it - not the test's outbox (FX115)
         _failing_save(failing, OSError("disk full"))
-        r = TestClient(app, raise_server_exceptions=False).post(
-            org.url, headers=org.admin, json={"email": "ann@northwind.test", "role": "operator"})
+        r = _invite(TestClient(app, raise_server_exceptions=False), org)
     assert r.status_code == 500 and "could not be sent" in r.json()["detail"]
     assert "Nothing was created" in r.json()["detail"]
     assert _user("ann@northwind.test") is None
@@ -435,17 +437,20 @@ def test_sign_in_ignores_the_case_of_the_address_and_normalises_the_password(cli
     assert login_with(client, "ann@northwind.test", fullwidth)
 
 
-def test_an_address_taken_at_the_same_moment_is_refused_cleanly(client, org):
+def test_an_address_taken_at_the_same_moment_is_refused_cleanly(client, org, monkeypatch):
     """Review DB-M4: two invitations of one address at once - even in a
-    different case - leave ONE account, and the loser gets 409, not a 500."""
-    with taken_meanwhile("Ann@Northwind.test", tenant_id=org.tid) as taken:
-        r = TestClient(app, raise_server_exceptions=False).post(
-            org.url, headers=org.admin, json={"email": "ann@northwind.test", "role": "operator"})
-    assert taken and r.status_code == 409
+    different case - leave ONE account, and the loser gets 409, not a 500 -
+    and has not used up a code. (On Postgres: test_postgres.py.)"""
+    answers = invited_at_once(org.tid, [(org.admin, "ann@northwind.test"), (org.root, "Ann@Northwind.test")],
+                              monkeypatch)
+    assert sorted(status for status, _ in answers) == [201, 409]
     with _db() as db:
         assert [u.email for u in db.query(m.User).filter(m.User.email.ilike("ann@%"))] == [
-            "Ann@Northwind.test"]
-    assert sent_mail() == []
+            "ann@northwind.test"]
+    assert len(sent_mail()) == 1
+    [(who, code)] = [(who, code) for who, (status, code) in zip(("admin", "root"), answers, strict=True)
+                     if status == 409]
+    assert _invite(client, org, who=who, email="bea@northwind.test", code=code).status_code == 201
 
 
 def test_changing_or_removing_an_account_says_who_and_what_in_the_audit_log(client, org):

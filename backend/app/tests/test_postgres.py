@@ -1053,6 +1053,27 @@ def test_simultaneous_forgot_requests_are_counted_one_after_another(dev_mail, mo
             user_id=person["id"], created_by="self-service").count() == routes_account.FORGOT_PER_HOUR
 
 
+def test_two_administrators_who_invite_one_address_at_once_on_postgres(client, dev_mail, monkeypatch):
+    """The lock of an invitation is on the person who asks, so another administrator's account can be written
+    between this one's look and its own: the database refuses it, a 409, and the code it used is given back
+    with the rest (design call N3902). On SQLite the write lock stands in between: test_invites.py."""
+    from app.tests.accounts import headers_for, invited_at_once
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Invited at once")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    boss, root = headers_for(client, tid), headers_for(client, None, "super_admin")
+    answers = invited_at_once(tid, [(boss, f"ann@{tid[:8]}.test"), (root, f"Ann@{tid[:8]}.test")],
+                              monkeypatch)
+    assert sorted(status for status, _ in answers) == [201, 409]
+    [(headers, code)] = [(who, code) for who, (status, code) in zip((boss, root), answers, strict=True)
+                         if status == 409]
+    r = client.post(f"/api/v1/tenants/{tid}/manage/users", headers=headers,
+                    json={"email": f"bea@{tid[:8]}.test", "role": "operator", "code": code})
+    assert r.status_code == 201, r.text
+
+
 # --- Phase 5d: re-keying stored secrets on Postgres ---------------------------
 def test_reencrypting_reads_the_secret_columns_through_the_inspector_on_postgres(monkeypatch):
     """The columns come from the database itself (sa.inspect), so an older

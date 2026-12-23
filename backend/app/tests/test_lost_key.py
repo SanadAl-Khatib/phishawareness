@@ -28,7 +28,7 @@ from app.integrations import entra, gophish_sync, gophish_webhook, ldap_dir  # n
 from app.logging_config import LOGGER_NAME  # noqa: E402
 from app.main import app  # noqa: E402
 from app.tests import lost_key_cases as cases  # noqa: E402
-from app.tests.accounts import headers_for  # noqa: E402
+from app.tests.accounts import headers_for, own_code  # noqa: E402
 
 GP, DIRECTORY = "/integration/gophish", "/integration/{}"
 NO_CAMPAIGN = {"total": 0, "campaigns": []}          # the short list of a GoPhish that has none
@@ -63,6 +63,7 @@ def ask(lost, client, monkeypatch):
         r = client.request(method, f"/api/v1/tenants/{lost}/manage{path}", headers=auth, json=body)
         assert r.status_code == status, r.text
         return r.json()
+    call.code = lambda: own_code(auth)
     return call
 
 
@@ -255,7 +256,7 @@ def test_a_webhook_whose_secret_cannot_be_read_is_refused_as_a_wrong_signature_i
 def test_a_webhook_whose_own_secret_can_be_read_is_taken_whatever_the_other_five_hold(
         lost, ask, client, heard, decrypted):
     now, said = heard
-    new = ask("POST", "/integration/rotate", {"field": "webhook_secret"})["value"]
+    new = ask("POST", "/integration/rotate", {"field": "webhook_secret", "code": ask.code()})["value"]
     held = cases.stored(lost)
     decrypted.clear()
     status, answer = _event(client, lost, new)

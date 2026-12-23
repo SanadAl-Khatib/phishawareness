@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.accounts import mfa, sign_in_watch
+from app.accounts import mfa, sessions, sign_in_watch
 from app.api import audit_context
 from app.api.security import StepRefused
 from app.db import base
@@ -116,6 +116,42 @@ def step_up(db: Session, user, code, at: str, *, recovery: bool = False,
     except mfa.Refused:
         record(db, user, "step_up_refused", at=at, **about)
         return StepRefused(403, WRONG_CODE, "wrong_code"), None
+
+
+@contextmanager
+def own_code(db: Session, user):
+    """A step-up in front of what outlasts the session it was asked for in -
+    an invitation, a service token, a new secret: a session alone, left open
+    or stolen, makes none (the user's word, 23 December 2026). Yields the
+    question: ask(code, at, **about), as step_up's.
+
+        with own_code(db, user) as ask:
+            ...                       # what else can refuse the request: the code is not looked at
+            ask(body.code, "at")      # refused: nothing below runs
+            ...                       # the writes
+        ...                           # committed: now an email may go
+
+    Under the person's own row (a second click waits for the first) and with
+    a short wait for it: busy is a 503. A refused code is committed as
+    counted, then raised. Whatever else the block raises is rolled back with
+    the request, and the code's use with it: it is still good."""
+    refusal = None
+
+    def ask(code, at: str, **about) -> None:
+        nonlocal refusal
+        refusal, _ = step_up(db, user, code, at, **about)
+        if refusal is not None:
+            raise refusal
+    try:
+        with short_wait(db):
+            sessions.lock_person(db, user.id)
+            yield ask
+    except StepRefused:
+        if refusal is None:
+            raise
+    db.commit()                                  # a counted miss stays counted
+    if refusal is not None:
+        raise refuse(refusal)
 
 
 def reset_notice(to: str, by: str) -> mailer.Mail:

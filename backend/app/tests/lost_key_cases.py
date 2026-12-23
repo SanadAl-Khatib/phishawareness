@@ -238,8 +238,8 @@ def _manage(w: Walk) -> None:
     rows = b"full_name,email,department,job_title\nAnn,ann@acme.example,Finance,Clerk\n"
     w.ask("POST", f"{MANAGE}/employees/import", files={"file": ("roster.csv", rows, "text/csv")})
     w.ask("GET", f"{MANAGE}/export/employees.csv")
-    token = w.ask("POST", f"{MANAGE}/service-tokens", 201, json={"name": "a script",
-                                                               "scopes": ["events:write"]}).json()
+    token = w.ask("POST", f"{MANAGE}/service-tokens", 201, json={
+        "name": "a script", "scopes": ["events:write"], "code": code_for(w.account["totp_secret"])}).json()
     w.ask("GET", f"{MANAGE}/service-tokens")
     w.ask("DELETE", f"{MANAGE}/service-tokens/{{token_id}}", ids={"token_id": token["id"]})
     w.ask("GET", f"{MANAGE}/settings")
@@ -256,8 +256,8 @@ def _manage(w: Walk) -> None:
 def _accounts(w: Walk) -> None:
     """The organisation's accounts; an invitation's link names the organisation (routes_account)."""
     address = f"new.{uuid.uuid4().hex[:8]}@accounts.test"
-    invited = w.ask("POST", f"{MANAGE}/users", 201, json={"email": address, "role": "operator"},
-                    compare=False).json()
+    invited = w.ask("POST", f"{MANAGE}/users", 201, compare=False, json={
+        "email": address, "role": "operator", "code": code_for(w.account["totp_secret"])}).json()
     w.ask("POST", f"{MANAGE}/users/{{user_id}}/resend-invite", ids={"user_id": invited["id"]}, compare=False)
     for mail in sent_mail(address):
         assert w.name in mail["body"]

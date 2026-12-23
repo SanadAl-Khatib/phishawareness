@@ -42,7 +42,7 @@ from app.logging_config import LOGGER_NAME
 from app.main import app
 from app.scoring import service
 from app.tests import test_scoring_secret_it_cannot_read as f1
-from app.tests.accounts import headers_for, make_user
+from app.tests.accounts import headers_for, make_user, own_code
 
 orgs = f1.orgs                                       # its fixture: the two organisations of F1's set-up
 ANN, BO, EXPECTED, SECRETS, T = f1.ANN, f1.BO, f1.EXPECTED, f1.SECRETS, f1.T
@@ -181,7 +181,8 @@ def test_the_manage_modules_answer_it(orgs):
         made = [client.post(f"{url}/campaigns", headers=auth[tid],
                             json={"name": "Autumn", "tier": 2, "attack_vector": "credential_harvest"}),
                 client.post(f"{url}/service-tokens", headers=auth[tid],
-                            json={"name": "the ingest script", "scopes": ["events:write"]})]
+                            json={"name": "the ingest script", "scopes": ["events:write"],
+                                  "code": own_code(auth[tid])})]
         assert [r.status_code for r in got + made] == [200] * 5 + [201] * 2, [r.text for r in got + made]
         campaigns, roster, export, tokens, users = got
         said[tid] = (sorted((c["name"], c["tier"], c["attack_vector"], c["status"], c["targets"], c["events"])

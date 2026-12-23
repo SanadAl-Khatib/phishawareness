@@ -17,6 +17,7 @@ import app.db.base as base  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.integrations import gophish_sync  # noqa: E402
 from app.tests import gophish_date_cases as cases  # noqa: E402
+from app.tests.accounts import own_code  # noqa: E402
 from app.tests.gophish_date_cases import FAILED, GO_UNSET, NOW, OLD, Org, as_kept, listed, stamp  # noqa: E402
 
 LAUNCH = {"name": "Later", "template": "T", "page": "P", "smtp": "S", "group": "G", "url": "https://x.test",
@@ -238,7 +239,8 @@ def test_the_guides_way_out_of_a_number_that_names_another_campaign_now():
     org.campaigns = [listed(1, recent, recent, [("Clicked Link", recent)], rid="new")]
     assert org.sync()["campaigns_date_kept"] == 1
     person, org.auth = org.auth, cases.headers_for(org.client, org.tid)
-    token = org.ask("POST", "/manage/service-tokens", {"name": "link", "scopes": ["campaigns:link"]}, 201)["token"]
+    token = org.ask("POST", "/manage/service-tokens", {"name": "link", "scopes": ["campaigns:link"],
+                                                       "code": own_code(org.auth)}, 201)["token"]
     org.auth = {"Authorization": f"Bearer {token}"}
     org.ask("PATCH", f"/manage/campaigns/{ours}", {"external_ref": ""}, 403)
     org.ask("POST", f"/campaigns/{ours}/link", {"external_ref": ""})
