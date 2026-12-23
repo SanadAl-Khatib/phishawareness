@@ -2,7 +2,8 @@
 title: "The backend's database, 1 of 3: organisations, people, campaigns and scores"
 ---
 %% One of the five pictures of the two databases; erd.png is this one drawn. A line "table: ..." says what the table is for.
-%% Not every column stands here. app/tests/test_data_model_pictures.py holds all that does to app/db/models.py.
+%% Not every column stands here. backend/app/tests/test_data_model_pictures.py checks the tables, the columns shown, their types and keys,
+%% the word encrypted and the links. It does not find a column that is left out, and it does not read the other notes or what a table is for.
 %% A link is named by the column that holds it. A box without columns is a table of another picture.
 erDiagram
     %% tenants: an organisation, its connections and how it counts scores
@@ -110,7 +111,7 @@ erDiagram
       uuid employee_id FK
       enum event_type
       float value "seconds of a stay"
-      bool breached "a leaked password"
+      bool breached "yes: password known leaked"
       datetime occurred_at
       json event_metadata "where from"
     }

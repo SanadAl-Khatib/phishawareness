@@ -16,7 +16,7 @@ flowchart TB
     COUNTRY["<b>Trusted countries</b><br/>Off, Alert or Block"]
     ING["<b>Ingestion</b><br/>webhook, beacon, sync, CSV"]
     SCORE["<b>Scoring engine</b><br/>depth, tier, decay, HRS"]
-    DASH["<b>Dashboards</b><br/>people, trends, each step"]
+    DASH["<b>Dashboards</b><br/>trends, how a score is made"]
     MAN["<b>Management</b><br/>roster, campaigns, users"]
     DSYNC["<b>Directory sync</b><br/>Entra ID, Active Directory"]
     CTRL["<b>GoPhish control</b><br/>groups, launch, complete"]
@@ -43,7 +43,7 @@ flowchart TB
   GP["<b>GoPhish (separate tool)</b><br/>holds the email templates, sends the simulated email, reports each event"]
   BOX["<b>Employee mailboxes</b><br/>get the simulated email"]
   LP["<b>Landing page in GoPhish</b><br/>beacon.js tells the stay, field focus and typing, never what was typed"]
-  CLAUDE["<b>Claude API (Anthropic)</b><br/>writes a draft email when a manager asks; called only by the backend"]
+  CLAUDE["<b>Claude API (Anthropic)</b><br/>writes a draft email when an operator asks; called only by the backend"]
   DIR["<b>Staff directory</b><br/>Microsoft Entra ID or Active Directory; read only"]
   TICK["<b>Ticketing system</b><br/>in-person follow-up"]
 
@@ -64,7 +64,7 @@ flowchart TB
   BACK -- "HTTPS" --> CLAUDE
   BACK -- "read" --> DIR
   BACK --> BOTH
-  PORTAL -- "REST with a service token: reads the scores; writes the floor, the in-person flag and alerts; checks an administrator's sign-in" --> BACK
+  PORTAL -- "REST with a service token: reads scores; writes the lowest score after the first training, the in-person flag and alerts. With the person's own password and code: checks an administrator's sign-in" --> BACK
   PORTAL --> BOTH
   PORTAL -- "webhook" --> TICK
   PORTAL <--> PDB
@@ -74,10 +74,12 @@ flowchart TB
   classDef back fill:#f1f3f4,stroke:#42545c,color:#1a262d
   classDef portal fill:#eef6f5,stroke:#7fb9b2,color:#1a262d
   classDef claude fill:#d3e5e6,stroke:#0a5f67,color:#1a262d
+  classDef claudeout fill:#d3e5e6,stroke:#0a5f67,color:#1a262d,stroke-dasharray:7 5
   classDef person fill:#ffffff,stroke:#42545c,color:#1a262d
   classDef outside fill:#ffffff,stroke:#889598,color:#1a262d,stroke-dasharray:7 5
   class SIGNIN,ACC,WATCH,COUNTRY,ING,SCORE,DASH,MAN,DSYNC,CTRL,PAPI,UPKEEP,MAIL,SHARED,DB back
   class PACC,TRAIN,POL,ESC,PADM,PSEC,PDB portal
-  class DRAFT,SIM,LAND,CLAUDE claude
+  class DRAFT,SIM,LAND claude
+  class CLAUDE claudeout
   class OP,UI,EMP,PAGE person
   class GP,BOX,LP,DIR,TICK,SMTP,HIBP,GEO outside

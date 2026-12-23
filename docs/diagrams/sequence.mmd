@@ -19,8 +19,8 @@ sequenceDiagram
     EM->>GP: opens it, follows the link, sends the form
     GP-->>BE: webhook with a signature: sent, opened, clicked, submitted or reported
     EM-->>BE: beacon.js on the page: time shown, a field in focus, that typing happened
-    Note over BE,EM: What was typed is never stored: the backend drops it from the webhook, and beacon.js never reads it.
-    OP->>BE: presses Sync now
+    Note over BE,EM: The platform never stores what was typed: the backend drops it from the webhook, and beacon.js never reads it. GoPhish itself keeps it if its landing page is set to capture it, so leave that off.
+    OP->>BE: an administrator presses Sync now
     BE->>GP: reads the results
     GP-->>BE: the same events, for any webhook that was missed
     OP->>BE: presses Recompute, or it runs at night
