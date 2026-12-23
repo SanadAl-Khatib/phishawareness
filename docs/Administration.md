@@ -1520,9 +1520,9 @@ all of them are replaced, start `run_api.bat`, `run_web.bat` and
    recovery codes still signs you in." No try is counted for it.
 2. Somebody with two recovery codes left helps themselves: one signs them in,
    the other starts **Change authenticator app** on the Account page.
-3. The super administrator without one uses
-   `python -m app.admin_recovery --reset-two-step` on the server and sets
-   two-step sign-in up again.
+3. A super administrator with fewer than two uses
+   `python -m app.admin_recovery --reset-two-step` on the server, from
+   `backend/` with its own Python, and sets two-step sign-in up again.
 4. Then an administrator resets the others (Manage, Users). It takes a code of
    the administrator's own app, so theirs has to work first.
 5. In Manage, Integration, type the GoPhish API key, the Entra client secret and
