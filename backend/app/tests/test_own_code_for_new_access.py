@@ -10,6 +10,7 @@ everything else that can refuse the request, so that such a refusal leaves the c
 Not behind a code, on purpose: an invitation sent again (to an address that a code has confirmed), a password
 reset (it goes to the account's own address), a token revoked, the first set-up.
 """
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,7 +23,7 @@ from sqlalchemy import text
 
 import app.db.base as base
 from app.accounts import mfa, sessions, totp
-from app.api import two_step
+from app.api import ratelimit, two_step
 from app.config import settings
 from app.db import models as m
 from app.mail import mailer
@@ -107,8 +108,9 @@ class Asker:
 
     def ask(self, code=..., url=None, **change):
         body = {**self.body, **change, **({} if code is ... else {"code": code})}
-        return self.browser.post(url or self.url, json=body,
-                                 headers={"X-CSRF-Token": self.browser.cookies["pa_csrf"]})
+        return self.browser.post(url or self.url, content=json.dumps(body),      # half a character too
+                                 headers={"X-CSRF-Token": self.browser.cookies["pa_csrf"],
+                                          "Content-Type": "application/json"})
 
     def misses(self):
         with base.SessionLocal() as s:
@@ -205,6 +207,34 @@ def test_ten_wrong_codes_lock_and_a_right_one_does_nothing_then(org, what):
         assert lock.detail == {"at": asker.at, "until": until, **asker.about}
 
 
+@pytest.mark.parametrize("why", ["a NUL in it", "the database refuses it"])
+@four
+def test_a_wrong_code_counts_even_when_its_row_cannot_be_written(org, what, why, monkeypatch):
+    """The refused try and the lock go on the record beside the count, in one transaction: a text the
+    database takes no row for undid the count too, and codes could be tried without end (N3907)."""
+    asker, before = Asker(org, what), _made(org)
+    logged, real = [], two_step.record
+    monkeypatch.setattr(two_step.log, "exception", lambda *a, **k: logged.append(a[0] % a[1:]))
+    if why == "a NUL in it":
+        monkeypatch.setattr(two_step, "record", lambda *a, **k: real(*a, **{**k, "why": "\x00"}))
+    else:
+        with base.SessionLocal() as s:
+            s.execute(text("CREATE TRIGGER no_row BEFORE INSERT ON audit_log WHEN NEW.action IN "
+                           "('step_up_refused', 'two_step_locked') BEGIN SELECT RAISE(ABORT, 'no'); END"))
+            s.commit()
+    wrong = asker.wrong()
+    for n in range(1, 10):
+        r = asker.ask(wrong)
+        assert (r.status_code, r.json(), asker.misses()) == (403, WRONG, n)
+    r = asker.ask(wrong)
+    assert (r.status_code, r.json()["code"]) == (429, "locked")
+    assert mailer.wait_until_sent() and len(sent_mail(asker.user["email"])) == 1      # the person is told
+    assert _made(org) == before | {"mail": len(sent_mail())} and asker.refused() == []
+    # the server's log has what the record has not
+    assert [line.split(":")[0] for line in logged] == ["step_up_refused"] * 9 + ["two_step_locked"]
+    assert all(asker.user["id"] in line for line in logged)
+
+
 @four
 def test_an_authenticator_key_this_server_cannot_read_is_said_so(org, what):
     asker, before = Asker(org, what), _made(org)
@@ -235,6 +265,50 @@ def test_another_refusal_comes_first_and_leaves_the_code_good(org, what, status,
     r = asker.ask(code, **change)
     assert r.status_code == status and "wrong_code" not in r.text, r.text
     assert asker.ask(asker.wrong(), **change).status_code == status           # a wrong one is not looked at
+    assert _made(org) == before and asker.misses() == 0 and asker.refused() == []
+    assert asker.ask(code).status_code == asker.done
+
+
+@pytest.mark.parametrize("what", ["organisation", "service token"])
+@pytest.mark.parametrize("name", ["night\x00ly", "night\x1bly", "night\u200bly", "night\ud800ly"], ids=ascii)
+def test_a_name_that_no_audit_row_could_hold_is_refused_before_the_code(org, what, name):
+    """A refused code's row has the name in it (N3907): a NUL, or half a character, is the field's 422."""
+    asker, before = Asker(org, what), _made(org)
+    code = asker.code()
+    for typed in (asker.wrong(), code):
+        r = asker.ask(typed, name=name)
+        assert r.status_code == 422, r.text
+        assert [error["loc"] for error in r.json()["detail"]] == [["body", "name"]]
+    assert _made(org) == before and asker.misses() == 0 and asker.refused() == []
+    assert asker.ask(code).status_code == asker.done
+
+
+NO_EMAIL = {                               # settings no message can go with, and what the answer says of them
+    "no mail server": ({"ENV": "staging", "SMTP_HOST": "", "CONSOLE_URL": "https://console.example.test"},
+                       "SMTP_HOST is not set"),
+    "an unknown SMTP_TLS": ({"SMTP_HOST": "smtp.example.test", "SMTP_TLS": "tls1.3"}, "SMTP_TLS must be"),
+    "no TLS to another machine": ({"SMTP_HOST": "smtp.example.test", "SMTP_TLS": "none"}, "SMTP_TLS=none"),
+    "no SMTP_FROM": ({"SMTP_HOST": "smtp.example.test", "SMTP_FROM": ""}, "SMTP_FROM must be"),
+    "no such SMTP_CA_FILE": ({"SMTP_HOST": "smtp.example.test", "SMTP_FROM": "pa@example.test",
+                              "SMTP_CA_FILE": "no-such-file.pem"}, "SMTP_CA_FILE"),
+}
+
+
+@pytest.mark.parametrize("what", ["invitation", "organisation"])
+@pytest.mark.parametrize("how", list(NO_EMAIL))
+def test_where_no_email_can_be_sent_the_code_stays_good(org, what, how, monkeypatch):
+    """The request could never succeed, whatever the code (N3908). A mail server that refuses the message is
+    another matter: that is known only once the code is used."""
+    asker, before = Asker(org, what), _made(org)
+    code, (values, said) = asker.code(), NO_EMAIL[how]
+    with monkeypatch.context() as wrong:
+        for name, value in values.items():
+            wrong.setattr(settings, name, value)
+        for typed in (code, asker.wrong()):
+            r = asker.ask(typed)
+            assert r.status_code == 503, r.text
+            assert "could not be sent: this server cannot send email yet (" + said in r.json()["detail"]
+            assert r.json()["detail"].endswith("). Nothing was created.")
     assert _made(org) == before and asker.misses() == 0 and asker.refused() == []
     assert asker.ask(code).status_code == asker.done
 
@@ -361,6 +435,16 @@ def test_exactly_these_routes_take_a_code():
                     f"DELETE {MANAGE}/service-tokens/{{token_id}}"):
         method, path = without.split(" ")
         assert method.lower() in spec["paths"][path], without              # there, and not in the list above
+
+
+def test_the_four_say_what_their_429_is():
+    """The limit per address is for signing in and what outsiders reach, never for these four (N3909)."""
+    paths = app.openapi()["paths"]
+    for route in (f"{MANAGE}/users", "/api/v1/organisations", f"{MANAGE}/service-tokens",
+                  f"{MANAGE}/integration/rotate", f"{MANAGE}/users/{{user_id}}/reset-two-step"):
+        assert not any(route.startswith(prefix) for prefix, _, _ in ratelimit.GROUPS)
+        assert paths[route]["post"]["responses"]["429"]["description"] == (
+            "Too many wrong codes for YOUR account (`locked`, with `until`).")
 
 
 # --- the guides ------------------------------------------------------------------------------------------

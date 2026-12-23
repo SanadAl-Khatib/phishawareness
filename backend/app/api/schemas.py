@@ -429,6 +429,13 @@ class UserOut(BaseModel):
 # --- service tokens (Phase 6a-1; Gate 1 Q4) -----------------------------------
 
 
+def _no_control_characters(name: str, what: str) -> None:
+    """A name that is written to the audit log with a refused code too: a character that a database or its
+    driver refuses there, a NUL or half a surrogate pair (Cs), is refused here, with its field (N3907)."""
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in name):
+        raise ValueError(f"{what} cannot contain control characters")
+
+
 class ServiceTokenIn(CodeIn):
     name: str = Field(max_length=80)
     scopes: list[str] = Field(min_length=1, max_length=len(SERVICE_TOKEN_SCOPES))
@@ -440,6 +447,7 @@ class ServiceTokenIn(CodeIn):
         v = " ".join(v.split())
         if not v:
             raise ValueError("give the token a name (what uses it)")
+        _no_control_characters(v, "a token's name")
         return v
 
     @field_validator("scopes")
@@ -804,8 +812,7 @@ class OrganisationCreate(CodeIn):
             raise ValueError("an organisation needs a name")
         if len(v) > 200:
             raise ValueError("an organisation name has at most 200 characters")
-        if any(unicodedata.category(c) in ("Cc", "Cf") for c in v):
-            raise ValueError("an organisation name cannot contain control characters")
+        _no_control_characters(v, "an organisation name")
         return v
 
 
@@ -1133,8 +1140,7 @@ def own_code_refusals(*codes: int) -> dict:
                                  "your authenticator cannot be read on this server (`two_step_unreadable`): "
                                  "nothing was made."},
             429: {"model": ErrorOrStepRefused,
-                  "description": "Too many attempts from this address (`detail` only) - or too many wrong "
-                                 "codes for YOUR account (`locked`, with `until`): nothing was made."}}
+                  "description": "Too many wrong codes for YOUR account (`locked`, with `until`)."}}
 
 
 # a 401 from /auth/login or /auth/verify: no session yet - the same sentence for every account

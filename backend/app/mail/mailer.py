@@ -166,6 +166,15 @@ def _sender() -> str:
     return raw
 
 
+def check_settings() -> None:
+    """MailNotConfigured, as send() would raise it, when no message at all can
+    go with these settings. A mail server that refuses one is found out only
+    by sending."""
+    if _transport() == "smtp":
+        _smtp_settings()
+        _sender()
+
+
 def build_message(mail: Mail) -> EmailMessage:
     to = check_address(mail.to)
     subject = _check_subject(mail.subject)

@@ -14,7 +14,9 @@ answers with a clear error - never a bare 500:
 The mail server's own reply is in the server log (app/mail/mailer.py).
 
 The email itself is written before the caller saves: written() refuses there,
-with nothing saved, when CONSOLE_URL is no address its link may lead to."""
+with nothing saved, when CONSOLE_URL is no address its link may lead to.
+require_mail() refuses earlier still, before a route looks at a code, where the
+server's settings let no email go at all."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -39,6 +41,15 @@ def mail_failure(exc: MailError, what: str, undone: str) -> HTTPException:
         return HTTPException(422, f"{what} could not be sent: {exc}. {undone}")
     return HTTPException(502, f"{what} could not be sent: the mail server did not accept it "
                               f"(the server log has its reply). {undone}")
+
+
+def require_mail(*, what: str, undone: str) -> None:
+    """The 503 of send_or_undo() for a server that cannot send email yet, before anything is done: a code
+    asked for afterwards is not used up by a request that could not succeed (N3908)."""
+    try:
+        mailer.check_settings()
+    except MailNotConfigured as exc:
+        raise mail_failure(exc, what, undone) from None
 
 
 def written(write: Callable[[], mailer.Mail], *, what: str, undone: str) -> mailer.Mail:

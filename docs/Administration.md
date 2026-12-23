@@ -151,8 +151,8 @@ To add one:
 2. Type its name and its first administrator's email address, and under **Code
    from your own authenticator app** the code your app shows now.
 3. Press **Create and invite**. The administrator gets an email with a link to
-   choose a password, which works for 72 hours. If that email cannot be sent,
-   nothing is created, and the next try needs the app's next code.
+   choose a password, which works for 72 hours. If the mail server does not take
+   that email, nothing is created, and the next try needs the app's next code.
 
 To work in an organisation, press **Open** in its row, or choose it in the top
 bar and press **Open** there. The console has no way to rename or delete one.

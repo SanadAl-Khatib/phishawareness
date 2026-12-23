@@ -23,7 +23,7 @@ from app.accounts import links
 from app.api import schemas as s
 from app.api import two_step
 from app.api.addresses import account_address, add_account
-from app.api.mail_errors import send_or_undo, written
+from app.api.mail_errors import require_mail, send_or_undo, written
 from app.api.manage.common import _audit
 from app.api.security import CurrentUser, require_roles
 from app.db import models as m
@@ -78,6 +78,7 @@ def create_organisation(body: s.OrganisationCreate, db: Session = Depends(get_db
     key = _name_key(body.name)
     detail = {"name": body.name, "admin_email": email}
     said = {"what": "The administrator's invitation", "undone": "Nothing was created."}
+    require_mail(**said)
     with two_step.own_code(db, user) as ask:
         if any(_name_key(name) == key for (name,) in db.query(m.Tenant.name)):
             raise HTTPException(409, "An organisation with that name already exists.")

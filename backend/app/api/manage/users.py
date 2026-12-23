@@ -25,7 +25,7 @@ from app.accounts import links, mfa, sessions
 from app.api import schemas as s
 from app.api import two_step
 from app.api.addresses import account_address, add_account
-from app.api.mail_errors import send_or_undo, written
+from app.api.mail_errors import require_mail, send_or_undo, written
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
 from app.api.security import RESET_BY_OWNER, CurrentUser, enforce_tenant, served_department
 from app.db import models as m
@@ -122,6 +122,7 @@ def invite_user(tenant_id: str, body: s.UserInvite,
     except mailer.InvalidMail:
         raise HTTPException(422, "Enter a valid email address.") from None
     said = {"what": "The invitation", "undone": "Nothing was created."}
+    require_mail(**said)
     with two_step.own_code(db, user) as ask:
         if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
             raise HTTPException(409, "That address already has an account.")

@@ -80,6 +80,18 @@ def record(db: Session, user, action: str, *, ip: str | None = None,
                       ip=ip, user_agent=user_agent[:audit_context.UA_MAX] if user_agent else None))
 
 
+def record_miss(db: Session, user, action: str, **detail) -> None:
+    """record() for a wrong code, which this transaction has just counted: a
+    row the database does not take must not undo the count, or codes could be
+    tried without end (N3907). So the row has a savepoint of its own, and when
+    it fails the server's log says what the record lacks."""
+    try:
+        with db.begin_nested():
+            record(db, user, action, **detail)
+    except Exception:       # deliberate: whatever broke, the miss stays counted
+        log.exception("%s: not written to the audit log, for account %s", action, user.id)
+
+
 def note_lock(db: Session, user, refused: mfa.Refused, at: str, *, family: str | None = None,
               network: str | None = None, **where) -> list[mailer.Mail]:
     """The wrong code that LOCKED an account's code checks goes on the record
@@ -89,7 +101,7 @@ def note_lock(db: Session, user, refused: mfa.Refused, at: str, *, family: str |
     6b's G5), for the caller to send once it has committed."""
     if not (isinstance(refused, mfa.Locked) and refused.just_now):
         return []
-    record(db, user, "two_step_locked", at=at, until=refused.until.isoformat(), **where)
+    record_miss(db, user, "two_step_locked", at=at, until=refused.until.isoformat(), **where)
     return sign_in_watch.code_locked(db, user, at=at, until=refused.until, family=family,
                                      network=network)
 
@@ -114,7 +126,7 @@ def step_up(db: Session, user, code, at: str, *, recovery: bool = False,
                             **about)                     # whom and where, as the refusals (review S3)
         return locked(refused, notices), None
     except mfa.Refused:
-        record(db, user, "step_up_refused", at=at, **about)
+        record_miss(db, user, "step_up_refused", at=at, **about)
         return StepRefused(403, WRONG_CODE, "wrong_code"), None
 
 

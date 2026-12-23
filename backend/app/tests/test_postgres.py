@@ -1074,6 +1074,24 @@ def test_two_administrators_who_invite_one_address_at_once_on_postgres(client, d
     assert r.status_code == 201, r.text
 
 
+def test_a_wrong_code_counts_on_postgres_when_its_row_is_refused(client, dev_mail, monkeypatch):
+    """A statement Postgres refuses ends the whole transaction, or no more than the savepoint it is in: the
+    refused try's own row must not take the counted miss with it (design call N3907)."""
+    from app.api import two_step
+    from app.tests.accounts import headers_for
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="No row for the miss")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    boss, real = headers_for(client, tid), two_step.record
+    monkeypatch.setattr(two_step, "record",                      # too long for its column
+                        lambda db, user, action, **detail: real(db, user, action * 20, **detail))
+    answers = [client.post(f"/api/v1/tenants/{tid}/manage/service-tokens", headers=boss, json={
+        "name": "nightly", "scopes": ["events:write"], "code": "not a code"}).status_code for _ in range(10)]
+    assert answers == [403] * 9 + [429]
+
+
 # --- Phase 5d: re-keying stored secrets on Postgres ---------------------------
 def test_reencrypting_reads_the_secret_columns_through_the_inspector_on_postgres(monkeypatch):
     """The columns come from the database itself (sa.inspect), so an older
