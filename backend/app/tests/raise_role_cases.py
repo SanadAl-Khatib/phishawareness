@@ -32,7 +32,8 @@ def _two_administrators(role: str) -> SimpleNamespace:
         with base.SessionLocal() as db:
             return db.get(m.User, person["id"]).role.value
     return SimpleNamespace(change=change, stored=stored, headers=[headers for _, headers, _ in admins],
-                           ids=[account["id"] for _, _, account in admins], person=person)
+                           ids=[account["id"] for _, _, account in admins],
+                           names=[account["email"] for _, _, account in admins], person=person)
 
 
 def _at_once(first, second):
@@ -61,9 +62,12 @@ def raised_by_two_at_once_uses_one_code() -> None:
     said = _at_once(*[lambda n=n: at.change(n, role="operator", code=codes[n]) for n in (0, 1)])
     assert [answer.status_code for answer in said] == [200, 200] and at.stored() == "operator"
     with base.SessionLocal() as db:
-        changes = [row.detail for row in db.query(m.AuditLog).filter_by(action="update_user")
-                   if row.detail["id"] == at.person["id"]]
-        assert [detail.get("role") for detail in changes] == [["dept_viewer", "operator"], None]
+        changes = [(row.actor, row.detail.get("role")) for row in db.query(m.AuditLog).filter_by(
+            action="update_user") if row.detail["id"] == at.person["id"]]
+        # whose change it was, not which row comes first: Postgres promises no order
+        first, second = at.names
+        assert len(changes) == 2, changes
+        assert dict(changes) == {first: ["dept_viewer", "operator"], second: None}, changes
         assert mfa.check(db, at.ids[1], codes[1]) == mfa.BY_APP
 
 

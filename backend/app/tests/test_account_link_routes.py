@@ -322,12 +322,13 @@ DOCUMENTED = {                     # the refusals each account route can answer 
     ("get", _USERS): {401, 403, 404},
     ("post", _USERS): {401, 403, 404, 409, 422, 429, 500, 502, 503},
     ("post", _USERS + "/{user_id}/resend-invite"): {401, 403, 404, 409, 500, 502, 503},
-    ("patch", _USERS + "/{user_id}"): {401, 403, 404, 422},
+    ("patch", _USERS + "/{user_id}"): {401, 403, 404, 422, 429, 503},
     ("delete", _USERS + "/{user_id}"): {400, 401, 403, 404},
     ("post", _USERS + "/{user_id}/reset-password"): {401, 403, 404, 409, 500, 502, 503},
 }
-# ... and those that ask for the administrator's own code: a refused one says which (`code`), another not
-OWN_CODE = {("post", "/api/v1/organisations"), ("post", _USERS)}
+# ... and those that ask for the administrator's own code (the change of an account: for a higher role): a
+# refused one says which (`code`), another not
+OWN_CODE = {("post", "/api/v1/organisations"), ("post", _USERS), ("patch", _USERS + "/{user_id}")}
 
 
 @pytest.mark.parametrize(("method", "path"), sorted(DOCUMENTED), ids=lambda v: str(v))
