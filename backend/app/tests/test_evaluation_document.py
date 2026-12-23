@@ -259,7 +259,7 @@ def test_the_field_figures_say_what_they_come_from_and_what_weakens_them():
     assert "the first figures are from two local runs" in _section("## 8. Limitations", "- The synthetic")
 
 
-def test_a_page_on_another_address_is_not_heard_by_default_as_the_threats_say():
+def test_a_page_on_another_address_is_not_heard_by_default_as_the_threats_say(fresh_db):
     """The final security review's ai-sim-2: a beacon post from a GoPhish page is refused by its preflight."""
     threats = DOC[DOC.rindex("### Threats to validity", 0, DOC.index("## 4. E3")):DOC.index("## 4. E3")]
     assert ("It takes these signals only from the web addresses in `CORS_ORIGINS`, by default the console's "
