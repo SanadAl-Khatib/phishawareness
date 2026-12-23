@@ -45,7 +45,8 @@ def wrong_address(request, monkeypatch):
 
 
 @pytest.mark.parametrize("what", ["invite", "resend", "reset", "organisation"])
-def test_the_answer_names_the_setting_and_nothing_is_saved(fresh_db, dev_mail, wrong_address, what):
+def test_the_answer_names_the_setting_and_nothing_is_saved(fresh_db, dev_mail, wrong_address, what,
+                                                           monkeypatch):
     with base.SessionLocal() as s:
         tenant = m.Tenant(name="Northwind Traders")
         s.add(tenant)
@@ -59,6 +60,9 @@ def test_the_answer_names_the_setting_and_nothing_is_saved(fresh_db, dev_mail, w
                                               "code": own_code(h)}).json()["id"]
     mails = len(list(dev_mail.glob("*.eml")))
     wrong_address()
+    if not settings.is_development():       # with a mail server: the 503 names a missing one first (N3908)
+        monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.test")
+        monkeypatch.setattr(settings, "SMTP_FROM", "pa@example.test")
     before = _rows()
     url, body, said, undone = {
         "invite": (users, {"email": "eve@northwind.test", "role": "operator", "code": own_code(h)},
