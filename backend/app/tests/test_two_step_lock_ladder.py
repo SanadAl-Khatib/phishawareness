@@ -129,7 +129,7 @@ def test_a_lock_still_stops_every_check_and_counts_nothing(db, account):
 
 
 # --- the day ----------------------------------------------------------------------
-@pytest.mark.parametrize("ahead", [timedelta(days=30), timedelta(days=2)])
+@pytest.mark.parametrize("ahead", [timedelta(days=30), timedelta(days=2), timedelta(hours=2)])
 def test_a_lock_made_while_the_clock_was_ahead_ends_when_it_is_right_again(db, account, ahead):
     """Chat 76 (N3880; py-5 of the check of the fixes): while the server's clock is a month ahead every code
     of the app is wrong. Ten tries locked the person until next month, and the counts that began there made
@@ -143,6 +143,14 @@ def test_a_lock_made_while_the_clock_was_ahead_ends_when_it_is_right_again(db, a
     assert mfa.check(db, user["id"], _code(secret, T + 2 * MIN), now=T + 2 * MIN) == mfa.BY_APP
     db.commit()
     assert _lock(db, user, secret, T + 40 * MIN).until == T + 55 * MIN          # and the ladder starts below
+
+
+def test_nor_does_it_lock_anybody_when_that_day_comes(db, account):
+    """Nobody signs in meanwhile: a day before its end the old lock would look like one made now."""
+    user, secret = account
+    ends = _lock(db, user, secret, T + timedelta(days=30)).until
+    at = ends - HOUR
+    assert mfa.check(db, user["id"], _code(secret, at), now=at) == mfa.BY_APP
 
 
 def test_the_longest_true_lock_still_stands(db, account):

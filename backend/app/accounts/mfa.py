@@ -291,13 +291,14 @@ def check(db: Session, user_id: str, typed, *, recovery: bool = True,
 
 
 def _forget_what_is_ahead(row, when: datetime) -> bool:
-    """A lock that ends later than the longest one made now, and a count that begins later than now, were
-    written while this server's clock was ahead - when every code of the app is wrong (N3880). They end with
-    that clock: the lock would hold until its day, and each wrong code lock again. True when there was one."""
+    """A count that begins later than now was written while this server's clock was ahead - when every code of
+    the app is wrong (N3880) -, and so was the lock it led to, or one that ends later than the longest made
+    now. They end with that clock: the lock would hold on its day, and until then each wrong code lock again.
+    True when there was one."""
     def later(at, than) -> bool:
         return at is not None and as_utc(at) > than + AHEAD
-    lock, quick, daily = (later(row.locked_until, when + LOCK_FOR[-1]), later(row.failed_since, when),
-                          later(row.failed_day_since, when))
+    quick, daily = later(row.failed_since, when), later(row.failed_day_since, when)
+    lock = row.locked_until is not None and (quick or later(row.locked_until, when + LOCK_FOR[-1]))
     if lock:
         row.locked_until, row.lock_level = None, 0
     if quick:

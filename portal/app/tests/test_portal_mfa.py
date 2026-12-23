@@ -298,6 +298,15 @@ def test_a_lock_made_while_the_clock_was_ahead_ends_when_it_is_right_again(db, u
     assert mfa.check(db, user["id"], _code(secret, T + 2 * MIN), now=T + 2 * MIN) == mfa.BY_APP
 
 
+def test_nor_does_it_lock_anybody_when_that_day_comes(db, user):
+    """Nobody signs in meanwhile: a day before its end the old lock would look like one made now."""
+    secret, _ = _set_up(db, user)
+    for n in range(10):
+        refusal = _miss(db, user, secret, T + timedelta(days=30) + n * SEC)
+    at = refusal.until - timedelta(hours=1)
+    assert mfa.check(db, user["id"], _code(secret, at), now=at) == mfa.BY_APP
+
+
 def test_the_longest_true_lock_still_stands(db, user):
     secret, _ = _set_up(db, user)
     row = _row(db, user)
