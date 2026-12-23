@@ -1035,8 +1035,10 @@ is only waiting, the text says so.
   organisation, accepts any certificate, so whoever stands between the servers
   can read the key.
 - A slow outside server no longer holds database connections, but each waiting
-  call holds one of the server's worker threads for up to 60 seconds. 40 such
-  calls at once keep everybody waiting. There is no limit for each organisation.
+  call holds one of the server's 40 worker threads for up to 60 seconds. One
+  organisation can have ten such calls under way (section 4), so its slow server
+  alone does not stop the others. Four organisations with ten each do. The
+  look-up of a host name before the call is not counted.
 
 ### GoPhish landing pages
 

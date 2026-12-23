@@ -105,6 +105,23 @@ def test_an_event_at_the_edge_of_time_stops_nothing_whatever_the_databases_zone(
         set_zone("RESET timezone")
 
 
+def test_the_addresses_own_options_stand_beside_ours_on_postgres(monkeypatch):
+    """calls-1 of the check of batch K (N3981): the schema that DATABASE_URL names is the application's, and
+    the settings that are ours stay ours whatever the address says of them."""
+    from sqlalchemy import text
+    monkeypatch.setattr(settings, "DB_STATEMENT_TIMEOUT_MS", 15000)
+    url = make_url(PG).update_query_dict({
+        "options": "-c search_path=phish -c timezone=<+03>-3 -c statement_timeout=1"})
+    url = url.render_as_string(hide_password=False)
+    eng = create_engine(url, **base.engine_options(url))
+    try:
+        with eng.connect() as c:
+            assert [c.execute(text(f"SHOW {name}")).scalar() for name in (
+                "search_path", "timezone", "statement_timeout")] == ["phish", "GMT", "15s"]
+    finally:
+        eng.dispose()
+
+
 def test_timestamps_round_trip_as_the_same_instant_in_utc():
     """M8 on timestamptz: an offset time comes back as the same instant, UTC."""
     with base.SessionLocal() as s:
@@ -2470,4 +2487,24 @@ from app.tests import lost_key_cases  # noqa: E402
 def test_an_organisation_whose_secrets_are_under_a_lost_key_on_postgres(dev_mail, case):
     """A load of its row names none of the six, a read of one loads that one alone; every route that needs
     none answers as for a healthy organisation, and one that does says so (lost_key_cases)."""
+    case()
+
+
+# --- chat 77, the check of batch K -------------------------------------------------------------------------
+from app.tests import address_race_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("form", address_race_cases.FORMS)
+@pytest.mark.parametrize("case", address_race_cases.CASES, ids=lambda case: case.__name__)
+def test_two_addresses_saved_at_once_on_postgres(client, case, form):
+    """calls-3 (N3983); SQLite: test_two_addresses_saved_at_once.py."""
+    case(form)
+
+
+from app.tests import launch_group_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", launch_group_cases.CASES, ids=lambda case: case.__name__)
+def test_a_launch_to_a_group_on_postgres(client, case):
+    """people-5 (N3980); SQLite: test_a_launch_to_a_group.py."""
     case()

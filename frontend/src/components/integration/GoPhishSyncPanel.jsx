@@ -48,8 +48,10 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
     setBusy("save"); setErr(""); setMsg("");
     try {
       const body = { verify_tls: verifyTls };
-      if (urlEdited) body.base_url = baseUrl;
       const key = apiKey.read();
+      // a key goes with the address it was typed for: somebody else may have saved another one meanwhile (N3986) -
+      // not the server's own address, which would become the organisation's
+      if (urlEdited || (key && st?.source === "tenant")) body.base_url = baseUrl;
       if (key) body.api_key = key;
       const s = await setGoPhishConfig(tenantId, body);
       setSt(s); apiKey.empty(); setUrlEdited(false); setVerifyTls(s.verify_tls_override ?? null);

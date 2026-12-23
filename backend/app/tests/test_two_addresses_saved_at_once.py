@@ -1,0 +1,15 @@
+"""Two administrators save the address of GoPhish or LDAP at once: the cases, on SQLite here, are in
+address_race_cases.py (calls-3 of the check of batch K; N3983)."""
+from __future__ import annotations
+
+import pytest
+
+pytest.register_assert_rewrite("app.tests.address_race_cases")
+
+from app.tests import address_race_cases as cases  # noqa: E402
+
+
+@pytest.mark.parametrize("form", cases.FORMS)
+@pytest.mark.parametrize("case", cases.CASES, ids=lambda case: case.__name__)
+def test_two_addresses_saved_at_once(fresh_db, case, form):
+    case(form)

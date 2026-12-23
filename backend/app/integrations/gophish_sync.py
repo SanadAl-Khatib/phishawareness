@@ -57,11 +57,13 @@ _EVENT_MAP = {
 
 
 class GoPhishError(Exception):
-    def __init__(self, message: str = "", status: int | None = None, may_have_arrived: bool = False):
+    def __init__(self, message: str = "", status: int | None = None, may_have_arrived: bool = False,
+                 not_asked: bool = False):
         super().__init__(message)
         self.status = status            # GoPhish's HTTP status, when it answered
         # the request was sent, and what became of it is not known: GoPhish may have done what it asks (N3781)
         self.may_have_arrived = may_have_arrived
+        self.not_asked = not_asked      # this server sent nothing: ten calls wait (outbound.a_place)
 
 
 class GoPhishNotConfigured(GoPhishError):
@@ -180,7 +182,7 @@ def ask(req, timeout, verify, words=lambda refused: refused.reason) -> bytes:
         with outbound.a_place():                    # until an error's body is read too
             return _answer(req, timeout, verify, words)
     except outbound.TooManyCalls as e:
-        raise GoPhishError(str(e)) from e           # not sent: never may_have_arrived
+        raise GoPhishError(str(e), not_asked=True) from e       # not sent: never may_have_arrived
 
 
 def _answer(req, timeout, verify, words) -> bytes:

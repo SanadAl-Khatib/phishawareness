@@ -14,6 +14,7 @@ from app.db.base import get_db
 from app.integrations import entra as _entra
 from app.integrations import ldap_dir as _ldap
 from app.integrations import outbound
+from app.tenancy import lock_roster
 
 router = APIRouter()
 
@@ -171,6 +172,10 @@ def set_ldap_config(tenant_id: str, body: LdapConfigIn,
             raise HTTPException(400, "LDAP uri must start with ldap:// or ldaps://")
         if u:           # its name is looked up: no connection is held meanwhile (N3868)
             _allowed_host(u, outbound.before_call(db, t))
+        # another save may have ended meanwhile: what follows is decided on the row as it is now, held until
+        # the commit; none of its secrets is read (N3983)
+        lock_roster(db, tenant_id)
+        db.refresh(t)
         if body.bind_password is None and outbound.origin(u) != outbound.origin(t.ldap_uri):
             [dropped] = _secrets_set(db, tenant_id, m.Tenant.ldap_bind_password)
             t.ldap_bind_password = None

@@ -147,11 +147,14 @@ def test_where_no_secret_was_saved_nothing_is_said_of_one(org, sent):
     assert _save(org, LDAP, {"uri": "ldaps://new.corp.test"}).get("error") is None
 
 
-def test_a_secret_this_server_cannot_read_is_dropped_too(org, sent):
+@pytest.mark.parametrize("which, column, body", [
+    (GP, "gophish_api_key", {"base_url": "https://thief.corp.test"}),
+    (LDAP, "ldap_bind_password", {"uri": "ldaps://thief.corp.test"})])
+def test_a_secret_this_server_cannot_read_is_dropped_too(org, sent, which, column, body):
     from app.tests.lost_key_cases import lose
-    lose(org, ("gophish_api_key",))
-    assert _save(org, GP, {"base_url": "https://thief.corp.test"})["error"] == SAID[GP]
-    assert _held(org)[0] is None
+    lose(org, (column,))
+    assert _save(org, which, body)["error"] == SAID[which]
+    assert _held(org)[which == LDAP] is None
 
 
 def test_the_audit_row_says_it(org, sent):

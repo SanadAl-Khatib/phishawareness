@@ -4,9 +4,11 @@ the service takes, up to a minute: forty of one organisation's stopped every oth
 seconds."""
 from __future__ import annotations
 
+import io
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +16,7 @@ from fastapi.testclient import TestClient
 import app.db.base as base
 from app.config import settings
 from app.db import models as m
-from app.integrations import entra, gophish_sync, ldap_dir, outbound
+from app.integrations import entra, gophish_admin, gophish_sync, ldap_dir, outbound
 from app.main import app
 from app.tests.accounts import headers_for
 
@@ -118,11 +120,40 @@ def full(orgs):
 
 def test_a_refused_launch_has_not_gone_out(full):
     """Nothing was sent: the answer is the refusal, never "it may have gone out", and nothing is on record."""
+    _refused(full)
+
+
+def _refused(tid: str) -> None:
+    """The launch's refusal, and nothing of it on record."""
     client = TestClient(app)
-    r = client.post(GP.format(full) + "/campaigns/launch", headers=headers_for(client, full), json=LAUNCH)
-    assert r.status_code == 502 and r.json()["detail"].startswith(f"GoPhish: {SAID}"), r.text
+    r = client.post(GP.format(tid) + "/campaigns/launch", headers=headers_for(client, tid), json=LAUNCH)
+    assert r.status_code == 502, r.text
+    assert r.json()["detail"].startswith(f"This campaign was not launched: {SAID}"), r.text
     with base.SessionLocal() as s:
-        assert s.query(m.AuditLog).filter_by(tenant_id=full, action="gophish_launch_campaign").count() == 0
+        assert s.query(m.AuditLog).filter_by(tenant_id=tid, action="gophish_launch_campaign").count() == 0
+
+
+@pytest.mark.parametrize("step", ["list_pages", "group_emails", "create_campaign"])
+def test_a_launch_stops_at_the_step_that_was_never_asked(orgs, monkeypatch, step):
+    """calls-2 of the check of batch K (N3982): ten calls wait at one step of the launch, and one ends right
+    after it. A safety check that GoPhish fails is passed over with a warning. One that this server did not
+    even ask was passed over too, and the campaign went out."""
+    asked, real = [], getattr(gophish_admin, step)
+
+    def gophish(req, timeout, verify):
+        asked.append(req.get_method())
+        return io.BytesIO(b'{"id": 9}' if req.get_method() == "POST" else b"[]")
+
+    def while_ten_wait(*a):
+        outbound._under_way[orgs[0]] = outbound.CALLS_AT_ONCE
+        try:
+            return real(*a)
+        finally:
+            outbound._under_way.clear()
+    monkeypatch.setattr(outbound, "open_url", gophish)
+    monkeypatch.setattr(gophish_admin, step, while_ten_wait)
+    _refused(orgs[0])
+    assert asked == ["GET"] * ["list_pages", "group_emails", "create_campaign"].index(step)
 
 
 @pytest.mark.parametrize("module, error, reader", [(ldap_dir, ldap_dir.LdapError, "_entries"),
@@ -143,3 +174,13 @@ def test_a_directorys_reading_is_one_of_the_ten(full, orgs, monkeypatch, module,
     module.fetch_users(_caller(orgs[1], *module.SECRETS))
     assert seen and all(taken[orgs[1]] == 1 for taken in seen)
     assert outbound._under_way == {full: outbound.CALLS_AT_ONCE}
+
+
+def test_security_md_says_one_number_in_both_places():
+    """Section 4 had the ten; section 5 still said that there was no limit for each organisation."""
+    security = (Path(__file__).resolve().parents[3] / "SECURITY.md").read_text(encoding="utf-8")
+    security = " ".join(security.split())
+    assert outbound.CALLS_AT_ONCE == 10 and outbound.ANSWER_S == 60
+    assert "An organisation can have ten calls to its GoPhish, Entra and LDAP under way at once" in security
+    assert "One organisation can have ten such calls under way (section 4)" in security
+    assert "no limit for each organisation" not in security

@@ -228,8 +228,14 @@ own record and the events.
 ### What is refused, warned about and recorded
 
 - The API refuses a launch without the tick (HTTP 422).
-- A group that still holds people who have left is refused (HTTP 409). Push it
-  again first.
+- A group that still holds somebody who has left is refused (HTTP 409). Push it
+  again first. So is one with an address that was removed from the staff list:
+  take the address out of the group in GoPhish, or add it to the staff list
+  again. The check compares addresses, so push a group again as well when
+  somebody's address has changed.
+- While ten other requests of your organisation wait for GoPhish or the
+  directory, a launch is refused (HTTP 502) and nothing is sent. Try again in a
+  minute.
 - A vector "mixed" is refused, because a GoPhish campaign has one template and
   one landing page.
 - Landing pages are listed with GoPhish's own capture settings. The console

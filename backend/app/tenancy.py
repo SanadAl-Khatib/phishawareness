@@ -100,8 +100,8 @@ def lock_roster(db, tenant_id: str) -> bool:
     review), and the lock order is always tenant, then people. So does what
     is decided once per organisation at a time: the store of its scores, the
     nightly step, the daily summary's lines, the portal's alerts and summary,
-    the trusted countries' save, a local run's create and send, the demo's
-    seed.
+    the trusted countries' save, the save of a GoPhish or an LDAP address, a
+    local run's create and send, the demo's seed.
 
     Postgres: the tenant row FOR NO KEY UPDATE, not FOR UPDATE - an insert
     that checks a foreign key to it (an audit row, an event, a person) does

@@ -20,7 +20,7 @@ from app.db.base import NulInText, get_db, give_back
 from app.db.maintenance import normalise_email
 from app.integrations import gophish_admin as _gpa
 from app.integrations import gophish_sync as _gp
-from app.integrations import outbound
+from app.integrations import outbound, removed
 from app.integrations.recipients import MIXED_GOPHISH_ERROR, is_mixed, record_recipients
 from app.logging_config import one_line
 from app.tenancy import lock_roster
@@ -99,6 +99,10 @@ def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
             raise HTTPException(400, "base_url must be an http(s) URL")
         if bu:          # its name is looked up: no connection is held meanwhile (N3868)
             _allowed_host(bu, outbound.before_call(db, t))
+        # another save may have ended meanwhile: what follows is decided on the row as it is now, held until
+        # the commit; none of its secrets is read (N3983)
+        lock_roster(db, tenant_id)
+        db.refresh(t)
         # without an address of its own it asks the server-wide one (gophish_sync.connection)
         before, after = (outbound.origin(url or settings.GOPHISH_API_URL) for url in (t.gophish_base_url, bu))
         if body.api_key is None and before != after:
@@ -310,6 +314,12 @@ def _unless_as_launched(words: str, recorded: tuple, launched: tuple) -> str | N
     return words.format(as_tier=as_tier, as_vector=as_vector.value, tier=tier, vector=vector.value)
 
 
+def _not_launched(e: _gp.GoPhishError) -> HTTPException:
+    """The answer to a launch that asked GoPhish for one thing while ten calls waited, a safety check or the
+    launch itself: nothing went out, and it can be tried again (N3982)."""
+    return HTTPException(502, f"This campaign was not launched: {e}")
+
+
 def _not_confirmed(db: Session, tenant_id: str, actor: CurrentUser, detail: dict, launched: tuple,
                    why: _gp.GoPhishError) -> HTTPException:
     """The answer to a launch that may have gone out: the sentence, once who launched what is on record - in
@@ -400,6 +410,8 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
                        "enabled. Best practice for awareness testing is to leave it "
                        "OFF; this platform never receives or stores those values.")
     except _gp.GoPhishError as e:
+        if e.not_asked:
+            raise _not_launched(e) from e
         # never skip the check silently (audit L4); a missing connection
         # stops the launch itself just below
         # GoPhish's own message on one line (N2108)
@@ -407,23 +419,32 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
         warning = ("Could not check the landing page's capture settings in GoPhish "
                    f"({e}). Make sure 'Capture Passwords' is OFF on '{body.page}'.")
 
-    # A group pushed before someone left still holds them (M6): refuse to
-    # send them a simulation. A failed check is reported, never silent.
+    # A group pushed before someone left, or was removed from the staff list,
+    # still holds them (M6, N3980): refuse to send them a simulation. A check
+    # GoPhish fails is reported, never silent; one it was not asked stops the
+    # launch, as above.
     try:
         emails = _gpa.group_emails(t, body.group)
     except _gp.GoPhishError as e:
+        if e.not_asked:
+            raise _not_launched(e) from e
         emails = None
         log.warning("launch in tenant %s: group check failed: %s", tenant_id, one_line(e))
         warning = " ".join(filter(None, [warning, (
             f"Could not check GoPhish group '{body.group}' for people who have left.")]))
     if emails:
-        gone = db.query(m.Employee.id).filter(
-            m.Employee.tenant_id == tenant_id, m.Employee.active.is_(False),
-            m.Employee.email.in_(list(emails))).count()
-        if gone:
-            raise HTTPException(409, (
-                f"{gone} people in GoPhish group '{body.group}' have left the organisation. "
-                "Update the group with 'Push group from roster' first."))
+        active = {e.email: e.active for e in db.query(m.Employee.email, m.Employee.active).filter(
+            m.Employee.tenant_id == tenant_id, m.Employee.email.in_(list(emails)))}
+        left = list(active.values()).count(False)
+        taken_off = len(removed.among(db, tenant_id, dict.fromkeys(emails - active.keys())))
+        if left or taken_off:
+            # a push never brings back who was removed, and may put the whole staff into the group (N3984)
+            raise HTTPException(409, " ".join(filter(None, [
+                left and (f"{left} people in GoPhish group '{body.group}' have left the organisation. "
+                          "Update the group with 'Push group from roster' first."),
+                taken_off and (f"{taken_off} address(es) in GoPhish group '{body.group}' were removed from "
+                               "the staff list. Take them out of the group in GoPhish, or add them to the "
+                               "staff list again.")])))
         give_back(db)           # that question took one again
 
     launched = (body.tier, vec)
@@ -434,7 +455,7 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
     except _gp.GoPhishError as e:
         if e.may_have_arrived:
             raise _not_confirmed(db, tenant_id, user, detail, launched, e) from e
-        raise _gp_error(e) from e
+        raise (_not_launched if e.not_asked else _gp_error)(e) from e
 
     detail["gophish_id"] = gid = str(res["id"])
     new = m.Campaign(tenant_id=tenant_id, name=body.name, tier=body.tier, attack_vector=vec,

@@ -11,7 +11,7 @@ os.environ["DATABASE_URL"] = "sqlite://"
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -222,6 +222,30 @@ def test_postgres_engines_get_pool_and_statement_limits(monkeypatch):
         "options": "-c timezone=GMT"}
     assert base.engine_options("sqlite:///x.db")["connect_args"] == {"check_same_thread": False,
                                                                "timeout": 30}
+
+
+@pytest.mark.parametrize("ms, ours", [(0, "-c timezone=GMT"),
+                                      (15000, "-c timezone=GMT -c statement_timeout=15000")])
+@pytest.mark.parametrize("query, own", [("options=-csearch_path%3Dphish", "-csearch_path=phish"),
+                                        ("options=-c%20a%3D1&options=-c%20b%3D2", "-c a=1 -c b=2")])
+def test_the_addresses_own_options_are_sent_beside_ours(monkeypatch, ms, ours, query, own):
+    """calls-1 of the check of batch K (N3981): what we give the driver replaces the options of DATABASE_URL.
+    An install whose tables are in a schema of its own (search_path) looked for them in the default one, and
+    its migrations made new empty ones there. Ours come last: of two values for one setting, Postgres takes
+    the last."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "DB_STATEMENT_TIMEOUT_MS", ms)
+    given = {}
+
+    def driver(dialect, record, args, params):
+        given.update(params)
+        raise InterruptedError
+    url = f"postgresql+psycopg2://u:p@db/x?{query}"
+    eng = create_engine(url, **base.engine_options(url))
+    event.listen(eng, "do_connect", driver)
+    with pytest.raises(InterruptedError):
+        eng.connect()
+    assert given["options"] == f"{own} {ours}"
 
 
 
