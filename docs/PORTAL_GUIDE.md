@@ -498,14 +498,15 @@ under `/api/v1/tenants/{tenant_id}`:
 | `GET /portal/sign-in-countries` | Read the organisation's trusted countries (section 9c) |
 
 Whoever holds the token can read every active employee's name, address,
-department, job title, seniority and scores, and the trusted countries. They can
-write floors and in-person marks. They can make PhishAwareness email the
-administrators, within limits: one alert an hour for each employee and kind, 50
-a day for the organisation plus 100 for the two country kinds, and one summary a
-day. The token is also what PhishAwareness believes when the portal says which
-address and browser an administrator signs in from. It opens nothing else: no
-campaign, no change to the staff list or to users. Rotate it if it may have
-leaked.
+department, job title, seniority and scores, the same record of a departed
+person whose address they know, and the trusted countries. They can write floors
+and in-person marks. They can make PhishAwareness email the administrators,
+within limits: one alert an hour for each employee and kind (for the two country
+kinds, for each country as well), 50 a day for the organisation plus 100 for the
+two country kinds, and one summary a day. The token is also what PhishAwareness
+believes when the portal says which address and browser an administrator signs in
+from. It opens nothing else: no campaign, no change to the staff list or to
+users. Rotate it if it may have leaked.
 
 An administrator's sign-in does not use the token as a key. It goes to
 `POST /api/v1/auth/verify`, and what follows uses the token of the portal
@@ -564,8 +565,9 @@ you change the address to another host, port or scheme, type the value again, or
 it is deleted.
 
 A ticket that the system refused, or that never reached it, is tried again every
-hour. If the ticket had gone out and the call was then cut, or no answer came
-within 15 seconds, it may have arrived, so the portal does not send it again.
+hour. If the ticket had gone out and the call was then cut, or the system said
+nothing for 10 seconds, or the whole call took longer than 15 seconds, it may
+have arrived, so the portal does not send it again.
 The ticket log says so, and somebody has to look in the ticketing system. Every
 try of one escalation carries the same `escalation_id`, so your automation can
 drop a repeat. Somebody who is flagged while ticketing is off gets the mark but
@@ -620,20 +622,25 @@ is taken only from an administrator who is signed in.
 
 `PORTAL_ENCRYPTION_KEY` encrypts the service token, the ticketing header, every
 employee's authenticator key and the tokens of the administrators' sessions. It
-stands in `portal/.env`, so back up three things together: `portal.db`,
-`data/policies/` and `portal/.env`.
+stands in `portal/.env`, so back up three things: `portal.db`, `data/policies/`
+and `portal/.env`. Keep the copy of `portal/.env` apart from the other two.
 
-When the key is lost or was changed by hand, the portal still starts and
-administrators can sign in. The best cure is the old key, put back or listed in
-`PORTAL_ENCRYPTION_OLD_KEYS`. Without it:
+When the key is lost or was changed by hand, the best cure is the old key, put
+back or listed in `PORTAL_ENCRYPTION_OLD_KEYS`. Without it the portal needs a
+new key; outside development it does not start until it has one.
+`Start-PhishAwareness.bat` makes one when `portal/.env` has none, and then
+starts nothing while the database holds a value that no key opens. Until all of
+them are replaced, start `run_api.bat`, `run_web.bat` and `run_portal.bat`
+instead. Administrators can sign in to the portal. Then:
 
-1. An organisation administrator types the service token again in Settings and
-   the header value again in Ticketing. Until then the sync can ask about nobody
-   and no ticket goes out.
+1. An organisation administrator presses **Rotate** beside "Portal service
+   token" in the console (Manage, Integration), pastes the new token into
+   Settings and types the header value again in Ticketing. Until then the sync
+   can ask about nobody and no ticket goes out.
 2. Every employee has to set two-step sign-in up again, because their app's
-   codes cannot be checked. Each of them signs in with a recovery code and
-   changes the authenticator app, or an administrator resets their two-step
-   sign-in (section 9a).
+   codes cannot be checked. Somebody with two recovery codes left can do it
+   alone: one signs them in, the other starts **Change authenticator app**. For
+   everybody else an administrator resets the two-step sign-in (section 9a).
 
 To change the key on purpose, use `portal/scripts/rotate_encryption_key.py`. The
 first lines of that file have the four steps.
@@ -782,7 +789,8 @@ that none of the employee's sign-ins used in 90 days. The server answers 401
 for every request that waits (`POST /api/portal/auth/session/confirm`). Then it
 sends them again. The exception is a change that carries a code of its own: the
 employee's two-step changes, an administrator's reset of an employee's two-step
-sign-in, a save of Settings with the administrator's code. The code for the
+sign-in, "Allow until" for all countries, and a save of Settings with the
+administrator's code. The code for the
 network has used that code's time, so the page asks for the next one.
 
 A request that was sent before the right code and paused after it goes again
@@ -815,7 +823,8 @@ administrator's portal sign-ins before it count as new again.
 
 Security, in the rail (API `/api/portal/security`), shows the last 90 days:
 
-- this sign-in, and the sign-ins that wait for a code, each with **End**;
+- this sign-in, which ends with **Sign out**, and the sign-ins that wait for a
+  code, each with **End**;
 - the devices, each with **Forget**. It asks first and names the device. The
   device's next sign-in counts as new; a sign-in running on it is not ended;
 - the sign-ins and why each ended;
@@ -892,8 +901,10 @@ tests.
 
 A failure that repeats is logged about once a day, each kind on its own and a
 new one at once: PhishAwareness away or refusing an alert, no service token or
-one it cannot read (another `PORTAL_ENCRYPTION_KEY`), a busy database, a step
-that fails. A step that fails does not stop the others. A database error other
+one it cannot read (another `PORTAL_ENCRYPTION_KEY`), a step that fails. A step
+that fails does not stop the others. When the database is busy, the step waits
+for the next run, with a warning each time; only the alerts to the
+administrators keep that warning to about once a day. A database error other
 than SQLite's busy or locked (a read-only database, a full disk, a broken
 constraint) is logged by SQLite's name for it, without the SQL or a traceback. A
 driver error SQLite did not name keeps its traceback, the bound values hidden.
@@ -965,11 +976,13 @@ the organisation's midnight.
 
 ### The portal's administrators
 
-They are checked the same way: their sign-in by PhishAwareness, their running
-session by the portal. The page says PhishAwareness's refusal as it came, adds
-the sentence about a recovery code when one was used up, and empties the
-password and the used code. Their allowances are PhishAwareness's. They get no
-day of trust, because their devices are PhishAwareness's.
+Organisation administrators and operators are checked the same way: their
+sign-in by PhishAwareness, their running session by the portal. The super
+administrator, who belongs to no organisation, is never checked. The page says
+PhishAwareness's refusal as it came, adds the sentence about a recovery code
+when one was used up, and empties the password and the used code. Their
+allowances are PhishAwareness's. They get no day of trust, because their devices
+are PhishAwareness's.
 
 ### "Allow until" on the Activity page
 
@@ -1056,13 +1069,15 @@ read-only: the setting is changed in the console
 
 The portal fetches the registries' file itself, over HTTPS from `ftp.ripe.net`
 (`PORTAL_COUNTRY_DOWNLOAD`). Without internet, import it from the `portal/`
-folder: `python -m app.countries import <file or folder>`. The backend's data
-folder may be shared.
+folder with the backend's Python:
+`..\backend\.venv\Scripts\python.exe -m app.countries import <file or folder>`.
+The backend's data folder may be shared.
 
 `PORTAL_SIGN_IN_COUNTRIES=off` makes every organisation Off on this portal. It
 is the emergency switch, and PhishAwareness's own switch does not reach the
-portal. Any value but on or off is taken as on; the log says so at the start,
-and so does the Settings card. `PORTAL_DEV_LOOPBACK_COUNTRY` is for development
+portal. The switch takes on or off (or 1, true, yes, 0, false, no). Any other
+value is taken as on; the log says so at the start, and so does the Settings
+card. `PORTAL_DEV_LOOPBACK_COUNTRY` is for development
 only.
 
 The client's address decides the country, so set `FORWARDED_ALLOW_IPS` behind a
@@ -1147,9 +1162,9 @@ A walk through all of it, on one computer:
    PhishAwareness, and the console shows it.
 6. For a ticket, start the test sink, `python portal/tools/webhook_sink.py`,
    with `PORTAL_TICKET_HOST_ALLOWLIST=127.0.0.1` in `portal/.env` (restart the
-   portal after that change). As administrator, save
-   `http://127.0.0.1:8199/hook` on the Ticketing page and press **Send test
-   ticket**.
+   portal after that change). As administrator, type
+   `http://127.0.0.1:8199/hook` as the **Webhook URL** on the Ticketing page,
+   tick **Enabled**, press **Save** and then **Send test ticket**.
 7. Press **Run sync & escalation now** on the Overview page. As people's scores
    rise in PhishAwareness, remediation is given. When somebody stays High or
    Critical past the days in Settings, the in-person mark appears in
@@ -1167,8 +1182,8 @@ It covers the flows of this guide: onboarding and floor, failure and
 remediation, policies and acknowledgements, in-person mark and ticket, the
 lesson time and the exam, sign-in and two-step sign-in, the service token and
 the stored secrets. The page's scripts have tests of their own in
-`portal/spa-tests`, which run in jsdom, not in a browser. On 23 December 2026
-the first had 2,824 tests passing (2 skipped) and the second 1,944.
+`portal/spa-tests`, which run in jsdom, not in a browser. The numbers of the
+last full run are in `docs/Evaluation.md`, section 5.
 
 PhishAwareness's side of the contract is tested in the backend's suite
 (`backend/app/tests/test_portal*.py`): among other things that a floor raises an

@@ -1508,8 +1508,12 @@ checked. So keep a copy of `backend/.env`, apart from the database's backup, and
 back both up.
 
 When the key is lost or the database is moved to another computer, the server
-starts, but these values cannot be read with its new key. The best cure is the
-old key, listed in `ENCRYPTION_OLD_KEYS`. Without it:
+starts with a new key, but cannot read these values with it. The best cure is
+the old key, listed in `ENCRYPTION_OLD_KEYS`. Without it,
+`Start-PhishAwareness.bat` makes a new key when `backend/.env` has none, and
+then starts nothing while the database holds a value that no key opens. Until
+all of them are replaced, start `run_api.bat`, `run_web.bat` and
+`run_portal.bat` instead. Then:
 
 1. Passwords still work. At the code step everybody reads "Your two-step sign-in
    cannot be read on this server - ask an administrator to reset it. One of your

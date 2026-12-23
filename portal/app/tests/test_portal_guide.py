@@ -86,7 +86,8 @@ def test_the_numbers_are_the_code_s():
             f"One address gets at most {signup.PER_HOUR} links an hour.",
             f"at most {sanitize.MAX_HTML:,} characters, its markup included",
             f"takes a file of at most {size} MB",
-            f"no answer came within {ticket.CALL_S:g} seconds",
+            f"or the system said nothing for {ticket.READ_S:g} seconds, or the whole call took longer than "
+            f"{ticket.CALL_S:g} seconds, it may have arrived",
             f"sets the floor ({rem.FLOOR_RANGE[0]} to {rem.FLOOR_RANGE[1]}) and the days "
             f"({rem.DAYS_RANGE[0]} to {rem.DAYS_RANGE[1]})",
             f"the newest {routes_admin.ACTIVITY_LIMIT} things that happened",
