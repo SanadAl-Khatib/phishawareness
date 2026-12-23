@@ -30,8 +30,8 @@ limits that hold everywhere:
 - It sends no phishing email to a real mailbox. Only GoPhish does, and the
   emails of the platform's own prototype stay on the computer.
 - It copies no website, and GoPhish's landing pages are written in GoPhish.
-- It never receives a person's password from a directory, and its own pages
-  never send what somebody types.
+- It never receives a person's password from a directory, and its own landing
+  page never sends what somebody types there.
 - It shows the users of one organisation nothing of another's data.
 
 The rest of this section says exactly how far each limit goes.
@@ -97,12 +97,13 @@ typed.
 
 ### Who can see what
 
-Every organisation's data carries its `tenant_id`, and every endpoint that reads
-it checks the sign-in, the role and the organisation. Three ways in take events
-without a sign-in: GoPhish's webhook, the beacon and a local run's landing page.
-They ask for a signature, a token and the run's own random link instead, and
-nobody can read a person's data through them. Only a development install with no
-secret set takes the first two unsigned.
+Every organisation's data carries its `tenant_id`. Every endpoint that reads it
+checks who is asking (a sign-in or a service token), what they may do, and that
+the data is their organisation's. Three ways in take events without a sign-in:
+GoPhish's webhook, the beacon and a local run's landing page. They ask for a
+signature, a token and the run's own random link instead, and nobody can read a
+person's data through them. Only a development install with no secret set takes
+the first two unsigned.
 
 The directory sync (Entra ID and LDAP) reads name, address, department, job
 title, office, the directory's own id and whether the account is active, and in
