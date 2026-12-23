@@ -50,14 +50,20 @@ def marks_of(db, tenant_id: str, employee_id: str) -> list[str]:
     return [mark(tenant_id, name) for name in names] + before
 
 
-def among(db, tenant_id: str, unknown: dict[str, str | None]) -> set[str]:
-    """Who of `unknown` - {address: rid, if GoPhish named one}, none of them on the roster - was removed from
-    it. Somebody removed before the marks were kept is not known."""
-    if not unknown:
-        return set()
+def _all_marks(db, tenant_id: str) -> set[str]:
     a = m.AuditLog
     rows = db.query(a.detail).filter(a.tenant_id == tenant_id, a.action.in_((REMOVED, LEFT_OUT)))
-    marks = {one for (detail,) in rows for one in (detail or {}).get("removed", ())}
+    return {one for (detail,) in rows for one in (detail or {}).get("removed", ())}
+
+
+def among(db, tenant_id: str, unknown: dict[str, str | None], marks: set[str] | None = None) -> set[str]:
+    """Who of `unknown` - {address: rid, if GoPhish named one}, none of them on the roster - was removed from
+    it. Somebody removed before the marks were kept is not known. `marks`: all of the organisation's, when
+    they are read already."""
+    if not unknown:
+        return set()
+    if marks is None:
+        marks = _all_marks(db, tenant_id)
     return {em for em, rid in unknown.items()
             if mark(tenant_id, em) in marks or (rid and mark(tenant_id, rid) in marks)}
 
@@ -65,8 +71,11 @@ def among(db, tenant_id: str, unknown: dict[str, str | None]) -> set[str]:
 def left_out(db, tenant_id: str, unknown: dict[str, str | None]) -> set[str]:
     """`among`, for a sync that leaves them out. An address known by its rid alone is marked too: a rid is one
     campaign's, and the next campaign to that address has another (N3964)."""
-    gone = among(db, tenant_id, unknown)
-    if new := gone - among(db, tenant_id, dict.fromkeys(gone)):
+    if not unknown:
+        return set()
+    marks = _all_marks(db, tenant_id)
+    gone = among(db, tenant_id, unknown, marks)
+    if new := gone - among(db, tenant_id, dict.fromkeys(gone), marks):
         db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action=LEFT_OUT,
                           detail={"removed": [mark(tenant_id, em) for em in sorted(new)]}))
     return gone

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from sqlalchemy import event
 
 pytest.register_assert_rewrite("app.tests.removed_person_cases")
 
@@ -62,6 +63,26 @@ def test_a_new_key_of_the_server_forgets_nobody(monkeypatch):
         s.commit()
     assert org.sync()["recipients_removed"] == 1
     assert cases.people(org) == {}
+
+
+def test_the_marks_are_read_once_a_campaign():
+    """The organisation's lock is held meanwhile, and there may be years of removals (edges-9 of the check of
+    the mends): twice as soon as somebody was left out."""
+    org = Org(listed(1, events=FAILED))
+    org.sync()
+    cases.remove(org, "ann@acme.test")
+    org.campaigns.append(listed(2, events=FAILED))
+    asked = []
+
+    def hook(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().startswith("SELECT audit_log.detail"):
+            asked.append(statement)
+    event.listen(base.engine, "before_cursor_execute", hook)
+    try:
+        assert org.sync()["recipients_removed"] == 1
+    finally:
+        event.remove(base.engine, "before_cursor_execute", hook)
+    assert len(asked) == 2
 
 
 def test_a_removal_of_before_the_marks_is_read_without_a_fault():

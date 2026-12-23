@@ -34,7 +34,10 @@ def test_one_linked_to_the_same_number_meanwhile_keeps_its_rids(monkeypatch, how
 
 
 @pytest.mark.usefixtures("fresh_db")
-def test_a_mixed_campaign_linked_long_ago_can_be_unlinked():
+@pytest.mark.parametrize("how", cases.HOW)
+def test_a_mixed_campaign_linked_long_ago_can_be_unlinked(how):
+    """By the link route too: the guide's call takes a number off, and links nothing (edges-6 of the check of
+    the mends)."""
     import app.db.base as base
     from app.db import models as m
     from app.tests.gophish_race_cases import Told
@@ -42,7 +45,8 @@ def test_a_mixed_campaign_linked_long_ago_can_be_unlinked():
     with base.SessionLocal() as s:
         s.get(m.Campaign, told.cid).attack_vector = m.AttackVector.mixed
         s.commit()
-    assert cases._relink(told, cases.HOW[0], "")() == 200
+    assert cases._relink(told, how)() == 422
+    assert cases._relink(told, how, "")() == 200
     assert cases._left(told) == ("", [None])
 
 

@@ -266,7 +266,7 @@ def link_gophish_campaign(tenant_id: str, campaign_id: str,
     if not camp:
         raise HTTPException(404, "campaign not found")
     refuse_link(db, camp)       # a local run is never linked, whatever the ref (Phase 9c, R7)
-    if is_mixed(camp.attack_vector):
+    if req.external_ref and is_mixed(camp.attack_vector):
         raise HTTPException(422, MIXED_GOPHISH_ERROR)
     if req.external_ref != camp.external_ref:
         from app.api.manage import check_gophish_link
@@ -274,7 +274,7 @@ def link_gophish_campaign(tenant_id: str, campaign_id: str,
         from app.integrations.gophish_sync import predates
         launched = check_gophish_link(db, tenant_id, req.external_ref)
         camp = hold_to_relink(db, tenant_id, campaign_id)
-        if is_mixed(camp.attack_vector):        # it may be by now
+        if req.external_ref and is_mixed(camp.attack_vector):        # it may be by now
             raise HTTPException(422, MIXED_GOPHISH_ERROR)
         if req.external_ref != camp.external_ref:       # nor linked so by another request meanwhile
             forget_rids(db, camp.id)  # they belonged to the previously linked campaign
