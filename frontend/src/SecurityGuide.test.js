@@ -64,10 +64,13 @@ test("who may delete: an operator the platform's campaigns and people, an admini
   // chat 77 (people-11, N3964): the mark of an earlier address, and the entries that hold an address itself
   expect(text).toContain("A change of a person's address leaves such a mark of the earlier one.");
   expect(read(`${PA}/integrations/removed.py`)).toContain('detail={"id": employee_id, "before": mark(tenant_id, before)}');
-  expect(text).toContain("Three kinds of entries hold a person's address itself, and keep it after the person was deleted");
+  expect(text).toContain("Five kinds of entries hold a person's address itself, and keep it after the person was deleted");
   expect(read(`${PA}/api/manage/roster.py`)).toContain('"create_employee", {"email": body.email})');
   expect(read(`${PA}/integrations/gophish_webhook.py`)).toContain('detail={"campaign_ref": gp_campaign, "email": email,');
   expect(read(`${PA}/api/routes_portal.py`)).toMatch(/action=ALERT_ACTION,\s+created_at=now, detail=\{"email": email,/);
+  // ... and two more that the readers of 23 December found (chat 78): the portal names its employee by their address
+  expect(read(`${PA}/api/routes_auth.py`)).toMatch(/action=WIDER_ACTION,[^}]*detail=\{\s+"employee": body\.employee,/);
+  expect(read(`${PA}/api/routes_auth.py`)).toMatch(/two_step\.step_up\(db, user, body\.code, f"portal_\{body\.at\}",\s+employee=body\.employee,/);
 });
 
 test("which changes ask for a code, and which do not", () => {

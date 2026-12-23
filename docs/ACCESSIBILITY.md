@@ -28,7 +28,10 @@ Checked with axe-core; every violation that it reports fails the test:
   that section 3 names: the sign-in card, the Overview, People, Trends, Manage's
   five tabs, To review, Account, Organisations, a department viewer's views,
   Campaign alerts, Search, the dialogs, a person's details, the phone's open
-  drawer and the folded side menu (`frontend/src/AxeEveryScreen.test.jsx`).
+  drawer and the folded side menu (`frontend/src/AxeEveryScreen.test.jsx`). Two
+  dialogs that ask for your own code, for a new secret and for a higher role, are
+  checked in one palette only, in tests of their own
+  (`frontend/src/components/SecretOwnCode.test.jsx`, `RaiseRole.test.jsx`).
 - In the console, the other signed-out screens, in the dark palette only: the
   code step, setting up two-step sign-in, Forgot password, the first set-up, an
   account link's page, a sign-in the server ended, a server that could not be

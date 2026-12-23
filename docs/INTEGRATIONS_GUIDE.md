@@ -197,7 +197,9 @@ In **Manage > Integration**, on the panel **GoPhish sync**:
 The same connection serves the sync and the campaign control. An installation
 with a single organisation can have it in `backend/.env` instead, as
 `GOPHISH_API_URL` and `GOPHISH_API_KEY`. Each answer of GoPhish has to arrive
-within 60 seconds and be no larger than 50 MB. The sync asks for one campaign
+within 60 seconds and be no larger than 50 MB. The list of campaigns may take all
+of that time to begin; a campaign's results have to begin within 20 seconds, and
+the answers of the campaign control within 25. The sync asks for one campaign
 after the other, so it takes a single campaign of about 70,000 recipients to
 reach that size. A campaign whose answer is too large, or that GoPhish refuses
 to give, is passed over and the rest is synced. If GoPhish is away or too slow
@@ -268,7 +270,9 @@ own record and the events.
   again first. So is one with an address that was removed from the staff list:
   take the address out of the group in GoPhish, or add it to the staff list
   again. The check compares addresses, so push a group again as well when
-  somebody's address has changed.
+  somebody's address has changed. If GoPhish does not give the group when it is
+  asked, the launch goes ahead, and the line after it warns that the group could
+  not be checked.
 - While ten other requests of your organisation wait for GoPhish or the
   directory, a launch is refused (HTTP 502) and nothing is sent. Try again in a
   minute.
@@ -294,17 +298,21 @@ A campaign that was started in GoPhish comes in with **Sync now** too, as Tier 2
 and `credential_harvest`. Recipients who are not on the staff list are added to
 it, with the department "Imported". Somebody who was removed from the staff list
 stays off it: the sync leaves them and their events out. If they were removed by
-mistake, add them again and press **Sync now**, and their events come back. If
-the tier or the vector is wrong, correct it with **Edit** in the campaign's row in
+mistake, add them again and press **Sync now**: what GoPhish has of them comes
+back. The signals of the landing page's script do not, nor events that a script
+of yours sent. If the tier or the vector is wrong, correct it with **Edit** in the campaign's row in
 **Manage > Campaigns**; the next sync keeps what you chose
 (`docs/lure_tier_definitions.md`, section 5).
 
 Add somebody who was removed by mistake with the address the campaigns were sent
 to: what GoPhish sent to an address they had earlier does not come back. The
 platform notes every change of an address, so a removed person stays off the list
-under their earlier addresses too. Versions from before 23 December 2026 did not
-do so. Somebody whose address changed under one of them can come back with a
-campaign to the old address; remove them again, and they stay off the list.
+under their earlier addresses too. Versions from before 23 December 2026 kept no
+note of a removal or of a changed address. Somebody who was removed under one of
+them can come back once with the next **Sync now**, and so can somebody whose
+address changed under one, with a campaign to the old address. Nor is a launch
+refused for a group that still holds them. Remove them again, and they stay off
+the list.
 
 If the connection breaks after GoPhish has the launch, the console says that the
 campaign may have gone out. Do not launch it again: press **Sync now** first. A

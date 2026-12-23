@@ -580,10 +580,17 @@ keeps the deleted one's id, not its name. Of a person it also keeps marks, an
 HMAC-SHA256 of the address and of the ids GoPhish gave them, so that a GoPhish
 sync does not bring them back. A change of a person's address leaves such a mark
 of the earlier one. Whoever can read the database can test an address they guess
-against a mark. Three kinds of entries hold a person's address itself, and keep
-it after the person was deleted: that of a person added by hand, that of a
-GoPhish event the platform could not place, such as a click that came after the
-delete, and that of an alert about somebody's sign-in to a portal.
+against a mark. Somebody who was removed under a version from before 23 December
+2026 has no mark, and the next sync can bring them back once. Five kinds of
+entries hold a person's address itself, and keep it after the person was deleted:
+
+- that of a person added by hand;
+- that of a GoPhish event the platform could not place, such as a click that came
+  after the delete;
+- that of an alert about somebody's sign-in to a portal;
+- that of an "Allow until" on the portal that was wider than its entry;
+- that of a wrong code an administrator typed on the portal, before the reset of
+  an employee's two-step sign-in or an "Allow until" for all countries.
 
 ### SQL, CSV and LDAP
 
@@ -1431,6 +1438,9 @@ their space is used again.
 - On `ENV=staging`, or any other word that is neither development nor
   production, the session cookies are sent over plain http too, HSTS is missing
   and `/docs` is open.
+- A recompute runs inside its request. One operator who starts 40 of them at the
+  same moment, with a script, keeps every other request waiting for about half a
+  minute.
 - uvicorn's access log writes each request's method, path and query. The portal
   asks PhishAwareness about a person by their address
   (`/employees/by-email?email=...`), so the backend's access log holds the
@@ -1557,7 +1567,9 @@ up by hand in every case.
 - [ ] Create the organisations. For each one, under Manage, then Integration,
   generate the webhook secret and the beacon token, and enter the first in
   GoPhish's webhook. Without them its events are refused. Leave "Capture
-  Passwords" off on every GoPhish landing page.
+  Passwords" off on every GoPhish landing page. The organisation, each secret and
+  the token in the next box ask for a code of your own authenticator app. A code
+  works once, so wait for the next one between two of them.
 - [ ] Generate the organisation's portal service token there too, and put
   `PA_BASE_URL`, `PA_TENANT_ID` (the id at the end of the webhook URL on that
   page) and `PA_SERVICE_TOKEN` into `portal/.env` before the portal's first

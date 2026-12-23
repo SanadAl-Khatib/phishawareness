@@ -351,7 +351,10 @@ roles are `dept_viewer`, `operator` and `org_admin`. A higher role without a cod
 is a 422; a lower one or a new department needs none. A wrong code is a 403 with
 `wrong_code`, and nothing is made. It is looked at last, so a request refused
 for another reason leaves the code good. The one exception is a mail server that
-does not take the invitation: by then the code is used.
+does not take the invitation: by then the code is used. Some other changes ask
+for a code as well: a save of the trusted countries, an "Allow until" for all
+countries, the Claude key, its removal, and the organisations that may use Claude
+(`SECURITY.md`, section 3).
 
 ## The scoring model
 

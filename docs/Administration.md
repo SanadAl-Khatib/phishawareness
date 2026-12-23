@@ -213,7 +213,8 @@ a person's row:
   dashboards and the targets. **Reactivate** brings them back; press Recompute
   to score them again.
 - **Remove** deletes them with all their events. A GoPhish sync does not bring
-  them back. If it was a mistake, add them again, with the address the campaigns
+  them back. (Somebody who was removed under a version from before 23 December
+  2026 can come back once; remove them again.) If it was a mistake, add them again, with the address the campaigns
   were sent to; the next sync then brings what GoPhish has of that address. For
   the same reason a new colleague who gets a removed person's address gets that
   person's GoPhish results at the next sync. Delete the old campaigns in GoPhish
@@ -327,7 +328,9 @@ directory or press **Sync now**. `docs/INTEGRATIONS_GUIDE.md` has the steps.
   have gone out. Do not launch it again before an administrator's Sync now shows
   whether it did, or everybody could get the email twice.
 - A linked campaign's age counts from the day GoPhish launched it, and every
-  Sync now corrects older records to that day.
+  Sync now corrects older records to that day. A campaign with results from more
+  than a day before that launch keeps its own date (`docs/GoPhish_Integration.md`,
+  section 4).
 
 ### Settings
 
