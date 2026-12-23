@@ -84,7 +84,8 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   // What a sync did - and what it could not (N1816): a recipient left out of its campaign, or a campaign not synced,
   // because GoPhish sent a text of theirs that holds a NUL character. Said in the line that says the sync's result,
   // which stays - how many of each, why, and where to look; nothing new when none was left (or an older server says
-  // nothing of it). Campaigns whose date it corrected are said the same way: the next Recompute moves scores (N3856).
+  // nothing of it). Campaigns whose date it corrected are said the same way: the next Recompute moves scores (N3856);
+  // so are those that kept theirs (N3862), and the people it did not bring back (N3860) - both N3883.
   const doSync = async () => {
     if (busy) return;
     setBusy("sync"); setErr(""); setMsg("");
@@ -96,7 +97,11 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
                                    "GoPhish");
         const redated = r.campaigns_redated > 0
           && `${r.campaigns_redated} campaign(s) now have the date of their launch in GoPhish - recompute to bring the scores up to date.`;
-        setMsg([synced, redated, left].filter(Boolean).join(" "));
+        const kept = r.campaigns_date_kept > 0
+          && `${r.campaigns_date_kept} campaign(s) kept their date: their number belongs to another campaign in GoPhish now, and its results are added to the old one. The server log says which.`;
+        const removed = r.recipients_removed > 0
+          && `${r.recipients_removed} recipient(s) left out: they were removed from the roster.`;
+        setMsg([synced, redated, kept, removed, left].filter(Boolean).join(" "));
       } catch (e) {
         // made, its answer unread (C-4, N1131): said as made where the result is said - and, as after any sync, the
         // campaigns are read again

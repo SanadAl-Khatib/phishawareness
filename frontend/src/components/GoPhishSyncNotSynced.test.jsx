@@ -81,6 +81,23 @@ describe("what the GoPhish sync could not sync is said where its result is said 
     expect((await sync(ANSWER)).line.textContent).not.toMatch(/date/);          // an older server: no such count
   });
 
+  // chat 77 (N3883): the sync's answer counted both since N3860 and N3862, and the console said nothing of them
+  test("campaigns that kept their date, and people who were removed: how many, why, and where to look", async () => {
+    const none = { ...ANSWER, recipients_not_synced: 0, campaigns_not_synced: 0 };
+    const kept = "1 campaign(s) kept their date: their number belongs to another campaign in GoPhish now, and its "
+      + "results are added to the old one. The server log says which.";
+    const removed = "3 recipient(s) left out: they were removed from the roster.";
+    expect((await sync({ ...none, campaigns_date_kept: 1 })).line.textContent).toBe(`${SYNCED} ${kept}`);
+    cleanup();
+    expect((await sync({ ...none, recipients_removed: 3 })).line.textContent).toBe(`${SYNCED} ${removed}`);
+    cleanup();
+    expect((await sync({ ...ANSWER, campaigns_redated: 2, campaigns_date_kept: 1, recipients_removed: 3 })).line.textContent)
+      .toBe(`${SYNCED} 2 campaign(s) now have the date of their launch in GoPhish - recompute to bring the scores up to `
+        + `date. ${kept} ${removed} Not synced: 2 recipient(s) and 1 campaign(s) - ${WHY}`);
+    cleanup();
+    expect((await sync({ ...none, campaigns_date_kept: 0, recipients_removed: 0 })).line.textContent).toBe(SYNCED);
+  });
+
   test("recipients only: no word of campaigns", async () => {
     const { line } = await sync({ ...ANSWER, recipients_not_synced: 5, campaigns_not_synced: 0 });
     expect(line.textContent).toBe(`${SYNCED} Not synced: 5 recipient(s) - ${WHY}`);
@@ -118,6 +135,8 @@ describe("the sync's answer is checked as a change's is (C-4, N1131): one it can
     ["a count of what was not synced as text", { ...ANSWER, recipients_not_synced: "2" }],
     ["a count of what was not synced below 0", { ...ANSWER, campaigns_not_synced: -1 }],
     ["a count of what was not synced not whole", { ...ANSWER, recipients_not_synced: 1.5 }],
+    ["the campaigns that kept their date as text", { ...ANSWER, campaigns_date_kept: "1" }],
+    ["the people removed below 0", { ...ANSWER, recipients_removed: -3 }],
     ["the campaigns synced as text", { ...ANSWER, campaigns_synced: "3" }],
     ["the events ingested left out", (({ events_ingested: _e, ...rest }) => rest)(ANSWER)],
     ["the events ingested below 0", { ...ANSWER, events_ingested: -3 }],
