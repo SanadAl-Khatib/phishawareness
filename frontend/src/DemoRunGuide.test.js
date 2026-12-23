@@ -460,7 +460,7 @@ test("each step has its place in the table, and the clock adds up", () => {
   expect(session).toContain("### Back to the slides (0:15)");
   expect(at).toBe(12 * 60);
   expect(session).toContain("## 3. The session (12 minutes)");
-  expect(guide()).toContain("| 3. The session | 12 minutes, after slide 10 |");
+  expect(guide()).toContain("| 3. The session | 12 minutes, after slide 24 |");
 });
 
 // it stays in the project and out of the submission archive, with this test: SubmissionArchive.test.js

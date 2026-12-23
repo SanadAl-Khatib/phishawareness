@@ -397,6 +397,10 @@ does not have, or an account that may create symbolic links, or they are the
 PostgreSQL files, which run by themselves with `TEST_POSTGRES_URL` set. The numbers
 grow with the code; each command prints today's.
 
+On the same day the tests of the backend, the portal, the console and the portal's
+page ran once more in a fresh copy of the repository, without any local file and in
+UTC, as on GitHub. The numbers were the same.
+
 Where to look in `backend/app/tests`:
 
 - The scoring engine (depth, tiers, decay, penetration, organisation risk,

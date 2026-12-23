@@ -22,7 +22,7 @@ preparation, the reasons, and what to do when something goes wrong.
 |---|---|
 | 1. Prepare the demo | once, some days before |
 | 2. The evening before and the last half hour | 31 December, then 30 minutes before |
-| 3. The session | 12 minutes, after slide 10 |
+| 3. The session | 12 minutes, after slide 24 |
 | 4. If Claude does not write the emails | only if needed |
 | 5. If something else goes wrong | only if needed |
 | 6. What never to do on the day | read it before |
@@ -167,9 +167,13 @@ console on the page that step 1 needs. If you do see the question, press **Stay
 signed in**. The time at the top right, "Signed in until", is the end of the 8
 hours.
 
+The slides before the demo take up to 24 of these 30 minutes when none is left out.
+If you stop for questions on the way, the sign-in may be over when you come to the
+demo. Sign in again then: it takes your password and a new code from your phone.
+
 ## 3. The session (12 minutes)
 
-The demo comes after slide 10, and slide 11 stays on behind the browser. Press
+The demo comes after slide 24, and slide 25 stays on behind the browser. Press
 Alt + Tab and begin.
 
 | Clock | Step | What | About |
@@ -398,7 +402,7 @@ half."
 
 ### Back to the slides (0:15)
 
-Press Alt + Tab and go on with slide 12. Leave the demo open, because the
+Press Alt + Tab and go on with slide 26. Leave the demo open, because the
 judges may want to see something again.
 
 In the discussion, press another page in the menu now and then: 30 minutes
@@ -499,7 +503,7 @@ minutes. The other emails are still offered.
 |---|---|
 | "The demo did not start", in the first black window | Read the last lines of the window it names. Close both windows and double-click `Start-Demo.bat` again |
 | "Could not check the server" | The demo is still starting. Wait ten seconds and press **Try again** |
-| The page does not load at all, or one of the two black windows is gone | Close the other one too. Double-click `Start-Demo.bat` again and go on with slide 12 while it starts. Nothing is lost: the run goes on where it was. You may have to sign in again |
+| The page does not load at all, or one of the two black windows is gone | Close the other one too. Double-click `Start-Demo.bat` again and go on with slide 26 while it starts. Nothing is lost: the run goes on where it was. You may have to sign in again |
 | "Signed out after inactivity" | Press **Sign in again**: your password, then a new code |
 | "Type your code to go on" | Type the code from your authenticator app and press **Go on** |
 | You closed the console with the other tab | Open `http://localhost:5173` again: you are still signed in. Press **Simulations**, then **Open** in the row of your run |
