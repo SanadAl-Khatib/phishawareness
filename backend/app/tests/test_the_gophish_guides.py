@@ -184,8 +184,10 @@ def test_when_a_sync_takes_a_number_off_and_when_it_cannot():
             "now**, as long as a sync or a launch took them off.") in part
     assert ('for the newer campaign with `{"external_ref": ""}`, then for the old one with its old '
             "number") in part
-    assert "a report by the email's own link name the recipient's id, so they are stored on the old campaign" in part
-    assert "neither does a report that GoPhish reads from a mailbox: these are stored on the new campaign" in part
+    assert ("a report by the email's own link name the recipient's id, so they are stored on the old "
+            "campaign") in part
+    assert ("neither does a report that GoPhish reads from a mailbox: these are stored on the new "
+            "campaign") in part
     assert "What the landing page's script tells waits one day at most" in part
     assert recipients.PENDING_TTL == timedelta(days=1)
     assert "section 4" in gophish_sync.DATE_KEPT and "Take the number off" not in gophish_sync.DATE_KEPT
