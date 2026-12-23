@@ -29,8 +29,8 @@ test("the first start: the setup code, the setup screen, the link and the two st
   expect(read("backend/app/accounts/setup.py")).toContain('f"Setup code:  {code}"');
   expect(text).toContain("enter it under **Set up PhishAwareness**");
   expect(read(`${UI}/Setup.jsx`)).toContain('title="Set up PhishAwareness"');
-  // where the link is without an SMTP server: a file of the development outbox
-  expect(text).toContain("saved as a file in `backend\\mail_outbox`");
+  // where the link is without an SMTP server: a file of the development outbox (its text: test_readme.py)
+  expect(text).toContain("Open the newest file in the folder `backend\\mail_outbox` with Notepad");
   expect(read("backend/app/config.py")).toMatch(
     /"MAIL_OUTBOX_DIR", str\(Path\(__file__\)\.resolve\(\)\.parents\[1\] \/ "mail_outbox"\)\)/);
   expect(text).toContain("**Set up two-step sign-in**");
@@ -50,9 +50,9 @@ test("setup.bat: Python and Node.js by winget, GoPhish by its own address and on
   expect(setup).toMatch(/\$sha256 = '[0-9a-f]{64}'/);
   expect(setup.indexOf("if ($came -ne $sha256)")).toBeGreaterThan(-1);
   expect(setup.indexOf("Expand-Archive")).toBeGreaterThan(setup.indexOf("if ($came -ne $sha256)"));
-  // the way to the email of step 5: a click from the console's page comes from another address, and is refused
+  // the second way to the email of step 4, the browser's page: a click from another page is refused
   expect(read("backend/app/api/routes_dev.py")).toContain('h.get("sec-fetch-site", "none") in ("none", "same-origin")');
-  expect(text).toContain("the server refuses a click on the setup page's own link to it");
+  expect(text).toContain("Type it, because the server refuses a click from another page.");
 });
 
 test("the sample data: the button, the page it is on, how much it makes - and no account", () => {

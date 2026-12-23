@@ -133,25 +133,22 @@ account.
    unpacks it only if the file has the SHA-256 that GoPhish published. Then it
    installs the packages of the backend, the portal and the console. GoPhish is
    optional: only campaigns to real mailboxes need it.
-2. Open `backend\.env` in Notepad, add the line `DEV_OUTBOX_VIEWER=1` and save.
-   Without a mail server the platform saves its account emails on this computer,
-   and this line lets your browser show them. (Setup makes the file, with this
-   install's own keys. If it is not there yet, the first start makes it.)
-3. Double-click `Start-PhishAwareness.bat`. It opens four windows, for the API,
+2. Double-click `Start-PhishAwareness.bat`. It opens four windows, for the API,
    the console, the portal and GoPhish, and then the console and the portal in
    your browser. Closing the windows stops everything.
-4. In its first start, the API window prints a one-time setup code. In the
+3. In its first start, the API window prints a one-time setup code. In the
    console, enter it under **Set up PhishAwareness** with your email address:
    you become the super administrator.
-5. Type `http://localhost:8000/dev/outbox` into the browser's address bar, open
-   the email there and follow its link to choose a password. Type the address,
-   because the server refuses a click on the setup page's own link to it. The
-   email is also saved as a file in `backend\mail_outbox`. Open that file with a
-   mail program: a text editor shows `=3D` where the link has `=`, and the link
-   copied from there does not work.
-6. Sign in, and follow **Set up two-step sign-in** with an authenticator app on
+4. Without a mail server the platform saves its account emails on this computer.
+   Open the newest file in the folder `backend\mail_outbox` with Notepad, copy
+   the link and paste it into the browser's address bar. There you choose your
+   password. The browser can show these emails too: add the line
+   `DEV_OUTBOX_VIEWER=1` to `backend\.env`, start again and type
+   `http://localhost:8000/dev/outbox` into the address bar. Type it, because the
+   server refuses a click from another page.
+5. Sign in, and follow **Set up two-step sign-in** with an authenticator app on
    your phone. Keep the ten recovery codes, which are shown once.
-7. On the **Organisations** page, click **Load sample data**: it makes an
+6. On the **Organisations** page, click **Load sample data**: it makes an
    organisation of 60 made-up employees and 8 campaigns, computes its scores,
    and makes no accounts. Press **Open** in its row to look round.
 
@@ -171,12 +168,12 @@ a demo database of their own, with a made-up organisation, its people, its past
 campaigns and its company profile. Run `setup.bat` once before it, and close the
 other windows first, because both use the ports 8000 and 5173.
 
-A new demo database wants its own super administrator: do steps 4 to 6 again.
-The page of step 5 is already switched on there. Then allow the organisation on
-the **AI provider** page and open **Simulations**. Without a saved Claude key
-the page says so and offers the simulated draft, which is labelled as not
-written by Claude. `docs/Administration.md`, "Simulations: local runs", has the
-steps of a run.
+A new demo database wants its own super administrator: do steps 3 to 5 again.
+Its emails are saved in `demo\mail_outbox`, and the browser's page of them is
+already switched on. Then allow the organisation on the **AI provider** page and
+open **Simulations**. Without a saved Claude key the page says so and offers the
+simulated draft, which is labelled as not written by Claude.
+`docs/Administration.md`, "Simulations: local runs", has the steps of a run.
 
 **Simulations** is in the side menu only while an organisation is open. If it is
 not there, press **Open** in the organisation's row on the **Organisations**

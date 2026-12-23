@@ -142,6 +142,34 @@ def test_dev_outbox_saves_the_message_when_no_smtp_host_is_set(mail_env):
     assert msg.get_content().count(LINK) == 1
 
 
+def test_a_saved_email_can_be_read_in_a_text_editor(mail_env):
+    """Chat 75, H-1 (N3840): the file was quoted-printable, so an editor showed the link as "#link=3D..."
+    and broke it in two when it was long; whoever copied it from there got a link that no server knows (a
+    400). The file holds the text as it was written: the link whole, on a line of its own, and letters of
+    any alphabet."""
+    link = LINK + "=" + "A" * 80
+    mail = templates.activation("new.person@corp.test", link=link, expires_hours=72)
+    letters = "".join(map(chr, (0x0634, 0x0631, 0x0643, 0x0629))) + " & Soci" + chr(0xe9) + "t" + chr(0xe9)
+    mail = Mail(to=mail.to, subject=mail.subject, body=f"{letters}\n\n{mail.body}", kind=mail.kind)
+    where = send(mail)
+    text = (mail_env / f"{where}.eml").read_bytes().decode("utf-8")
+    assert link in text.splitlines() and "=3D" not in text
+    assert mail.body in text.replace("\r\n", "\n")
+    assert outbox.read(where)["body"] == mail.body + "\n"          # and the viewer reads it as before
+
+
+def test_what_goes_to_a_mail_server_is_as_it_was(mail_env, smtp_server):
+    """The other half of H-1: a server gets plain ASCII in short lines (quoted-printable), whatever the
+    text holds."""
+    mail = Mail(to="new.person@corp.test", subject="Hello",
+                body=f"Soci{chr(0xe9)}t{chr(0xe9)}\n\n{_invite().body}", kind="notice")
+    assert send(mail) == "smtp"
+    [raw] = smtp_server.messages
+    assert raw.isascii() and max(map(len, raw.splitlines())) <= 78
+    msg = _parse(raw)
+    assert msg["Content-Transfer-Encoding"] == "quoted-printable"
+    assert msg.get_content().replace("\r\n", "\n") == mail.body + "\n"
+
 def _same_tick(monkeypatch):
     """The clock as Windows often gives it: every call in the same tick."""
     from datetime import datetime, timezone

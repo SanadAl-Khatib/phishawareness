@@ -9,7 +9,7 @@ import pytest
 
 from app.accounts import sessions
 from app.config import settings
-from app.mail import mailer, outbox, templates
+from app.mail import mailer, templates
 from app.main import app
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -60,22 +60,24 @@ def test_every_route_belongs_to_a_path_of_the_table():
     assert left <= {"/seed/synthetic"}, left        # "Load sample data", in development alone
 
 
-def test_the_first_starts_email_cannot_be_read_in_a_text_editor(tmp_path, monkeypatch):
-    """Its link is broken there: the saved file is quoted-printable. Step 5 sends the reader to the page that
-    shows the email as it is, and step 2 switches that page on."""
+def test_the_first_starts_email_is_opened_as_a_text_and_its_link_copied(tmp_path, monkeypatch):
+    """Step 4 (chat 75, H-1): the saved file holds the link as it is. The page that shows the emails is the
+    second way: off until the setting is there, and only for a typed address."""
     monkeypatch.setattr(settings, "MAIL_OUTBOX_DIR", str(tmp_path))
     monkeypatch.setattr(settings, "SMTP_HOST", "")
     link = f"{settings.CONSOLE_URL}/#link=abc"
-    mail = templates.setup_confirmation("boss@acme.example", link=link, expires_hours=24)
-    saved = mailer.send(mail)
-    raw = (tmp_path / f"{saved}.eml").read_text(encoding="utf-8")
-    assert "#link=3Dabc" in raw and "#link=abc" in outbox.read(saved)["body"]
-    assert "a text editor shows `=3D` where the link has `=`" in README
-    assert "add the line `DEV_OUTBOX_VIEWER=1`" in README
+    saved = mailer.send(templates.setup_confirmation("boss@acme.example", link=link, expires_hours=24))
+    assert link in (tmp_path / f"{saved}.eml").read_text(encoding="utf-8").splitlines()
+    assert ("Open the newest file in the folder `backend\\mail_outbox` with Notepad, copy the link and paste "
+            "it into the browser's address bar.") in README
+    assert "add the line `DEV_OUTBOX_VIEWER=1` to `backend\\.env`" in README
     assert 'DEV_OUTBOX_VIEWER: bool = os.getenv("DEV_OUTBOX_VIEWER", "")' in (
         ROOT / "backend/app/config.py").read_text(encoding="utf-8")
-    assert "Type `http://localhost:8000/dev/outbox` into the browser's address bar" in README
-    assert 'set "DEV_OUTBOX_VIEWER=1"' in (ROOT / "Start-Demo.bat").read_text(encoding="utf-8")
+    assert "type `http://localhost:8000/dev/outbox` into the address bar" in README
+    demo = (ROOT / "Start-Demo.bat").read_text(encoding="utf-8")
+    assert ("Its emails are saved in `demo\\mail_outbox`, and the browser's page of them is already switched "
+            "on.") in README
+    assert 'set "DEV_OUTBOX_VIEWER=1"' in demo and 'set "MAIL_OUTBOX_DIR=%DEMO_DIR%\\mail_outbox"' in demo
 
 
 @pytest.mark.parametrize("app_dir,prefix", [("backend", ""), ("portal", "PORTAL_")])
