@@ -180,7 +180,10 @@ export default function Integration({ tenantId, role }) {
           <p className="faint int-intro">
             The beacon adds the richer signals GoPhish can't see - dwell time, credential-field
             focus, and typing-without-submitting. It sends <strong>metadata only</strong>; it never
-            reads or transmits what a person types. Host <code>beacon.js</code> (in the repo under
+            reads or transmits what a person types. The server takes them only from pages at an address
+            in <code>CORS_ORIGINS</code> (in <code>backend/.env</code>), so a landing page at another
+            address must be listed there; never list one on the console's own host or domain
+            (<code>docs/GoPhish_Integration.md</code>, section 5). Host <code>beacon.js</code> (in the repo under
             <code> instrumentation/</code>) on your landing page and add this snippet:
           </p>
           <CopyRow className="int-url" text={cfg.beacon_url} what="address" name="beacon address">

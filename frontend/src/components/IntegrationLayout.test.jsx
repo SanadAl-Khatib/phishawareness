@@ -6,6 +6,7 @@ import React from "react";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { css, rulesFor } from "../test/css.js";
+import { part } from "../test/documents.js";
 import { fakeServer } from "../test/server.js";
 import Integration from "./Integration.jsx";
 
@@ -48,6 +49,19 @@ describe("the Integration tab, in sections (F2)", () => {
     expect(headings()).toEqual(["H2 Connection status", "H2 GoPhish", "H3 GoPhish sync",
       "H3 GoPhish campaign control", "H3 GoPhish webhook", "H2 Directory sync", "H2 Landing-page beacon",
       "H2 Awareness & Remediation Portal"]);
+  });
+
+  // chat 75, H-6 (N3846): on a new install nothing the script tells arrives from a page at another address, and only the
+  // guides said why. The panel says it with the guides' warning: such an address is never one on the console's own domain
+  test("the beacon's panel says which pages the server listens to", async () => {
+    await integration();
+    const panel = screen.getByRole("heading", { name: "Landing-page beacon" }).closest(".panel");
+    expect(panel.textContent.replace(/\s+/g, " ")).toContain("The server takes them only from pages at an address in "
+      + "CORS_ORIGINS (in backend/.env), so a landing page at another address must be listed there; never list one on the "
+      + "console's own host or domain (docs/GoPhish_Integration.md, section 5).");
+    const guide = part("docs/GoPhish_Integration.md", "## 5. ");
+    expect(guide).toContain("you can add its address (such as `https://sim.example.org`) to `CORS_ORIGINS` in `backend/.env`");
+    expect(guide).toContain("Never add an address on the console's own host or domain");
   });
 
   test("its look: the section's panels apart as the page's are; its name between the page's and a panel's", () => {
