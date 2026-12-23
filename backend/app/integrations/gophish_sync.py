@@ -533,9 +533,9 @@ def _sync_campaigns(db, tenant: m.Tenant, out: dict) -> None:
             _campaign_not_synced(out, tenant_id, ext, "name")
             continue
         if camp is None:
-            # New link: default tier/vector - the Campaigns tab shows them, the API alone changes them
-            # (PATCH .../manage/campaigns/{id}). Dated by its launch, or else by its first event: dated
-            # today, a failure of long ago would count as today's.
+            # New link: default tier/vector - Edit in the Campaigns tab changes them, and no later sync takes
+            # that back. Dated by its launch, or else by its first event: dated today, a failure of long ago
+            # would count as today's.
             camp = m.Campaign(tenant_id=tenant_id,
                               name=cut(gc.get("name"), m.Campaign.name) or f"GoPhish {ext}",
                               tier=2, attack_vector=m.AttackVector.credential_harvest,

@@ -420,7 +420,7 @@ def test_a_database_booted_without_alembic_can_be_stamped(tmp_path, monkeypatch)
 
 # --- code review: edits and re-links must reach the score ---------------
 def test_editing_a_linked_campaign_rescores_its_recipients(client):
-    # The sync links campaigns with default tier/vector, which the API can change;
+    # The sync links campaigns with default tier/vector, which Edit in Manage changes;
     # recipient rows must not freeze those defaults into the score.
     from app.scoring.service import score_tenant_from_db
     tid, h, emp, camp = _setup(client, tier=2)

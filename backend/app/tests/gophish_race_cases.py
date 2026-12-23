@@ -129,11 +129,11 @@ class Told:
         return out["events_ingested"], out["skipped_existing"]
 
     @contextmanager
-    def listed(self):
-        """GoPhish's list: this campaign, its one recipient and the event."""
+    def listed(self, **more):
+        """GoPhish's list: this campaign, its one recipient and the event - and `more` of what it says."""
         listed = [{"id": int(self.ref), "name": "Race", "status": "In progress",
                    "results": [{"id": self.rid, "email": self.email, "first_name": "Ann"}],
-                   "timeline": [self._event(self.message)]}]
+                   "timeline": [self._event(self.message)], **more}]
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(gophish_sync, "list_campaigns", lambda tenant: listed)
             yield

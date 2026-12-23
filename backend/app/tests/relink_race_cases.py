@@ -10,13 +10,18 @@ one of them a 500.
 
 The edit takes the organisation's lock, which the sync holds for each campaign, and then the campaign's row,
 which a webhook holds from its question "is this number still yours?" to its commit. One of the two is paused
-as in campaign_delete_race_cases.py; each case makes its own organisation."""
+as in campaign_delete_race_cases.py; each case makes its own organisation.
+
+An edit of the tier or the vector holds the campaign the same way (design call N3941): its audit row names
+what they went from, and a sync beside it takes neither back."""
 from __future__ import annotations
+
+from datetime import timedelta
 
 import app.db.base as base
 from app.db import models as m
 from app.tests.campaign_delete_race_cases import _after, _audited, _client, at_once
-from app.tests.gophish_race_cases import STORE, Told
+from app.tests.gophish_race_cases import AT, STORE, Told
 from app.tests.local_runs import signed_in
 
 NEW = "9001"
@@ -107,7 +112,53 @@ def two_edits_at_once_leave_the_later_ones_number():
         assert _audited(told, "update_campaign") + _audited(told, "link_gophish") == 2
 
 
-CASES = [a_link_moved_during_a_sync_waits_for_it_and_leaves_no_old_rid,
+def _edit(told: Told, **change):
+    """Manage's edit of the campaign's tier or vector, to be called: the answer's status code."""
+    auth, _ = signed_in(told.tid, "operator")
+    return lambda: _client().patch(f"/api/v1/tenants/{told.tid}/manage/campaigns/{told.cid}", headers=auth,
+                                   json=change).status_code
+
+
+def _campaign(told: Told) -> tuple:
+    with base.SessionLocal() as s:
+        c = s.get(m.Campaign, told.cid)
+        return c.tier, c.attack_vector.value, c.external_ref, c.created_at
+
+
+def a_tier_changed_during_a_sync_stays_and_so_does_what_the_sync_wrote():
+    """The sync has read the campaign and dated it by its launch, and is about to store its event."""
+    told = Told()
+    with told.listed(launch_date=(AT - timedelta(hours=1)).isoformat()):
+        answers = at_once(told.sync, _edit(told, tier=3, attack_vector="attachment_download"), STORE)
+        want = (3, "attachment_download", told.ref, AT - timedelta(hours=1))
+        _expect_said((answers, _campaign(told)), (((1, 0), 200), want), "beside the sync")
+        _expect_said((told.sync(), _campaign(told)), ((0, 1), want), "the next sync")
+
+
+def two_changes_of_the_tier_at_once_name_what_each_of_them_changed():
+    """The first has read the campaign when the second comes, and ends before the first writes."""
+    told = Told()
+    answers = at_once(_edit(told, tier=3), _edit(told, tier=1), "SELECT campaigns.", _after)
+    with base.SessionLocal() as s:
+        said = sorted(row.detail["tier"] for row in s.query(m.AuditLog).filter_by(
+            tenant_id=told.tid, action="update_campaign"))
+    _expect_said((answers, said, _campaign(told)[0]), ((200, 200), [[1, 3], [2, 1]], 3), "the tier")
+
+
+def a_campaign_linked_while_its_vector_is_changed_does_not_become_mixed():
+    """No GoPhish campaign can be "mixed": the edit read the campaign before it had a number."""
+    told = Told()
+    with base.SessionLocal() as s:
+        s.get(m.Campaign, told.cid).external_ref = None
+        s.commit()
+    answers = at_once(_edit(told, attack_vector="mixed"), _relink(told, HOW[1]), "SELECT campaigns.", _after)
+    _expect_said((answers, _campaign(told)[:3]), ((422, 200), (2, "credential_harvest", NEW)), "the vector")
+
+
+CASES = [a_tier_changed_during_a_sync_stays_and_so_does_what_the_sync_wrote,
+         two_changes_of_the_tier_at_once_name_what_each_of_them_changed,
+         a_campaign_linked_while_its_vector_is_changed_does_not_become_mixed,
+         a_link_moved_during_a_sync_waits_for_it_and_leaves_no_old_rid,
          a_link_moved_before_a_webhooks_store_makes_it_ignored,
          a_link_moved_during_a_webhooks_store_waits_for_it_and_leaves_no_old_rid,
          a_webhook_during_the_edit_waits_for_it_and_is_ignored, two_edits_at_once_leave_the_later_ones_number]

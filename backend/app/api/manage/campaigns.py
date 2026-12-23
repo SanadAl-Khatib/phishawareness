@@ -144,13 +144,28 @@ def hold_to_relink(db: Session, tenant_id: str, campaign_id: str) -> m.Campaign:
     organisation's lock first, which a sync holds while it works on a campaign it found by its number; then
     the campaign's row, before its recipients', as a webhook takes them (gophish_webhook._still_linked).
     Without the two, the old number's rids and events were put back on the campaign once the edit had blanked
-    them (py-7; N3783). GoPhish is asked before: nobody waits here for its answer."""
+    them (py-7; N3783). GoPhish is asked before: nobody waits here for its answer.
+
+    An edit of the tier or the vector holds it too: what they go from is read here, so that the audit row
+    names it as it was, whatever other edit has just ended (N3941)."""
     lock_roster(db, tenant_id)
     c = (db.query(m.Campaign).populate_existing().filter_by(tenant_id=tenant_id, id=campaign_id)
          .with_for_update(key_share=True).first())
     if c is None:
         raise HTTPException(404, "campaign not found")
     return c
+
+
+def _refuse_mixed(c: m.Campaign, body: s.CampaignUpdate) -> None:
+    """422 when the edit would leave the campaign "mixed" and with a GoPhish number."""
+    linked = body.external_ref if body.external_ref is not None else c.external_ref
+    if linked and is_mixed(body.attack_vector or c.attack_vector):
+        raise HTTPException(422, MIXED_GOPHISH_ERROR)
+
+
+def _tier_and_vector(c: m.Campaign) -> dict:
+    """What of the campaign the scoring reads and an edit changes."""
+    return {"tier": c.tier, "attack_vector": _vec(c.attack_vector)}
 
 
 def write_or_gone(db: Session, campaign_id: str) -> None:
@@ -169,16 +184,15 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
     # a local run (Phase 9c, R7): no GoPhish link - not even "" - and its status, tier and vector its own
     refuse_edit(db, c, status=body.status, tier=body.tier, vector=body.attack_vector,
                 external_ref=body.external_ref)
-    linked = body.external_ref if body.external_ref is not None else c.external_ref
-    vector = body.attack_vector if body.attack_vector is not None else c.attack_vector
-    if linked and is_mixed(vector):
-        raise HTTPException(422, MIXED_GOPHISH_ERROR)
+    _refuse_mixed(c, body)
     launched = None
-    if body.external_ref is not None and body.external_ref != c.external_ref:
+    relinks = body.external_ref is not None and body.external_ref != c.external_ref
+    if relinks:
         launched = check_gophish_link(db, tenant_id, body.external_ref)
+    if relinks or body.tier is not None or body.attack_vector is not None:
         c = hold_to_relink(db, tenant_id, campaign_id)
-        if body.external_ref and is_mixed(body.attack_vector or c.attack_vector):       # it may be by now
-            raise HTTPException(422, MIXED_GOPHISH_ERROR)
+        _refuse_mixed(c, body)          # it may be by now
+    was = _tier_and_vector(c)
     if body.name is not None:
         c.name = body.name
     if body.tier is not None:
@@ -189,12 +203,14 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
         c.status = m.CampaignStatus(body.status)
     if body.scheduled_at is not None:
         c.scheduled_at = body.scheduled_at
-    if body.external_ref is not None and body.external_ref != c.external_ref:
+    if relinks and body.external_ref != c.external_ref:
         c.external_ref = body.external_ref
         forget_rids(db, c.id)     # they belonged to the previously linked campaign
         if launched and not predates(db, c, launched):
             c.created_at = launched       # its age counts from GoPhish's launch (N3774, N3862)
-    _audit(db, tenant_id, user.email, "update_campaign", {"id": campaign_id})
+    # the tier moves people's scores: what it and the vector changed from -> to, as an account's role (N3940)
+    changed = {field: [was[field], now] for field, now in _tier_and_vector(c).items() if now != was[field]}
+    _audit(db, tenant_id, user.email, "update_campaign", {"id": campaign_id, **changed})
     write_or_gone(db, campaign_id)
     # the answer is read before the commit, while the campaign's row is held: a delete waits for it
     db.refresh(c)
