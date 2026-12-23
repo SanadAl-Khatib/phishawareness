@@ -361,12 +361,14 @@ def _without_number(db, tenant_id: str, rids: set[str]) -> m.Campaign | None:
 def take_number_off(db, tenant_id: str, ext: str, launched: datetime | None, rids: set[str],
                     just_launched: bool = False) -> list[m.Campaign]:
     """GoPhish's number `ext` taken off our campaigns that are not its campaign of today (N3960): those older
-    than its launch (predates) that have a rid GoPhish does not list among its recipients' `rids`. One such
-    rid is enough: a webhook that came before this may have added some of the new campaign's. Where GoPhish
-    lists nobody, or ours has no rid - linked to another number by hand (recipients.forget_rids), or known
-    from before the rids were kept -, nothing tells the two apart, and it keeps its number. `just_launched`:
-    GoPhish has launched it this moment, so one of the two signs is enough. And every other campaign loses the
-    number when GoPhish lists the one that had it before (_without_number): that one has it again.
+    than its launch (predates), or dated more than a day after it - the connection leads to an older GoPhish
+    (N4021) -, that have a rid GoPhish does not list among its recipients' `rids`. One such rid is enough: a
+    webhook that came before this may have added some of the other campaign's. Where GoPhish lists nobody, or
+    ours has no rid - linked to another number by hand (recipients.forget_rids), or known from before the rids
+    were kept -, nothing tells the two apart, and it keeps its number. `just_launched`: GoPhish has launched
+    it this moment, so ours is no newer one, and one of the two other signs is enough. And every other
+    campaign loses the number when GoPhish lists the one that had it before (_without_number): that one has it
+    again.
 
     A campaign keeps all it has but its number. Under the organisation's lock, and its row written before any
     recipient's, as an edit of the link does it (manage.campaigns.hold_to_relink): a webhook that is storing
@@ -380,7 +382,8 @@ def take_number_off(db, tenant_id: str, ext: str, launched: datetime | None, rid
     back = _without_number(db, tenant_id, rids)
     off = [camp for camp in linked if camp.created_at != launched and (back is not None or (
         predates(db, camp, launched) or _has_others(db, camp, rids) if just_launched
-        else predates(db, camp, launched) and _has_others(db, camp, rids)))]
+        else (camp.created_at > launched + _CLOCKS_APART or predates(db, camp, launched))
+        and _has_others(db, camp, rids)))]
     for camp in off:
         camp.external_ref = None
     if back is not None:
@@ -389,15 +392,22 @@ def take_number_off(db, tenant_id: str, ext: str, launched: datetime | None, rid
     return off
 
 
-def hand_over(db, old: m.Campaign, camp: m.Campaign, rids: set[str], launched: datetime, actor: str) -> None:
-    """What was told of GoPhish's new campaign while `old` still had its number, moved to `camp`, its own
-    (N3961): by a webhook - which names the recipient's rid, or none for a send -, by the landing page's
-    script, and by the syncs of before this rule; these two are the person's whose row here has one of the new
-    rids. And the number's way from one to the other, in the audit log and the server's."""
+def hand_over(db, old: m.Campaign, camp: m.Campaign, rids: set[str], launched: datetime, actor: str,
+              events: set[tuple] | None = None) -> None:
+    """What was told of GoPhish's campaign while `old` still had its number, moved to `camp`, its own (N3961):
+    by a webhook - which names the recipient's rid, or none for a send -, by the landing page's script, and by
+    the syncs of before this rule; these two are the person's whose row here has one of its rids. What names
+    no rid is GoPhish's from its launch on, as long as `old` is the older of the two. Where `old` is the newer
+    one, that time says nothing - all of its own came after it -, and GoPhish's own list of the campaign's
+    events does: `events`, the kind and the time of each, None at a launch (N4022).
+
+    The rids go too, each with the person it is bound to: their address may have changed since (N4023). And
+    the number's way from one to the other, in the audit log and the server's."""
     _hold_targets(db, old.id)           # nothing of the page's is stored on it from here on
     e, t = m.InteractionEvent, m.CampaignTarget
     rows = {r.employee_id: r for r in db.query(t).populate_existing().filter_by(campaign_id=old.id)}
-    named = {who for who, r in rows.items() if r.gophish_rid in rids}
+    named = {who: r.gophish_rid for who, r in rows.items() if r.gophish_rid in rids}
+    is_newer = events is not None and old.created_at > launched
 
     def is_new(ev: m.InteractionEvent) -> bool:
         told = ev.event_metadata or {}
@@ -407,16 +417,16 @@ def hand_over(db, old: m.Campaign, camp: m.Campaign, rids: set[str], launched: d
             return False
         if rid := told.get("gophish_rid"):
             return rid in rids
-        if "ingest" in told:
-            return ev.employee_id in named and ev.occurred_at >= launched
-        return ev.occurred_at >= launched >= old.created_at     # a send names nobody: it is the later one's
+        if is_newer:
+            return (ev.event_type, ev.occurred_at) in events
+        return ev.occurred_at >= launched and ("ingest" not in told or ev.employee_id in named)
     moved = [ev for ev in db.query(e).filter(e.campaign_id == old.id, m.known_event_kinds(),
                                              e.occurred_at >= launched - _CLOCKS_APART) if is_new(ev)]
     for ev in moved:
         ev.campaign_id = camp.id
     db.flush()
     left = {who for (who,) in db.query(e.employee_id).filter_by(campaign_id=old.id).distinct()}
-    for who in named | {ev.employee_id for ev in moved}:
+    for who in {*named, *(ev.employee_id for ev in moved)}:
         row = rows.get(who)
         if row is None or row.gophish_rid and row.gophish_rid not in rids:
             continue                    # a recipient of the old one, by its own rid
@@ -425,6 +435,8 @@ def hand_over(db, old: m.Campaign, camp: m.Campaign, rids: set[str], launched: d
         else:
             db.delete(row)
     db.flush()                          # before the same rids are written on the new one's rows
+    _, people = _campaign_people(db, old.tenant_id, (), named)
+    record_recipients(db, camp, [(person, named[who]) for who, person in people.items()])
     db.add(m.AuditLog(tenant_id=old.tenant_id, actor=actor, action="unlink_gophish",
                       detail={"campaign": old.id, "external_ref": camp.external_ref, "linked_now": camp.id,
                               "events_moved": len(moved)}))
@@ -681,7 +693,8 @@ def _sync_campaigns(db, tenant: m.Tenant, out: dict) -> None:
             db.add(camp)
             db.flush()
         for other in others:
-            hand_over(db, other, camp, listed, launched, "gophish-sync")
+            hand_over(db, other, camp, listed, launched, "gophish-sync",
+                      {(et, at) for et, _, ev in timeline if (at := time_of(ev.get("time")))})
         out["campaigns_unlinked"] += len(others)
         redated, older = _date_by_launch(db, tenant_id, ext, launched)
         out["campaigns_redated"] += redated

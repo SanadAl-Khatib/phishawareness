@@ -20,7 +20,7 @@ manage/gophish.check_gophish_link). So:
   and report, and the send (N3124).
 * The GoPhish sync, webhook, launch, complete and delete reach a campaign only by its (organisation,
   external_ref), which a local run never has: it is made with none, and both paths that could give it one
-  refuse.
+  refuse. The webhook also by a recipient's rid, and leaves a local run's out there.
 
 A module of its own, not sim_runs.py: Manage's campaigns module imports it, and sim_runs imports Manage's
 common module - whose package imports the campaigns module (design call N3421).

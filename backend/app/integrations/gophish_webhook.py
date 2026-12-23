@@ -201,28 +201,34 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     # stores it normalised (audit H9) - an exact-case lookup dropped events.
     email = normalise_email(evt.get("email") or "")
 
-    campaign = linked_campaign(db, tenant_id, gp_campaign)
+    campaign, ref = linked_campaign(db, tenant_id, gp_campaign), gp_campaign
     # The recipient's rid names the person even after their address changed
     # in the directory (M6); the email is the fallback for a first event.
+    # And it names their campaign, whatever number that has by now: GoPhish
+    # gives a rid once. The GoPhish of before still tells of a campaign whose
+    # number is another one's here (gophish_sync.take_number_off; N4024). A
+    # local run's rid is ours, and no GoPhish tells of it.
     rid = _safe_rid(evt.get("details"))
     employee = None
     another_rid = False
-    if campaign is not None and rid:
-        target = db.query(m.CampaignTarget).filter_by(
-            campaign_id=campaign.id, gophish_rid=rid).first()
-        if target is not None:
-            employee = db.get(m.Employee, target.employee_id)
+    t = m.CampaignTarget
+    if rid:
+        c, e = m.Campaign, m.Employee
+        known = (db.query(c, e).populate_existing().join(t, t.campaign_id == c.id)
+                 .join(e, e.id == t.employee_id)
+                 .filter(t.tenant_id == tenant_id, t.gophish_rid == rid, ~c.sim_run.has()).first())
+        if known is not None:
+            campaign, employee = known
+            ref = campaign.external_ref
     if employee is None:
         employee = db.query(m.Employee).filter_by(
             tenant_id=tenant_id, email=email).first()
         # GoPhish gives a person one rid a campaign. One of this campaign's recipients who comes with another
         # comes from another campaign: a GoPhish set up anew counts from 1 again, and nothing has taken the
-        # number off ours yet. The next sync does, and brings the event (gophish_sync.take_number_off; N3962)
-        another_rid = bool(campaign is not None and employee is not None and rid
-                           and db.query(m.CampaignTarget.id).filter(
-                               m.CampaignTarget.campaign_id == campaign.id,
-                               m.CampaignTarget.employee_id == employee.id,
-                               m.CampaignTarget.gophish_rid.is_not(None)).first())
+        # number off ours yet. The next sync does, and brings the event (gophish_sync.take_number_off; N3962).
+        # The same rid is no other: this person's first two events came at the same moment (N4025)
+        another_rid = bool(campaign is not None and employee is not None and rid and db.query(t.id).filter(
+            t.campaign_id == campaign.id, t.employee_id == employee.id, t.gophish_rid != rid).first())
 
     if campaign is None or employee is None or another_rid:
         # Accept (200/202-style) so GoPhish doesn't retry-storm, but keep the
@@ -268,7 +274,7 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     #    a plain 200 (N3521). Any other database error is raised as before.
     campaign_id, employee_id = campaign.id, employee.id
     try:
-        answer = _store(db, campaign, gp_campaign, employee, rid, event_type, message, occurred_at)
+        answer = _store(db, campaign, ref, employee, rid, event_type, message, occurred_at)
     except (IntegrityError, StaleDataError):
         db.rollback()
         if (db.query(m.Campaign.id).filter_by(id=campaign_id).first()
@@ -291,8 +297,9 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
 RELINKED = {"status": "ignored", "reason": "its campaign was linked to another GoPhish campaign meanwhile"}
 
 
-def _still_linked(db: Session, campaign_id: str, ref: str) -> bool | None:
-    """Is the campaign, looked up by its number `ref`, still linked to it (py-7; N3783)? None: it is gone.
+def _still_linked(db: Session, campaign_id: str, ref: str | None) -> bool | None:
+    """Has the campaign still the number `ref` it was looked up with (py-7; N3783) - or none, when it was
+    known by a recipient's rid and its number is another one's by now (N4024)? None: it is gone.
 
     Postgres: its row is held until the commit, so that it stays so while the event is stored - FOR SHARE,
     which two webhooks hold at once and an edit of the link does not (manage.campaigns.hold_to_relink): that
@@ -304,7 +311,7 @@ def _still_linked(db: Session, campaign_id: str, ref: str) -> bool | None:
     return None if row is None else row.external_ref == ref
 
 
-def _store(db: Session, campaign: m.Campaign, ref: str, employee: m.Employee, rid: str | None,
+def _store(db: Session, campaign: m.Campaign, ref: str | None, employee: m.Employee, rid: str | None,
            event_type: str, message: str, occurred_at: datetime) -> dict | None:
     """The recipient on record and the event stored once, committed: the webhook's answer - RELINKED when the
     campaign has another number than `ref` by now, None when it or the recipient's row is gone (their campaign
