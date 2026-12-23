@@ -414,6 +414,68 @@ def test_two_records_are_not_compared(client, three, fake_pa):
     assert [a.split(":")[0] for a in _actions(_sync())] == ["remediation"]
 
 
+def _marked(uid) -> datetime:
+    """Ann has been High for 40 days and is marked for in-person awareness, here and there."""
+    now = datetime.now(timezone.utc)
+    with dbm.SessionLocal() as db:
+        user = db.get(m.PortalUser, uid)
+        user.elevated_since, user.inperson_escalated = now - timedelta(days=40), True
+        user.status = m.STATUS_FLAGGED
+        user.last_hrs, user.last_band = 60.0, "High"
+        user.last_campaigns_scored, user.last_campaigns_engaged = 3, 3
+        db.commit()
+    return now
+
+
+@pytest.fixture
+def tickets(monkeypatch):
+    sent = []
+    monkeypatch.setattr(rem.ticket, "raise_inperson_ticket",
+                        lambda db, user, days, reason: sent.append(user.email) or {"ok": True})
+    return sent
+
+
+def test_the_mark_for_in_person_awareness_goes_to_the_new_record(client, three, fake_pa, tickets):
+    """People-2 (N3847): PhishAwareness keeps the mark on the staff record, and a new record has none. The
+    account kept it, so nothing set it again while Ann stayed High: the console never showed her mark."""
+    now = _marked(three[ANN])
+    _imported_again(fake_pa, risk_floor=35.0)
+    fake_pa.set_state(ANN, hrs=60, campaigns=3, engaged=3)
+    assert _actions(_sync(now)) == ["record_changed", "inperson_marked_again"]
+    her = fake_pa.emps[ANN]
+    assert her["needs_inperson_awareness"] is True and "for 40 days" in her["inperson_reason"]
+    assert (_user().inperson_escalated, _user().status, tickets) == (True, m.STATUS_FLAGGED, [])
+    assert _actions(_sync(now + timedelta(minutes=5))) == []
+    # and it goes, on both sides, when she is no longer High
+    fake_pa.set_state(ANN, hrs=20, campaigns=3, engaged=3)
+    assert _actions(_sync(now + timedelta(days=1))) == ["inperson_cleared"]
+    assert her["needs_inperson_awareness"] is False and _user().inperson_escalated is False
+
+
+def test_a_mark_that_did_not_arrive_is_tried_again_an_hour_later(client, three, fake_pa, tickets, monkeypatch):
+    now = _marked(three[ANN])
+    _imported_again(fake_pa, risk_floor=35.0)
+    fake_pa.set_state(ANN, hrs=60, campaigns=3, engaged=3)
+    real, asked = pa.set_inperson_flag, []
+
+    def down(db, pid, on, reason=None):
+        asked.append(pid)
+        raise pa.PAError("no answer")
+    monkeypatch.setattr(pa, "set_inperson_flag", down)
+    assert _actions(_sync(now)) == ["record_changed", "inperson_pending"]
+    assert _actions(_sync(now + timedelta(minutes=5))) == ["inperson_pending"] and len(asked) == 1
+    assert _user().inperson_escalated is True                         # what the portal knows stays
+    monkeypatch.setattr(pa, "set_inperson_flag", real)
+    assert _actions(_sync(now + timedelta(hours=2))) == ["inperson_marked_again"] and tickets == []
+
+
+def test_an_older_phishawareness_that_sends_no_mark_is_not_asked(client, three, fake_pa, tickets):
+    now = _marked(three[ANN])
+    fake_pa.set_state(ANN, hrs=60, campaigns=3, engaged=3)
+    del fake_pa.emps[ANN]["needs_inperson_awareness"]
+    assert _actions(_sync(now)) == []
+
+
 @pytest.mark.parametrize("others,closed", [(1, False), (3, True)])
 def test_a_relinked_person_counts_as_missing_beside_a_removed_one(client, three, fake_pa, others, closed):
     """Bob has a new record, Cat is gone. Of three people that is most, and nobody is closed in that sync:

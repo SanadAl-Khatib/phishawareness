@@ -285,7 +285,8 @@ address has a new staff record in PhishAwareness under another name, the account
 counts as a new person's: the onboarding and the policy acknowledgements start
 again as well, and the modules the person before had open go. A new record under
 the same name, which everybody gets when a roster is deleted and imported
-afresh, is only linked: nobody has to do anything.
+afresh, is only linked: nobody has to do anything, and a mark for in-person
+awareness is set on the new record again.
 
 ## 4. The remediation / escalation policy
 

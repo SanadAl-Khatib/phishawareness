@@ -278,7 +278,10 @@ def _relink(db, user, sig: dict, *, actor=None) -> None:
     """The same person under another record: the account is linked to it, on
     the record, and nothing that is theirs changes. The score is the new
     record's from here on, not compared with the old one's: each record
-    counts its own campaigns, and the difference is no failure."""
+    counts its own campaigns, and the difference is no failure. That holds
+    when the old campaigns are back on the new record by now. When a sync here
+    comes first, it keeps 0, and at the next one they count as new: one module
+    too many. A campaign deleted and synced again does the same."""
     leavers.on_record(db, user, "roster_record_changed", actor=actor, record_before=user.pa_employee_id,
                       record=sig["employee_id"])
     _apply_snapshot(user, sig)
@@ -531,9 +534,13 @@ def _next_remediation_module(db, user):
 # ticket went out or may have (or ticketing is off); otherwise nothing changes locally
 # and the next sync tries again - it used to be recorded regardless, so a
 # failed flag or ticket was never retried (audit M2).
+def _why_inperson(user, days: int) -> str:
+    return (f"Stuck {user.last_band} for {days} days despite automated "
+            f"remediation (HRS {user.last_hrs}).")
+
+
 def _escalate_inperson(db, user, days: int, pa_flagged: bool = False) -> bool:
-    reason = (f"Stuck {user.last_band} for {days} days despite automated "
-              f"remediation (HRS {user.last_hrs}).")
+    reason = _why_inperson(user, days)
     _save_before_calling_out(db)
     if user.pa_employee_id and not pa_flagged:
         try:
@@ -554,6 +561,18 @@ def _escalate_inperson(db, user, days: int, pa_flagged: bool = False) -> bool:
         return False
     user.inperson_escalated = True
     user.status = m.STATUS_FLAGGED
+    return True
+
+
+def _mark_again(db, user, days: int) -> bool:
+    """The mark is here and not in PhishAwareness, which keeps it on the staff record: the person has a new
+    one (_relink). It is set there again. No second ticket (N3847)."""
+    _save_before_calling_out(db)
+    try:
+        pa.set_inperson_flag(db, user.pa_employee_id, True, _why_inperson(user, days))
+    except pa.PAError as e:
+        log.warning("the in-person mark of %s was not set again (%s)", mask(user.email), pa.describe(e))
+        return False
     return True
 
 
@@ -736,17 +755,20 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
         if user.elevated_since is None:
             user.elevated_since = now
         days = (now - user.elevated_since).days
-        if days >= inperson_days(db) and not user.inperson_escalated:
+        # False alone: a PhishAwareness that sends no mark says nothing about it
+        lost = user.inperson_escalated and sig.get("needs_inperson_awareness") is False
+        if lost or (days >= inperson_days(db) and not user.inperson_escalated):
             last = user.escalation_attempted_at
             if last is not None and now - last < _ESCALATION_RETRY:
                 res["actions"].append("inperson_pending")        # not every sync
             else:
                 user.escalation_attempted_at = now
-                done = _escalate_inperson(
+                done = _mark_again(db, user, days) if lost else _escalate_inperson(
                     db, user, days, pa_flagged=bool(sig.get("needs_inperson_awareness")))
                 if done:
                     user.escalation_attempted_at = None
-                res["actions"].append("inperson_escalated" if done else "inperson_pending")
+                res["actions"].append(("inperson_marked_again" if lost else "inperson_escalated") if done
+                                      else "inperson_pending")
     else:
         if user.elevated_since is not None:
             user.elevated_since = None
