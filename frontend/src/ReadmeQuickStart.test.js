@@ -8,7 +8,7 @@ import { flat, isThere, part, read } from "./test/documents.js";
 
 const README = "README.md";
 const UI = "frontend/src/components";
-const start = () => part(README, "## Quick start - Windows (one click)");
+const start = () => part(README, "## Quick start on Windows");
 
 test("no demo account and no button that is not there", () => {
   expect(flat(read(README))).not.toMatch(/Create demo organi[sz]ation|demo accounts? it prints/i);
@@ -21,7 +21,7 @@ test("no demo account and no button that is not there", () => {
 
 test("the first start: the setup code, the setup screen, the link and the two steps", () => {
   const text = start();
-  expect(text).toContain("the API window prints a one-time **setup code**");
+  expect(text).toContain("the API window prints a one-time setup code");
   expect(read("Start-PhishAwareness.bat")).toMatch(/the API window prints a one-time\r\necho +SETUP CODE/);
   expect(read("backend/app/accounts/setup.py")).toContain('f"Setup code:  {code}"');
   expect(text).toContain("enter it under **Set up PhishAwareness**");
@@ -32,6 +32,24 @@ test("the first start: the setup code, the setup screen, the link and the two st
     /"MAIL_OUTBOX_DIR", str\(Path\(__file__\)\.resolve\(\)\.parents\[1\] \/ "mail_outbox"\)\)/);
   expect(text).toContain("**Set up two-step sign-in**");
   expect(read(`${UI}/SetUpTwoStep.jsx`)).toContain('title="Set up two-step sign-in"');
+});
+
+test("setup.bat: Python and Node.js by winget, GoPhish by its own address and only as GoPhish published it", () => {
+  const setup = read("setup.ps1");
+  expect([...setup.matchAll(/winget install --id (\S+)/g)].map((found) => found[1])).toEqual(["Python.Python.3.12",
+    "OpenJS.NodeJS.LTS"]);
+  const text = start();
+  expect(text).toContain("It installs Python 3.12 and Node.js with `winget` if they are missing.");
+  expect(text).toContain("It downloads GoPhish from its project on GitHub and unpacks it only if the file has the SHA-256 "
+    + "that GoPhish published.");
+  expect(setup).toContain("https://github.com/gophish/gophish/releases/download/");
+  // compared before anything is unpacked, and a value is there to compare with
+  expect(setup).toMatch(/\$sha256 = '[0-9a-f]{64}'/);
+  expect(setup.indexOf("if ($came -ne $sha256)")).toBeGreaterThan(-1);
+  expect(setup.indexOf("Expand-Archive")).toBeGreaterThan(setup.indexOf("if ($came -ne $sha256)"));
+  // the way to the email of step 5: a click from the console's page comes from another address, and is refused
+  expect(read("backend/app/api/routes_dev.py")).toContain('h.get("sec-fetch-site", "none") in ("none", "same-origin")');
+  expect(text).toContain("the server refuses a click on the setup page's own link to it");
 });
 
 test("the sample data: the button, the page it is on, how much it makes - and no account", () => {

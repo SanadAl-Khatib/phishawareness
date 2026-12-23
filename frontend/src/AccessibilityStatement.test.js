@@ -678,5 +678,5 @@ test("both guides and the README's list of documents lead to it", () => {
   const link = "`docs/ACCESSIBILITY.md`";
   expect(read("docs", "Administration.md")).toContain(link);
   expect(read("docs", "PORTAL_GUIDE.md")).toContain(link);
-  expect(read("README.md")).toMatch(/\n\| `docs\/ACCESSIBILITY\.md` \| [^|\n]+ \|\n/);
+  expect(read("README.md")).toMatch(/\n\| \[`docs\/ACCESSIBILITY\.md`\]\(docs\/ACCESSIBILITY\.md\) \| [^|\n]+ \|\n/);
 });

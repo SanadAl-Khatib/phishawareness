@@ -33,13 +33,13 @@ test("no statement says any more that nothing here writes a lure", () => {
 
 test("the README says the two ways, and the limits of a local run are the code's", () => {
   const scope = part(README, "## Scope & the safety boundary");
-  expect(scope).toContain("**Real mailboxes: only through GoPhish.**");
+  expect(scope).toContain("### Real mailboxes: only through GoPhish");
   expect(scope).toContain(`at most ${number(RUNS, "MAX_PEOPLE")} active people`);
   for (const domain of words(RUNS, "RESERVED_DOMAINS")) expect(scope, domain).toContain(`\`${domain}\``);
   expect(scope).toContain("`AI_DRAFTS=off`");
   expect(scope).toContain("(`SECURITY.md`, section 5)");
   expect(read("SECURITY.md")).toContain("\n## 5. ");
-  expect(part(README, "## What's built")).toMatch(/\| Local runs \(Phase 9c\) \|[^|]*Claude[^|]*`Start-Demo\.bat`[^|]*\| Prototype \|/);
+  expect(part(README, "## What's built")).toMatch(/\| Local runs \|[^|]*Claude[^|]*`Start-Demo\.bat`[^|]*\| Prototype \|/);
   expect(isThere("Start-Demo.bat")).toBe(true);
 });
 
@@ -49,7 +49,7 @@ test("the README says the two ways, and the limits of a local run are the code's
 test("what a target types: what our own ways in keep is code, and what a script of one's own attaches is said", () => {
   const scope = part(README, "## Scope & the safety boundary");
   expect(scope).not.toContain("Nothing a target types is kept");
-  expect(scope).toContain("**What a target types is not sent by our pages, nor kept.**");
+  expect(scope).toContain("What a target types is not sent by our pages, nor kept.");
   // each way in of ours keeps where an event came from, and nothing else beside its kind, time and seconds
   expect(read("backend/app/integrations/recipients.py")).toContain('event_metadata={"source": source}))');
   const kept = one("backend/app/integrations/gophish_webhook.py", /event_metadata=(\{[^}]*\})/);

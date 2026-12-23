@@ -187,7 +187,8 @@ test("the root .env.example calls the server's default - the blend - the default
 
 test("the README names the 180-day half-life", () => {
   const readme = read("README.md");
-  expect(readme).toContain("\n3. **Decayed aggregate** - a 180-day half-life, normalised to 0-100 and banded\n");
+  expect(readme.replace(/\s+/g, " ")).toContain(" 3. Decayed aggregate. A campaign's weight halves every 180 days "
+    + "(a 180-day half-life).");
   expect(readme).not.toMatch(/90-day half-life/);
 });
 
