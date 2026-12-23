@@ -21,7 +21,7 @@ import threading
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import object_session
 
 from app import leavers, sessions, ticket
@@ -32,6 +32,7 @@ from app.db import NulInText
 from app.leavers import looks_misbound
 from app.logging_config import one_line
 from app.mail.mailer import mask
+from app.timeutil import AHEAD
 
 log = logging.getLogger(__name__)
 
@@ -287,8 +288,9 @@ def _start_as_new(db, user, sig: dict) -> dict:
     """The account is another person's from now on: they start as after an
     activation - the onboarding again, no policy read yet, the score as
     PhishAwareness has theirs now with nothing before it to compare, none of
-    the old person's weeks at High or marks. The training done stays in the
-    list. What it took, for the record."""
+    the old person's weeks at High or marks, and none of the modules they had
+    open: "After a phishing failure" was theirs (N3848). The training done
+    stays in the list. What it took, for the record."""
     withdrawn = db.execute(select(m.PolicyAck, m.Policy.title)
                            .join(m.Policy, m.Policy.id == m.PolicyAck.policy_id)
                            .where(m.PolicyAck.user_id == user.id)
@@ -299,6 +301,13 @@ def _start_as_new(db, user, sig: dict) -> dict:
                                            for ack, title in withdrawn]}
     for ack, _ in withdrawn:
         db.delete(ack)
+    unfinished = outstanding_assignments(db, user)
+    done["modules_withdrawn"] = [a.module.title for a in unfinished]
+    db.execute(delete(m.ExamAttempt).where(m.ExamAttempt.assignment_id.in_([a.id for a in unfinished]))
+               .execution_options(synchronize_session=False))       # they hang on the assignment
+    for a in unfinished:
+        db.delete(a)
+    db.flush()
     user.onboarded_at = user.elevated_since = user.escalation_attempted_at = None
     user.inperson_escalated = False
     _apply_snapshot(user, sig)
@@ -343,10 +352,22 @@ def _changes_hands(db, user, sig: dict, now: datetime, res: dict) -> None:
     leavers.tell_the_mailbox(user.email, new_record=another)
 
 
+def _finished_by_another(db, user):
+    """Was a module finished by the person who had the account before (_start_as_new)? Asked of its status
+    and its end. It stays in the list, but it is no training of the person there now (N3849). A change of
+    hands recorded while the clock was ahead says nothing: their own training would count as the other's."""
+    row = m.PortalAuditLog
+    since = db.execute(select(func.max(row.at)).where(
+        row.subject_id == user.id, row.action == "account_reset_new_record",
+        row.at <= _now() + AHEAD)).scalar()
+    return lambda status, at: since is not None and status == "completed" and (at is None or at <= since)
+
+
 def _all_onboarding_done(db, user) -> bool:
-    ob = (db.query(m.Assignment)
-          .filter_by(user_id=user.id, reason=m.REASON_ONBOARDING).all())
-    return bool(ob) and all(a.status == "completed" for a in ob)
+    before = _finished_by_another(db, user)
+    ob = [a.status for a in db.query(m.Assignment).filter_by(user_id=user.id, reason=m.REASON_ONBOARDING)
+          if not before(a.status, a.completed_at)]
+    return bool(ob) and all(status == "completed" for status in ob)
 
 
 def _complete_onboarding(db, user) -> None:
@@ -420,6 +441,8 @@ def _mend_onboarding(db, user, now: datetime, res: dict) -> None:
                        .where(m.Assignment.user_id == user.id,
                               or_(m.Assignment.reason == m.REASON_ONBOARDING,
                                   m.Module.kind == m.KIND_ONBOARDING))).all()
+    before = _finished_by_another(db, user)
+    given = [(status, at) for status, at in given if not before(status, at)]
     if not given:
         modules = _onboarding_modules(db)
         for mod in modules:

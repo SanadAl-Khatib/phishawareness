@@ -133,6 +133,59 @@ def test_a_module_made_later_reaches_who_had_none(client, fake_pa, floors):
     assert r.json()["user"]["status"] == "active" and floors == [35.0]
 
 
+def _passes_to_noor(fake_pa):
+    """Ann finished her onboarding; her address has another person's record now."""
+    _all_done()
+    _set(onboarded_at=m._now() - timedelta(days=9), status=m.STATUS_ACTIVE, full_name="Ann Smith")
+    fake_pa.emps[ANN].update(employee_id="pa-noor", full_name="Noor Newcomer", risk_floor=None)
+
+
+def test_the_onboarding_of_the_person_before_is_not_the_new_persons(client, fake_pa, floors):
+    """People-4 (N3849): no onboarding module is active when the address changes hands. Ann's finished one
+    made Noor a trained employee, and a module made later never reached her."""
+    make_employee(fake_pa, ANN)
+    _passes_to_noor(fake_pa)
+    _onboarding(active=False)
+    for later in (timedelta(0), timedelta(hours=1)):
+        out = _sync(later)
+        assert "no_onboarding_module" in _actions(out) and out["no_onboarding_module"] == 1
+        assert _ann().status == m.STATUS_ONBOARDING and _ann().onboarded_at is None and floors == []
+    _onboarding(active=True)
+    assert _actions(_sync()) == ["onboarding_given"]
+
+
+def test_nor_does_another_module_of_the_new_persons_end_it(client, fake_pa, floors):
+    """The same by the other way: whatever Noor finishes, "all of her onboarding" was Ann's."""
+    uid = make_employee(fake_pa, ANN)
+    _passes_to_noor(fake_pa)
+    _onboarding(active=False)
+    _sync(timedelta(0))
+    with dbm.SessionLocal() as db:
+        user = db.get(m.PortalUser, uid)
+        a = m.Assignment(user_id=uid, reason=m.REASON_FAILURE, status="completed", completed_at=m._now(),
+                         module_id=db.query(m.Module).filter_by(kind=m.KIND_REMEDIATION).first().id)
+        db.add(a)
+        db.commit()
+        rem.on_module_completed(db, user, a)
+    assert _ann().onboarded_at is None and floors == []
+
+
+def test_her_own_onboarding_counts_whatever_the_clock_did(client, fake_pa, floors):
+    """The address changed hands while the server's clock was a month ahead; it is right again when Noor
+    finishes: her onboarding is not taken for one of the person before."""
+    uid = make_employee(fake_pa, ANN)
+    _passes_to_noor(fake_pa)
+    _sync(timedelta(0))
+    with dbm.SessionLocal() as db:
+        db.query(m.PortalAuditLog).filter_by(action="account_reset_new_record").update(
+            {"at": m._now() + timedelta(days=30)})
+        [a] = db.query(m.Assignment).filter_by(user_id=uid, status="assigned")
+        a.status, a.completed_at = "completed", m._now()
+        db.commit()
+        rem.on_module_completed(db, db.get(m.PortalUser, uid), a)
+    assert _ann().status == m.STATUS_ACTIVE and floors == [35.0]
+
+
 def test_the_administrator_is_told_that_somebody_waits(client, fake_pa, monkeypatch, caplog):
     """Nobody is called trained who had no training: they wait, and it is said."""
     monkeypatch.setattr(logging.getLogger("app"), "propagate", True)

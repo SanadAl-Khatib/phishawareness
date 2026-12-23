@@ -282,10 +282,10 @@ work, because the address may belong to a new colleague by then. The mailbox
 gets a notice that says what to do: choose **Forgot password?** on the sign-in
 page, then set two-step sign-in up again. Finished training stays. If the
 address has a new staff record in PhishAwareness under another name, the account
-counts as a new person's, and the onboarding and the policy acknowledgements
-start again as well. A new record under the same name, which everybody gets when
-a roster is deleted and imported afresh, is only linked: nobody has to do
-anything.
+counts as a new person's: the onboarding and the policy acknowledgements start
+again as well, and the modules the person before had open go. A new record under
+the same name, which everybody gets when a roster is deleted and imported
+afresh, is only linked: nobody has to do anything.
 
 ## 4. The remediation / escalation policy
 

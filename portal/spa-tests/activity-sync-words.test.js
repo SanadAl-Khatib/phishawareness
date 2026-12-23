@@ -59,14 +59,21 @@ describe("what the sync did to an account", () => {
                     acknowledgements_withdrawn: [{ policy: "Clean desk", at: "2026-12-01T09:00:00+00:00" }] };
     expect(await words(row("account_reset_returned", done), row("account_reset_new_record", given),
                        row("account_reset_new_record", { ...given, name_before: null, acknowledgements_withdrawn: [] }),
-                       row("account_reset_new_record", { ...given, acknowledgements_withdrawn: [{}, {}] }))).toEqual([
+                       row("account_reset_new_record", { ...given, acknowledgements_withdrawn: [{}, {}] }),
+                       row("account_reset_new_record", { ...given, modules_withdrawn: ["Spotting phishing", "Reporting"] }),
+                       row("account_reset_new_record", { ...given, acknowledgements_withdrawn: [],
+                                                         modules_withdrawn: ["Reporting"] }))).toEqual([
       "Closed account opened again: the old password and authenticator app no longer work",
       "Account given to a new person, it was Ann Lee's: the old password and authenticator app no longer work, and the "
         + "onboarding starts again - 1 policy acknowledgement withdrawn",
       "Account given to a new person: the old password and authenticator app no longer work, and the onboarding starts "
         + "again",
       "Account given to a new person, it was Ann Lee's: the old password and authenticator app no longer work, and the "
-        + "onboarding starts again - 2 policy acknowledgements withdrawn"]);
+        + "onboarding starts again - 2 policy acknowledgements withdrawn",
+      "Account given to a new person, it was Ann Lee's: the old password and authenticator app no longer work, and the "
+        + "onboarding starts again - 1 policy acknowledgement and 2 open modules withdrawn",
+      "Account given to a new person, it was Ann Lee's: the old password and authenticator app no longer work, and the "
+        + "onboarding starts again - 1 open module withdrawn"]);
   });
 
   test("linked to a new staff record: by the sync, or by the person's own link", async () => {

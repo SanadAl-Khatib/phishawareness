@@ -506,10 +506,11 @@ const Adm = (() => {
       return text+(said(d.address) ? ', '+d.address : '')+': the account stays open under the old one';
     }
     if(r.action==='account_reset_new_record'){
-      const gone=Array.isArray(d.acknowledgements_withdrawn) ? d.acknowledgements_withdrawn.length : 0;
+      const gone=[[d.acknowledgements_withdrawn, 'policy acknowledgement'], [d.modules_withdrawn, 'open module']]
+        .filter(([list])=>Array.isArray(list) && list.length).map(([list, one])=>some(list.length, one)).join(' and ');
       return text+(said(d.name_before) ? ', it was '+d.name_before+"'s" : '')
         +': the old password and authenticator app no longer work, and the onboarding starts again'
-        +(gone ? ' - '+some(gone, 'policy acknowledgement')+' withdrawn' : '');
+        +(gone ? ' - '+gone+' withdrawn' : '');
     }
     if(String(r.action).startsWith('account_closed_') && Number.isInteger(d.sessions_ended) && d.sessions_ended>0){
       return text+' - '+some(d.sessions_ended, 'sign-in')+' ended';

@@ -205,6 +205,57 @@ def test_the_old_persons_score_and_marks_are_not_the_new_persons(client, three, 
     assert (user.last_band, user.last_campaigns_engaged) == ("High", 3)
 
 
+def _with_open_work(uid) -> None:
+    """Of Ann's: a module after a phishing failure, half watched, its exam failed once; one for a policy; and
+    a lesson she finished."""
+    with dbm.SessionLocal() as db:
+        ladder = db.query(m.Module).filter_by(kind=m.KIND_REMEDIATION).order_by(m.Module.level).all()
+        failure = m.Assignment(user_id=uid, module_id=ladder[0].id, reason=m.REASON_FAILURE,
+                               status="in_progress", watched_seconds=500, attempts=1, failed_attempts=1)
+        db.add_all([failure, m.Assignment(user_id=uid, module_id=ladder[1].id, reason=m.REASON_POLICY),
+                    m.Assignment(user_id=uid, module_id=ladder[1].id, reason=m.REASON_FAILURE,
+                                 status="completed", completed_at=T0)])
+        db.flush()
+        db.add(m.ExamAttempt(assignment_id=failure.id, user_id=uid, module_id=ladder[0].id, score=0.2,
+                             passed=False))
+        db.commit()
+
+
+def test_the_old_persons_open_modules_do_not_go_to_the_new_person(client, three, fake_pa):
+    """People-3 of the check of the fixes (N3848): Noor got Ann's module "after a phishing failure" with the
+    minutes Ann had watched. The failed exam hangs on it: it goes first, or the whole sync stops there."""
+    _with_open_work(three[ANN])
+    _with_open_work(three[BOB])
+    _another_record(fake_pa)
+    out = _sync()
+    assert "new_record" in _actions(out) and _actions(out, BOB) == []
+    with dbm.SessionLocal() as db:
+        rows = [(a.reason, a.status, a.watched_seconds) for a in db.query(m.Assignment).filter_by(
+            user_id=three[ANN]).order_by(m.Assignment.status, m.Assignment.reason)]
+        [reset] = db.query(m.PortalAuditLog).filter_by(action="account_reset_new_record")
+    assert rows == [(m.REASON_ONBOARDING, "assigned", 0), (m.REASON_ONBOARDING, "completed", 0),
+                    (m.REASON_FAILURE, "completed", 0)]
+    assert _count(m.ExamAttempt, three[ANN]) == 0 and _count(m.ExamAttempt, three[BOB]) == 1
+    assert len(reset.detail["modules_withdrawn"]) == 2
+    token = _by_the_mailbox()["session"]
+    todo = client.get("/api/portal/assignments", headers=auth(token)).json()
+    assert [a["reason"] for a in todo if a["status"] != "completed"] == ["onboarding"]
+
+
+def test_a_half_done_onboarding_starts_again_for_the_new_person(client, three, fake_pa):
+    with dbm.SessionLocal() as db:
+        user = db.get(m.PortalUser, three[ANN])
+        user.onboarded_at, user.status = None, m.STATUS_ONBOARDING
+        for a in db.query(m.Assignment).filter_by(user_id=three[ANN]):
+            a.status, a.completed_at, a.watched_seconds = "in_progress", None, 400
+        db.commit()
+    _another_record(fake_pa)
+    _sync()
+    with dbm.SessionLocal() as db:
+        [a] = db.query(m.Assignment).filter_by(user_id=three[ANN])
+        assert (a.reason, a.status, a.watched_seconds) == (m.REASON_ONBOARDING, "assigned", 0)
+
+
 def test_two_people_whose_addresses_were_swapped_both_start_anew(client, three, fake_pa):
     """Each account now stands for the other person: neither may open it with what they knew."""
     ann, bob = fake_pa.emps[ANN], fake_pa.emps[BOB]
@@ -511,7 +562,7 @@ def test_the_administrators_can_read_what_was_reset_and_why(client, three, fake_
     assert ann["detail"] == {
         "sessions_ended": 1, "had_two_step": True, "devices_forgotten": 2, "was_closed": False,
         "name_before": "Ann Smith", "record_before": f"pa-{ANN}", "record": f"pa-new-{ANN}",
-        "acknowledgements_withdrawn": [{"policy": title, "at": T0.isoformat()}]}
+        "acknowledgements_withdrawn": [{"policy": title, "at": T0.isoformat()}], "modules_withdrawn": []}
     assert bob["action"] == "account_reset_returned"
     assert bob["detail"] == {"sessions_ended": 0, "had_two_step": True, "devices_forgotten": 1}
 
