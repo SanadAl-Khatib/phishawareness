@@ -32,6 +32,15 @@ def test_secrets_are_forwarded_without_insecure_defaults():
     assert "dev-only-change-me" not in text and "phish:phish" not in text
 
 
+def test_the_example_file_beside_it_says_what_the_encryption_key_protects():
+    """docs-10 of the final security review: it spoke of the integrations' secrets alone, and whoever let the
+    key go lost every authenticator key with it (chat 76)."""
+    text = " ".join((COMPOSE.parent / ".env.example").read_text(encoding="utf-8").replace("#", " ").split())
+    assert ("It encrypts every secret in the database: those of the integrations, the Claude key and "
+            "everybody's authenticator key.") in text
+    assert "without it nobody's sign-in code can be checked" in text
+
+
 def test_postgres_credentials_come_from_env_and_stay_local():
     db = _services()["db"]
     assert db["environment"]["POSTGRES_PASSWORD"].startswith("${POSTGRES_PASSWORD:?")
