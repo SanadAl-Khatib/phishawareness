@@ -227,7 +227,9 @@ a person's row:
   were sent to; the next sync then brings what GoPhish has of that address. For
   the same reason a new colleague who gets a removed person's address gets that
   person's GoPhish results at the next sync. Delete the old campaigns in GoPhish
-  before you add the colleague.
+  before you add the colleague. The same happens when a colleague already has an
+  address that the removed person had earlier. Then use **Mark departed** instead
+  of Remove, or delete the old campaigns in GoPhish first.
 
 The page has no form for changing a person's details, and a service token cannot
 change them either. Import them again with the new ones, or let the directory

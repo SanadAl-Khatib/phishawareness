@@ -587,7 +587,7 @@ HMAC-SHA256 of the address and of the ids GoPhish gave them, so that a GoPhish
 sync does not bring them back. A change of a person's address leaves such a mark
 of the earlier one. Whoever can read the database can test an address they guess
 against a mark. Somebody who was removed under a version from before 23 December
-2026 has no mark, and the next sync can bring them back once. Five kinds of
+2026 has no mark, and the next sync can bring them back once. Six kinds of
 entries hold a person's address itself, and keep it after the person was deleted:
 
 - that of a person added by hand;
@@ -596,7 +596,8 @@ entries hold a person's address itself, and keep it after the person was deleted
 - that of an alert about somebody's sign-in to a portal;
 - that of an "Allow until" on the portal that was wider than its entry;
 - that of a wrong code an administrator typed on the portal, before the reset of
-  an employee's two-step sign-in or an "Allow until" for all countries.
+  an employee's two-step sign-in or an "Allow until" for all countries;
+- that of two records of the same address, which an upgrade made into one.
 
 ### SQL, CSV and LDAP
 

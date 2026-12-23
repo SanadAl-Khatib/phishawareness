@@ -130,6 +130,9 @@ def test_whom_a_sync_does_not_add():
     of_the_roster = _flat("docs", "Administration.md")
     assert "add them again, with the address the campaigns were sent to" in of_the_roster
     assert "Delete the old campaigns in GoPhish before you add the colleague." in of_the_roster
+    assert ("The same happens when a colleague already has an address that the removed person had earlier. "
+            "Then use **Mark departed** instead of Remove, or delete the old campaigns in GoPhish "
+            "first.") in of_the_roster
     assert "adds people who are missing, but nobody who was removed from the list." in GOPHISH
 
 
@@ -172,8 +175,18 @@ def test_when_a_sync_takes_a_number_off_and_when_it_cannot():
     assert ("results from more than a day before the new launch, and recipients whose ids GoPhish does not "
             "list") in part
     assert "keeps its results, its people, its date and its tier" in part
+    assert ("dated more than a day after the launch in GoPhish and has recipients whose ids GoPhish does not "
+            "list") in part
     assert "`unlink_gophish`" in part and "set up anew within a day of the old campaign" in part
-    assert "If you connect the old GoPhish again, its campaigns get their numbers back" in part
+    assert "launched from the console and no event of it was ever stored here" in part
+    assert "unless the sync broke off" in part and "number" not in gophish_sync.STOPPED_AFTER
+    assert ("If you connect the old GoPhish again, its campaigns get their numbers back at the next **Sync "
+            "now**, as long as a sync or a launch took them off.") in part
+    assert ('for the newer campaign with `{"external_ref": ""}`, then for the old one with its old '
+            "number") in part
+    assert "names the recipient's id, so it is stored on the old campaign" in part
+    assert "What the landing page's script tells waits one day at most" in part
+    assert recipients.PENDING_TTL == timedelta(days=1)
     assert "section 4" in gophish_sync.DATE_KEPT and "Take the number off" not in gophish_sync.DATE_KEPT
     source = inspect.getsource(gophish_webhook)
     assert 'reasons.append("another_rid")' in source

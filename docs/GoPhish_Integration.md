@@ -140,7 +140,8 @@ An event is left out in the same way, with the reason `another_rid`, when it
 names another GoPhish id for a person than the one this campaign has for them.
 GoPhish gives a person one id in a campaign, so the event belongs to another
 campaign with the same number: one of a GoPhish that was set up anew (below).
-**Sync now** brings that event too.
+**Sync now** brings that event too, when the platform is connected to the
+GoPhish that told it.
 
 ### The date of a linked campaign
 
@@ -167,15 +168,34 @@ GoPhish's campaign gets one of its own, or the one you made for that number in
 **Manage > Campaigns**. What the webhook and the landing page had already told
 of the new campaign goes there with the number.
 
-The line after **Sync now** says how many campaigns have lost their number, and
-the audit log has an entry `unlink_gophish` for each. A launch from the console
-does the same at once, and its answer names the old campaign. If you connect the
-old GoPhish again, its campaigns get their numbers back at the next **Sync
-now**.
+What the landing page's script tells waits one day at most for the recipient's
+id. So press **Sync now** within a day of every campaign that was started in
+GoPhish itself, or those signals are lost.
 
-In two cases the ids do not tell which campaign it is. It then keeps its number
-and its date, the line after **Sync now** counts it among those that kept their
-date, and the server log names the number:
+It works the other way round too, when you connect an older GoPhish after the
+new one. A campaign here loses its number when it is dated more than a day after
+the launch in GoPhish and has recipients whose ids GoPhish does not list. The
+older campaign comes in as one of its own.
+
+The line after **Sync now** says how many campaigns have lost their number,
+unless the sync broke off. The audit log always has it: an entry
+`unlink_gophish` for each. A launch from the console does the same at once, and
+its answer names the old campaign.
+
+The old GoPhish may go on running, with its webhook on. An open, a click, a form
+or a report names the recipient's id, so it is stored on the old campaign, which
+needs no number for that. The platform must know the ids: press **Sync now** once
+more before you connect the new GoPhish.
+
+If you connect the old GoPhish again, its campaigns get their numbers back at the
+next **Sync now**, as long as a sync or a launch took them off. A number that you
+took off by the call below does not come back by itself. Connect the old GoPhish
+and send the call twice: for the newer campaign with `{"external_ref": ""}`, then
+for the old one with its old number. After that press **Sync now**.
+
+In two cases the ids do not tell whether an old campaign here is another one. It
+then keeps its number and its date, the line after **Sync now** counts it among
+those that kept their date, and the server log names the number:
 
 - The campaign was linked to another number before, for example because the first
   one was a mistake. Its oldest results are from then. Leave it as it is.
@@ -187,9 +207,11 @@ date, and the server log names the number:
   syncs stored on the old campaign stays there and counts in both, so send the
   call before the first sync with the new GoPhish if you can.
 
-A sync also cannot tell a GoPhish that was set up anew within a day of the old
-campaign; a launch from the console can. If you launch in GoPhish itself that
-soon, take the number off the old campaign by the call above first.
+A launch from the console can tell two campaigns apart where a sync cannot: when
+GoPhish was set up anew within a day of the old campaign, and when the old
+campaign was launched from the console and no event of it was ever stored here,
+by a webhook or a sync. If you launch in GoPhish itself in such a case, take the
+number off the old campaign by the call above first.
 
 ## 5. Event mapping
 
