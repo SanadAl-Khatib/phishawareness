@@ -3,6 +3,8 @@ models (the final security review's critic-10). data_model_pictures.py says what
 two are held by the portal's own test of this name."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.db import models as m
@@ -44,3 +46,10 @@ def test_a_line_no_test_reads_is_refused():
     text = FILES[0].read_text(encoding="utf-8")
     with pytest.raises(AssertionError, match="not a line the pictures are written in"):
         dmp.read(text + "    tenants ||--|{ employees : has\n")
+
+
+def test_each_source_has_its_picture_and_the_start_page_leads_to_it():
+    page = (dmp.PICTURES.parent / "00_START_HERE.html").read_text(encoding="utf-8")
+    sources, drawn = ({file.stem for file in dmp.PICTURES.glob(kind)} for kind in ("*.mmd", "*.png"))
+    assert sources == drawn
+    assert set(re.findall(r'href="diagrams/(\w+)\.png"', page)) == drawn

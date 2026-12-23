@@ -89,7 +89,7 @@ test("the two lists of the documents: every file they lead to is there, and no g
   const start = read("docs/00_START_HERE.html");
   const page = [...start.matchAll(/href="([^"]+)"/g)].map((found) => found[1]);
   const list = [...part(README, "## Documentation").matchAll(/\]\(([^)]+)\)/g)].map((found) => found[1]);
-  expect(page).toHaveLength(16);
+  expect(page).toHaveLength(23);
   for (const file of page) expect(isThere(file.startsWith("../") ? file.slice(3) : `docs/${file}`), file).toBe(true);
   for (const file of list) expect(isThere(file), file).toBe(true);
   // the presenter's own page is in neither: make-submission.ps1 has its name, and no other file may
