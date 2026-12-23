@@ -126,7 +126,9 @@ sheet does not do this.
 1. In the `phishawareness` folder, double-click `Start-Demo.bat`. A black
    window checks the PC and prepares the demo, and two more open:
    "PhishAwareness demo - API" and "PhishAwareness demo - console". It waits up
-   to 90 seconds for them. On 22 December 2026 it took 16.
+   to 90 seconds for them. On 22 December 2026 it took 16. If it says that the
+   demo's API is still starting, the PC is busy. Leave the windows open: it waits
+   up to 5 minutes in all.
 2. The browser opens at `http://localhost:5173`. The address must say
    `localhost`. Never open the demo at 127.0.0.1.
 3. Under **Sign in**, type your email and your password and press **Sign in**.

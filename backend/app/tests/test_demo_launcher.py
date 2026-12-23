@@ -151,6 +151,106 @@ def test_wait_gives_up_and_names_the_port(monkeypatch, capsys, closed):
     assert f"Nothing answers on port {closed} after 1 seconds" in capsys.readouterr().err
 
 
+# the demo's own API script (demo_api.py) on a scratch demo folder, with a stand-in for uvicorn that "loads"
+# for some seconds and then listens on the port, or never does, or ends
+_SLOW_API = f"""
+import socket, sys, time, types
+sys.path.insert(0, r"{BACKEND / 'scripts'}")
+import demo_api
+
+def main(args, **_kwargs):
+    print("loads", flush=True)
+    seconds, then, port = float(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+    time.sleep(seconds)
+    if then == "ends":
+        sys.exit(3)
+    server = socket.create_server(("127.0.0.1", port)) if then == "answers" else None
+    sys.stdin.read()
+sys.modules["uvicorn"] = types.SimpleNamespace(main=main)
+sys.exit(demo_api.main([]))
+"""
+
+
+@pytest.fixture
+def slow_api(tmp_path, monkeypatch, closed):
+    """slow_api(seconds, then): that API, started and loading, as the launcher has it when it begins to wait -
+    DEMO_DIR names the demo folder; the port it is to answer on."""
+    folder, opened = tmp_path / "demo folder", []
+    folder.mkdir()
+    monkeypatch.setenv("DEMO_DIR", str(folder))
+    monkeypatch.setattr(ready, "WAIT_S", 0.1)
+
+    def start(seconds: float, then: str) -> int:
+        opened.append(subprocess.Popen([sys.executable, "-c", _SLOW_API, str(seconds), then, str(closed)],
+                                       cwd=BACKEND, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+        assert opened[-1].stdout.readline() == "loads\n"
+        return closed
+    yield start
+    for api in opened:
+        api.kill()
+        api.communicate(timeout=60)
+
+
+def test_an_api_that_is_still_starting_is_waited_for(slow_api, monkeypatch, capsys):
+    """N3890: a first start on a busy PC took longer than the launcher waits. It said "The demo did not start"
+    and ended, while the API behind it went on, held the demo and would have answered later. The API has its
+    lock from its first moment to its end (demo_lock.py), so the wait sees that it is still at work: it says
+    so once and goes on."""
+    monkeypatch.setattr(ready, "PORTS", (slow_api(4, "answers"),))
+    assert ready.main(["--wait"]) == 0
+    out, err = capsys.readouterr()
+    assert err == "" and out.count("\n") == 1
+    assert "still starting" in out and "Leave the black windows open" in out and "5 minutes" in out
+
+
+def test_the_longer_wait_ends_with_the_api(slow_api, monkeypatch, capsys):
+    """It crashed, or its window was closed: nothing is left to wait for."""
+    monkeypatch.setattr(ready, "PORTS", (slow_api(4, "ends"),))
+    started = time.monotonic()
+    assert ready.main(["--wait"]) == 1
+    assert time.monotonic() - started < 60 < ready.LATE_S
+    out, err = capsys.readouterr()
+    assert "still starting" in out and f"Nothing answers on port {ready.PORTS[0]} after" in err
+
+
+def test_the_longer_wait_has_an_end_too(slow_api, monkeypatch, capsys):
+    """An API that hangs."""
+    monkeypatch.setattr(ready, "PORTS", (slow_api(0, "hangs"),))
+    monkeypatch.setattr(ready, "LATE_S", 4)
+    assert ready.main(["--wait"]) == 1
+    seconds = re.search(rf"port {ready.PORTS[0]} after (\d+) seconds", capsys.readouterr().err)[1]
+    assert 4 <= int(seconds) < 60                                    # what it did wait, not the first wait's
+
+
+def test_a_console_that_does_not_answer_is_not_waited_for_longer(slow_api, monkeypatch, capsys):
+    """Vite ended, or its port was taken: once the API answers, what is missing is said: the console."""
+    api = slow_api(3, "answers")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        console = s.getsockname()[1]
+    monkeypatch.setattr(ready, "PORTS", (api, console))
+    started = time.monotonic()
+    assert ready.main(["--wait"]) == 1
+    first = time.monotonic()
+    assert ready.main(["--wait"]) == 1                               # the API answers from the start on
+    assert first - started < 60 and time.monotonic() - first < 60
+    out, err = capsys.readouterr()
+    assert out.count("still starting") == 1 and f"port {console}" in err and f"port {api}" not in err
+
+
+def test_without_an_api_at_work_the_wait_is_the_short_one(tmp_path, monkeypatch, capsys, closed):
+    """No process has the API's lock: it ended before the look, or this is no launcher's window (DEMO_DIR
+    unset) - then no demo folder is looked into, least of all the user's own."""
+    monkeypatch.setattr(ready, "PORTS", (closed,))
+    monkeypatch.setattr(ready, "WAIT_S", 0.1)
+    monkeypatch.setenv("DEMO_DIR", str(tmp_path))
+    assert ready.main(["--wait"]) == 1
+    monkeypatch.delenv("DEMO_DIR")
+    monkeypatch.setattr(ready.demo_lock, "opened", lambda folder: pytest.fail(f"looked into {folder}"))
+    assert ready.main(["--wait"]) == 1
+    assert "still starting" not in capsys.readouterr().out
+
+
 def test_the_readiness_check_runs_with_docstrings_stripped():
     """python -OO drops docstrings (review PY nit): its --help is its own text."""
     env = {**os.environ, "USE_DOTENV": "0", "COLUMNS": "300"}

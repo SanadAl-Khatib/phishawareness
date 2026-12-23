@@ -10,7 +10,9 @@ Claude key could not be saved) - and nothing answering on the demo's ports, 8000
 names the settings, never their values.
 
 With --wait, after the launcher has started the demo's API and console: until both answer (at most
-WAIT_S), so that the console is opened once it is there.
+WAIT_S), so that the console is opened once it is there. An API that is still starting then - its process
+has the demo's lock - is waited for up to LATE_S in all, and the window says so (N3890): the launcher would
+end with "The demo did not start" in front of an API that answers a little later.
 
 Its question about the ports alone is also the keep and reset steps' (demo_kept.py, L4): the settings are
 read only when the keys are asked about, so those steps never load them (nor backend/.env).
@@ -21,17 +23,22 @@ Exit status: 0 = ready (with --wait: both answer), 1 = not - the message says wh
 from __future__ import annotations
 
 import argparse
+import os
 import socket
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.append(str(Path(__file__).resolve().parent))      # beside this file, wherever it is run from
+
+import demo_lock  # noqa: E402  - whether the demo's API runs; it reads no setting
 
 PORTS = (8000, 5173)              # the demo's API (uvicorn) and its console (Vite's dev server)
 HOSTS = ("127.0.0.1", "::1")      # both loopbacks: Vite's "localhost" may be either
 ASK_S = 0.5                       # each question's wait: Windows answers a closed loopback port no sooner
 WAIT_S = 90                       # --wait: at most this long for both to answer
+LATE_S = 300                      # ... and this long in all for an API that is still starting
 _EVERY_S = 0.5
 
 
@@ -50,14 +57,45 @@ def taken(ports) -> list[int]:
     return [port for port in ports if answering(port)]
 
 
-def wait_for(ports, seconds: float) -> list[int]:
-    """Ask until every port answers, at most `seconds`: those that still do not (none: all do)."""
+def wait_for(ports, seconds: float, going=lambda: True) -> list[int]:
+    """Ask until every port answers, at most `seconds` and only while `going` says yes: those that still do
+    not (none: all do)."""
     end = time.monotonic() + seconds
     while True:
         left = [port for port in ports if not answering(port)]
-        if not left or time.monotonic() >= end:
+        if not left or time.monotonic() >= end or not going():
             return left
         time.sleep(_EVERY_S)
+
+
+def _api_runs() -> bool:
+    """Is the demo's API at work, whether it answers yet or not? Its process has a lock from its first moment
+    to its end (demo_lock.py). Only the launcher's own demo folder is asked: with no DEMO_DIR, none is."""
+    folder = os.environ.get("DEMO_DIR", "").strip()
+    if not folder:
+        return False
+    try:
+        lock = demo_lock.opened(folder)
+    except OSError:
+        return False
+    try:
+        return demo_lock.seen(lock, demo_lock.API)
+    finally:
+        os.close(lock)
+
+
+def _wait() -> int:
+    started, waited = time.monotonic(), WAIT_S
+    left = wait_for(PORTS, WAIT_S)
+    if PORTS[0] in left and _api_runs():
+        print("[i] The demo's API is still starting: this PC is busy. Leave the black windows open. This one "
+              f"waits up to {LATE_S // 60} minutes in all and opens the browser by itself.", flush=True)
+        wait_for(PORTS[:1], LATE_S - WAIT_S, _api_runs)
+        left, waited = wait_for(PORTS, 0), round(time.monotonic() - started)
+    for port in left:
+        print(f"[!] Nothing answers on port {port} after {waited} seconds - read the demo's windows.",
+              file=sys.stderr)
+    return 1 if left else 0
 
 
 # not __doc__: python -OO strips docstrings
@@ -73,11 +111,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="wait until the demo's API and console answer (after the launcher started them)")
     args = parser.parse_args(argv)
     if args.wait:
-        left = wait_for(PORTS, WAIT_S)
-        for port in left:
-            print(f"[!] Nothing answers on port {port} after {WAIT_S} seconds - read the demo's windows.",
-                  file=sys.stderr)
-        return 1 if left else 0
+        return _wait()
     # imported here: the ports' question alone (the keep and reset steps' too) reads no setting (L4)
     from app.config import settings
     problems = settings.key_problems()           # names the settings, never their values (SR-15)

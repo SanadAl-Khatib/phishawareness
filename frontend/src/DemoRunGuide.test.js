@@ -191,6 +191,10 @@ test("the files, the addresses and the ports are the launcher's", () => {
   expect(one(READY, /^PORTS = \(([^)]*)\)/m)).toBe("8000, 5173");
   expect(text).toContain("the same two ports, 8000 and 5173");
   expect(text).toContain(`waits up to ${number(READY, "WAIT_S")} seconds for them`);
+  // ... and longer for an API that is still starting, which the window says (N3890)
+  expect(says(READY)).toContain("The demo's API is still starting: this PC is busy. Leave the black windows open.");
+  expect(starting).toContain("If it says that the demo's API is still starting, the PC is busy. Leave the windows open: "
+    + `it waits up to ${number(READY, "LATE_S") / 60} minutes in all.`);
   // two starts, whenever the second one comes: it is refused, the first goes on (test_demo_start.py) - by the lock until
   // the demo answers, then by its ports, whose line says so too; the API's own window says the lock's words (demo_api.py)
   expect(starting).toContain('"the demo is starting or running already": the file was double-clicked twice. '
