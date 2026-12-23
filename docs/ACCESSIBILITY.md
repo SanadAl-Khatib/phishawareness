@@ -22,19 +22,24 @@ document but draws nothing on a screen. The continuous integration runs them on
 every pull request and every push to the main branch
 (`.github/workflows/ci.yml`).
 
-Checked with axe-core, in both palettes; every violation that it reports fails
-the test:
+Checked with axe-core; every violation that it reports fails the test:
 
-- In the console, every view and dialog except the screens that section 3 names:
-  the sign-in card, the Overview, People, Trends, Manage's five tabs, To review,
-  Account, Organisations, a department viewer's views, Campaign alerts, Search,
-  the dialogs, a person's details, the phone's open drawer and the folded side
-  menu (`frontend/src/AxeEveryScreen.test.jsx`; filled with data, and the
-  signed-out screens: `frontend/src/AxeFilled.test.jsx`).
-- In the portal, every screen of its page: the start page, the sign-in cards and
-  their steps, an account link's page, the employee's pages and a lesson, the
-  administrator's pages, the end screens, the dialogs and the phone's open
-  drawer (`portal/spa-tests/accessible-screens.test.js`).
+- In the console, every view and dialog in both palettes, except the screens
+  that section 3 names: the sign-in card, the Overview, People, Trends, Manage's
+  five tabs, To review, Account, Organisations, a department viewer's views,
+  Campaign alerts, Search, the dialogs, a person's details, the phone's open
+  drawer and the folded side menu (`frontend/src/AxeEveryScreen.test.jsx`).
+- In the console, the other signed-out screens, in the dark palette only: the
+  code step, setting up two-step sign-in, Forgot password, the first set-up, an
+  account link's page, a sign-in the server ended, a server that could not be
+  asked, and an account with no department yet
+  (`frontend/src/AxeFilled.test.jsx`, which also checks the Overview, Manage and
+  a person's details once more, filled with data).
+- In the portal, every screen of its page in both palettes, except the cover
+  that section 3 names: the start page, the sign-in cards and their steps, an
+  account link's page, the employee's pages and a lesson, the administrator's
+  pages, the end screens, the dialogs and the phone's open drawer
+  (`portal/spa-tests/accessible-screens.test.js`).
 
 Checked with tests of their own:
 
@@ -44,7 +49,7 @@ Checked with tests of their own:
   in and out (`frontend/src/KeyboardPaths.test.jsx`).
 - In both apps, the phone's drawer: the focus moves into it, Tab goes round
   inside it, and it can be left (`frontend/src/Drawer.test.jsx`,
-  `portal/spa-tests/drawer.test.js`).
+  `portal/spa-tests/drawer.test.js`, `portal/spa-tests/drawer-open.test.js`).
 - In both apps, the focus on each new screen's heading
   (`frontend/src/Shell.test.jsx`, `portal/spa-tests/focus-after.test.js`); in
   the portal also one `h1` for each screen and headings without a gap
@@ -426,6 +431,8 @@ check of the eighth look (2.2).
   score adds up" of a person's details; and a local run's landing page and its
   teaching page. Checking them is planned for after the submission of 31
   December 2026.
+- The cover over a page that comes back, with axe-core, in both apps. No axe
+  test draws it. It has tests of its own and was looked at in a browser (2.2).
 - What changed on the other screens after 12 December 2026, for example the
   download of a policy's document in the portal. The automated tests of section
   2.1 run on these screens; no look and no accessibility review followed.
@@ -470,6 +477,9 @@ check of the eighth look (2.2).
 - At a change of page the two apps differ. The console takes its notes away when
   another page, organisation or account is shown. The portal keeps its notes
   from page to page until each is dismissed (a sign-out takes them all).
+- Both apps show three notes at most. A fourth takes the place of the oldest, in
+  the console of the oldest without Undo, whether it was read or not. A person
+  who reads slowly can lose a note that way.
 - In a window 480 px tall or less (a phone held sideways, a page zoomed to
   400 %) both apps put their notes in the page's flow, after its content, where
   they cover nothing. A new note can then be out of sight until the person
@@ -497,6 +507,9 @@ check of the eighth look (2.2).
 - A note that comes while one of the portal's dialogs is open is drawn behind
   it, and a screen reader is not told of it: everything outside an open dialog
   is out of its reach until the dialog closes.
+- The header value on Ticketing and the service token on Settings are text
+  fields drawn as dots too, as in the console. A screen reader reads aloud what
+  is typed there.
 - After a missed knowledge check with attempts left, the result is drawn under
   the Submit button, on a narrow screen mostly below the window's foot, and
   nothing scrolls it into view. The focus stays on Submit, and a screen reader
@@ -596,7 +609,7 @@ a version: check them in the browser at hand.
   on screen to copy by hand.
 - In the console, `ResizeObserver`: the room kept for the notes is measured
   again when they change size; without it, when the window does.
-- In the console, `-webkit-text-security`: the dots in the fields for a stored
+- In both apps, `-webkit-text-security`: the dots in the fields for a stored
   secret. Without it the secret can be read on the screen while it is typed.
 
 ### Not needed

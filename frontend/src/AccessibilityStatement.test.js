@@ -76,7 +76,8 @@ const ALLOWED = [
   ["`sessionStorage`", /sessionStorage\.(get|set)Item\(/, ["portal"]],
   ["`navigator.clipboard`", /navigator\.clipboard\.writeText\(/, ["console", "portal"]],
   ["`ResizeObserver`", /typeof ResizeObserver === "undefined" \? null : new ResizeObserver\(/, ["console"]],
-  ["`-webkit-text-security`", /export const STORED_SECRET = \{ type: "text",[^}]*"data-secret": ""/, ["console"]],
+  ["In both apps, `-webkit-text-security`",
+    /STORED_SECRET ?= ?(?:\{ type: "text",[^}]*"data-secret": ""|'type="text"[^']*data-secret="")/, ["console", "portal"]],
 ];
 const IN_SHEETS = [["`:focus-visible`", /:focus-visible/], ["`prefers-reduced-motion`", /prefers-reduced-motion/],
   ["`forced-colors`", /forced-colors/], ["`position: sticky`", /position:\s*sticky/], ["`min()`", /\bmin\(/],
@@ -177,6 +178,19 @@ test("its known limits are the code's: the short window, the console's top bar, 
   expect(read("frontend", "src", "components", "Toasts.jsx")).toMatch(/e\.key\s*!==\s*"F8"/);
   expect(read("portal", "app", "static", "js", "core.js")).toMatch(/ev\.key\s*!==\s*'F8'/);
   expect(limits).toContain("(in both apps F8 also takes the focus there)");
+  // chat 76, G29: three notes at most in both apps; the console never pushes one with Undo out
+  expect(read("frontend", "src", "components", "Toasts.jsx")).toMatch(/\nconst MOST = 3;\n/);
+  expect(read("frontend", "src", "components", "Toasts.jsx")).toContain("if (!next[i].undo) next.splice(i, 1);");
+  expect(read("portal", "app", "static", "js", "core.js")).toMatch(/const TOASTS_MOST=3,/);
+  expect(limits).toContain("Both apps show three notes at most. A fourth takes the place of the oldest, in the console of the "
+    + "oldest without Undo, whether it was read or not.");
+  // ... and the portal's two fields of a stored secret (G30)
+  const admin = read("portal", "app", "static", "js", "admin.js");
+  expect(admin.match(/<input id="(?:tHVal|sToken)" \$\{STORED_SECRET\}/g)).toHaveLength(2);
+  expect(admin.match(/\$\{STORED_SECRET\}/g)).toHaveLength(2);
+  expect(portalSheet).toContain("input[data-secret]{-webkit-text-security:disc}");
+  expect(limits).toContain("The header value on Ticketing and the service token on Settings are text fields drawn as dots too, "
+    + "as in the console. A screen reader reads aloud what is typed there.");
   // Phase 11a: the fields of a stored secret are text fields drawn as dots (the final security review, screens-5), so a
   // screen reader reads them aloud - each of the four, and no other
   expect(limits).toContain("The fields for a stored secret (the Claude key, the GoPhish API key, the Entra client secret and "
@@ -662,7 +676,7 @@ test("the screens of Phase 9c are named as not checked - and no axe test opens o
   }
   expect(said).toContain("a local run's landing page and its teaching page");
   expect(said).toContain("Checking them is planned for after the submission of 31 December 2026.");
-  expect(text).toContain("In the console, every view and dialog except the screens that section 3 names:");
+  expect(text).toContain("In the console, every view and dialog in both palettes, except the screens that section 3 names:");
   // ... and who made the looks and the reviews (Phase 11a)
   expect(text).toContain("In the audit and the looks our AI coding tool drove the browser; no user of assistive technology took "
     + "part.");
@@ -671,6 +685,25 @@ test("the screens of Phase 9c are named as not checked - and no axe test opens o
     const axeSuite = read("frontend", "src", suite);
     expect(axeSuite, suite).not.toMatch(/#\/(simulations|calculation|aiprovider)/);
     expect(axeSuite, suite).toContain("`Couldn't load how this score adds up: ${NOT_EXPLAINED}`");
+  }
+});
+
+// Chat 76, G27: the statement said both palettes of every screen. The signed-out screens after the sign-in card are
+// drawn in one, and no axe test of either app draws the cover - the day one does, this fails until the statement follows
+test("which screens axe checks in one palette alone, and that no axe test draws the cover", () => {
+  const text = statement().replace(/\s+/g, " ");
+  const filled = read("frontend", "src", "AxeFilled.test.jsx");
+  expect(text).toContain("In the console, the other signed-out screens, in the dark palette only: the code step, setting up "
+    + "two-step sign-in, Forgot password, the first set-up, an account link's page, a sign-in the server ended, a server that "
+    + "could not be asked, and an account with no department yet (`frontend/src/AxeFilled.test.jsx`,");
+  expect(filled).not.toMatch(/palette|THEME_KEY|dataset\.theme|phish_console_theme/i);
+  expect(filled.slice(filled.indexOf('describe("axe on the signed-out screens"')).match(/\n {2}test\(/g)).toHaveLength(8);
+  expect(read("frontend", "src", "theme.js")).toContain('(systemQuery()?.matches ? "light" : "dark")');
+  expect(text).toContain("In the portal, every screen of its page in both palettes, except the cover that section 3 names:");
+  expect(text).toContain("- The cover over a page that comes back, with axe-core, in both apps. No axe test draws it.");
+  for (const suite of [["frontend", "src", "AxeFilled.test.jsx"], ["frontend", "src", "AxeEveryScreen.test.jsx"],
+    ["portal", "spa-tests", "accessible-screens.test.js"]]) {
+    expect(read(...suite), suite.join("/")).not.toMatch(/\baway\b|pagehide|pageshow|Checking your sign-in/i);
   }
 });
 
