@@ -207,3 +207,23 @@ describe("every colour is a token of a palette", () => {
     expect(css).not.toMatch(/outline:[^;]*var\(--brand-dim\)/);
   });
 });
+
+// Chat 75, H-9: the documents' start page (docs/00_START_HERE.html) has colours of its own, and its headings, file names,
+// badges and foot were as light as 2.4 : 1
+test("the documents' start page: every text on what is behind it", () => {
+  const page = readFileSync(join(process.cwd(), "..", "docs", "00_START_HERE.html"), "utf-8");
+  const colour = (selector, property) => {
+    const [, decls] = page.match(new RegExp(`\\n  ${escape(selector)}\\{([^}]*)\\}`));
+    const hex = decls.match(new RegExp(`(?:^|;)${property}:(#[0-9a-f]{3,6})`))[1];
+    return hex.length === 4 ? `#${[...hex.slice(1)].map((c) => c + c).join("")}` : hex;
+  };
+  const [body, card] = [colour("body", "background"), colour("a.card", "background")];
+  const pairs = [["body", body], ["body", card], [".sub", body], ["h2", body], [".foot", body], [".d", card],
+    [".t .file", card], [".path", colour(".path", "background")], [".tag", colour(".tag", "background")]];
+  for (const [selector, behind] of pairs) {
+    expect(ratio(colour(selector, "color"), behind), `${selector} on ${behind}`).toBeGreaterThanOrEqual(4.5);
+  }
+  // no other rule of the page gives a text its colour
+  expect([...page.matchAll(/\n {2}([^{\n]+)(?=\{)[^}]*[;{]color:#/g)].map((found) => found[1]).sort())
+    .toEqual([...new Set(pairs.map(([selector]) => selector))].sort());
+});
