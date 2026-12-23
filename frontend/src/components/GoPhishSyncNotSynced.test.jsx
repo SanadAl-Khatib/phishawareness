@@ -7,7 +7,7 @@
 // at all, it is said as made - never drawn, never "try again" - and the campaigns are read again, as after any sync.
 // Only fetch is replaced.
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { fakeServer } from "../test/server.js";
@@ -61,6 +61,24 @@ describe("what the GoPhish sync could not sync is said where its result is said 
     expect(screen.getByRole("table")).toBeInTheDocument();          // the sync's own read of the campaigns came
     expect(line.textContent).toBe(`${SYNCED} Not synced: 2 recipient(s) and 1 campaign(s) - ${WHY}`);
     expect(alert.textContent).toBe("");
+  });
+
+  // chat 75, fable-2 of the check of the fixes (N3856): a sync that only corrected dates answered "0 new event(s)
+  // ingested", and at the next Recompute the scores of old campaigns' people went down with no word of why
+  test("campaigns that got their launch date: how many, and what is left to do", async () => {
+    const { line } = await sync({ ...ANSWER, recipients_not_synced: 0, campaigns_not_synced: 0, campaigns_redated: 2 });
+    expect(line.textContent).toBe(`${SYNCED} 2 campaign(s) now have the date of their launch in GoPhish - recompute to `
+      + "bring the scores up to date.");
+  });
+
+  test("... before what was not synced; and no word of dates when none was corrected", async () => {
+    expect((await sync({ ...ANSWER, campaigns_redated: 1 })).line.textContent).toBe(`${SYNCED} 1 campaign(s) now have the `
+      + `date of their launch in GoPhish - recompute to bring the scores up to date. Not synced: 2 recipient(s) and 1 `
+      + `campaign(s) - ${WHY}`);
+    cleanup();
+    expect((await sync({ ...ANSWER, campaigns_redated: 0 })).line.textContent).not.toMatch(/date/);
+    cleanup();
+    expect((await sync(ANSWER)).line.textContent).not.toMatch(/date/);          // an older server: no such count
   });
 
   test("recipients only: no word of campaigns", async () => {

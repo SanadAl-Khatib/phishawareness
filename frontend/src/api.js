@@ -1328,7 +1328,7 @@ export const listGoPhishCampaigns = async (tid) =>
 // older server leaves those two out. A sync is a change: an answer it cannot read is said as made (C-4, N1131).
 const gophishSyncShaped = (r) => aRecord(r)
   && ["campaigns_synced", "events_ingested", "skipped_existing"].every((k) => aCount(r[k]))
-  && ["recipients_not_synced", "campaigns_not_synced"].every((k) => noneOr(r[k], aCount));
+  && ["recipients_not_synced", "campaigns_not_synced", "campaigns_redated"].every((k) => noneOr(r[k], aCount));
 export const syncGoPhish = (tid) => change(`${mg(tid)}/integration/gophish/sync`, { method: "POST" },
   gophishSyncShaped,
   "Synced, but the server's answer could not be read - sync again to see what was synced and what was not.");

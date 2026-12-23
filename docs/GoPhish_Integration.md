@@ -141,8 +141,8 @@ goes out.
 Every **Sync now** also corrects campaigns that were linked earlier and carry
 another date, such as the day of their first sync. The scores of people who
 failed an old campaign then go down at the next Recompute, or the nightly one.
-The audit log's `sync_gophish` entry says how many campaigns were corrected
-(`campaigns_redated`).
+The line after **Sync now** says how many campaigns were corrected, and so does
+the audit log's `sync_gophish` entry (`campaigns_redated`).
 
 ## 5. Event mapping
 
