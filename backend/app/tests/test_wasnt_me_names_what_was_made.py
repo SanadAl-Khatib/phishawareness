@@ -128,6 +128,18 @@ def test_an_account_whose_role_was_changed_twice_is_named_once(stolen, tid):
     assert body.count(viewer["email"]) == 1 and "another role, operator" in body
 
 
+def test_a_role_is_still_named_after_another_edit_of_the_same_account(stolen, tid):
+    """The last row of an account is of the edits that changed a role alone: a change of the department that
+    follows does not take its place."""
+    people, browser, of = stolen
+    viewer = make_user(tid, "dept_viewer")
+    csrf = {"X-CSRF-Token": browser.cookies["pa_csrf"]}
+    for change in ({"role": "operator"}, {"department_scope": "Sales"}, {}):
+        assert browser.patch(f"{of}/users/{viewer['id']}", json=change, headers=csrf).status_code == 200
+    _report(browser)
+    assert f"another role, operator: {viewer['email']}" in _alert(people["admin2"])
+
+
 def test_what_was_taken_back_is_left_out(stolen):
     people, browser, of = stolen
     token_id = _make(browser, of)
