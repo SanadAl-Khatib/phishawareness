@@ -173,6 +173,7 @@ def test_when_a_sync_takes_a_number_off_and_when_it_cannot():
             "list") in part
     assert "keeps its results, its people, its date and its tier" in part
     assert "`unlink_gophish`" in part and "set up anew within a day of the old campaign" in part
+    assert "If you connect the old GoPhish again, its campaigns get their numbers back" in part
     assert "section 4" in gophish_sync.DATE_KEPT and "Take the number off" not in gophish_sync.DATE_KEPT
     source = inspect.getsource(gophish_webhook)
     assert 'reasons.append("another_rid")' in source

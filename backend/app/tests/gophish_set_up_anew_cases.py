@@ -168,9 +168,11 @@ def a_person_of_both_whose_old_row_had_no_rid_keeps_the_old_events():
 
 def results_of_both_that_an_earlier_version_kept_together_are_parted():
     """Syncs of before this rule stored the new campaign on the old one, and gave Ann the new one's rid there.
-    Cy had the old one alone, and his rid still says what it was."""
+    Cy had the old one alone, and his rid still says what it was - of his report too, which came when the new
+    GoPhish was running already."""
     org, ours = synced()
-    cy = listed(1, events=FAILED, rid="r3", email="cy@acme.test")
+    cy = listed(1, events=(*FAILED, ("Email Reported", RECENT + timedelta(minutes=9))), rid="r3",
+                email="cy@acme.test")
     org.campaigns[0]["results"] += cy["results"]
     org.campaigns[0]["timeline"] += cy["timeline"]
     org.sync()
@@ -280,6 +282,37 @@ def set_up_anew_within_a_day_a_launch_knows_it_and_a_sync_does_not():
         assert len(record(org)) == (2 if by_launch else 1)
 
 
+def back_on_the_gophish_of_before_each_campaign_has_its_number_again():
+    """The connection leads to the new GoPhish, back to the old one, and to the new one again: each number is
+    that of the campaign whose rids GoPhish lists. The new campaign was dated by the old one's launch, so
+    whoever had failed it was Low, and the old one's results were stored a second time."""
+    org, ours = synced()
+    before, theirs = record(org)[ours], org.campaigns
+    org.campaigns = [anew()]
+    assert tell(org, "Email Sent", BOB, "")["status"] == "recorded"
+    org.sync()
+    [new] = set(record(org)) - {ours}
+    after = record(org)[new]
+    assert after["number"] == "1"
+    late = RECENT + timedelta(minutes=30)
+    for again in range(2):
+        org.campaigns = theirs
+        if not again:       # a last click told by the old GoPhish: Ann has another rid on the new campaign
+            assert tell(org, "Clicked Link", ANN, "r1-1", late)["reasons"] == ["another_rid"]
+        out = org.sync()
+        assert record(org) == {ours: before, new: {**after, "number": None}}
+        assert (out["campaigns_unlinked"], out["campaigns_redated"], out["events_ingested"]) == (1, 0, 0)
+        assert audited(org, "unlink_gophish")[-1][1] == {
+            "campaign": new, "external_ref": "1", "linked_now": ours, "events_moved": 0}
+        org.campaigns = [anew()]
+        out = org.sync()
+        assert record(org) == {ours: {**before, "number": None}, new: after}
+        assert (out["campaigns_unlinked"], out["events_ingested"]) == (1, 0)
+    org.ask("DELETE", f"/manage/campaigns/{new}")
+    org.campaigns = theirs
+    assert (org.sync()["campaigns_unlinked"], record(org)) == (0, {ours: before})
+
+
 def a_webhook_at_that_moment_leaves_nothing_on_the_old_campaign():
     """The webhook is about to store Bob's click on the old campaign: the sync waits for its commit and hands
     the click over. Or the sync has taken the number off and is not committed yet: the webhook waits, finds
@@ -304,4 +337,5 @@ CASES = [a_sync_gives_gophishs_campaign_one_of_its_own, what_came_before_that_sy
          one_made_in_manage_for_a_campaign_still_to_go_out_stays_linked, a_number_put_right_by_hand_stays,
          a_launch_from_our_console_is_never_an_older_campaign,
          set_up_anew_within_a_day_a_launch_knows_it_and_a_sync_does_not,
+         back_on_the_gophish_of_before_each_campaign_has_its_number_again,
          a_webhook_at_that_moment_leaves_nothing_on_the_old_campaign]

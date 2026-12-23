@@ -342,6 +342,19 @@ def _has_others(db, camp: m.Campaign, rids: set[str]) -> bool:
     return bool(rids) and any(rid not in rids for (rid,) in ours)
 
 
+def _without_number(db, tenant_id: str, rids: set[str]) -> m.Campaign | None:
+    """Our campaign that has one of GoPhish's `rids` and no number: it was taken off (take_number_off), and
+    the connection leads to the GoPhish of before again (N3967). One unlinked by hand has no rid."""
+    c, t, listed = m.Campaign, m.CampaignTarget, sorted(rids)
+    for i in range(0, len(listed), _IN_CHUNK):
+        camp = (db.query(c).populate_existing().join(t, t.campaign_id == c.id)
+                .filter(c.tenant_id == tenant_id, c.external_ref.is_(None), t.tenant_id == tenant_id,
+                        t.gophish_rid.in_(listed[i:i + _IN_CHUNK])).order_by(c.id).first())
+        if camp is not None:
+            return camp
+    return None
+
+
 def take_number_off(db, tenant_id: str, ext: str, launched: datetime | None, rids: set[str],
                     just_launched: bool = False) -> list[m.Campaign]:
     """GoPhish's number `ext` taken off our campaigns that are not its campaign of today (N3960): those older
@@ -349,7 +362,8 @@ def take_number_off(db, tenant_id: str, ext: str, launched: datetime | None, rid
     rid is enough: a webhook that came before this may have added some of the new campaign's. Where GoPhish
     lists nobody, or ours has no rid - linked to another number by hand (recipients.forget_rids), or known
     from before the rids were kept -, nothing tells the two apart, and it keeps its number. `just_launched`:
-    GoPhish has launched it this moment, so one of the two signs is enough.
+    GoPhish has launched it this moment, so one of the two signs is enough. And every other campaign loses the
+    number when GoPhish lists the one that had it before (_without_number): that one has it again.
 
     A campaign keeps all it has but its number. Under the organisation's lock, and its row written before any
     recipient's, as an edit of the link does it (manage.campaigns.hold_to_relink): a webhook that is storing
@@ -358,11 +372,16 @@ def take_number_off(db, tenant_id: str, ext: str, launched: datetime | None, rid
         return []
     linked = (db.query(m.Campaign).populate_existing().filter_by(tenant_id=tenant_id, external_ref=ext)
               .order_by(m.Campaign.id).all())
-    off = [camp for camp in linked if camp.created_at != launched and (
+    if linked and all(camp.created_at == launched for camp in linked):      # as nearly always
+        return []
+    back = _without_number(db, tenant_id, rids)
+    off = [camp for camp in linked if camp.created_at != launched and (back is not None or (
         predates(db, camp, launched) or _has_others(db, camp, rids) if just_launched
-        else predates(db, camp, launched) and _has_others(db, camp, rids))]
+        else predates(db, camp, launched) and _has_others(db, camp, rids)))]
     for camp in off:
         camp.external_ref = None
+    if back is not None:
+        back.external_ref = ext
     db.flush()
     return off
 
@@ -385,7 +404,9 @@ def hand_over(db, old: m.Campaign, camp: m.Campaign, rids: set[str], launched: d
             return False
         if rid := told.get("gophish_rid"):
             return rid in rids
-        return ev.occurred_at >= launched and ("ingest" not in told or ev.employee_id in named)
+        if "ingest" in told:
+            return ev.employee_id in named and ev.occurred_at >= launched
+        return ev.occurred_at >= launched >= old.created_at     # a send names nobody: it is the later one's
     moved = [ev for ev in db.query(e).filter(e.campaign_id == old.id, m.known_event_kinds(),
                                              e.occurred_at >= launched - _CLOCKS_APART) if is_new(ev)]
     for ev in moved:

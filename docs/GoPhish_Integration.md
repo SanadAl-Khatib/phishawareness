@@ -169,7 +169,9 @@ of the new campaign goes there with the number.
 
 The line after **Sync now** says how many campaigns have lost their number, and
 the audit log has an entry `unlink_gophish` for each. A launch from the console
-does the same at once, and its answer names the old campaign.
+does the same at once, and its answer names the old campaign. If you connect the
+old GoPhish again, its campaigns get their numbers back at the next **Sync
+now**.
 
 In two cases the ids do not tell which campaign it is. It then keeps its number
 and its date, the line after **Sync now** counts it among those that kept their
