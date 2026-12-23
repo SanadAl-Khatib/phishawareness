@@ -218,8 +218,9 @@ test("its Run sync line, its F8 words, the line under a control, and a stopped s
     + "again at all: the page says \"This page was left\", with **Start again**, and a link's page says to open the link "
     + "in the e-mail again. An answer that was on its way when they were left shows nothing. If it finished a set-up, "
     + "that sign-in is signed out again at once, and the cover says that its recovery codes were never shown and how to "
-    + "make new ones. While that sign-out does not work (it is tried again), the cover also says that this browser is "
-    + "still signed in to that account.");
+    + "make new ones. While that sign-out is refused or the portal cannot be reached (it is tried again), the cover "
+    + "also says that this browser is still signed in to that account. When the server takes the request and never "
+    + "answers it, the page goes on waiting, and the cover says nothing of the recovery codes or of the sign-in.");
   expect(page).not.toContain("the words that pointed at the value go with it");
   holds(core, /const LEFT_CODES_IN='[^;]*?signing it out again did not work: this browser is still signed in to that account\./);
   holds(core, /leftKept\(\);\s*leftLine\(\);\s*leftLater\(kind\);\s*if\s*\(\s*codes\s*\)\s*codesNeverShown\(\s*true\s*\);/);

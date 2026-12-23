@@ -201,7 +201,8 @@ make new ones. While that sign-out is refused or the portal cannot be reached
 (it is tried again), the cover also says that this browser is still signed in to
 that account. When the server takes the request and never answers it, the page
 goes on waiting, and the cover says nothing of the recovery codes or of the
-sign-in. A sign-in that is not finished can still be taken up again in that browser (section 9a).
+sign-in. A sign-in that is not finished can still be taken up again in that
+browser (section 9a).
 
 With the server stopped, or no answer within 10 seconds, the page stays hidden,
 says that the sign-in could not be checked and offers **Try again**. It does not
