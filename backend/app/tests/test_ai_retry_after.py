@@ -113,13 +113,17 @@ def test_the_room_a_retry_needs_is_a_whole_attempts_time():
     (dict(status=529, type_="overloaded_error"), errors.OVERLOADED),
     (dict(status=503, type_="api_error"), errors.SERVER),
 ], ids=["spend limit", "rate limit", "overloaded", "5xx"])
-def test_a_wait_the_call_cannot_hold_is_not_waited_and_the_answer_is_told(slept, form, answer, kind):
+def test_a_wait_the_call_cannot_hold_is_not_waited_and_the_answer_is_told(
+    slept, form, answer, kind, monkeypatch
+):
+    if form is as_a_date:
+        monkeypatch.setattr(time, "time", lambda: 1_800_000_000)
     ended = threading.Event()
     mock = Mock(limited(form(3600), **answer), message())
     with pytest.raises(errors.AIError) as failed:
         a_call(mock, on_end=ended.set)                               # the real 150 s: answered at once
     assert (failed.value.kind, failed.value.retries_taken) == (kind, 0)
-    assert failed.value.retry_after in (3599, 3600)                  # a date is written in whole seconds
+    assert failed.value.retry_after == 3600
     assert (len(mock.requests), slept) == (1, [])
     assert ended.wait(BOUND)                                         # the worker ended with it
 
