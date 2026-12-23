@@ -36,10 +36,14 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from urllib.parse import urlsplit
 
+from sqlalchemy import Text, inspect, select, type_coerce
+from sqlalchemy.orm.exc import ObjectDeletedError
+
 from app.config import settings
 from app.countries import fetch
-from app.crypto import CryptoError
+from app.crypto import CryptoError, decrypt
 from app.db.base import give_back
+from app.db.models import Tenant
 from app.tenancy import is_only_tenant
 
 # A whole answer, from its status line to its last byte - an LDAP server's from the bind to the last page -
@@ -187,17 +191,17 @@ _PLAIN = ("id", "gophish_base_url", "gophish_verify_tls", "entra_tenant_id", "en
 class Caller:
     """An organisation as a call to a service of its own needs it: plain values in place of its row, which
     would lead back to the request's session - and so to a database connection - in the middle of the call
-    (tenancy.is_only_tenant asks in a short session of its own for this one). The secrets named are read
-    here. One this server cannot read says so where it is wanted, as the row's own column does (N3751); one
-    that was not named is a fault of ours, never "none set"."""
+    (tenancy.is_only_tenant asks in a short session of its own for this one). The secrets named are
+    decrypted here. One this server cannot read says so where it is wanted, as the row's own column does
+    (N3751); one that was not named is a fault of ours, never "none set"."""
 
-    def __init__(self, tenant, secrets: tuple[str, ...]):
+    def __init__(self, stored, secrets: tuple[str, ...]):
         self._unreadable = {}
         for name in _PLAIN:
-            setattr(self, name, getattr(tenant, name))
+            setattr(self, name, getattr(stored, name))
         for name in secrets:
             try:
-                setattr(self, name, getattr(tenant, name))
+                setattr(self, name, decrypt(getattr(stored, name)))
             except CryptoError as unreadable:
                 self._unreadable[name] = str(unreadable)
 
@@ -207,13 +211,27 @@ class Caller:
         raise RuntimeError(f"{name} of the organisation was not read before the call")
 
 
+def _of_one_moment(db, tenant, secrets: tuple[str, ...]):
+    """The organisation's addresses, and the `secrets` as they are stored, in ONE statement (N4040). The row
+    was read before and a secret, a deferred column, by a statement of its own: a save that ended between the
+    two sent the new address's key to the address before it. As text: one this server cannot read must not
+    fail the others."""
+    t = Tenant
+    stored = db.execute(select(*(getattr(t, name) for name in _PLAIN),
+                               *(type_coerce(getattr(t, name), Text).label(name) for name in secrets))
+                        .where(t.id == tenant.id)).first()
+    if stored is None:
+        raise ObjectDeletedError(inspect(tenant))       # as a deferred column says it
+    return stored
+
+
 def before_call(db, tenant, *secrets: str) -> Caller:
-    """What the organisation's calls need - its addresses and the `secrets` named - read, and the request's
-    connection given back before anything outside is asked (base.give_back; N3771): held through the call,
-    fifteen requests that waited on one organisation's slow GoPhish were the whole pool. Whatever the route
-    decides on after the call it reads again. The calls of this request count as the organisation's from here
-    on (a_place)."""
-    caller = Caller(tenant, secrets)
+    """What the organisation's calls need - its addresses and the `secrets` named, as they are at one moment -
+    read, and the request's connection given back before anything outside is asked (base.give_back; N3771):
+    held through the call, fifteen requests that waited on one organisation's slow GoPhish were the whole
+    pool. Whatever the route decides on after the call it reads again. The calls of this request count as the
+    organisation's from here on (a_place)."""
+    caller = Caller(_of_one_moment(db, tenant, secrets), secrets)
     give_back(db)
     _asker.set(caller.id)
     return caller

@@ -14,11 +14,12 @@ import re
 from datetime import date, datetime
 
 import httpx
+from sqlalchemy import Text, type_coerce
 
 from app import models as m
 from app.accounts import devices
 from app.config import settings
-from app.crypto import CryptoError
+from app.crypto import CryptoError, decrypt
 from app.logging_config import one_line
 from app.timeutil import as_utc
 
@@ -189,10 +190,6 @@ class PAConn:
         return f"/api/v1/tenants/{self.tenant_id}/portal"
 
 
-def _setting(db):
-    return db.query(m.Setting).filter_by(id="singleton").first()
-
-
 def connection(base_url, tenant_id, token, *, unreadable: bool = False) -> PAConn:
     """The PA connection these stored values make: each one unset falls back
     to its config.py boot value - but a stored token that is `unreadable`
@@ -211,12 +208,16 @@ def resolve_conn(db, *, strict: bool = False) -> PAConn:
     token, marked `unreadable`: an administrator's sign-in, each check of
     their session and Settings need no token, and they are how a new one is
     typed. `strict`: raises the CryptoError instead - the upkeep job, whose
-    log lines say so in words of their own."""
-    s = _setting(db)
+    log lines say so in words of their own. The address and the token are
+    read in ONE statement: by two, a save that ended between them sent the
+    new address's token to the address before it (N4040)."""
+    c = m.Setting
+    s = db.query(c.pa_base_url, c.pa_tenant_id, type_coerce(c.pa_service_token, Text).label("stored")) \
+        .filter(c.id == "singleton").first()
     if s is None:
         return connection(None, None, None)
     try:
-        token = s.pa_service_token           # deferred: decrypted here, nowhere else
+        token = decrypt(s.stored)            # decrypted here, nowhere else
     except CryptoError:
         if strict:
             raise

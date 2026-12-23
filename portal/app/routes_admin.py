@@ -1151,6 +1151,15 @@ def _on_record(db: Session, request: Request, admin: dict, action: str, changed:
                                 ip=client_ip(request), detail={"changed": changed, **detail}))
 
 
+def _held(db: Session, model) -> None:
+    """One save of this form at a time, until the transaction ends (N4041): the row's no-op UPDATE takes its
+    lock, on SQLite the database's write lock. What is decided after it is decided on the row as it is now:
+    of two administrators' saves at once the later one stands whole - never one's address with the other's
+    secret."""
+    db.execute(update(model).where(model.id == "singleton").values(id=model.id)
+               .execution_options(synchronize_session=False))
+
+
 class TicketConfigIn(BaseModel):
     enabled: bool = False
     webhook_url: str | None = None
@@ -1193,7 +1202,6 @@ def set_ticket_config(body: TicketConfigIn, request: Request, admin=Depends(curr
     and the answer says so (`auth_header_dropped`). No screen shows it, so a
     changed address must not be the way to read it (the final review's
     po-app-5). What changed is on the portal's record."""
-    c = db.query(m.TicketConfig).filter_by(id="singleton").first() or m.TicketConfig(id="singleton")
     url = (body.webhook_url or "").strip()
     if url and not url.lower().startswith(("http://", "https://")):
         raise HTTPException(400, "webhook_url must be an http(s) URL")
@@ -1207,6 +1215,9 @@ def set_ticket_config(body: TicketConfigIn, request: Request, admin=Depends(curr
             check_webhook_url(url)          # not into the portal's own network (H8)
         except HostNotAllowed as e:
             raise HTTPException(400, str(e)) from e
+    # read only now: the name's look-up may have taken seconds, and another save may have ended meanwhile
+    _held(db, m.TicketConfig)
+    c = db.query(m.TicketConfig).filter_by(id="singleton").first() or m.TicketConfig(id="singleton")
     new = {"enabled": body.enabled, "webhook_url": url or None, "auth_header_name": name or None,
            "system_label": body.system_label or "Jira"}
     changed = [field for field, now in new.items() if (getattr(c, field) or None) != (now or None)]
@@ -1328,7 +1339,8 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
     organisation and sign theirs out (P14); a super administrator may set any."""
     s = rem.ensure_setting(db)
     new, after = _connection_after(s, body)
-    if not _same_connection(after, pa.resolve_conn(db)):
+    vouched = not _same_connection(after, pa.resolve_conn(db))
+    if vouched:
         row, who = acting_org_admin(request, db)        # role and organisation as they are now
         own = who.get("tenant_id") or ""
         if who.get("role") != "super_admin" and after.tenant_id != own:
@@ -1337,7 +1349,12 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
         if not code:
             raise StepRefused(403, CONNECTION_CODE, "code_needed")
         _own_code(db, row, code, at="connection", employee=None, unavailable=CONNECTION_UNAVAILABLE)
-        s = rem.ensure_setting(db)                      # read again: the answer took a while
+    s = rem.ensure_setting(db)
+    _held(db, m.Setting)
+    db.expire(s)            # read again: another save may have ended while the code's answer was waited for
+    if not vouched and not _same_connection(_connection_after(s, body)[1], pa.resolve_conn(db)):
+        # the connection this form shows is no longer the one in use: saving it would change it back
+        raise StepRefused(403, CONNECTION_CODE, "code_needed")
     before = _in_use(db)
     for field, value in new.items():
         if getattr(body, field) is not None:
@@ -1347,6 +1364,7 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
     if body.inperson_after_days is not None:
         s.inperson_after_days = body.inperson_after_days
     s.updated_at = datetime.now(timezone.utc)
+    db.flush()                      # written: _in_use reads the connection from its columns
     now = _in_use(db)
     changed = [field for field in now if now[field] != before[field]]
     shown = {name: value for field in changed if field != "pa_service_token"

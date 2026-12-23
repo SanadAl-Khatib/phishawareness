@@ -10,13 +10,20 @@ before this one", which it was not. Now the row is read again after the look-up,
 
 One of the two is paused, while its name is looked up or right before it writes; the other runs meanwhile
 until it ends or waits at a lock (campaign_delete_race_cases.at_once). Each case makes its own
-organisation."""
+organisation.
+
+A call then reads the address and the secret, and it read them one after the other: a save between the two
+sent the new address's secret to the address before it. GitHub's Postgres job found it (23 December); both
+are read in one statement now (outbound.before_call; N4040), and SENT pauses the first request before each
+statement it runs after its commit."""
 from __future__ import annotations
 
 import ipaddress
 import uuid
 from contextlib import contextmanager
 from unittest import mock
+
+from sqlalchemy import event
 
 import app.db.base as base
 from app.config import settings
@@ -79,6 +86,30 @@ class Org:
         assert len(told) == 2, told
 
 
+def _nth_after(n: int):
+    """A pause for at_once: right before the `n`-th statement that follows the first one named."""
+    @contextmanager
+    def pause(prefix: str, act):
+        done, since = [], []
+
+        def hook(conn, cursor, statement, parameters, context, executemany):
+            if done:
+                return
+            if since:
+                since.append(statement)
+            elif statement.lstrip().startswith(prefix):
+                since.append(prefix)
+            if len(since) == n + 1:
+                done.append(True)
+                act()
+        event.listen(base.engine, "before_cursor_execute", hook)
+        try:
+            yield done
+        finally:
+            event.remove(base.engine, "before_cursor_execute", hook)
+    return pause
+
+
 def _names(host: str) -> set:
     return {ipaddress.ip_address("10.1.2.3")}
 
@@ -132,5 +163,35 @@ def a_secret_about_to_be_written_for_the_same_address_is_kept(form: str):
     org.stands("y", "of y")
 
 
+def what_a_call_needs_is_of_one_moment(form: str):
+    """The request has read the row, and another save ends before it calls: the address and the secret are
+    both the new ones, never one of each."""
+    org = Org(form)
+    with base.SessionLocal() as s, base.SessionLocal() as other:
+        t = s.get(m.Tenant, org.tid)
+        assert getattr(t, org.column.key) == org.at("x")
+        moved = other.get(m.Tenant, org.tid)
+        setattr(moved, org.column.key, org.at("y"))
+        setattr(moved, org.secret_column.key, "of y")
+        other.commit()
+        caller = outbound.before_call(s, t, org.secret_column.key)
+    got = getattr(caller, org.column.key), getattr(caller, org.secret_column.key)
+    assert got == (org.at("y"), "of y"), got
+
+
 CASES = [the_later_save_stands_whole, a_secret_saved_for_the_same_address_meanwhile_is_kept,
-         a_save_about_to_be_written_is_waited_for, a_secret_about_to_be_written_for_the_same_address_is_kept]
+         a_save_about_to_be_written_is_waited_for, a_secret_about_to_be_written_for_the_same_address_is_kept,
+         what_a_call_needs_is_of_one_moment]
+
+
+def a_save_after_the_commit_sends_no_secret_elsewhere(n: int):
+    """The first has saved x and goes on to its connection test; the second saves y and its key right before
+    the `n`-th statement after that. GoPhish at x is never sent the key of y."""
+    org = Org(GP)
+    answers = org.both(lambda: org.save("x", "new of x"), lambda: org.save("y", "of y"),
+                       f"INSERT INTO {m.AuditLog.__tablename__}", _nth_after(n))
+    assert answers == ((200, None), (200, None)), answers
+    org.stands("y", "of y")
+
+
+SENT = (1, 2, 3)        # the row read again, whether a key is set, what the call needs

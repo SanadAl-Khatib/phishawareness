@@ -19,10 +19,11 @@ from datetime import datetime, timezone
 
 import httpcore
 import httpx
+from sqlalchemy import Text, type_coerce
 
 from app import models as m
 from app import pa_client as pa
-from app.crypto import CryptoError
+from app.crypto import CryptoError, decrypt
 from app.db import _holds_nul
 from app.logging_config import one_line
 from app.outbound import HostNotAllowed, check_webhook_url
@@ -85,7 +86,13 @@ def origin(url: str | None) -> str | None:
 
 
 def _cfg(db):
-    return db.query(m.TicketConfig).filter_by(id="singleton").first()
+    """The webhook as a ticket needs it: its address and the header saved for it, read in ONE statement - the
+    header as it is stored, decrypted where it goes out. The address's name is looked up in between, and a
+    save that ended meanwhile sent the new address's header to the address before it (N4040)."""
+    c = m.TicketConfig
+    return (db.query(c.enabled, c.webhook_url, c.auth_header_name,
+                     type_coerce(c.auth_header_value, Text).label("auth_header"))
+            .filter(c.id == "singleton").first())
 
 
 def _now_iso() -> str:
@@ -278,8 +285,8 @@ def _send(db, payload: dict, event: str, user=None) -> dict:
 
     headers = {"Content-Type": "application/json"}
     try:
-        if cfg.auth_header_name and cfg.auth_header_value:      # deferred: decrypted here
-            headers[cfg.auth_header_name] = cfg.auth_header_value
+        if cfg.auth_header_name and cfg.auth_header:
+            headers[cfg.auth_header_name] = decrypt(cfg.auth_header)
     except CryptoError:
         row.ok = False
         row.response_snippet = HEADER_UNREADABLE

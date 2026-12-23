@@ -2510,6 +2510,12 @@ def test_two_addresses_saved_at_once_on_postgres(client, case, form):
     case(form)
 
 
+@pytest.mark.parametrize("n", address_race_cases.SENT)
+def test_a_save_after_the_commit_sends_no_secret_elsewhere_on_postgres(client, n):
+    """N4040; SQLite: test_two_addresses_saved_at_once.py."""
+    address_race_cases.a_save_after_the_commit_sends_no_secret_elsewhere(n)
+
+
 from app.tests import launch_group_cases  # noqa: E402
 
 

@@ -13,3 +13,8 @@ from app.tests import address_race_cases as cases  # noqa: E402
 @pytest.mark.parametrize("case", cases.CASES, ids=lambda case: case.__name__)
 def test_two_addresses_saved_at_once(fresh_db, case, form):
     case(form)
+
+
+@pytest.mark.parametrize("n", cases.SENT)
+def test_a_save_after_the_commit_sends_no_secret_elsewhere(fresh_db, n):
+    cases.a_save_after_the_commit_sends_no_secret_elsewhere(n)
