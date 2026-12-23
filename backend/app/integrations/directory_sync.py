@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from app.db import models as m
 from app.db.base import _holds_nul
 from app.db.maintenance import normalise_email
+from app.integrations import removed
 from app.integrations.lengths import cut, too_long
 from app.logging_config import get_logger
 from app.mail.mailer import mask
@@ -74,6 +75,7 @@ def upsert_roster_from_directory(
     roster = db.query(m.Employee).filter(m.Employee.tenant_id == tenant_id).all()
     by_dir = {e.directory_id: e for e in roster if e.directory_id is not None}
     by_email = {e.email: e for e in roster}
+    before = []             # whose address changes, and the one they had
     rows = []
     for raw in users:
         d = map_fn(raw)
@@ -119,6 +121,7 @@ def upsert_roster_from_directory(
                 counts["conflicts"] += 1
             else:
                 by_email.pop(emp.email, None)
+                before.append((emp, emp.email))
                 emp.email = email
                 by_email[email] = emp
                 freed = True
@@ -178,6 +181,9 @@ def upsert_roster_from_directory(
         # write lock 15 seconds for 20,000 people (N3865)
         if freed:
             db.flush()
+
+    for emp, address in before:         # their rows are written by now, these together at the end
+        removed.address_changed(db, tenant_id, actor, emp.id, address)
 
     if users:
         for did, emp in by_dir.items():

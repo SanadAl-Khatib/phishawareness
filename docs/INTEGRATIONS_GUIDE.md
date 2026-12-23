@@ -299,6 +299,13 @@ the tier or the vector is wrong, correct it with **Edit** in the campaign's row 
 **Manage > Campaigns**; the next sync keeps what you chose
 (`docs/lure_tier_definitions.md`, section 5).
 
+Add somebody who was removed by mistake with the address the campaigns were sent
+to: what GoPhish sent to an address they had earlier does not come back. The
+platform notes every change of an address, so a removed person stays off the list
+under their earlier addresses too. Versions from before 23 December 2026 did not
+do so. Somebody whose address changed under one of them can come back with a
+campaign to the old address; remove them again, and they stay off the list.
+
 If the connection breaks after GoPhish has the launch, the console says that the
 campaign may have gone out. Do not launch it again: press **Sync now** first. A
 campaign that did go out then appears in the list. The audit log keeps who

@@ -213,8 +213,11 @@ a person's row:
   dashboards and the targets. **Reactivate** brings them back; press Recompute
   to score them again.
 - **Remove** deletes them with all their events. A GoPhish sync does not bring
-  them back. If it was a mistake, add them again; the next sync then brings what
-  GoPhish has of them.
+  them back. If it was a mistake, add them again, with the address the campaigns
+  were sent to; the next sync then brings what GoPhish has of that address. For
+  the same reason a new colleague who gets a removed person's address gets that
+  person's GoPhish results at the next sync. Delete the old campaigns in GoPhish
+  before you add the colleague.
 
 The page has no form for changing a person's details, and a service token cannot
 change them either. Import them again with the new ones, or let the directory

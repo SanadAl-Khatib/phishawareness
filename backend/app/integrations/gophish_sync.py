@@ -591,8 +591,8 @@ def _sync_campaigns(db, tenant: m.Tenant, out: dict) -> None:
         # 1) a roster record for every other address GoPhish mentions - one flush;
         #    one whose details hold a NUL gets none, and is left out (N1816), and so
         #    is one whose person was removed from the roster (N3860)
-        gone = removed.among(db, tenant_id, {em: rid for em, rid in rids.items()
-                                             if em not in person and em not in roster})
+        gone = removed.left_out(db, tenant_id, {em: rid for em, rid in rids.items()
+                                                if em not in person and em not in roster})
         for em in rids:
             if em not in person and em not in gone:
                 if em not in roster:

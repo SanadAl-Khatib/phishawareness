@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import app.db.base as base
 from app.db import models as m
-from app.tests.gophish_date_cases import FAILED, Org, listed
+from app.tests import directory_order_cases as directory
+from app.tests.gophish_date_cases import FAILED, OLD, Org, listed, stamp
 
 BEN = {"full_name": "Ben Ode", "email": "ben@acme.test", "department": "Sales", "job_title": "Rep"}
 
@@ -66,6 +67,71 @@ def removed_after_their_address_changed():
     assert people(org) == {}
 
 
+def renamed_without_a_trace_and_removed_they_stay_out_of_the_campaigns_after():
+    """GoPhish's group still holds the old address, so a second campaign goes to it: the rid of the first
+    names them, and from there on the address does too (people-3 of the check of batch K; N3964)."""
+    org = Org(listed(1, events=FAILED))
+    org.sync()
+    with base.SessionLocal() as s:
+        s.query(m.Employee).filter_by(tenant_id=org.tid).one().email = "ann.smith@acme.test"
+        s.commit()
+    remove(org, "ann.smith@acme.test")
+    org.campaigns.append(listed(2, events=FAILED))
+    for _ in range(2):
+        out = org.sync()
+        assert (people(org), events(org)) == ({}, 0)
+        assert (out["employees_created"], out["recipients_removed"]) == (0, 1)
+    [kept] = audited(org, "gophish_address_left_out")           # once, and no address in it
+    assert list(kept) == ["removed"] and "ann" not in str(kept)
+    org.campaigns = org.campaigns[1:]                           # the first one deleted in GoPhish
+    assert (org.sync()["recipients_removed"], people(org)) == (1, {})
+
+
+def a_change_of_address_leaves_what_a_removal_needs():
+    """Changed by hand, or by the directory. GoPhish knows them by the webhook's send alone, which names no
+    rid, or by a campaign that no sync has read yet: nothing but the old address leads to them."""
+    for by in ("by hand", "the directory"):
+        for known in ("a send alone", "nothing"):
+            org = Org(listed(1, events=FAILED))
+            before = "ann@acme.test"
+            if by == "the directory":
+                directory.sync(org.tid, directory.person("1", before, "Ann"))
+            if known == "a send alone":
+                org.campaign("1")
+                said = org.client.post(f"/api/v1/integrations/gophish/webhook?tenant_id={org.tid}", json={
+                    "campaign_id": 1, "email": before, "time": stamp(OLD), "message": "Email Sent",
+                    "details": ""})
+                assert said.json()["status"] == "recorded"
+            for after in ("ann.smith@acme.test", "ann.jones@acme.test"):        # twice: each leaves its own
+                if by == "the directory":
+                    assert directory.sync(org.tid, directory.person("1", after, "Ann"))["renamed"] == 1
+                else:
+                    with base.SessionLocal() as s:
+                        eid = s.query(m.Employee.id).filter_by(tenant_id=org.tid).scalar()
+                    org.ask("PATCH", f"/manage/employees/{eid}", {"email": after})
+            trail = audited(org, "change_employee_address")
+            assert [sorted(d) for d in trail] == [["before", "id"]] * 2 and "acme" not in str(trail)
+            remove(org, "ann.jones@acme.test")
+            org.campaigns.append(listed(2, events=FAILED, rid="r2", email="ann.smith@acme.test"))
+            out = org.sync()
+            assert (people(org), events(org)) == ({}, 0), (by, known)
+            assert (out["employees_created"], out["recipients_removed"]) == (0, 2), (by, known)
+
+
+def an_address_of_before_is_no_mark_while_its_person_is_there():
+    """Ann has another address now, and GoPhish lists somebody at the one before: they are made as before,
+    also when a colleague of Ann's was removed."""
+    org = Org(listed(1, events=FAILED))
+    with base.SessionLocal() as s:
+        eid = s.query(m.Employee.id).filter_by(tenant_id=org.tid).scalar()
+    org.ask("PATCH", f"/manage/employees/{eid}", {"email": "ann.smith@acme.test"})
+    org.ask("POST", "/manage/employees", BEN, 201)
+    remove(org, BEN["email"])
+    out = org.sync()
+    assert (out["employees_created"], out["recipients_removed"]) == (1, 0)
+    assert people(org) == {"ann.smith@acme.test": True, "ann@acme.test": True}
+
+
 def somebody_never_removed_is_made_as_before():
     """The mark is one person's: a colleague GoPhish lists and the roster does not know gets their record."""
     org = Org(listed(1, events=FAILED))
@@ -90,4 +156,7 @@ def added_again_they_are_synced_as_anybody():
 
 
 CASES = [a_removed_person_does_not_come_back_with_the_next_sync, removed_after_their_address_changed,
+         renamed_without_a_trace_and_removed_they_stay_out_of_the_campaigns_after,
+         a_change_of_address_leaves_what_a_removal_needs,
+         an_address_of_before_is_no_mark_while_its_person_is_there,
          somebody_never_removed_is_made_as_before, added_again_they_are_synced_as_anybody]

@@ -117,6 +117,9 @@ def update_employee(tenant_id: str, employee_id: str, body: s.EmployeeUpdate,
         lock_roster(db, tenant_id)        # only an address change can clash
         if db.query(m.Employee).filter_by(tenant_id=tenant_id, email=body.email).first():
             raise HTTPException(409, f"email {body.email} already in use")
+        before = db.query(m.Employee.email).filter_by(id=employee_id).scalar()      # as it is under the lock
+        if before:                  # else deleted meanwhile: their 404 below
+            removed.address_changed(db, tenant_id, user.email, employee_id, before)
         e.email = body.email
     for attr in ("full_name", "department", "job_title", "manager_email",
                  "office_location", "primary_tools"):

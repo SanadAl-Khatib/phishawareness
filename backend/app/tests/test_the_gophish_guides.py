@@ -126,6 +126,10 @@ def test_whom_a_sync_does_not_add():
     """Held to the rule by test_a_removed_person_stays_removed.py."""
     assert ("Somebody who was removed from the staff list stays off it: the sync leaves them and their "
             "events out.") in GUIDE
+    assert "what GoPhish sent to an address they had earlier does not come back" in GUIDE
+    of_the_roster = _flat("docs", "Administration.md")
+    assert "add them again, with the address the campaigns were sent to" in of_the_roster
+    assert "Delete the old campaigns in GoPhish before you add the colleague." in of_the_roster
     assert "adds people who are missing, but nobody who was removed from the list." in GOPHISH
 
 

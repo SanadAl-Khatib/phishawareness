@@ -61,6 +61,13 @@ test("who may delete: an operator the platform's campaigns and people, an admini
     ["roster", String.raw`"delete_employee", \{"id": \w+, "removed": marks\}\)`]]) {
     expect(read(`${PA}/api/manage/${file}.py`)).toMatch(new RegExp(kept));
   }
+  // chat 77 (people-11, N3964): the mark of an earlier address, and the entries that hold an address itself
+  expect(text).toContain("A change of a person's address leaves such a mark of the earlier one.");
+  expect(read(`${PA}/integrations/removed.py`)).toContain('detail={"id": employee_id, "before": mark(tenant_id, before)}');
+  expect(text).toContain("Three kinds of entries hold a person's address itself, and keep it after the person was deleted");
+  expect(read(`${PA}/api/manage/roster.py`)).toContain('"create_employee", {"email": body.email})');
+  expect(read(`${PA}/integrations/gophish_webhook.py`)).toContain('detail={"campaign_ref": gp_campaign, "email": email,');
+  expect(read(`${PA}/api/routes_portal.py`)).toMatch(/action=ALERT_ACTION,\s+created_at=now, detail=\{"email": email,/);
 });
 
 test("which changes ask for a code, and which do not", () => {

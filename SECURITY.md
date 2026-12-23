@@ -578,8 +578,12 @@ An operator can delete any campaign of their organisation with its events and
 scores, and any person with theirs. That cannot be undone, and the audit log
 keeps the deleted one's id, not its name. Of a person it also keeps marks, an
 HMAC-SHA256 of the address and of the ids GoPhish gave them, so that a GoPhish
-sync does not bring them back. Whoever can read the database can test an address
-they guess against such a mark.
+sync does not bring them back. A change of a person's address leaves such a mark
+of the earlier one. Whoever can read the database can test an address they guess
+against a mark. Three kinds of entries hold a person's address itself, and keep
+it after the person was deleted: that of a person added by hand, that of a
+GoPhish event the platform could not place, such as a click that came after the
+delete, and that of an alert about somebody's sign-in to a portal.
 
 ### SQL, CSV and LDAP
 
