@@ -208,7 +208,7 @@ Six more files in `docs` are the project's own documents, of December 2026:
 | [`PhishAwareness_Executive_Summary.pdf`](docs/PhishAwareness_Executive_Summary.pdf) | readers with five minutes |
 | [`PhishAwareness_Walkthrough.pdf`](docs/PhishAwareness_Walkthrough.pdf) | everybody who wants to see each screen |
 | [`PhishAwareness_Report.pdf`](docs/PhishAwareness_Report.pdf) | supervisors and judges: the final report of Capstone 2 |
-| [`PhishAwareness_Deck.pptx`](docs/PhishAwareness_Deck.pptx) | the slides of the presentation, with the speaker's notes |
+| [`PhishAwareness_Deck.pptx`](docs/PhishAwareness_Deck.pptx) | the slides of the presentation |
 | [`PhishAwareness_Overview.pdf`](docs/PhishAwareness_Overview.pdf) | the team: what each member must know to answer for the whole |
 | [`PhishAwareness_Handbook.pdf`](docs/PhishAwareness_Handbook.pdf) | whoever changes the code: how it works inside, and how to change it safely |
 
